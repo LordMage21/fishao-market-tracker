@@ -13,6 +13,7 @@ from statistics import median
 from tempfile import NamedTemporaryFile
 from typing import Sequence
 
+from .estimate import default_config, normalize_config
 from .sources import TRACKER_BUNDLE, Estimates, MarketSnapshot, TrackerHistory, utc_stamp
 
 SEED_PATH = Path(__file__).with_name("seed.json")
@@ -21,6 +22,7 @@ MAX_PRICE = 1_000_000_000
 FORMAT = 2
 TRACKER_MONTH_PREFIX = "tracker-month:"
 TRACKER_BUNDLE_KEY = f"tracker-bundle:{TRACKER_BUNDLE.stem}"
+CUSTOM_ESTIMATE_KEY = "custom_estimate"
 
 TABLES = {
     "catalog": ("id", "name_cs", "name_en"),
@@ -210,6 +212,11 @@ def validate_backup(data: dict) -> None:
         iso_day(settings["market_start"])
     if settings.get("estimates_at"):
         _stamp(settings["estimates_at"])
+    if settings.get("custom_estimate"):
+        try:
+            normalize_config(json.loads(settings["custom_estimate"]))
+        except (ValueError, TypeError) as exc:
+            raise StoreError("Invalid custom estimate settings.") from exc
 
     ids = set()
     for fish_id, cs, en in data["catalog"]:
@@ -309,6 +316,27 @@ class Store:
             raise StoreError("Unknown language.")
         with self.connection:
             self._set("language", value)
+
+    def custom_estimate_config(self):
+        raw = self.setting(CUSTOM_ESTIMATE_KEY)
+        if not raw:
+            return default_config()
+        try:
+            return normalize_config(json.loads(raw))
+        except (ValueError, TypeError):
+            # A damaged setting must not prevent the catalog from opening.
+            return default_config()
+
+    def set_custom_estimate(self, value):
+        config = normalize_config(value)
+        with self.connection:
+            self._set(CUSTOM_ESTIMATE_KEY, json.dumps(config, separators=(",", ":"), sort_keys=True))
+        return config
+
+    def reset_custom_estimate(self):
+        with self.connection:
+            self.connection.execute("DELETE FROM settings WHERE key=?", (CUSTOM_ESTIMATE_KEY,))
+        return default_config()
 
     def ids(self) -> set[int]:
         return {row[0] for row in self.connection.execute("SELECT id FROM catalog")}
