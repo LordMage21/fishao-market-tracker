@@ -1,0 +1,242 @@
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from PySide6.QtCore import QObject, Property, Qt, QUrl, Signal, Slot
+
+from ..store import MAX_PRICE, FishHistory
+from . import jobs
+from .catalog import Catalog
+from .history import History
+from .strings import strings
+
+
+class Market(QObject):
+    stateChanged = Signal()
+    languageChanged = Signal()
+    selectionChanged = Signal()
+    detailChanged = Signal()
+    detailClosed = Signal()
+    _delivered = Signal(object)
+
+    def __init__(self, path, classic):
+        super().__init__()
+        self.path, self.classic = path, classic
+        self._list, self._history = Catalog(self), History(self)
+        self._rows = [], []
+        self._lang, self._words = "cs", strings("cs")
+        self._busy, self._ready, self._error = "startup", False, False
+        self._messages, self._dates = [], ("", "")
+        self._selected = self._detail = -1
+        self._variant = self._detail_variant = 0
+        self._loading, self._ticket = False, 0
+        # A slow network request never sits ahead of opening another fish.
+        self._writer = ThreadPoolExecutor(1, thread_name_prefix="market-update")
+        self._reader = ThreadPoolExecutor(1, thread_name_prefix="market-detail")
+        self._pending_read = None
+        self._closed = False
+        self._delivered.connect(self._receive, Qt.ConnectionType.QueuedConnection)
+
+    catalog = Property(QObject, lambda self: self._list, constant=True)
+    history = Property(QObject, lambda self: self._history, constant=True)
+    words = Property("QVariantMap", lambda self: self._words, notify=languageChanged)
+    language = Property(str, lambda self: self._lang, notify=languageChanged)
+    ready = Property(bool, lambda self: self._ready, notify=stateChanged)
+    busy = Property(bool, lambda self: bool(self._busy), notify=stateChanged)
+    failed = Property(bool, lambda self: self._error, notify=stateChanged)
+    selectedId = Property(int, lambda self: self._selected, notify=selectionChanged)
+    variant = Property(int, lambda self: self._variant, notify=selectionChanged)
+    detailId = Property(int, lambda self: self._detail, notify=detailChanged)
+    detailVariant = Property(int, lambda self: self._detail_variant, notify=detailChanged)
+    historyLoading = Property(bool, lambda self: self._loading, notify=detailChanged)
+    fishName = Property(str, lambda self: self._name(False), notify=detailChanged)
+    otherName = Property(str, lambda self: self._name(True), notify=detailChanged)
+
+    def _name(self, alternate):
+        row = self._list.rows.get(self._detail)
+        if not row:
+            return ""
+        return row.name_en if (self._lang == "en") != alternate else row.name_cs
+
+    @Property(str, notify=stateChanged)
+    def sourceLine(self):
+        wiki, tracker = (value or self._words["absent"] for value in self._dates)
+        return self._words["source_line"].format(wiki=wiki, tracker=tracker)
+
+    @Property(str, notify=stateChanged)
+    def status(self):
+        if self._busy:
+            key = {"startup": "startup", "wiki": "wiki_busy", "tracker": "tracker_busy",
+                   "bundle": "bundle_busy"}.get(self._busy, "work_busy")
+            return self._words[key]
+        return " ".join(self._words[key].format(**values) + (": " + values["reason"] if "reason" in values else "")
+                        for key, values in self._messages) or self._words["ready"]
+
+    @Slot()
+    def start(self):
+        self._submit(self._writer, ("job", "startup"), jobs.prepare, self.path, self.classic)
+
+    def _submit(self, executor, tag, fn, *args):
+        def work():
+            try:
+                packet = tag, fn(*args), None
+            except Exception as exc:
+                packet = tag, None, exc
+            if not self._closed:
+                self._delivered.emit(packet)
+        return executor.submit(work)
+
+    def _set_language(self, lang):
+        self._lang, self._words = lang, strings(lang)
+        self._history.language(lang)
+        self.languageChanged.emit()
+
+    @Slot(str)
+    def setLanguage(self, lang):
+        if not self._ready or lang not in ("cs", "en") or lang == self._lang:
+            return
+        self._set_language(lang)
+        self._list.replace(self._rows[self._variant], lang)
+        self.detailChanged.emit()
+        self.stateChanged.emit()
+        self._submit(self._writer, ("setting",), jobs.run_job, self.path, "language", (lang,))
+
+    @Slot(int)
+    def setVariant(self, shiny):
+        if shiny in (0, 1) and shiny != self._variant:
+            self._variant = shiny
+            self._list.replace(self._rows[shiny], self._lang)
+            self.selectionChanged.emit()
+
+    @Slot(int)
+    def selectFish(self, fish):
+        if fish in self._list.rows:
+            self._selected = fish
+            self.selectionChanged.emit()
+            if self._detail >= 0 and self._detail != fish:
+                self.openFish(fish)
+
+    @Slot(int)
+    def openFish(self, fish):
+        if fish not in self._list.rows or fish == self._detail:
+            return
+        self._detail = self._selected = fish
+        self._detail_variant = self._variant
+        self.selectionChanged.emit()
+        self._read()
+
+    @Slot(int)
+    def setDetailVariant(self, shiny):
+        if shiny in (0, 1) and self._detail >= 0 and shiny != self._detail_variant:
+            self._detail_variant = shiny
+            self._read()
+
+    @Slot()
+    def closeDetail(self):
+        if self._detail < 0:
+            return
+        self._ticket += 1
+        self._detail, self._loading = -1, False
+        self.detailChanged.emit()
+        self.detailClosed.emit()
+
+    def _read(self):
+        self._ticket += 1
+        if self._pending_read:
+            self._pending_read.cancel()
+        self._history.load(FishHistory((), None))
+        self._loading = True
+        self.detailChanged.emit()
+        self._pending_read = self._submit(self._reader, ("detail", self._ticket), jobs.load_history,
+                                          self.path, self._detail, self._detail_variant)
+
+    def _job(self, action, *args):
+        if self._busy or not self._ready:
+            return
+        self._busy, self._error = action, False
+        self.stateChanged.emit()
+        self._submit(self._writer, ("job", action), jobs.run_job, self.path, action, args)
+
+    @Slot(str)
+    def updateFrom(self, action):
+        if action in ("wiki", "tracker", "bundle"):
+            self._job(action)
+
+    @Slot(str, QUrl)
+    def fileAction(self, action, url):
+        if action not in ("csv", "export", "restore") or not url.isLocalFile():
+            return
+        path = Path(url.toLocalFile())
+        if action == "export" and path.resolve() == self.classic.resolve():
+            self._fail("backup_failed")
+            return
+        self._job(action, path)
+
+    @Slot(result=str)
+    def tradeDay(self):
+        day = datetime.now(UTC).date()
+        return (day - timedelta(days=day.weekday() == 6)).isoformat()
+
+    @Slot(str, str, bool)
+    def manual(self, day, amount, replace):
+        fish = self._selected if self._selected >= 0 else self._detail
+        if fish < 0:
+            return
+        try:
+            value = int(amount)
+            if not 1 <= value <= MAX_PRICE:
+                raise ValueError
+        except ValueError:
+            self._fail("bad_price")
+            return
+        self._job("manual", fish, day.strip(), self._variant, value, replace)
+
+    def _fail(self, key, reason=None):
+        self._error = True
+        self._messages = [(key, {"reason": str(reason)} if reason else {})]
+        self.stateChanged.emit()
+
+    @Slot(object)
+    def _receive(self, packet):
+        if self._closed:
+            return
+        tag, result, error = packet
+        if tag[0] == "detail":
+            if tag[1] != self._ticket:
+                return
+            self._loading = False
+            if error:
+                self._fail("operation_error", error)
+            else:
+                self._history.load(result)
+            self.detailChanged.emit()
+            return
+        if tag[0] == "setting":
+            if error:
+                self._fail("local_error", error)
+            return
+        self._busy = ""
+        if error:
+            self._fail("bad_day" if tag[1] == "manual" and isinstance(error, ValueError)
+                       else "operation_error", error)
+            return
+        self._ready, self._error, self._messages = True, result.failed, result.messages
+        if result.rows is not None:
+            self._rows, self._dates = result.rows, (result.wiki, result.tracker)
+            if result.language and result.language != self._lang:
+                self._set_language(result.language)
+            self._list.replace(self._rows[self._variant], self._lang)
+            if self._selected not in self._list.rows:
+                self._selected = -1
+                self.selectionChanged.emit()
+            if self._detail in self._list.rows:
+                self._read()
+            elif self._detail >= 0:
+                self.closeDetail()
+        self.stateChanged.emit()
+
+    def shutdown(self):
+        self._closed = True
+        self._reader.shutdown(wait=True, cancel_futures=True)
+        # Finish any committed user operation/language write before the process exits.
+        self._writer.shutdown(wait=True)

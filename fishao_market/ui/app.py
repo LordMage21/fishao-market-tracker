@@ -1,0 +1,215 @@
+"""Entry point for the FISHAO Market desktop app."""
+
+import os
+import sys
+import threading
+import traceback
+from pathlib import Path
+
+
+def _paths():
+    from contextlib import closing
+    import sqlite3
+
+    from ..store import Store, data_dir
+
+    base = data_dir()
+    current = base / "fishao.sqlite3"
+    legacy = base / "quick.sqlite3"
+    # One-time handover from the former preview database. A SQLite backup keeps
+    # committed WAL pages; the legacy file stays as a safety copy.
+    if not current.exists() and legacy.exists():
+        try:
+            with closing(Store(legacy, read_only=True)) as old, \
+                    closing(sqlite3.connect(current)) as new:
+                old.connection.backup(new)
+        except (OSError, sqlite3.Error):
+            current = legacy
+    return current, base / "market.sqlite3"
+
+
+class _StartupLog:
+    """Optional file log for launch problems: set FISHAO_LOG=<path>."""
+
+    def __init__(self, path):
+        self.handle = open(path, "a", encoding="utf-8", buffering=1)
+        from PySide6.QtCore import qInstallMessageHandler
+
+        qInstallMessageHandler(self._qt_message)
+        sys.excepthook = self._exception
+        threading.excepthook = self._thread_exception
+
+    def __call__(self, *parts):
+        self.handle.write(" ".join(str(part) for part in parts) + "\n")
+
+    def _qt_message(self, mode, context, message):
+        self("qt:", mode, context.category or "", message)
+
+    def _exception(self, kind, value, tb):
+        self("PYTHON EXCEPTION:", "".join(traceback.format_exception(kind, value, tb)))
+
+    def _thread_exception(self, args):
+        self("THREAD EXCEPTION:", "".join(traceback.format_exception(
+            args.exc_type, args.exc_value, args.exc_traceback)))
+
+
+def _diagnose(log, market, engine, app):
+    from PySide6.QtCore import QTimer
+
+    def snapshot(label):
+        from PySide6.QtGui import QGuiApplication
+
+        try:
+            roots = engine.rootObjects()
+            windows = [(w.title(), w.isVisible(), w.winId()) for w in QGuiApplication.allWindows()]
+            log(f"{label}: roots={len(roots)} ready={market.ready} busy={market.busy} "
+                f"detail={market.detailId} windows={windows}")
+            if roots:
+                log(f"{label}: root visible={roots[0].property('visible')} "
+                    f"title={roots[0].property('title')}")
+        except Exception as exc:
+            log(f"{label}: diagnose failed: {exc!r}")
+
+    QTimer.singleShot(200, lambda: snapshot("at 200ms"))
+    QTimer.singleShot(2000, lambda: snapshot("at 2s"))
+
+
+def _make_app(argv):
+    from PySide6.QtGui import QGuiApplication
+    from PySide6.QtQuickControls2 import QQuickStyle
+
+    QQuickStyle.setStyle("Fusion")  # the native style ignores custom backgrounds
+    app = QGuiApplication([argv[0] if argv else "FishaoMarket"])
+    app.setApplicationName("FISHAO Market")
+    app.setOrganizationName("FishaoMarket")
+    return app
+
+
+def _engine(market):
+    from PySide6.QtCore import QUrl
+    from PySide6.QtQml import QQmlApplicationEngine
+
+    engine = QQmlApplicationEngine()
+    engine.rootContext().setContextProperty("market", market)
+    engine.load(QUrl.fromLocalFile(str(Path(__file__).with_name("qml") / "main.qml")))
+    if not engine.rootObjects():
+        for error in engine.warnings():
+            print(error.toString(), file=sys.stderr)
+        return None
+    return engine
+
+
+def _check():
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from tempfile import TemporaryDirectory
+
+    from PySide6.QtCore import QObject, QTimer
+
+    from .controller import Market
+
+    app = _make_app(sys.argv)
+    outcome = {"code": 1, "error": None}
+    with TemporaryDirectory() as folder:
+        base = Path(folder)
+        market = Market(base / "fishao.sqlite3", base / "market.sqlite3")
+        engine = _engine(market)
+        if engine is None:
+            return 1
+        root = engine.rootObjects()[0]
+        market.start()
+
+        def finish(error=None):
+            outcome["error"] = error
+            outcome["code"] = 0 if error is None else 1
+            market.shutdown()
+            app.quit()
+
+        def pump():
+            try:
+                app.processEvents()
+                if not market.ready:
+                    QTimer.singleShot(20, pump)
+                    return
+                if market.catalog.rowCount() < 600:
+                    raise RuntimeError("The offline catalog did not load.")
+                market.catalog.filter("#17")
+                if market.catalog.rowCount() != 1 or market.catalog.idAt(0) != 17:
+                    raise RuntimeError("Search did not isolate fish #17.")
+                market.catalog.filter("")
+                market.openFish(17)
+                QTimer.singleShot(20, pump2)
+            except Exception as exc:
+                finish(exc)
+
+        def pump2():
+            try:
+                app.processEvents()
+                if market.historyLoading:
+                    QTimer.singleShot(20, pump2)
+                    return
+                if market.history.pointCount < 10:
+                    raise RuntimeError("The bundled history did not load.")
+                if hasattr(market.history, "zoom") or hasattr(market.history, "fit"):
+                    raise RuntimeError("The fixed chart still exposes zoom controls.")
+                frame = market.history.frame(800)
+                if not frame or not frame.get("runs"):
+                    raise RuntimeError("The price chart did not produce runs.")
+                page = root.findChild(QObject, "detailPage")
+                if page is None or not page.property("visible"):
+                    raise RuntimeError("The detail page did not appear in the main window.")
+                market.closeDetail()
+                if market.detailId != -1 or market.selectedId != 17:
+                    raise RuntimeError("Closing the detail lost the selection.")
+                if page.property("visible"):
+                    raise RuntimeError("The detail page stayed visible after closing.")
+                if root.findChild(QObject, "catalogSearch") is None or \
+                        root.findChild(QObject, "catalogList") is None:
+                    raise RuntimeError("The QML catalog widgets are missing.")
+                print("check ok:", market.catalog.rowCount(), "fish,",
+                      market.history.pointCount, "points for fish #17")
+                finish()
+            except Exception as exc:
+                finish(exc)
+
+        QTimer.singleShot(0, pump)
+        app.exec()
+    if outcome["error"] is not None:
+        raise outcome["error"]
+    return outcome["code"]
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv == ["--check"]:
+        return _check()
+    log = None
+    if os.environ.get("FISHAO_LOG"):
+        try:
+            log = _StartupLog(os.environ["FISHAO_LOG"])
+            log("=== FISHAO Market startup ===")
+        except OSError:
+            log = None
+    app = _make_app(sys.argv)
+    from .controller import Market
+
+    database, classic = _paths()
+    if log:
+        log("app created; data:", database, "classic:", classic)
+    market = Market(database, classic)
+    if log:
+        log("market created")
+    engine = _engine(market)
+    if log:
+        log("engine:", engine is not None, "roots:", len(engine.rootObjects()) if engine else 0)
+    if engine is None:
+        return 1
+    if log:
+        _diagnose(log, market, engine, app)
+    market.start()
+    if log:
+        log("start submitted; entering exec")
+    code = app.exec()
+    if log:
+        log("exec finished:", code)
+    market.shutdown()
+    return code

@@ -1,0 +1,120 @@
+# FISHAO Market
+
+Offline přehled výkupních cen pro fanouškovský remake FISHAO. Aplikace při
+spuštění internet nepotřebuje, nevyžaduje účet a nic sama nestahuje na pozadí.
+Rozhraní je postavené na **PySide6 + Qt Quick (QML)**.
+
+## Spuštění
+
+**Windows**
+
+- **Bez Pythonu:** spusť `dist\windows\FishaoMarket\FishaoMarket.exe`.
+  Přenosná je celá složka `FishaoMarket`, ne jediný soubor. Pokud běží stará
+  verze, nejprve ji zavři.
+- **Ze zdrojů:** s Pythonem 3.11+ spusť `run.cmd`, nebo po instalaci závislostí
+  `py -3 -m pip install -r requirements.txt` přímo `py -3 main.py`.
+
+**Linux**
+
+- **Binárka:** spusť `./dist/linux/FishaoMarket/FishaoMarket`. Pokud při
+  kopírování zmizelo právo ke spuštění, nastav ho příkazem
+  `chmod +x dist/linux/FishaoMarket/FishaoMarket`.
+- **Ze zdrojů:** s Pythonem 3.11+ spusť `sh run.sh`, nebo po instalaci
+  závislostí `python3 -m pip install -r requirements.txt` přímo
+  `python3 main.py`.
+
+Data jsou v `$XDG_DATA_HOME/FishaoMarket` (výchozí je
+`~/.local/share/FishaoMarket`), na Windows v `%LOCALAPPDATA%\FishaoMarket`.
+Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
+
+## Jak aplikaci používat
+
+- Vyhledávej podle českého či anglického názvu (i bez diakritiky) nebo ID ryby.
+  Jazyk rozhraní i tabulky přepínáš vpravo nahoře. Běžné a zářivé ryby mají
+  samostatnou historii; odhady Trackeru platí jen pro běžné.
+- **Jedno kliknutí na rybu** otevře její detail s grafem jako stránku v hlavním
+  okně. Křížek **×** nebo **Esc** vrátí seznam na stejnou rybu a pozici.
+  Graf vždy zobrazuje celou uloženou historii, bez přibližování a posouvání.
+  Najetím na bod zobrazíš datum, cenu a zdroj; chybějící dny zůstávají mezerami.
+- **Pozorované rozpětí** je minimum až maximum od dvou zaznamenaných tržních
+  dnů. **Typická cena** je medián od tří dnů. Nejde o předpověď dnešní ceny
+  ani o garantované hranice hry. V grafu se min., max. a medián zobrazují jako
+  vodorovné čáry a odhad Trackeru jako samostatný pás. Statistiky jsou vždy
+  z celé uložené historie a odhad se do nich nezapočítává.
+- **Uložit ceny z wiki** přidá jeden snímek za aktuální tržní den v UTC.
+  Zavřený trh, chybějící ryby, stará odpověď a opakovaný import historii
+  nezmění.
+- **Aktualizovat z Trackeru** doplní dostupné datované ceny od jeho resetu
+  **10. 11. 2026** a obnoví odhady. Živý archiv čte po měsících: jeden dotaz
+  načítá celý měsíc pro všechny ryby. Úspěšně načtené uzavřené měsíce nemusí
+  při další aktualizaci stahovat znovu. Při limitu `429` se další požadavky
+  na archiv v dané aktualizaci přeskočí.
+- Aplikace má také [přibalený veřejný archiv Trackeru](fishao_market/tracker-2026-11-26.csv)
+  s dostupnými cenami z **10.–26. 11. 2026**. Stejné tlačítko z něj doplní
+  mezery i tehdy, když živý archiv není dostupný. Datované ceny Trackeru jsou
+  pro běžné ryby a vstupují do stejných statistik jako ostatní záznamy.
+  Pro nové dny je hlavním zdrojem wiki remaku.
+- Jedna ryba a varianta může mít za den jen jednu cenu. Pokud pro tentýž den
+  Tracker uvádí více různých cen, aplikace mezi nimi nehádá. Import Trackeru
+  nepřepisuje existující záznamy. Záznam z wiki má přednost a při pozdějším
+  stažení záznam Trackeru pro stejný den nahradí.
+- Pokud Tracker vyčerpá limit nebo přestane odpovídat, pořád můžeš ceny zadat
+  jako zálohu přes **Data a zálohy → Zadat cenu ze hry** (nejdřív vyber rybu) nebo
+  použít **Data a zálohy → Importovat historii z CSV**. Soubor musí být v UTF-8 a
+  obsahovat datum tržního dne, herní ID a cenu v FB:
+
+  ```csv
+  date,fish_id,price
+  2026-11-25,310,14
+  ```
+
+- **Data a zálohy → Exportovat zálohu** uloží celý katalog, odhady, jednotlivé denní
+  ceny i nastavení do JSON. **Obnovit ze zálohy** nahradí data až po potvrzení
+  a ověření zálohy. Databáze se jmenuje `fishao.sqlite3`; starší databázi
+  `quick.sqlite3` aplikace při prvním spuštění bezpečně převezme (přes SQLite
+  backup API) a původní soubor ponechá jako zálohu. Databáze z původní Tk verze
+  (`market.sqlite3`) zůstává nedotčená a použije se jen tehdy, když ještě
+  neexistuje žádná data této aplikace.
+
+Základ aplikace obsahuje 615 názvů z [wiki remaku](https://www.fishao.net/wiki/fish),
+615 odhadů z [FISHAO Trackeru](https://fishao-tracker.cz/) a jeden snímek
+[Marketu remaku](https://www.fishao.net/wiki/market) z 26. 11. 2026. Úplná
+historie se buduje místně; minulá data se nedopočítávají ze změny v procentech.
+Pokud některý web změní formát nebo katalog, uložená data zůstávají dostupná,
+ale čtečku může být potřeba upravit.
+
+## Vývoj
+
+```powershell
+py -3 -m unittest discover -s tests
+py -3 main.py --check
+.\build.cmd
+dist\windows\FishaoMarket\FishaoMarket.exe --check
+```
+
+`build.cmd` používá PyInstaller v lokálním `.venv` a vytvoří přenosnou složku
+`dist\windows\FishaoMarket\`. Na Linuxu:
+
+```sh
+python3 -m unittest discover -s tests
+sh run.sh --check
+sh build.sh
+dist/linux/FishaoMarket/FishaoMarket --check
+```
+
+`build.sh` potřebuje dostupný modul `venv` (na Debianu a Ubuntu balíček
+`python3-venv`) a vytvoří `dist/linux/FishaoMarket/` pro danou architekturu a
+distribuci; pro jiné distribuce doporučujeme spuštění ze zdrojů. Při sestavování
+pod WSL lze nastavit `FISHAO_BUILD_VENV` na cestu k virtuálnímu prostředí na
+linuxovém disku.
+
+Zdrojové soubory rozhraní jsou v `fishao_market/ui/`; QML komponenty v
+`fishao_market/ui/qml/`. Testy rozhraní (`tests/test_ui.py`) běží bez displeje
+a přeskočí se, když PySide6 není nainstalovaný.
+
+Pro diagnostiku startu nastav proměnnou prostředí `FISHAO_LOG=<soubor>`.
+Aplikace do něj zapíše každý krok startu, Qt zprávy i výjimky.
+
+Udržovací příkaz `py -3 -m scripts.capture_seed` načte výchozí data z obou
+veřejných zdrojů (pouze pokud je trh otevřený) a aktualizuje zabalený
+`seed.json`. Existující uživatelské databáze tím nepřepíše.
