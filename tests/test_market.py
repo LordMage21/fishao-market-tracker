@@ -217,6 +217,24 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.store.last_wiki_day(), "2026-01-05")
         self.assertEqual(self.store.summaries(0)[0].estimate, (20, 80))
 
+    def test_custom_estimate_config_persists_and_resets(self):
+        default = self.store.custom_estimate_config()
+        self.assertEqual(default["global"], 0.9)
+        changed = {
+            "global": 1.0,
+            "base": [3, 9, 24, 72, 240],
+            "level_step": 40,
+            "range": 2.5,
+        }
+        self.store.set_custom_estimate(changed)
+        self.assertEqual(self.store.custom_estimate_config()["global"], 1.0)
+        backup = self.folder / "custom.json"
+        self.store.export(backup)
+        self.store.reset_custom_estimate()
+        self.assertEqual(self.store.custom_estimate_config()["global"], 0.9)
+        self.store.restore(backup)
+        self.assertEqual(self.store.custom_estimate_config()["global"], 1.0)
+
     def test_export_restore_and_incomplete_backup(self):
         self.store.add_market(snapshot("2026-01-05"))
         self.store.set_language("en")

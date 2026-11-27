@@ -11,6 +11,7 @@ if errorlevel 1 exit /b 1
   --distpath "dist\windows" --workpath "build\windows" --specpath "build\windows" ^
   --collect-all PySide6 ^
   --add-data "%CD%\fishao_market\seed.json;fishao_market" ^
+  --add-data "%CD%\fishao_market\fish_meta.json;fishao_market" ^
   --add-data "%CD%\fishao_market\tracker-2026-11-26.csv;fishao_market" ^
   --add-data "%CD%\fishao_market\ui\qml;fishao_market\ui\qml" main.py
 exit /b %errorlevel%

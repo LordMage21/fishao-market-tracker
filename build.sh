@@ -12,6 +12,7 @@ mkdir -p build/linux
     --distpath dist/linux --workpath build/linux --specpath build/linux \
     --collect-all PySide6 \
     --add-data "$PWD/fishao_market/seed.json:fishao_market" \
+    --add-data "$PWD/fishao_market/fish_meta.json:fishao_market" \
     --add-data "$PWD/fishao_market/tracker-2026-11-26.csv:fishao_market" \
     --add-data "$PWD/fishao_market/ui/qml:fishao_market/ui/qml" \
     "$PWD/main.py"

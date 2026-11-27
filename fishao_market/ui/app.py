@@ -132,6 +132,13 @@ def _check():
                     return
                 if market.catalog.rowCount() < 600:
                     raise RuntimeError("The offline catalog did not load.")
+                if len(market.catalog.meta) < 600:
+                    raise RuntimeError("The bundled custom estimate metadata did not load.")
+                custom_role = next(
+                    role for role, name in market.catalog._roles.items() if name == "customText"
+                )
+                if market.catalog.data(market.catalog.index(0), custom_role) == "—":
+                    raise RuntimeError("The custom estimate column is empty.")
                 market.catalog.filter("#17")
                 if market.catalog.rowCount() != 1 or market.catalog.idAt(0) != 17:
                     raise RuntimeError("Search did not isolate fish #17.")
