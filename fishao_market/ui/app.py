@@ -158,8 +158,8 @@ def _check():
                 if page is None or not page.property("visible"):
                     raise RuntimeError("The detail page did not appear in the main window.")
                 market.closeDetail()
-                if market.detailId != -1 or market.selectedId != -1:
-                    raise RuntimeError("Closing the detail left a selection behind.")
+                if market.detailId != -1 or market.selectedId != 17:
+                    raise RuntimeError("Closing the detail lost the selection.")
                 if page.property("visible"):
                     raise RuntimeError("The detail page stayed visible after closing.")
                 if root.findChild(QObject, "catalogSearch") is None or \

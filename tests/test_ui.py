@@ -116,7 +116,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(anchors, [])
         self.assertEqual(catalog.sortKey, "typical")
 
-    def test_detail_always_shows_the_full_history_and_close_clears_selection(self):
+    def test_detail_always_shows_the_full_history_and_close_keeps_selection(self):
         self.start()
         self.market.selectFish(17)
         self.open_fish()
@@ -146,7 +146,7 @@ class UiTests(unittest.TestCase):
         self.assertTrue(hover["value"].endswith(" FB"))
         self.market.closeDetail()
         self.assertEqual(self.market.detailId, -1)
-        self.assertEqual(self.market.selectedId, -1)
+        self.assertEqual(self.market.selectedId, 17)
         self.assertGreaterEqual(self.market.catalog.indexOf(17), 0)
 
     def test_detail_variant_switch_keeps_separate_histories(self):
@@ -271,7 +271,7 @@ class UiTests(unittest.TestCase):
         self.assertFalse(detail.property("visible"))
         self.assertTrue(pane.property("visible"))
         self.assertEqual(self.market.detailId, -1)
-        self.assertEqual(self.market.selectedId, -1)
+        self.assertEqual(self.market.selectedId, 17)
         search.setProperty("text", "")
         pump(lambda: self.market.catalog.rowCount() == 615)
         self.assertFalse(problems)

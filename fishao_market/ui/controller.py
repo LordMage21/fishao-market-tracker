@@ -137,9 +137,6 @@ class Market(QObject):
             return
         self._ticket += 1
         self._detail, self._loading = -1, False
-        # Closing the chart must not leave a row highlighted or anchor sorting to it.
-        self._selected = -1
-        self.selectionChanged.emit()
         self.detailChanged.emit()
         self.detailClosed.emit()
 
