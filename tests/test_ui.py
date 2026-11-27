@@ -116,6 +116,32 @@ class UiTests(unittest.TestCase):
         self.assertEqual(anchors, [])
         self.assertEqual(catalog.sortKey, "typical")
 
+    def test_custom_estimate_defaults_change_and_reset(self):
+        self.start()
+        market = self.market
+        role = next(role for role, name in market.catalog._roles.items() if name == "customText")
+        def custom_text(fish_id):
+            row = market.catalog.indexOf(fish_id)
+            return market.catalog.data(market.catalog.index(row), role)
+        self.assertEqual(market.words["days_short"], "Počet záznamů")
+        self.assertEqual(market.customConfig["global"], 0.9)
+        self.assertFalse(market.customModified)
+        self.assertEqual(custom_text(17), "8–20 FB")
+        market.setVariant(1)
+        self.assertEqual(custom_text(17), "—")
+        market.setVariant(0)
+        self.assertTrue(market.saveCustomEstimate(1.0, 3, 9, 24, 72, 240, 40, 2.5))
+        pump(lambda: not market.busy)
+        self.assertTrue(market.customModified)
+        self.assertEqual(custom_text(17), "9–23 FB")
+        with closing(Store(self.database, read_only=True)) as store:
+            self.assertEqual(store.custom_estimate_config()["global"], 1.0)
+        market.resetCustomEstimate()
+        pump(lambda: not market.busy)
+        self.assertFalse(market.customModified)
+        self.assertEqual(custom_text(17), "8–20 FB")
+        self.assertEqual(market.customConfig["global"], 0.9)
+
     def test_detail_always_shows_the_full_history_and_close_keeps_selection(self):
         self.start()
         self.market.selectFish(17)
@@ -242,6 +268,7 @@ class UiTests(unittest.TestCase):
         self.assertIsNotNone(search)
         self.assertIsNotNone(pane)
         self.assertIsNotNone(detail)
+        self.assertIsNotNone(root.findChild(QObject, "customDialog"))
         pump(lambda: self.market.catalog.rowCount() == 615)
         search.setProperty("text", "#17")
         pump(lambda: self.market.catalog.rowCount() == 1)

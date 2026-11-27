@@ -42,8 +42,23 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
 - **Pozorované rozpětí** je minimum až maximum od dvou zaznamenaných tržních
   dnů. **Typická cena** je medián od tří dnů. Nejde o předpověď dnešní ceny
   ani o garantované hranice hry. V grafu se min., max. a medián zobrazují jako
-  vodorovné čáry a odhad Trackeru jako samostatný pás. Statistiky jsou vždy
-  z celé uložené historie a odhad se do nich nezapočítává.
+  vodorovné čáry a odhad jako samostatný pás. Statistiky jsou vždy z celé
+  uložené historie a odhad se do nich nezapočítává.
+- **Vlastní odhad** je samostatný sloupec vedle odhadu Trackeru. Ve výchozím
+  stavu používá stejný vzorec, jaký používá Tracker:
+
+  ```text
+  raw  = 0,9 × základ[vzácnost] × (1 + nejnižší_level_lokace / 40)
+  low  = round_half_up(raw)
+  high = round_half_up(2,5 × raw)
+  ```
+
+  Základy jsou `3, 9, 24, 72, 240` pro 1★–5★. Vzácnost a nejnižší level
+  lokace jsou přibalené z wiki, takže výpočet funguje offline a výchozí vzorec
+  reprodukuje všech 615 odhadů Trackeru. Přes
+  **Data a zálohy → Vlastní odhad…** můžeš změnit globální koeficient (výchozí
+  `0,9`), základy, krok levelu a násobek horní hranice. **Obnovit výchozí**
+  vrátí přesně Tracker vzorec. Nastavení se ukládá i do JSON zálohy.
 - **Uložit ceny z wiki** přidá jeden snímek za aktuální tržní den v UTC.
   Zavřený trh, chybějící ryby, stará odpověď a opakovaný import historii
   nezmění.
@@ -80,7 +95,8 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   neexistuje žádná data této aplikace.
 
 Základ aplikace obsahuje 615 názvů z [wiki remaku](https://www.fishao.net/wiki/fish),
-615 odhadů z [FISHAO Trackeru](https://fishao-tracker.cz/) a jeden snímek
+615 odhadů z [FISHAO Trackeru](https://fishao-tracker.cz/), přibalená metadata
+vzácnosti a lokací pro vlastní odhad a jeden snímek
 [Marketu remaku](https://www.fishao.net/wiki/market) z 26. 11. 2026. Úplná
 historie se buduje místně; minulá data se nedopočítávají ze změny v procentech.
 Pokud některý web změní formát nebo katalog, uložená data zůstávají dostupná,
@@ -120,4 +136,5 @@ Aplikace do něj zapíše každý krok startu, Qt zprávy i výjimky.
 
 Udržovací příkaz `py -3 -m scripts.capture_seed` načte výchozí data z obou
 veřejných zdrojů (pouze pokud je trh otevřený) a aktualizuje zabalený
-`seed.json`. Existující uživatelské databáze tím nepřepíše.
+`seed.json`. `py -3 -m scripts.capture_meta` obnoví přibalená metadata
+vzácnosti a lokací z wiki. Existující uživatelské databáze tím nepřepíše.

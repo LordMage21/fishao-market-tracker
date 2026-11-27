@@ -86,6 +86,11 @@ ApplicationWindow {
                     enabled: market.selectedId >= 0
                     onTriggered: manualDialog.open()
                 }
+                MenuItem {
+                    text: market.words.custom_estimate_title
+                    enabled: market.ready && !market.busy
+                    onTriggered: customDialog.open()
+                }
             }
             ComboBox {
                 id: languageBox
@@ -211,6 +216,108 @@ ApplicationWindow {
                 ActionButton {
                     text: market.words.cancel
                     onClicked: manualDialog.close()
+                }
+            }
+        }
+    }
+    Dialog {
+        id: customDialog
+        objectName: "customDialog"
+        title: market.words.custom_estimate_title
+        modal: true
+        width: 470
+        anchors.centerIn: Overlay.overlay
+        function number(field) {
+            return Number(field.text.replace(",", "."))
+        }
+        function load(config) {
+            factorField.text = config["global"].toString()
+            base1Field.text = config.base[0].toString()
+            base2Field.text = config.base[1].toString()
+            base3Field.text = config.base[2].toString()
+            base4Field.text = config.base[3].toString()
+            base5Field.text = config.base[4].toString()
+            stepField.text = config["level_step"].toString()
+            rangeField.text = config["range"].toString()
+        }
+        onOpened: load(market.customConfig)
+        ColumnLayout {
+            anchors.fill: parent; spacing: 8
+            Label {
+                Layout.fillWidth: true
+                text: market.words.custom_note
+                color: Theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap
+            }
+            GridLayout {
+                Layout.fillWidth: true
+                columns: 2; columnSpacing: 12; rowSpacing: 6
+                Label { text: market.words.custom_factor }
+                TextField {
+                    id: factorField; Layout.fillWidth: true
+                    validator: DoubleValidator { bottom: 0.0001; top: 1000000000 }
+                }
+                Label { text: market.words.custom_base.replace("{stars}", "1") }
+                TextField {
+                    id: base1Field; Layout.fillWidth: true
+                    validator: DoubleValidator { bottom: 0.0001; top: 1000000000 }
+                }
+                Label { text: market.words.custom_base.replace("{stars}", "2") }
+                TextField {
+                    id: base2Field; Layout.fillWidth: true
+                    validator: DoubleValidator { bottom: 0.0001; top: 1000000000 }
+                }
+                Label { text: market.words.custom_base.replace("{stars}", "3") }
+                TextField {
+                    id: base3Field; Layout.fillWidth: true
+                    validator: DoubleValidator { bottom: 0.0001; top: 1000000000 }
+                }
+                Label { text: market.words.custom_base.replace("{stars}", "4") }
+                TextField {
+                    id: base4Field; Layout.fillWidth: true
+                    validator: DoubleValidator { bottom: 0.0001; top: 1000000000 }
+                }
+                Label { text: market.words.custom_base.replace("{stars}", "5") }
+                TextField {
+                    id: base5Field; Layout.fillWidth: true
+                    validator: DoubleValidator { bottom: 0.0001; top: 1000000000 }
+                }
+                Label { text: market.words.custom_level_step }
+                TextField {
+                    id: stepField; Layout.fillWidth: true
+                    validator: DoubleValidator { bottom: 0.0001; top: 1000000000 }
+                }
+                Label { text: market.words.custom_range }
+                TextField {
+                    id: rangeField; Layout.fillWidth: true
+                    validator: DoubleValidator { bottom: 1; top: 1000 }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                ActionButton {
+                    text: market.words.reset_default
+                    onClicked: { market.resetCustomEstimate(); customDialog.close() }
+                }
+                Item { Layout.fillWidth: true }
+                ActionButton {
+                    text: market.words.cancel
+                    onClicked: customDialog.close()
+                }
+                ActionButton {
+                    text: market.words.save; primary: true
+                    onClicked: {
+                        if (market.saveCustomEstimate(
+                                customDialog.number(factorField),
+                                customDialog.number(base1Field),
+                                customDialog.number(base2Field),
+                                customDialog.number(base3Field),
+                                customDialog.number(base4Field),
+                                customDialog.number(base5Field),
+                                customDialog.number(stepField),
+                                customDialog.number(rangeField))) {
+                            customDialog.close()
+                        }
+                    }
                 }
             }
         }

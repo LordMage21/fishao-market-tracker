@@ -2,6 +2,7 @@
 
 from PySide6.QtCore import QAbstractListModel, QModelIndex, Property, Qt, Signal, Slot
 
+from ..estimate import default_config, estimate
 from ..store import normalize
 from .strings import price
 
@@ -13,12 +14,15 @@ class Catalog(QAbstractListModel):
     reordering = Signal()
     reordered = Signal()
     _roles = {int(Qt.ItemDataRole.UserRole) + i: name for i, name in enumerate(
-        ("fishId", "fishName", "otherName", "observedText", "typicalText", "estimateText", "days", "latest"), 1
+        ("fishId", "fishName", "otherName", "observedText", "typicalText", "estimateText",
+         "customText", "days", "latest"), 1
     )}
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.rows, self.keys, self.visible, self.positions = {}, {}, [], {}
+        self.meta, self.custom_values = {}, {}
+        self.custom_config = default_config()
         self.lang, self.query, self.key, self.desc = "cs", "", "name", False
 
     def roleNames(self):
@@ -42,6 +46,9 @@ class Catalog(QAbstractListModel):
             return row.days
         if name == "latest":
             return row.latest or "—"
+        if name == "customText":
+            custom = self.custom_values.get(row.id)
+            return price(custom, self.lang) if custom else "—"
         if name in ("observedText", "typicalText", "estimateText"):
             return price(getattr(row, name.removesuffix("Text")), self.lang)
         return None
@@ -68,13 +75,39 @@ class Catalog(QAbstractListModel):
 
     @Slot(str)
     def sortBy(self, key):
-        if key not in ("name", "typical", "observed", "estimate", "days", "latest"):
+        if key not in ("name", "typical", "observed", "estimate", "custom", "days", "latest"):
             return
         self.desc = not self.desc if self.key == key else key != "name"
         self.key = key
         # Sorting starts at the top instead of anchoring to a fish from the old order.
         self._update(set(), preserve=False)
         self.sortChanged.emit()
+
+    def set_meta(self, meta):
+        self.meta = dict(meta)
+        self._compute_custom()
+        if self.visible:
+            self.dataChanged.emit(self.index(0), self.index(len(self.visible) - 1), [])
+
+    def set_custom(self, config):
+        self.custom_config = config
+        self._compute_custom()
+        if self.key == "custom":
+            before = list(self.visible)
+            self._update(set(), preserve=True)
+            if self.visible == before and self.visible:
+                self.dataChanged.emit(self.index(0), self.index(len(self.visible) - 1), [])
+        elif self.visible:
+            self.dataChanged.emit(self.index(0), self.index(len(self.visible) - 1), [])
+
+    def _compute_custom(self):
+        values = {}
+        for fish_id, row in self.rows.items():
+            meta = self.meta.get(fish_id)
+            if meta is None or row.estimate is None:
+                continue
+            values[fish_id] = estimate(meta[0], meta[1], self.custom_config)
+        self.custom_values = values
 
     def replace(self, rows, lang):
         new = {row.id: row for row in rows}
@@ -86,6 +119,7 @@ class Catalog(QAbstractListModel):
             self.keys.pop(k, None)
         old_count = len(self.rows)
         self.rows, self.lang = new, lang
+        self._compute_custom()
         self._update(changed, preserve=True)
         if old_count != len(new):
             self.countsChanged.emit()
@@ -97,8 +131,8 @@ class Catalog(QAbstractListModel):
         if self.key != "name":
             present, absent = [], []
             for k in ids:
-                (absent if getattr(self.rows[k], self.key) is None else present).append(k)
-            ids = sorted(present, key=lambda k: getattr(self.rows[k], self.key), reverse=self.desc) + absent
+                (absent if self._sort_value(k) is None else present).append(k)
+            ids = sorted(present, key=self._sort_value, reverse=self.desc) + absent
         if ids != self.visible:
             if preserve:
                 self.reordering.emit()
@@ -119,3 +153,9 @@ class Catalog(QAbstractListModel):
                 previous = index
             if start is not None:
                 self.dataChanged.emit(self.index(start), self.index(previous), [])
+
+    def _sort_value(self, fish_id):
+        if self.key == "custom":
+            custom = self.custom_values.get(fish_id)
+            return custom[0] if custom else None
+        return getattr(self.rows[fish_id], self.key)

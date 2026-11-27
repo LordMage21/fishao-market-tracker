@@ -20,6 +20,7 @@ class Result:
     language: str = ""
     wiki: str = ""
     tracker: str = ""
+    custom_config: dict | None = None
 
     def note(self, key, **values):
         self.messages.append((key, values))
@@ -54,6 +55,7 @@ def refresh(store, result, *, language=False):
     result.rows = store.summaries(0), store.summaries(1)
     result.wiki = store.last_wiki_day() or ""
     result.tracker = store.setting("estimates_at")[:10]
+    result.custom_config = store.custom_estimate_config()
     if language:
         result.language = store.setting("language", "cs")
     return result
@@ -103,6 +105,14 @@ def run_job(path: Path, action: str, args: tuple) -> Result:
     with closing(Store(path)) as store:
         if action == "language":
             store.set_language(args[0])
+            return result
+        if action == "custom_estimate":
+            if args and args[0] is not None:
+                result.custom_config = store.set_custom_estimate(args[0])
+                result.note("custom_saved")
+            else:
+                result.custom_config = store.reset_custom_estimate()
+                result.note("custom_reset")
             return result
         if action == "export":
             store.export(Path(args[0]))

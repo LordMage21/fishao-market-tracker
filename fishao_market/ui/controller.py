@@ -4,6 +4,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Property, Qt, QUrl, Signal, Slot
 
+from ..estimate import default_config, load_meta, normalize_config
 from ..store import MAX_PRICE, FishHistory
 from . import jobs
 from .catalog import Catalog
@@ -17,12 +18,19 @@ class Market(QObject):
     selectionChanged = Signal()
     detailChanged = Signal()
     detailClosed = Signal()
+    customChanged = Signal()
     _delivered = Signal(object)
 
     def __init__(self, path, classic):
         super().__init__()
         self.path, self.classic = path, classic
         self._list, self._history = Catalog(self), History(self)
+        try:
+            self._list.set_meta(load_meta())
+        except Exception:
+            # The catalog still works without the optional custom estimate column.
+            pass
+        self._custom = default_config()
         self._rows = [], []
         self._lang, self._words = "cs", strings("cs")
         self._busy, self._ready, self._error = "startup", False, False
@@ -51,6 +59,12 @@ class Market(QObject):
     historyLoading = Property(bool, lambda self: self._loading, notify=detailChanged)
     fishName = Property(str, lambda self: self._name(False), notify=detailChanged)
     otherName = Property(str, lambda self: self._name(True), notify=detailChanged)
+    customConfig = Property("QVariantMap", lambda self: self._custom, notify=customChanged)
+    customDefaults = Property("QVariantMap", lambda self: default_config(), constant=True)
+    customModified = Property(
+        bool, lambda self: self._custom != normalize_config(default_config()),
+        notify=customChanged,
+    )
 
     def _name(self, alternate):
         row = self._list.rows.get(self._detail)
@@ -90,6 +104,34 @@ class Market(QObject):
         self._lang, self._words = lang, strings(lang)
         self._history.language(lang)
         self.languageChanged.emit()
+
+    def _apply_custom(self, config):
+        self._custom = normalize_config(config)
+        self._list.set_custom(self._custom)
+        self.customChanged.emit()
+
+    @Slot(float, float, float, float, float, float, float, float, result=bool)
+    def saveCustomEstimate(self, global_factor, base1, base2, base3, base4, base5, level_step, range_factor):
+        if not self._ready or self._busy:
+            return False
+        config = {
+            "global": global_factor,
+            "base": [base1, base2, base3, base4, base5],
+            "level_step": level_step,
+            "range": range_factor,
+        }
+        try:
+            normalize_config(config)
+        except ValueError as exc:
+            self._fail("custom_invalid", exc)
+            return False
+        self._job("custom_estimate", config)
+        return True
+
+    @Slot()
+    def resetCustomEstimate(self):
+        if self._ready and not self._busy:
+            self._job("custom_estimate", None)
 
     @Slot(str)
     def setLanguage(self, lang):
@@ -221,6 +263,12 @@ class Market(QObject):
                        else "operation_error", error)
             return
         self._ready, self._error, self._messages = True, result.failed, result.messages
+        if result.custom_config is not None:
+            try:
+                self._apply_custom(result.custom_config)
+            except ValueError as exc:
+                self._fail("custom_invalid", exc)
+                return
         if result.rows is not None:
             self._rows, self._dates = result.rows, (result.wiki, result.tracker)
             if result.language and result.language != self._lang:

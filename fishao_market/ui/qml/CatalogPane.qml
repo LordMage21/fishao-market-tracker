@@ -10,7 +10,8 @@ Rectangle {
     readonly property bool rangeColumn: width >= 455
     readonly property bool daysColumn: width >= 590
     readonly property bool estimateColumn: width >= 745
-    readonly property bool dateColumn: width >= 915
+    readonly property bool customColumn: width >= 820
+    readonly property bool dateColumn: width >= 1040
     readonly property int rowHeight: 52
     property var savedAnchor: null
     property var returnAnchor: null
@@ -154,7 +155,13 @@ Rectangle {
                 Heading { field: "typical"; text: pane.w.typical; Layout.preferredWidth: 100 }
                 Heading { field: "observed"; text: pane.w.observed; visible: pane.rangeColumn; Layout.preferredWidth: 119 }
                 Heading { field: "estimate"; text: pane.w.estimate; visible: pane.estimateColumn; Layout.preferredWidth: 113 }
-                Heading { field: "days"; text: pane.w.days_short; visible: pane.daysColumn; Layout.preferredWidth: 40 }
+                Heading {
+                    field: "custom"
+                    text: pane.w.custom_estimate + (pane.market.customModified ? " •" : "")
+                    visible: pane.customColumn
+                    Layout.preferredWidth: 113
+                }
+                Heading { field: "days"; text: pane.w.days_short; visible: pane.daysColumn; Layout.preferredWidth: 100 }
                 Heading { field: "latest"; text: pane.w.latest; visible: pane.dateColumn; Layout.preferredWidth: 112 }
             }
         }
@@ -181,6 +188,7 @@ Rectangle {
                     required property string typicalText
                     required property string observedText
                     required property string estimateText
+                    required property string customText
                     required property int days
                     required property string latest
                     readonly property bool picked: pane.market.selectedId === fishId
@@ -212,7 +220,8 @@ Rectangle {
                         Value { text: row.typicalText; font.weight: Font.DemiBold; Layout.preferredWidth: 100 }
                         Value { text: row.observedText; visible: pane.rangeColumn; Layout.preferredWidth: 119 }
                         Value { text: row.estimateText; visible: pane.estimateColumn; Layout.preferredWidth: 113; color: Theme.blue }
-                        Value { text: row.days; visible: pane.daysColumn; Layout.preferredWidth: 40 }
+                        Value { text: row.customText; visible: pane.customColumn; Layout.preferredWidth: 113; color: Theme.violet }
+                        Value { text: row.days; visible: pane.daysColumn; Layout.preferredWidth: 100 }
                         Value { text: row.latest; visible: pane.dateColumn; Layout.preferredWidth: 112 }
                     }
                 }
