@@ -72,7 +72,8 @@ class Catalog(QAbstractListModel):
             return
         self.desc = not self.desc if self.key == key else key != "name"
         self.key = key
-        self._update(set(), preserve=True)
+        # Sorting starts at the top instead of anchoring to a fish from the old order.
+        self._update(set(), preserve=False)
         self.sortChanged.emit()
 
     def replace(self, rows, lang):

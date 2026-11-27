@@ -12,6 +12,7 @@ Item {
     readonly property int plotWidth: Math.max(1, plotRight - plotLeft)
     property var frame: ({})
     property var hover: ({})
+    onHoverChanged: surface.requestPaint()
 
     function refresh() {
         frame = history.frame(plotWidth)
@@ -26,6 +27,20 @@ Item {
     function levelColor(key) {
         return key === "min" ? "#80603d" : key === "max" ? "#a04b35"
              : key === "typical" ? "#755692" : Theme.blue
+    }
+    // Qt Canvas does not implement ctx.roundRect, so build the path manually.
+    function roundedPath(ctx, x, y, w, h, r) {
+        ctx.beginPath()
+        ctx.moveTo(x + r, y)
+        ctx.lineTo(x + w - r, y)
+        ctx.quadraticCurveTo(x + w, y, x + w, y + r)
+        ctx.lineTo(x + w, y + h - r)
+        ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h)
+        ctx.lineTo(x + r, y + h)
+        ctx.quadraticCurveTo(x, y + h, x, y + h - r)
+        ctx.lineTo(x, y + r)
+        ctx.quadraticCurveTo(x, y, x + r, y)
+        ctx.closePath()
     }
 
     onWidthChanged: refresh()
@@ -75,9 +90,8 @@ Item {
                 for (const y of [y0, y1]) { ctx.beginPath(); ctx.moveTo(L, y); ctx.lineTo(R, y); ctx.stroke() }
                 ctx.setLineDash([])
             }
-            // min/max/median reference lines
+            // min/max/median/estimate reference lines
             for (const level of f.levels) {
-                if (level[1] === "estimate") continue
                 ctx.strokeStyle = chart.levelColor(level[1]); ctx.setLineDash([5, 4])
                 ctx.beginPath(); ctx.moveTo(L, chart.py(level[0])); ctx.lineTo(R, chart.py(level[0])); ctx.stroke()
                 ctx.setLineDash([])
@@ -121,10 +135,25 @@ Item {
                 ctx.fillText(item.label, R + 12, item.y)
                 ctx.font = "11px sans-serif"
             }
-            // hover crosshair + tooltip
+            // hover crosshair, price line and tooltip
             const h = chart.hover
             if (h.x !== undefined) {
                 const x = chart.px(h.x), y = chart.py(h.price)
+                // Horizontal price line in the same style as the median reference.
+                ctx.strokeStyle = Theme.teal; ctx.lineWidth = 1; ctx.setLineDash([5, 4])
+                ctx.beginPath(); ctx.moveTo(L, y); ctx.lineTo(R, y); ctx.stroke()
+                ctx.setLineDash([])
+                // Price value tag in the right gutter.
+                ctx.font = "bold 11px sans-serif"
+                const value = h.value || ""
+                const vw = Math.max(42, ctx.measureText(value).width + 14)
+                const vh = 20
+                const vx = R + 8
+                const vy = Math.min(B - vh, Math.max(T, y - vh / 2))
+                ctx.fillStyle = "white"; ctx.strokeStyle = Theme.teal
+                chart.roundedPath(ctx, vx, vy, vw, vh, 4); ctx.fill(); ctx.stroke()
+                ctx.fillStyle = Theme.teal; ctx.textAlign = "left"; ctx.textBaseline = "middle"
+                ctx.fillText(value, vx + 7, vy + vh / 2)
                 ctx.strokeStyle = "#778e9a"; ctx.setLineDash([2, 3])
                 ctx.beginPath(); ctx.moveTo(x, T); ctx.lineTo(x, B); ctx.stroke()
                 ctx.setLineDash([])
@@ -138,7 +167,7 @@ Item {
                 let tx = Math.min(R - tw - 2, Math.max(L + 2, x + 12))
                 let ty = Math.min(B - th - 2, Math.max(T + 2, y - th - 10))
                 ctx.fillStyle = "white"; ctx.strokeStyle = "#a4b5c1"
-                ctx.beginPath(); ctx.roundRect(tx, ty, tw, th, 6); ctx.fill(); ctx.stroke()
+                chart.roundedPath(ctx, tx, ty, tw, th, 6); ctx.fill(); ctx.stroke()
                 ctx.fillStyle = Theme.ink; ctx.textAlign = "left"; ctx.textBaseline = "top"
                 ctx.font = "bold 12px sans-serif"; ctx.fillText(title, tx + 10, ty + 8)
                 ctx.font = "11px sans-serif"; ctx.fillStyle = "#6b8183"; ctx.fillText(sub, tx + 10, ty + 26)

@@ -108,8 +108,15 @@ class UiTests(unittest.TestCase):
         self.assertGreaterEqual(catalog.indexOf(17), 0)
         catalog.sortBy("name")
         self.assertLess(catalog.indexOf(310), catalog.indexOf(17))
+        # Sorting must not emit the viewport-anchor signals used by data refreshes.
+        anchors = []
+        catalog.reordering.connect(lambda: anchors.append("reordering"))
+        catalog.reordered.connect(lambda: anchors.append("reordered"))
+        catalog.sortBy("typical")
+        self.assertEqual(anchors, [])
+        self.assertEqual(catalog.sortKey, "typical")
 
-    def test_detail_always_shows_the_full_history_and_close_keeps_selection(self):
+    def test_detail_always_shows_the_full_history_and_close_clears_selection(self):
         self.start()
         self.market.selectFish(17)
         self.open_fish()
@@ -120,6 +127,8 @@ class UiTests(unittest.TestCase):
         self.assertGreaterEqual(history.pointCount, 10)
         full = history.frame(800)
         self.assertTrue(full["runs"])
+        # The Tracker estimate gets its own line through the middle of the band.
+        self.assertTrue(any(level[1] == "estimate" for level in full["levels"]))
         # The chart has no zoom, pan or fit controls any more.
         for name in ("zoom", "pan", "moveTo", "fit", "canZoom", "position", "fraction"):
             self.assertFalse(hasattr(history, name), name)
@@ -134,9 +143,10 @@ class UiTests(unittest.TestCase):
         self.assertIsNotNone(history.typical)
         hover = history.pick(0.0, 0.2)
         self.assertIn("label", hover)
+        self.assertTrue(hover["value"].endswith(" FB"))
         self.market.closeDetail()
         self.assertEqual(self.market.detailId, -1)
-        self.assertEqual(self.market.selectedId, 17)
+        self.assertEqual(self.market.selectedId, -1)
         self.assertGreaterEqual(self.market.catalog.indexOf(17), 0)
 
     def test_detail_variant_switch_keeps_separate_histories(self):
@@ -261,7 +271,7 @@ class UiTests(unittest.TestCase):
         self.assertFalse(detail.property("visible"))
         self.assertTrue(pane.property("visible"))
         self.assertEqual(self.market.detailId, -1)
-        self.assertEqual(self.market.selectedId, 17)
+        self.assertEqual(self.market.selectedId, -1)
         search.setProperty("text", "")
         pump(lambda: self.market.catalog.rowCount() == 615)
         self.assertFalse(problems)

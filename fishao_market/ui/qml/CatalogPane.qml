@@ -80,7 +80,10 @@ Rectangle {
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
         }
-        onClicked: pane.market.catalog.sortBy(field)
+        onClicked: {
+            pane.market.catalog.sortBy(field)
+            list.positionViewAtBeginning()
+        }
     }
     component Value: Text {
         color: Theme.ink
