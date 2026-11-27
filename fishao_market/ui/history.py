@@ -62,6 +62,7 @@ class History(QObject):
             return {}
         row = self.data.observations[i]
         return {"x": x, "price": row.price, "label": f"{row.day}  ·  {price(row.price, self.lang)}",
+                "value": price(row.price, self.lang),
                 "source": self.words["chart_source_" + row.source]}
 
     @Slot(int, result="QVariantMap")
