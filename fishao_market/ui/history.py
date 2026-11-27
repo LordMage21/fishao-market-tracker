@@ -1,0 +1,98 @@
+"""Chart geometry for the desktop UI: one fixed view of the full history."""
+
+from datetime import date
+from math import ceil, floor, log10
+
+from PySide6.QtCore import QObject, Property, Signal, Slot
+
+from ..store import FishHistory, price_stats
+from ..timeline import nearest, sample_runs
+from .strings import price, strings
+
+
+def step(raw):
+    if raw <= 1:
+        return 1
+    base = 10 ** floor(log10(raw))
+    return next(round(base * n) for n in (1, 2, 5, 10) if base * n >= raw)
+
+
+class History(QObject):
+    changed = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.lang = "cs"
+        self.words = strings("cs")
+        self.origin, self.total = 1, 1
+        self.offsets, self.prices = (), ()
+        self.data = FishHistory((), None)
+        self.observed = self.typical = None
+        self.load(FishHistory((), None))
+
+    def language(self, lang):
+        self.lang, self.words = lang, strings(lang)
+        self.changed.emit()
+
+    def load(self, data):
+        """Replace the series; the view is always the complete history."""
+        self.data = data
+        days = [date.fromisoformat(row.day).toordinal() for row in data.observations]
+        self.origin = days[0] if days else 1
+        self.total = max(1, days[-1] - self.origin + 1) if days else 1
+        self.offsets = tuple(day - self.origin + .5 for day in days)
+        self.prices = tuple(row.price for row in data.observations)
+        self.observed, self.typical = price_stats(self.prices)
+        self.changed.emit()
+
+    pointCount = Property(int, lambda self: len(self.prices), notify=changed)
+    period = Property(str, lambda self: (self.data.observations[0].day + "  –  " + self.data.observations[-1].day)
+                      if self.prices else "—", notify=changed)
+
+    def x(self, offset):
+        return offset / self.total
+
+    @Slot(float, float, result="QVariantMap")
+    def pick(self, fraction, tolerance):
+        i = nearest(self.offsets, fraction * self.total)
+        if i is None:
+            return {}
+        x = self.x(self.offsets[i])
+        if not 0 <= x <= 1 or abs(x - fraction) > tolerance:
+            return {}
+        row = self.data.observations[i]
+        return {"x": x, "price": row.price, "label": f"{row.day}  ·  {price(row.price, self.lang)}",
+                "source": self.words["chart_source_" + row.source]}
+
+    @Slot(int, result="QVariantMap")
+    def frame(self, pixels):
+        pixels = max(1, pixels)
+        values = list(self.observed or self.prices)
+        estimate = self.data.estimate
+        if estimate:
+            values.extend(estimate)
+        if not values:
+            return {}
+        low, high = min(values), max(values)
+        pad = max(2, (high - low) * .14)
+        low, high = max(0, low - pad), high + pad
+        yt = step((high - low) / 5)
+        xt = step(self.total / max(2, pixels // 95))
+        dates = range(0, self.total, xt)
+        levels = []
+        def level(value, key, amount):
+            levels.append([value, key, self.words["chart_" + key].format(price=price(amount, self.lang))])
+        if self.observed:
+            level(self.observed[0], "min", self.observed[0])
+            level(self.observed[1], "max", self.observed[1])
+        if self.typical is not None:
+            level(self.typical, "typical", self.typical)
+        if estimate:
+            level(sum(estimate) / 2, "estimate", estimate)
+        runs = sample_runs(self.offsets, self.prices, 0, self.total, pixels)
+        return {"low": low, "high": high, "band": list(estimate or ()), "levels": levels,
+                "yTicks": list(range(ceil(low / yt) * yt, floor(high / yt) * yt + 1, yt)),
+                "xTicks": [[self.x(d + .5), date.fromordinal(self.origin + d).isoformat()] for d in dates]
+                if self.prices else [],
+                "runs": [[[self.x(self.offsets[i]), self.prices[i]] for i in run] for run in runs],
+                "markers": self.total / pixels <= .22}

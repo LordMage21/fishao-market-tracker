@@ -1,0 +1,6 @@
+singleton Theme 1.0 Theme.qml
+ActionButton 1.0 ActionButton.qml
+VariantSwitch 1.0 VariantSwitch.qml
+CatalogPane 1.0 CatalogPane.qml
+DetailPane 1.0 DetailPane.qml
+HistoryChart 1.0 HistoryChart.qml
