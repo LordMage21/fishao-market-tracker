@@ -3,7 +3,7 @@
 TEXT = {
     "subtitle": ("Offline přehled výkupních cen ryb", "Offline fish market price journal"),
     "local": ("LOKÁLNÍ DATA  /  FB", "LOCAL DATA  /  FB"),
-    "wiki": ("Uložit ceny z wiki", "Save wiki prices"),
+    "wiki": ("Aktualizovat ceny z wiki", "Update wiki prices"),
     "tracker": ("Aktualizovat z Trackeru", "Update from Tracker"),
     "tracker_csv": ("Importovat historii z CSV…", "Import history from CSV…"),
     "tracker_csv_type": ("CSV s denními cenami (.csv)", "CSV with daily prices (.csv)"),
@@ -61,7 +61,7 @@ TEXT = {
     "manual_replace": ("Nahradit uloženou cenu {price} FB pro tento den?",
                        "Replace the saved price of {price} FB for this day?"),
     "manual_done": ("Ruční cena uložena.", "Manual price saved."),
-    "wiki_busy": ("Načítám ceny z wiki remaku…", "Reading prices from the remake wiki…"),
+    "wiki_busy": ("Aktualizuji ceny z wiki…", "Updating wiki prices…"),
     "tracker_busy": ("Načítám historii a odhady Trackeru…", "Reading Tracker history and estimates…"),
     "wiki_done": ("Ceny za {day} uloženy pro {count} ryb.", "Prices for {day} saved for {count} fish."),
     "wiki_duplicate": ("Ceny za {day} už máš uložené.", "Prices for {day} are already saved."),
