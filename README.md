@@ -55,11 +55,11 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
 
   Základy jsou `3, 9, 24, 72, 240` pro 1★–5★. Vzácnost a nejnižší level
   lokace jsou přibalené z wiki, takže výpočet funguje offline a výchozí vzorec
-  reprodukuje všech 615 odhadů Trackeru. Přes
-  **Data a zálohy → Vlastní odhad…** můžeš změnit globální koeficient (výchozí
-  `0,9`), základy, krok levelu a násobek horní hranice. **Obnovit výchozí**
-  vrátí přesně Tracker vzorec. Nastavení se ukládá i do JSON zálohy.
-- **Uložit ceny z wiki** přidá jeden snímek za aktuální tržní den v UTC.
+  reprodukuje všech 615 odhadů Trackeru. Tlačítkem **Vlastní odhad** můžeš
+  změnit globální koeficient (výchozí `0,9`), základy, krok levelu a násobek
+  horní hranice. **Obnovit výchozí** vrátí přesně Tracker vzorec a nechá dialog
+  otevřený s vyplněnými hodnotami. Nastavení se ukládá i do JSON zálohy.
+- **Aktualizovat ceny z wiki** přidá jeden snímek za aktuální tržní den v UTC.
   Zavřený trh, chybějící ryby, stará odpověď a opakovaný import historii
   nezmění.
 - **Aktualizovat z Trackeru** doplní dostupné datované ceny od jeho resetu

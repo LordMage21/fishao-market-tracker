@@ -124,6 +124,7 @@ class UiTests(unittest.TestCase):
             row = market.catalog.indexOf(fish_id)
             return market.catalog.data(market.catalog.index(row), role)
         self.assertEqual(market.words["days_short"], "Počet záznamů")
+        self.assertEqual(market.words["wiki"], "Aktualizovat ceny z wiki")
         self.assertEqual(market.customConfig["global"], 0.9)
         self.assertFalse(market.customModified)
         self.assertEqual(custom_text(17), "8–20 FB")
@@ -141,6 +142,33 @@ class UiTests(unittest.TestCase):
         self.assertFalse(market.customModified)
         self.assertEqual(custom_text(17), "8–20 FB")
         self.assertEqual(market.customConfig["global"], 0.9)
+
+    def test_custom_dialog_reset_restores_defaults_and_stays_open(self):
+        from PySide6.QtCore import QMetaObject
+
+        self.start()
+        self.assertTrue(self.market.saveCustomEstimate(1.0, 3, 9, 24, 72, 240, 40, 2.5))
+        pump(lambda: not self.market.busy)
+        engine = QQmlApplicationEngine()
+        engine.rootContext().setContextProperty("market", self.market)
+        qml = Path(__file__).parent.parent / "fishao_market" / "ui" / "qml" / "main.qml"
+        engine.load(QUrl.fromLocalFile(str(qml)))
+        root = engine.rootObjects()[0]
+        dialog = root.findChild(QObject, "customDialog")
+        factor = root.findChild(QObject, "customFactor")
+        reset = root.findChild(QObject, "customReset")
+        self.assertIsNotNone(dialog)
+        self.assertIsNotNone(factor)
+        self.assertIsNotNone(reset)
+        QMetaObject.invokeMethod(dialog, "open")
+        APP.processEvents()
+        self.assertEqual(factor.property("text"), "1")
+        QMetaObject.invokeMethod(reset, "click")
+        APP.processEvents()
+        pump(lambda: not self.market.busy)
+        self.assertTrue(dialog.property("visible"))
+        self.assertEqual(factor.property("text"), "0.9")
+        self.assertFalse(self.market.customModified)
 
     def test_detail_always_shows_the_full_history_and_close_keeps_selection(self):
         self.start()
@@ -269,6 +297,8 @@ class UiTests(unittest.TestCase):
         self.assertIsNotNone(pane)
         self.assertIsNotNone(detail)
         self.assertIsNotNone(root.findChild(QObject, "customDialog"))
+        for name in ("wikiAction", "trackerAction", "customAction"):
+            self.assertIsNotNone(root.findChild(QObject, name), name)
         pump(lambda: self.market.catalog.rowCount() == 615)
         search.setProperty("text", "#17")
         pump(lambda: self.market.catalog.rowCount() == 1)

@@ -6,6 +6,7 @@ Rectangle {
     id: pane
     objectName: "catalogPane"
     required property var market
+    signal customEstimateRequested()
     readonly property var w: market.words
     readonly property bool rangeColumn: width >= 455
     readonly property bool daysColumn: width >= 590
@@ -98,14 +99,58 @@ Rectangle {
         ColumnLayout {
             Layout.fillWidth: true
             Layout.margins: 16; spacing: 10
-            RowLayout {
+            Item {
+                id: actionHeader
                 Layout.fillWidth: true
+                readonly property bool wideHeader: pane.width >= 1100
+                implicitHeight: wideHeader ? 46 : 88
                 ColumnLayout {
-                    Layout.fillWidth: true; spacing: 1
+                    id: titleBlock
+                    objectName: "titleBlock"
+                    anchors.left: parent.left
+                    y: 0
+                    spacing: 1
                     Label { text: pane.w.eyebrow; color: Theme.teal; font.pixelSize: 10; font.bold: true; font.letterSpacing: 1.25 }
                     Label { text: pane.w.catalog; color: Theme.ink; font.pixelSize: 24; font.weight: Font.DemiBold }
                 }
+                RowLayout {
+                    id: actions
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: actionHeader.wideHeader ? 5 : 50
+                    spacing: 8
+                    ActionButton {
+                        objectName: "wikiAction"
+                        text: pane.w.wiki
+                        primary: true
+                        font.pixelSize: 13
+                        Layout.preferredWidth: 178
+                        Layout.fillWidth: false
+                        enabled: pane.market.ready && !pane.market.busy
+                        onClicked: pane.market.updateFrom("wiki")
+                    }
+                    ActionButton {
+                        objectName: "trackerAction"
+                        text: pane.w.tracker
+                        font.pixelSize: 13
+                        Layout.preferredWidth: 168
+                        Layout.fillWidth: false
+                        enabled: pane.market.ready && !pane.market.busy
+                        onClicked: pane.market.updateFrom("tracker")
+                    }
+                    ActionButton {
+                        objectName: "customAction"
+                        text: pane.w.custom_estimate + (pane.market.customModified ? " •" : "")
+                        font.pixelSize: 13
+                        Layout.preferredWidth: 130
+                        Layout.fillWidth: false
+                        enabled: pane.market.ready && !pane.market.busy
+                        onClicked: pane.customEstimateRequested()
+                    }
+                }
                 VariantSwitch {
+                    objectName: "variantSwitch"
+                    anchors.right: parent.right
+                    y: 0
                     words: pane.w; variant: pane.market.variant
                     onChosen: value => pane.market.setVariant(value)
                 }

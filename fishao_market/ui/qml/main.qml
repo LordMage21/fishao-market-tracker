@@ -55,18 +55,6 @@ ApplicationWindow {
             }
             Item { Layout.fillWidth: true }
             ActionButton {
-                text: market.words.wiki
-                primary: true
-                enabled: market.ready && !market.busy
-                onClicked: market.updateFrom("wiki")
-            }
-            ActionButton {
-                text: market.words.tracker
-                onDark: true
-                enabled: market.ready && !market.busy
-                onClicked: market.updateFrom("tracker")
-            }
-            ActionButton {
                 text: market.words.data_menu + "  ▾"
                 onDark: true
                 enabled: market.ready && !market.busy
@@ -85,11 +73,6 @@ ApplicationWindow {
                     text: market.words.manual_button
                     enabled: market.selectedId >= 0
                     onTriggered: manualDialog.open()
-                }
-                MenuItem {
-                    text: market.words.custom_estimate_title
-                    enabled: market.ready && !market.busy
-                    onTriggered: customDialog.open()
                 }
             }
             ComboBox {
@@ -114,6 +97,7 @@ ApplicationWindow {
                 anchors.fill: parent
                 visible: market.detailId < 0
                 market: window.ctrl
+                onCustomEstimateRequested: customDialog.open()
             }
             // The fish detail is a page in this window, not a separate popup.
             DetailPane {
@@ -240,7 +224,10 @@ ApplicationWindow {
             stepField.text = config["level_step"].toString()
             rangeField.text = config["range"].toString()
         }
-        onOpened: load(market.customConfig)
+        onOpened: {
+            load(market.customConfig)
+            resetNote.visible = false
+        }
         ColumnLayout {
             anchors.fill: parent; spacing: 8
             Label {
@@ -248,12 +235,20 @@ ApplicationWindow {
                 text: market.words.custom_note
                 color: Theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap
             }
+            Label {
+                id: resetNote
+                Layout.fillWidth: true
+                visible: false
+                text: market.words.custom_restored
+                color: Theme.teal; font.pixelSize: 12; font.weight: Font.DemiBold
+            }
             GridLayout {
                 Layout.fillWidth: true
                 columns: 2; columnSpacing: 12; rowSpacing: 6
                 Label { text: market.words.custom_factor }
                 TextField {
-                    id: factorField; Layout.fillWidth: true
+                    id: factorField; objectName: "customFactor"
+                    Layout.fillWidth: true
                     validator: DoubleValidator { bottom: 0.0001; top: 1000000000 }
                 }
                 Label { text: market.words.custom_base.replace("{stars}", "1") }
@@ -295,8 +290,13 @@ ApplicationWindow {
             RowLayout {
                 Layout.fillWidth: true
                 ActionButton {
+                    objectName: "customReset"
                     text: market.words.reset_default
-                    onClicked: { market.resetCustomEstimate(); customDialog.close() }
+                    onClicked: {
+                        market.resetCustomEstimate()
+                        customDialog.load(market.customDefaults)
+                        resetNote.visible = true
+                    }
                 }
                 Item { Layout.fillWidth: true }
                 ActionButton {

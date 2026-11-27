@@ -26,6 +26,7 @@ EXTRA = {
     "reset_default": ("Obnovit výchozí", "Reset to default"),
     "custom_saved": ("Vlastní odhad uložen.", "Custom estimate saved."),
     "custom_reset": ("Výchozí odhad obnoven.", "Default estimate restored."),
+    "custom_restored": ("Výchozí hodnoty obnoveny.", "Default values restored."),
     "custom_invalid": ("Vlastní odhad nelze uložit.", "The custom estimate could not be saved."),
     "close": ("Zavřít detail", "Close details"),
     "clear": ("Vymazat hledání", "Clear search"),
