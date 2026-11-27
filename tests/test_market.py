@@ -1,0 +1,293 @@
+import json
+import os
+import sqlite3
+import tempfile
+import unittest
+from datetime import UTC, date, datetime
+from pathlib import Path
+from unittest.mock import patch
+
+from fishao_market.sources import (
+    Estimates, MarketClosed, MarketSnapshot, SourceError, SourceHttpError, TrackerHistory,
+    _check_market_date, fetch_tracker_history, parse_estimates, parse_market, parse_tracker_month,
+    read_tracker_csv,
+)
+from fishao_market.store import SCHEMA, Store, StoreError, atomic_json, data_dir, normalize, read_backup
+
+
+def snapshot(day, price=40):
+    return MarketSnapshot(day, f"{day}T13:00:00+00:00", {14: (price, price * 3)})
+
+
+def market_html(prices, status="up"):
+    return (
+        f'<h1>Fish market prices</h1> <span class="pill {status}">Status</span>'
+        f"<script>kit.start(app, element, {{data:{{prices:{{{prices}}}}}}});</script>"
+    )
+
+
+def tracker_document(days):
+    mapped = {day: {"mapValue": {"fields": {
+        "14": {"integerValue": str(price)}
+    }}} for day, price in days.items()}
+    return json.dumps({"fields": {"days": {"mapValue": {"fields": mapped}}}}), None, 0
+
+
+class SourceTests(unittest.TestCase):
+    def test_wiki_and_tracker_parsers(self):
+        html = market_html('"14":{price:8,shiny:25,change:-22},"1000":{price:59,shiny:178,change:null}')
+        self.assertEqual(parse_market(html, {14, 1000}), {14: (8, 25), 1000: (59, 178)})
+        tracker = "window.FISHAO_ESTIMATED_PRICES = {14:{min:8,max:20},1e3:{min:216,max:540}};"
+        self.assertEqual(parse_estimates(tracker, {14, 1000})[1000], (216, 540))
+
+    def test_incomplete_or_closed_market_is_not_a_snapshot(self):
+        row = '"14":{price:8,shiny:25,change:0}'
+        with self.assertRaises(SourceError):
+            parse_market(market_html(row), {14, 1000})
+        with self.assertRaises(SourceError):
+            parse_market(market_html(f"{row},{row}"), {14})
+        with self.assertRaises(SourceError):
+            parse_market(market_html(row.replace("price:8", "price:0")), {14})
+        with self.assertRaises(MarketClosed):
+            parse_market(market_html(row, "down"), {14})
+
+    def test_stale_or_undated_wiki_response_is_rejected(self):
+        now = datetime(2026, 11, 26, 13, 1, tzinfo=UTC)
+        _check_market_date("Thu, 26 Nov 2026 13:00:00 GMT", 0, now)
+        for value, age in (("Wed, 25 Nov 2026 13:00:00 GMT", 0),
+                           ("Thu, 26 Nov 2026 13:00:00 GMT", 901),
+                           (None, 0)):
+            with self.assertRaises(SourceError):
+                _check_market_date(value, age, now)
+
+    def test_tracker_month_preserves_the_daily_value_and_conflicts(self):
+        def m(fields):
+            return {"mapValue": {"fields": fields}}
+
+        def i(value):
+            return {"integerValue": str(value)}
+
+        body = json.dumps({"fields": {"days": m({
+            "2026-11-07": m({"14": i(500)}),
+            "2026-11-25": m({"14": i(24), "17": {"arrayValue": {"values": [i(1), i(10)]}}}),
+            "2026-11-26": m({"14": {"doubleValue": 37.0}}),
+        })}})
+        rows = parse_tracker_month(body, date(2026, 11, 13), date(2026, 11, 26))
+        self.assertEqual(rows, [(14, "2026-11-25", 24), (17, "2026-11-25", 1),
+                                (17, "2026-11-25", 10), (14, "2026-11-26", 37)])
+
+    def test_tracker_quota_does_not_retry(self):
+        with patch("fishao_market.sources._get", side_effect=SourceHttpError(429, "Quota exceeded")) as get:
+            with self.assertRaises(SourceHttpError):
+                fetch_tracker_history({14})
+            get.assert_called_once()
+
+    def test_tracker_backfills_from_reset_including_november_10(self):
+        now = datetime(2026, 12, 4, 12, tzinfo=UTC)
+        with (
+            patch("fishao_market.sources.datetime", wraps=datetime) as clock,
+            patch("fishao_market.sources._get", side_effect=[
+                tracker_document({"2026-11-09": 9, "2026-11-10": 20, "2026-11-22": 21}),
+                tracker_document({"2026-12-04": 33, "2026-12-05": 41}),
+            ]) as get,
+        ):
+            clock.now.return_value = now
+            result = fetch_tracker_history({14})
+        self.assertEqual(result.prices, {(14, "2026-11-10"): 20, (14, "2026-12-04"): 33})
+        self.assertEqual(result.archived_months, ("2026-11",))
+        self.assertEqual(get.call_count, 2)
+        self.assertIn("/2026-11?mask.", get.call_args_list[0].args[0])
+        self.assertIn("/2026-12?mask.", get.call_args_list[1].args[0])
+
+    def test_tracker_skips_finished_months_and_retains_partial_history_on_quota(self):
+        with (
+            patch("fishao_market.sources.datetime", wraps=datetime) as clock,
+            patch("fishao_market.sources._get", side_effect=[
+                tracker_document({"2026-12-01": 28}), SourceHttpError(429, "Quota exceeded"),
+            ]) as get,
+        ):
+            clock.now.return_value = datetime(2027, 2, 4, 12, tzinfo=UTC)
+            result = fetch_tracker_history({14}, {"2026-11"})
+        self.assertEqual(get.call_count, 2)
+        self.assertIn("/2026-12?mask.", get.call_args_list[0].args[0])
+        self.assertIn("/2027-01?mask.", get.call_args_list[1].args[0])
+        self.assertEqual(result.prices, {(14, "2026-12-01"): 28})
+        self.assertEqual(result.archived_months, ("2026-12",))
+        self.assertEqual(result.interruption.status, 429)
+
+    def test_tracker_csv_groups_duplicates_and_skips_conflicts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "prices.csv"
+            path.write_text("date;fish_id;price\n2026-01-05;14;25\n2026-01-05;14;25\n"
+                            "2026-01-06;14;30\n2026-01-06;14;40\n2026-01-07;900;10\n",
+                            encoding="utf-8-sig")
+            history = read_tracker_csv(path, {14})
+            self.assertEqual(history.prices, {(14, "2026-01-05"): 25})
+            self.assertEqual((history.ambiguous, history.unknown), (1, 1))
+            path.write_text("date,fish_id,price\n2026-01-11,14,25\n", encoding="utf-8")
+            with self.assertRaisesRegex(SourceError, "CSV line 2"):
+                read_tracker_csv(path, {14})
+
+    def test_data_path_supports_absolute_xdg_and_keeps_windows_path(self):
+        absolute = Path.home() / "test-fishao-config"
+        with patch("fishao_market.store.sys.platform", "linux"), patch.dict(
+            os.environ, {"XDG_DATA_HOME": str(absolute)}
+        ):
+            self.assertEqual(data_dir(), absolute / "FishaoMarket")
+        with patch("fishao_market.store.sys.platform", "linux"), patch.dict(
+            os.environ, {"XDG_DATA_HOME": "relative"}
+        ):
+            self.assertEqual(data_dir(), Path.home() / ".local" / "share" / "FishaoMarket")
+        with patch("fishao_market.store.sys.platform", "win32"), patch.dict(
+            os.environ, {"LOCALAPPDATA": str(absolute)}
+        ):
+            self.assertEqual(data_dir(), absolute / "FishaoMarket")
+
+
+class StoreTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        seed = self.folder / "seed.json"
+        atomic_json(seed, {
+            "format": 1, "catalog": [[14, "Piraňa obecná", "Piranha"]],
+            "estimates": [[14, 20, 80]], "wiki_days": [], "observations": [],
+            "settings": {"language": "cs"},
+        })
+        self.store = Store(self.folder / "test.sqlite3", seed)
+        self.addCleanup(self.store.close)
+
+    def test_bundled_seed_starts_offline(self):
+        with patch("fishao_market.sources.urlopen", side_effect=AssertionError("Unexpected network")):
+            store = Store(self.folder / "full.sqlite3")
+            try:
+                self.assertEqual(len(store.ids()), 615)
+                row = {row.id: row for row in store.summaries(0)}[413]
+                self.assertEqual((normalize(row.name_cs), row.name_en), ("akilolo zeleny", "Bird Wrasse"))
+                self.assertEqual(row.days, 1)
+                self.assertIsNotNone(row.estimate)
+                self.assertIsNone(row.observed)
+                self.assertIsNone(row.typical)
+            finally:
+                store.close()
+
+    def test_deduplication_and_precedence_over_manual(self):
+        day = "2026-01-05"
+        self.assertTrue(self.store.add_manual(14, day, 0, 80))
+        self.assertTrue(self.store.add_market(snapshot(day)))
+        self.assertFalse(self.store.add_market(snapshot(day, 75)))
+        self.assertFalse(self.store.add_manual(14, day, 0, 100))
+        self.assertEqual(self.store.observation(14, day, 0), (40, "wiki"))
+        self.assertEqual(self.store.observation(14, day, 1), (120, "wiki"))
+        self.assertEqual(self.store.summaries(0)[0].days, 1)
+        self.assertIsNone(self.store.summaries(1)[0].estimate)
+
+    def test_range_median_and_legacy_period_over_distinct_days(self):
+        self.store.add_market(snapshot("2026-01-05", 10))
+        self.store.add_manual(14, "2026-01-06", 0, 12)
+        self.assertEqual(self.store.summaries(0)[0].observed, (10, 12))
+        self.assertIsNone(self.store.summaries(0)[0].typical)
+        for day, price in (("07", 14), ("08", 16), ("09", 50)):
+            self.store.add_market(snapshot(f"2026-01-{day}", price))
+        row = self.store.summaries(0)[0]
+        self.assertEqual((row.observed, row.typical, row.days), ((10, 50), 14, 5))
+        with self.store.connection:
+            self.store._set("market_start", "2026-01-07")
+        self.assertEqual(self.store.summaries(0)[0].typical, 14)
+        history = self.store.fish_history(14, 0)
+        self.assertEqual(
+            [(o.day, o.price, o.source) for o in history.observations],
+            [("2026-01-05", 10, "wiki"), ("2026-01-06", 12, "manual"),
+             ("2026-01-07", 14, "wiki"), ("2026-01-08", 16, "wiki"), ("2026-01-09", 50, "wiki")],
+        )
+        self.assertEqual(history.estimate, (20, 80))
+        self.assertEqual(len(self.store.fish_history(14, 1).observations), 4)
+        self.assertIsNone(self.store.fish_history(14, 1).estimate)
+        for bad_day in ("2026-01-11", "2026-01-99", "2100-01-01"):
+            with self.assertRaises(StoreError):
+                self.store.add_manual(14, bad_day, 0, 20)
+
+    def test_invalid_imports_leave_original_data(self):
+        self.store.add_market(snapshot("2026-01-05"))
+        with self.assertRaises(StoreError):
+            self.store.add_market(MarketSnapshot("2026-01-06", "2026-01-06T12:00:00+00:00", {}))
+        with self.assertRaises(StoreError):
+            self.store.set_estimates(Estimates("2026-01-06T12:00:00+00:00", {}))
+        self.assertEqual(self.store.last_wiki_day(), "2026-01-05")
+        self.assertEqual(self.store.summaries(0)[0].estimate, (20, 80))
+
+    def test_export_restore_and_incomplete_backup(self):
+        self.store.add_market(snapshot("2026-01-05"))
+        self.store.set_language("en")
+        backup = self.folder / "backup.json"
+        self.store.export(backup)
+        original = read_backup(backup)
+        self.store.add_manual(14, "2026-01-06", 0, 20)
+        self.store.set_language("cs")
+        self.store.restore(backup)
+        self.assertEqual(self.store.summaries(0)[0].days, 1)
+        self.assertEqual(self.store.setting("language"), "en")
+        original["observations"].pop()
+        atomic_json(backup, original)
+        with self.assertRaises(StoreError):
+            self.store.restore(backup)
+        self.assertEqual(self.store.observation(14, "2026-01-05", 1), (120, "wiki"))
+
+    def test_tracker_days_are_weighted_the_same_as_local_days(self):
+        self.store.add_market(snapshot("2026-01-05", 10))
+        self.store.add_manual(14, "2026-01-06", 0, 30)
+        history = TrackerHistory("2026-01-09T12:00:00+00:00", {
+            (14, "2026-01-05"): 13, (14, "2026-01-06"): 30, (14, "2026-01-07"): 23,
+        })
+        report = self.store.add_tracker_history(history)
+        self.assertEqual((report.added, report.conflicts), (1, 1))
+        self.assertEqual(self.store.add_tracker_history(history).added, 0)
+        self.assertEqual(self.store.observation(14, "2026-01-05", 0), (10, "wiki"))
+        self.assertEqual(self.store.observation(14, "2026-01-06", 0), (30, "manual"))
+        self.assertEqual(self.store.observation(14, "2026-01-07", 0), (23, "tracker"))
+        row = self.store.summaries(0)[0]
+        self.assertEqual((row.observed, row.typical, row.days), ((10, 30), 23, 3))
+        self.assertEqual(self.store.summaries(1)[0].days, 1)
+        backup = self.folder / "sources.json"
+        self.store.export(backup)
+        self.store.add_manual(14, "2026-01-07", 0, 45)
+        self.assertEqual(self.store.observation(14, "2026-01-07", 0), (45, "manual"))
+        self.store.restore(backup)
+        self.assertEqual(self.store.observation(14, "2026-01-07", 0), (23, "tracker"))
+        self.store.add_market(snapshot("2026-01-07", 22))
+        self.assertEqual(self.store.observation(14, "2026-01-07", 0), (22, "wiki"))
+
+    def test_finished_months_persist_with_history_and_in_backup(self):
+        archive = TrackerHistory("2026-12-03T12:00:00+00:00", {(14, "2026-11-10"): 20},
+                                 archived_months=("2026-11",))
+        self.store.add_tracker_history(archive)
+        self.assertEqual(self.store.tracker_archived_months(), {"2026-11"})
+        self.assertEqual(self.store.fish_history(14, 0).observations[0].day, "2026-11-10")
+        path = self.folder / "tracker-backup.json"
+        self.store.export(path)
+        self.store.restore(path)
+        self.assertEqual(self.store.tracker_archived_months(), {"2026-11"})
+
+    def test_upgrade_existing_database_preserves_observations(self):
+        path = self.folder / "legacy.sqlite3"
+        conn = sqlite3.connect(path)
+        with conn:
+            conn.executescript(SCHEMA.replace(",'tracker'", ""))
+            conn.execute("INSERT INTO catalog VALUES (14,'Piranha','Piranha')")
+            conn.execute(
+                "INSERT INTO observations VALUES (14,'2026-01-05',0,42,'manual','2026-01-05T12:00:00+00:00')"
+            )
+        conn.close()
+        store = Store(path)
+        try:
+            self.assertEqual(store.observation(14, "2026-01-05", 0), (42, "manual"))
+            self.assertEqual(store.add_tracker_history(TrackerHistory(
+                "2026-01-09T12:00:00+00:00", {(14, "2026-01-06"): 44}
+            )).added, 1)
+        finally:
+            store.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

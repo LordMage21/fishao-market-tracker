@@ -1,0 +1,271 @@
+﻿import os
+import tempfile
+import time
+import unittest
+from contextlib import closing
+from importlib.util import find_spec
+from pathlib import Path
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Fusion")
+
+PY_SIDE = find_spec("PySide6")
+
+if PY_SIDE:
+    from PySide6.QtCore import QObject, QUrl
+    from PySide6.QtGui import QGuiApplication
+    from PySide6.QtQml import QQmlApplicationEngine
+
+    from fishao_market.ui import jobs
+    from fishao_market.ui.app import _paths
+    from fishao_market.ui.controller import Market
+    from fishao_market.sources import Estimates, TrackerHistory
+    from fishao_market.store import Store, price_stats
+
+APP = None
+
+
+def pump(condition, timeout=10.0):
+    deadline = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() > deadline:
+            raise AssertionError("Timed out waiting for the desktop UI worker.")
+        APP.processEvents()
+        time.sleep(0.01)
+
+
+@unittest.skipUnless(PY_SIDE, "PySide6 is unavailable")
+class UiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        global APP
+        APP = QGuiApplication.instance() or QGuiApplication(["tests"])
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.base = Path(self.folder.name)
+        self.database = self.base / "fishao.sqlite3"
+        self.classic = self.base / "market.sqlite3"
+        self.market = Market(self.database, self.classic)
+        self.addCleanup(self.market.shutdown)
+
+    def start(self):
+        self.market.start()
+        pump(lambda: self.market.ready)
+
+    def open_fish(self, fish=17):
+        self.market.openFish(fish)
+        pump(lambda: not self.market.historyLoading)
+
+    def test_first_run_copies_the_classic_database_and_keeps_the_database(self):
+        with closing(Store(self.classic)) as classic:
+            classic.add_manual(17, "2026-11-24", 0, 42)
+        jobs.prepare(self.database, self.classic)
+        with closing(Store(self.database, read_only=True)) as database:
+            self.assertEqual(database.observation(17, "2026-11-24", 0), (42, "manual"))
+        second = jobs.prepare(self.database, self.classic)
+        with closing(Store(self.database, read_only=True)) as database:
+            self.assertEqual(database.observation(17, "2026-11-24", 0), (42, "manual"))
+            self.assertEqual(len(database.summaries(0)), len(second.rows[0]))
+
+    def test_legacy_database_is_taken_over_without_losing_rows(self):
+        appdata = self.base / "appdata"
+        legacy = appdata / "FishaoMarket" / "quick.sqlite3"
+        legacy.parent.mkdir(parents=True)
+        with closing(Store(legacy)) as store:
+            store.connection.execute("PRAGMA journal_mode=WAL")
+            store.add_manual(17, "2026-11-11", 0, 77)
+        with patch.dict(os.environ, {"LOCALAPPDATA": str(appdata), "XDG_DATA_HOME": str(appdata)}):
+            current, _ = _paths()
+        self.assertEqual(current, legacy.with_name("fishao.sqlite3"))
+        self.assertTrue(current.is_file())
+        self.assertTrue(legacy.is_file())  # the old file stays as a safety copy
+        with closing(Store(current, read_only=True)) as store:
+            self.assertEqual(store.observation(17, "2026-11-11", 0), (77, "manual"))
+
+    def test_first_run_without_classic_seeds_and_imports_the_bundle(self):
+        result = jobs.prepare(self.database, self.classic)
+        self.assertEqual(len(result.rows[0]), 615)
+        with closing(Store(self.database, read_only=True)) as database:
+            self.assertEqual(database.observation(17, "2026-11-10", 0), (18, "tracker"))
+            self.assertEqual(database.observation(17, "2026-11-26", 0), (20, "wiki"))
+            self.assertTrue(database.has_tracker_bundle())
+
+    def test_catalog_filters_bilingually_and_sorts(self):
+        self.start()
+        catalog = self.market.catalog
+        self.assertEqual(catalog.rowCount(), 615)
+        catalog.filter("#17")
+        self.assertEqual(catalog.rowCount(), 1)
+        self.assertEqual(catalog.idAt(0), 17)
+        catalog.filter("acanthodes")
+        self.assertEqual(catalog.idAt(0), 310)
+        catalog.filter("")
+        self.assertEqual(catalog.rowCount(), 615)
+        catalog.sortBy("days")
+        self.assertGreaterEqual(catalog.indexOf(17), 0)
+        catalog.sortBy("name")
+        self.assertLess(catalog.indexOf(310), catalog.indexOf(17))
+
+    def test_detail_always_shows_the_full_history_and_close_keeps_selection(self):
+        self.start()
+        self.market.selectFish(17)
+        self.open_fish()
+        history = self.market.history
+        with closing(Store(self.database, read_only=True)) as store:
+            expected = len(store.fish_history(17, 0).observations)
+        self.assertEqual(history.pointCount, expected)
+        self.assertGreaterEqual(history.pointCount, 10)
+        full = history.frame(800)
+        self.assertTrue(full["runs"])
+        # The chart has no zoom, pan or fit controls any more.
+        for name in ("zoom", "pan", "moveTo", "fit", "canZoom", "position", "fraction"):
+            self.assertFalse(hasattr(history, name), name)
+        # The rendered range never changes with the window width.
+        narrow = history.frame(320)
+        self.assertEqual(narrow["runs"], full["runs"])
+        with closing(Store(self.database, read_only=True)) as store:
+            data = store.fish_history(17, 0)
+        self.assertEqual((history.observed, history.typical),
+                         price_stats([row.price for row in data.observations]))
+        self.assertIsNotNone(history.observed)
+        self.assertIsNotNone(history.typical)
+        hover = history.pick(0.0, 0.2)
+        self.assertIn("label", hover)
+        self.market.closeDetail()
+        self.assertEqual(self.market.detailId, -1)
+        self.assertEqual(self.market.selectedId, 17)
+        self.assertGreaterEqual(self.market.catalog.indexOf(17), 0)
+
+    def test_detail_variant_switch_keeps_separate_histories(self):
+        self.start()
+        self.open_fish()
+        regular = self.market.history.pointCount
+        self.assertIsNotNone(self.market.history.data.estimate)
+        self.market.setDetailVariant(1)
+        pump(lambda: not self.market.historyLoading)
+        self.assertIsNone(self.market.history.data.estimate)
+        self.assertLess(self.market.history.pointCount, regular)
+        self.market.setDetailVariant(0)
+        pump(lambda: not self.market.historyLoading)
+        self.assertEqual(self.market.history.pointCount, regular)
+
+    def test_jobs_manual_language_and_tracker_parts(self):
+        jobs.prepare(self.database, self.classic)
+        # manual entry validates the day and stores the price (2026-11-11 is outside the bundle)
+        out = jobs.run_job(self.database, "manual", (17, "2026-11-11", 0, 33, False))
+        self.assertEqual(out.messages[0][0], "manual_done")
+        # a second manual price without confirmation is not replaced
+        out = jobs.run_job(self.database, "manual", (17, "2026-11-11", 0, 34, False))
+        self.assertEqual(out.messages[0][0], "manual_replace")
+        out = jobs.run_job(self.database, "manual", (17, "2026-11-11", 0, 34, True))
+        self.assertEqual(out.messages[0][0], "manual_done")
+        with closing(Store(self.database, read_only=True)) as store:
+            self.assertEqual(store.observation(17, "2026-11-11", 0), (34, "manual"))
+        jobs.run_job(self.database, "language", ("en",))
+        with closing(Store(self.database, read_only=True)) as store:
+            self.assertEqual(store.setting("language"), "en")
+        stamp = "2026-11-26T12:00:00+00:00"
+        history = TrackerHistory(stamp, {(17, "2026-11-25"): 21})
+        with closing(Store(self.database)) as store:
+            store.add_tracker_history(history)
+        with closing(Store(self.database, read_only=True)) as store:
+            ids = store.ids()
+        with patch("fishao_market.sources.fetch_tracker_history", return_value=history), \
+             patch("fishao_market.sources.fetch_estimates",
+                   return_value=Estimates(stamp, {i: (6, 24) for i in ids})):
+            out = jobs.run_job(self.database, "tracker", ())
+        self.assertFalse(out.failed)
+        keys = [key for key, _ in out.messages]
+        self.assertIn("tracker_history_done", keys)
+        self.assertIn("tracker_estimates_done", keys)
+
+    def test_search_stays_responsive_during_a_slow_tracker_update(self):
+        import threading
+        self.start()
+        started = threading.Event()
+        release = threading.Event()
+
+        def slow_fetch(ids, months=()):
+            started.set()
+            release.wait(5)
+            return TrackerHistory("2026-11-26T12:00:00+00:00", {(17, "2026-11-11"): 21})
+
+        with patch("fishao_market.sources.fetch_tracker_history", side_effect=slow_fetch), \
+             patch("fishao_market.sources.fetch_estimates", side_effect=lambda ids: release.wait(5) or Estimates(
+                 "2026-11-26T12:00:00+00:00", {i: (6, 24) for i in ids})):
+            self.market.updateFrom("tracker")
+            self.assertTrue(started.wait(5))
+            self.assertTrue(self.market.busy)
+            # The UI thread is free while the network worker sleeps.
+            t0 = time.perf_counter()
+            for i in range(30):
+                self.market.catalog.filter("#17" if i % 2 else "")
+                APP.processEvents()
+            elapsed_ms = (time.perf_counter() - t0) / 30 * 1000
+            self.assertLess(elapsed_ms, 50, f"filtering 615 rows took {elapsed_ms:.1f} ms per keystroke")
+            self.market.catalog.filter("")
+            self.assertEqual(self.market.catalog.rowCount(), 615)
+            release.set()
+            pump(lambda: not self.market.busy)
+        self.assertFalse(self.market.failed)
+        self.assertEqual(self.market.catalog.rowCount(), 615)
+
+    def test_qml_single_click_opens_the_detail_page_in_the_main_window(self):
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        self.start()
+        engine = QQmlApplicationEngine()
+        engine.rootContext().setContextProperty("market", self.market)
+        qml = Path(__file__).parent.parent / "fishao_market" / "ui" / "qml" / "main.qml"
+        problems = []
+        engine.warnings.connect(lambda warnings: problems.extend(w.toString() for w in warnings))
+        engine.load(QUrl.fromLocalFile(str(qml)))
+        self.assertTrue(engine.rootObjects(), problems)
+        root = engine.rootObjects()[0]
+        search = root.findChild(QObject, "catalogSearch")
+        pane = root.findChild(QObject, "catalogPane")
+        detail = root.findChild(QObject, "detailPage")
+        self.assertIsNotNone(search)
+        self.assertIsNotNone(pane)
+        self.assertIsNotNone(detail)
+        pump(lambda: self.market.catalog.rowCount() == 615)
+        search.setProperty("text", "#17")
+        pump(lambda: self.market.catalog.rowCount() == 1)
+        self.assertTrue(pane.property("visible"))
+        self.assertFalse(detail.property("visible"))
+
+        # A single click on the row opens the detail page in this window.
+        APP.processEvents()
+        pane.setProperty("testIndex", 0)
+        APP.processEvents()
+        center = pane.property("testRowCenter")
+        self.assertRegex(center, r"^-?\d+(\.\d+)?,-?\d+(\.\d+)?$"), center
+        x, y = (float(value) for value in center.split(","))
+        QTest.mouseClick(root, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                         QPoint(int(x), int(y)))
+        pump(lambda: self.market.detailId == 17)
+        APP.processEvents()
+
+        self.assertTrue(detail.property("visible"))
+        self.assertFalse(pane.property("visible"))
+        self.assertTrue(root.property("title").startswith("#17"))
+        # No separate OS window exists any more.
+        self.assertFalse([w for w in QGuiApplication.allWindows() if w.objectName() == "detailWindow"])
+
+        self.market.closeDetail()
+        APP.processEvents()
+        self.assertFalse(detail.property("visible"))
+        self.assertTrue(pane.property("visible"))
+        self.assertEqual(self.market.detailId, -1)
+        self.assertEqual(self.market.selectedId, 17)
+        search.setProperty("text", "")
+        pump(lambda: self.market.catalog.rowCount() == 615)
+        self.assertFalse(problems)
+
+
+if __name__ == "__main__":
+    unittest.main()
