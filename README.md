@@ -33,9 +33,12 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   Jazyk rozhraní i tabulky přepínáš vpravo nahoře. Běžné a zářivé ryby mají
   samostatnou historii; odhady Trackeru platí jen pro běžné.
 - **Jedno kliknutí na rybu** otevře její detail s grafem jako stránku v hlavním
-  okně. Křížek **×** nebo **Esc** vrátí seznam na stejnou rybu a pozici.
+  okně. Křížek **×** nebo **Esc** vrátí seznam na stejnou pozici a výběr ryby
+  zruší, takže žádný řádek nezůstane zvýrazněný. Při změně řazení se seznam
+  vrátí na začátek.
   Graf vždy zobrazuje celou uloženou historii, bez přibližování a posouvání.
-  Najetím na bod zobrazíš datum, cenu a zdroj; chybějící dny zůstávají mezerami.
+  Najetím na bod zobrazíš datum, cenu, zdroj a vodorovnou čáru s hodnotou;
+  chybějící dny zůstávají mezerami.
 - **Pozorované rozpětí** je minimum až maximum od dvou zaznamenaných tržních
   dnů. **Typická cena** je medián od tří dnů. Nejde o předpověď dnešní ceny
   ani o garantované hranice hry. V grafu se min., max. a medián zobrazují jako

@@ -54,6 +54,7 @@ Rectangle {
             }
         }
         HistoryChart {
+            objectName: "historyChart"
             Layout.fillWidth: true; Layout.fillHeight: true
             Layout.leftMargin: 8; Layout.rightMargin: 8; Layout.bottomMargin: 4
             history: detail.market.history
