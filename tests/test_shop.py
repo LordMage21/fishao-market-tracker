@@ -28,9 +28,14 @@ from fishao_market.shop.ocr import (
     parse_name_and_count,
 )
 from fishao_market.shop.platform.base import CapturedFrame, GameWindowInfo
-from fishao_market.shop.platform.linux import is_fishao_running, read_next_ppm_frame
+from fishao_market.shop.platform.linux import (
+    is_fishao_running,
+    monitor_for_point,
+    read_next_ppm_frame,
+)
 from fishao_market.shop.platform.windows import (
     GWL_EXSTYLE,
+    WDA_EXCLUDEFROMCAPTURE,
     WS_EX_LAYERED,
     WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW,
@@ -38,7 +43,9 @@ from fishao_market.shop.platform.windows import (
     WS_EX_TRANSPARENT,
     WindowsCaptureBackend,
     apply_click_through,
+    exclude_from_capture,
     find_game_window,
+    window_dpi_scale,
 )
 from fishao_market.store import Fish
 
@@ -49,7 +56,7 @@ try:
     from PySide6.QtQml import QQmlApplicationEngine
 
     from fishao_market.shop.renderer import render_hud_image
-    from fishao_market.shop.service import ShopHudService
+    from fishao_market.shop.service import ShopHudService, _TickOutcome, physical_to_logical
     from fishao_market.ui.controller import Market
 
     HAS_QT = True
@@ -341,6 +348,31 @@ class PlatformAdapterTests(unittest.TestCase):
         self.assertEqual(tuple(f1[0, 1]), (4, 5, 6))
         self.assertEqual(tuple(f2[0, 0]), (9, 8, 7))
 
+    def test_windows_dpi_scale_and_capture_exclusion(self):
+        fake_u32 = MagicMock()
+        fake_u32.GetDpiForWindow.return_value = 144
+        self.assertAlmostEqual(window_dpi_scale(4242, user32=fake_u32), 1.5)
+
+        # Unsupported/mocked APIs must never raise and fall back to 100 %.
+        broken = MagicMock()
+        broken.GetDpiForWindow.side_effect = OSError("no dpi")
+        broken.GetDC.return_value = 0
+        self.assertEqual(window_dpi_scale(4242, user32=broken), 1.0)
+
+        fake_u32.SetWindowDisplayAffinity.return_value = 1
+        self.assertTrue(exclude_from_capture(4242, user32=fake_u32))
+        fake_u32.SetWindowDisplayAffinity.assert_called_once_with(4242, WDA_EXCLUDEFROMCAPTURE)
+
+    def test_x11_monitor_for_point(self):
+        monitors = [
+            {"left": 0, "top": 0, "width": 3840, "height": 1080},
+            {"left": 0, "top": 0, "width": 1920, "height": 1080},
+            {"left": 1920, "top": 0, "width": 1920, "height": 1080},
+        ]
+        self.assertIs(monitor_for_point(monitors, 50, 50), monitors[1])
+        self.assertIs(monitor_for_point(monitors, 2000, 600), monitors[2])
+        self.assertIsNone(monitor_for_point(monitors, 9000, 9000))
+
 
 @unittest.skipUnless(HAS_QT, "PySide6 is not installed")
 class ShopHudQtTests(unittest.TestCase):
@@ -394,6 +426,35 @@ class ShopHudQtTests(unittest.TestCase):
             self.assertEqual(ocr.calls, 2)
         finally:
             svc.shutdown()
+
+    def test_error_backoff_keeps_polling_and_recovers(self):
+        svc = ShopHudService(ocr_engine=FakeOcrEngine([]))
+        try:
+            svc._enabled = True
+            svc._timer.setInterval(svc.POLL_MS)
+
+            svc._on_tick(_TickOutcome(shop_open=False, game_running=True, error="capture failed"))
+            self.assertEqual(svc._timer.interval(), svc.ERROR_BACKOFF_MS)
+            self.assertEqual(svc._error, "capture failed")
+            self.assertIn("capture failed", svc._status_text())
+            # Polling stays enabled so the HUD can recover on its own.
+            self.assertTrue(svc._enabled)
+
+            svc._on_tick(_TickOutcome(shop_open=False, game_running=True, error="capture failed"))
+            self.assertEqual(svc._timer.interval(), svc.ERROR_BACKOFF_MS * 2)
+
+            svc._on_tick(_TickOutcome(shop_open=False, game_running=True))
+            self.assertEqual(svc._timer.interval(), svc.POLL_MS)
+            self.assertEqual(svc._error, "")
+            self.assertEqual(svc._error_backoff_ms, 0)
+        finally:
+            svc.shutdown()
+
+    def test_hud_rect_is_converted_from_physical_to_logical_pixels(self):
+        physical = Rect(200, 300, 400, 200)
+        self.assertEqual(physical_to_logical(physical, 1.0), physical)
+        self.assertEqual(physical_to_logical(physical, 1.5), Rect(133, 200, 267, 133))
+        self.assertEqual(physical_to_logical(physical, 2.0), Rect(100, 150, 200, 100))
 
     def test_offscreen_renderer_and_qml_hud_load_without_warnings(self):
         # Verify QPainter renderer produces a crisp non-empty ARGB32 image.

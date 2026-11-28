@@ -4,7 +4,9 @@
 
 - Python **3.11+**
 - PySide6 a závislosti pro herní HUD (`requirements.txt`: `PySide6-Essentials==6.11.3`,
-  `Pillow`, `numpy`, `mss`, `rapidocr-onnxruntime==1.2.3`; na Linuxu navíc `jeepney`)
+  `Pillow==13.0.0`, `numpy==2.5.5`, `mss==10.2.0`, `rapidocr-onnxruntime==1.2.3`,
+  `onnxruntime==1.32.0`, `opencv-python==5.1.0.95`, `pyclipper==1.4.0`,
+  `shapely==2.2.0`; na Linuxu navíc `jeepney==0.9.0`)
 - Na Linuxu (Wayland) pro živé snímání herního HUDu navíc `gst-launch-1.0` s pluginy
   `pipewiresrc` a `pnmenc` (GStreamer `good` + `pipewire`)
 - Pro build: PyInstaller **6.21.0** (instaluje ho build skript)
@@ -91,6 +93,9 @@ dist\windows\FishaoMarket\FishaoMarket.exe --check
 
 Skript vytvoří `.venv`, nainstaluje závislosti a PyInstaller a sestaví
 `dist\windows\FishaoMarket\`. Výsledkem je přenosná složka, ne jeden soubor.
+Build záměrně nesbírá celé balíčky `onnxruntime` a `shapely` (jen hooky a
+potřebné moduly) a vylučuje jejich testovací/nástrojové části, aby se výsledek
+zbytečně nezvětšoval.
 
 ### Linux
 
