@@ -1,0 +1,26 @@
+"""Passive Fishmarket shop detection, OCR and floating HUD support."""
+
+from .analyzer import HudRow, build_hud_rows
+from .detector import DetectedRow, Rect, ShopGeometry, detect_shop_geometry, is_shop_title, list_content_hash, segment_shop_rows
+from .layout import compute_hud_rect
+from .ocr import FishMatcher, OcrBox, OcrEngine, RapidOcrEngine, RecognizedRow, extract_rows_with_ocr, parse_name_and_count
+
+__all__ = [
+    "DetectedRow",
+    "FishMatcher",
+    "HudRow",
+    "OcrBox",
+    "OcrEngine",
+    "RapidOcrEngine",
+    "RecognizedRow",
+    "Rect",
+    "ShopGeometry",
+    "build_hud_rows",
+    "compute_hud_rect",
+    "detect_shop_geometry",
+    "extract_rows_with_ocr",
+    "is_shop_title",
+    "list_content_hash",
+    "parse_name_and_count",
+    "segment_shop_rows",
+]

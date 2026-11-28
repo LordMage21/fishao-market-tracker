@@ -79,6 +79,18 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   změnit globální koeficient (výchozí `0,9`), základy, krok levelu a násobek
   horní hranice. **Obnovit výchozí** vrátí přesně Tracker vzorec a nechá dialog
   otevřený s vyplněnými hodnotami. Nastavení se ukládá i do JSON zálohy.
+- **Herní HUD (Fishmarket):** tlačítko **Herní HUD** v horní liště zapne pasivní
+  sledování herního obchodu (`JOHN'S BIDS FOR TODAY!`). Když ve hře otevřeš obchod,
+  napravo od něj se automaticky objeví kompaktní click-through panel v designu obchodu
+  se zobrazenými rybami: **obrázek ryby → jméno → minimum → změna v % oproti typické
+  ceně → maximum**. Po zavření obchodu panel sám zmizí. Funguje 100 % pasivně ze
+  snímku okna (nezasahuje do hry, paměti ani sítě) a offline OCR (`rapidocr-onnxruntime`)
+  se spouští jen při otevřeném obchodě a při změně seznamu.
+  - **Windows:** automaticky najde okno `FISHAO - Reborn` a zobrazí průhledné
+    click-through okno (`ShopHudWindow.qml`).
+  - **Linux (Wayland / X11):** na Waylandu používá nativní `xdg-desktop-portal`
+    (jednorázový výběr monitoru/okna hry + `gst-launch-1.0` PipeWire stream) a
+    `zwlr_layer_shell_v1` overlay; na X11 používá `mss` a Qt okno.
 - **Aktualizovat ceny z wiki** načte celý trh jedním požadavkem a uloží ceny
   za aktuální tržní den v UTC. Opakované kliknutí ve stejný den dnešní snímek
   nahradí novějšími cenami. Zavřený trh, chybějící ryby a stará odpověď historii
