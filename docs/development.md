@@ -3,7 +3,10 @@
 ## Požadavky
 
 - Python **3.11+**
-- PySide6 (`requirements.txt`, aktuálně `PySide6-Essentials==6.11.3`)
+- PySide6 a závislosti pro herní HUD (`requirements.txt`: `PySide6-Essentials==6.11.3`,
+  `Pillow`, `numpy`, `mss`, `rapidocr-onnxruntime==1.2.3`; na Linuxu navíc `jeepney`)
+- Na Linuxu (Wayland) pro živé snímání herního HUDu navíc `gst-launch-1.0` s pluginy
+  `pipewiresrc` a `pnmenc` (GStreamer `good` + `pipewire`)
 - Pro build: PyInstaller **6.21.0** (instaluje ho build skript)
 - Windows nebo Linux; UI testy umí běžet headless
 
@@ -55,6 +58,7 @@ python3 -m unittest discover -s tests
 - `tests/test_market.py` pokrývá store, zdroje, parsery, zálohy a výpočty.
 - `tests/test_estimate.py` pokrývá vzorec a metadata.
 - `tests/test_timeline.py` pokrývá vzorkování grafu.
+- `tests/test_shop.py` pokrývá detekci obchodu, OCR/párování (včetně jednociferných cen), rozvržení HUDu, renderer a mockované Windows/Linux adaptéry.
 - `tests/test_ui.py` používá Qt Quick v režimu `offscreen`; pokud PySide6 není
   dostupné, testy se přeskočí.
 

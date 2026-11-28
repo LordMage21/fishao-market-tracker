@@ -15,6 +15,7 @@ vykresluje a posílá uživatelské akce zpět.
 | `qml/VariantSwitch.qml` | Přepínač Běžné/Zářivé. |
 | `qml/RarityStars.qml` | Pět hvězd pro vzácnost, plné zlaté a prázdné šedé. |
 | `qml/Theme.qml` | Barevná paleta a základní vizuální konstanty. |
+| `qml/ShopHudWindow.qml` | Pasivní bezrámečkové click-through HUD okno v designu herního obchodu (Windows / X11). |
 | `qml/qmldir` | Registrace QML modulu. |
 
 `Market` se do QML vkládá jako kontextová proměnná `market`. QML nesmí

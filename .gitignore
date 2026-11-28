@@ -1,7 +1,48 @@
+# Python
 __pycache__/
 *.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
 .venv/
 .venv-linux/
+.venv-*/
+venv/
+
+# Build & packaging
 build/
 dist/
 *.spec
+
+# Local databases, logs, backups & debug captures
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.db
+*.log
+*.bak
+backups/
+captures/
+screenshots/
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# Local agent instructions & tool configs
+AGENTS.md
+CLAUDE.md
+.cursor/
+.claude/
+.gemini/

@@ -57,6 +57,22 @@ EXTRA = {
     "clear": ("Vymazat hledání", "Clear search"),
     "manual_allow": ("Nahradit případný dřívější ruční záznam či cenu Trackeru", "Replace an existing manual or Tracker price"),
     "restore_title": ("Obnovit lokální kopii?", "Restore the local copy?"),
+    "hud_title": ("Fishmarket HUD", "Fishmarket HUD"),
+    "hud_button_off": ("Herní HUD: vyp", "Game HUD: off"),
+    "hud_button_on": ("● Herní HUD: zap", "● Game HUD: on"),
+    "hud_button_hint": ("Automaticky zobrazí ceny viditelných ryb vedle obchodu ve hře.",
+                        "Automatically shows prices of visible fish beside the in-game shop."),
+    "hud_off": ("Herní HUD vypnutý.", "Game HUD is off."),
+    "hud_selecting": ("HUD: vyber okno nebo obrazovku FISHAO…", "HUD: select the FISHAO window or screen…"),
+    "hud_waiting_game": ("HUD aktivní – čekám na spuštění FISHAO.", "HUD active – waiting for FISHAO."),
+    "hud_watching": ("HUD aktivní – čekám na otevření obchodu.", "HUD active – waiting for the shop."),
+    "hud_open": ("HUD: obchod detekován.", "HUD: shop detected."),
+    "hud_error": ("Herní HUD chyba", "Game HUD error"),
+    "hud_empty": ("Žádné rozpoznané ryby.", "No recognized fish."),
+    "hud_col_fish": ("Ryba", "Fish"),
+    "hud_col_min": ("Min", "Min"),
+    "hud_col_change": ("vs. typická", "vs. typical"),
+    "hud_col_max": ("Max", "Max"),
 }
 
 

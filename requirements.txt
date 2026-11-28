@@ -1,1 +1,6 @@
 PySide6-Essentials==6.11.3
+Pillow>=10.0.0
+numpy>=1.26.0
+mss>=9.0.0
+rapidocr-onnxruntime==1.2.3
+jeepney>=0.8.0; sys_platform == "linux"
