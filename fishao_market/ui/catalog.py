@@ -4,7 +4,7 @@ from PySide6.QtCore import QAbstractListModel, QModelIndex, Property, Qt, Signal
 
 from ..estimate import default_config, estimate
 from ..store import normalize
-from .strings import price
+from .strings import percent, price
 
 
 class Catalog(QAbstractListModel):
@@ -15,7 +15,7 @@ class Catalog(QAbstractListModel):
     reordered = Signal()
     _roles = {int(Qt.ItemDataRole.UserRole) + i: name for i, name in enumerate(
         ("fishId", "fishName", "otherName", "observedText", "typicalText", "estimateText",
-         "customText", "days", "latest"), 1
+         "customText", "days", "latest", "todayText", "changeText", "todayTone", "changeTone"), 1
     )}
 
     def __init__(self, parent=None):
@@ -50,9 +50,27 @@ class Catalog(QAbstractListModel):
         if name == "customText":
             custom = self.custom_values.get(row.id)
             return price(custom, self.lang) if custom else "—"
+        if name == "todayText":
+            if row.today is None:
+                return "—"
+            tone = self._tone(row.today, row.previous)
+            arrow = "▲ " if tone == "up" else "▼ " if tone == "down" else ""
+            return arrow + price(row.today, self.lang)
+        if name == "changeText":
+            return percent(row.change, self.lang) if row.change is not None else "—"
+        if name == "todayTone":
+            return self._tone(row.today, row.previous)
+        if name == "changeTone":
+            return self._tone(round(row.change, 1) if row.change is not None else None, 0)
         if name in ("observedText", "typicalText", "estimateText"):
             return price(getattr(row, name.removesuffix("Text")), self.lang)
         return None
+
+    @staticmethod
+    def _tone(value, reference):
+        if value is None or reference is None:
+            return ""
+        return "up" if value > reference else "down" if value < reference else ""
 
     count = Property(int, lambda self: len(self.visible), notify=countsChanged)
     total = Property(int, lambda self: len(self.rows), notify=countsChanged)
@@ -76,7 +94,8 @@ class Catalog(QAbstractListModel):
 
     @Slot(str)
     def sortBy(self, key):
-        if key not in ("name", "typical", "observed", "estimate", "custom", "days", "latest"):
+        if key not in ("name", "typical", "observed", "estimate", "custom", "days", "latest",
+                       "today", "change"):
             return
         self.desc = not self.desc if self.key == key else key != "name"
         self.key = key

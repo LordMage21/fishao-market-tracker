@@ -12,5 +12,7 @@ QtObject {
     readonly property color paper: "#ffffff"
     readonly property color blue: "#426797"
     readonly property color violet: "#755692"
+    readonly property color up: "#2f7d5b"
+    readonly property color down: "#b3453a"
     readonly property color danger: "#944636"
 }

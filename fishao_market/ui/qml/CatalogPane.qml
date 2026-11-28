@@ -8,11 +8,13 @@ Rectangle {
     required property var market
     signal customEstimateRequested()
     readonly property var w: market.words
-    readonly property bool rangeColumn: width >= 455
-    readonly property bool daysColumn: width >= 590
+    readonly property bool rangeColumn: width >= 1020
+    readonly property bool daysColumn: width >= 900
     readonly property bool estimateColumn: width >= 745
     readonly property bool customColumn: width >= 820
-    readonly property bool dateColumn: width >= 1040
+    readonly property bool todayColumn: width >= 560
+    readonly property bool changeColumn: width >= 660
+    readonly property bool dateColumn: width >= 1120
     readonly property int rowHeight: 52
     property var savedAnchor: null
     property var returnAnchor: null
@@ -36,6 +38,9 @@ Rectangle {
         if (id < 0) return
         if (market.detailId < 0) returnAnchor = anchor()
         market.openFish(id)
+    }
+    function toneColor(tone) {
+        return tone === "up" ? Theme.up : tone === "down" ? Theme.down : Theme.muted
     }
     // Scene coordinates of a row's center, for tests that simulate a real click.
     property int testIndex: -1
@@ -120,21 +125,31 @@ Rectangle {
                     spacing: 8
                     ActionButton {
                         objectName: "wikiAction"
-                        text: pane.w.wiki
+                        text: pane.market.wikiCooldown > 0
+                              ? pane.w.wiki_wait.replace("{seconds}", pane.market.wikiCooldown)
+                              : pane.w.wiki
+                        hint: pane.market.wikiCooldown > 0
+                              ? pane.w.cooldown_hint.replace("{seconds}", pane.market.wikiCooldown)
+                              : ""
                         primary: true
                         font.pixelSize: 13
                         Layout.preferredWidth: 178
                         Layout.fillWidth: false
-                        enabled: pane.market.ready && !pane.market.busy
+                        enabled: pane.market.ready && !pane.market.busy && pane.market.wikiCooldown === 0
                         onClicked: pane.market.updateFrom("wiki")
                     }
                     ActionButton {
                         objectName: "trackerAction"
-                        text: pane.w.tracker
+                        text: pane.market.trackerCooldown > 0
+                              ? pane.w.tracker_wait.replace("{seconds}", pane.market.trackerCooldown)
+                              : pane.w.tracker
+                        hint: pane.market.trackerCooldown > 0
+                              ? pane.w.cooldown_hint.replace("{seconds}", pane.market.trackerCooldown)
+                              : ""
                         font.pixelSize: 13
                         Layout.preferredWidth: 168
                         Layout.fillWidth: false
-                        enabled: pane.market.ready && !pane.market.busy
+                        enabled: pane.market.ready && !pane.market.busy && pane.market.trackerCooldown === 0
                         onClicked: pane.market.updateFrom("tracker")
                     }
                     ActionButton {
@@ -197,6 +212,16 @@ Rectangle {
             RowLayout {
                 anchors.fill: parent; anchors.leftMargin: 16; anchors.rightMargin: 22; spacing: 10
                 Heading { field: "name"; text: pane.w.name; Layout.fillWidth: true }
+                Heading {
+                    objectName: "todayHeading"
+                    field: "today"; text: pane.w.today
+                    visible: pane.todayColumn; Layout.preferredWidth: 100
+                }
+                Heading {
+                    objectName: "changeHeading"
+                    field: "change"; text: pane.w.change_typical
+                    visible: pane.changeColumn; Layout.preferredWidth: 110
+                }
                 Heading { field: "typical"; text: pane.w.typical; Layout.preferredWidth: 100 }
                 Heading { field: "observed"; text: pane.w.observed; visible: pane.rangeColumn; Layout.preferredWidth: 119 }
                 Heading { field: "estimate"; text: pane.w.estimate; visible: pane.estimateColumn; Layout.preferredWidth: 113 }
@@ -234,6 +259,10 @@ Rectangle {
                     required property string observedText
                     required property string estimateText
                     required property string customText
+                    required property string todayText
+                    required property string changeText
+                    required property string todayTone
+                    required property string changeTone
                     required property int days
                     required property string latest
                     readonly property bool picked: pane.market.selectedId === fishId
@@ -241,7 +270,7 @@ Rectangle {
                     leftPadding: 16; rightPadding: 22; topPadding: 0; bottomPadding: 0
                     hoverEnabled: true
                     focusPolicy: Qt.NoFocus
-                    Accessible.name: fishName + ", " + typicalText
+                    Accessible.name: fishName + ", " + pane.w.today + " " + todayText + ", " + pane.w.change_typical + " " + changeText
                     // One click opens the fish detail; openFish selects the row too.
                     onClicked: pane.openFish(fishId)
                     background: Rectangle {
@@ -261,6 +290,16 @@ Rectangle {
                                 Layout.fillWidth: true; text: "#" + row.fishId + (row.otherName !== row.fishName ? "  ·  " + row.otherName : "")
                                 color: Theme.muted; font.pixelSize: 11; elide: Text.ElideRight
                             }
+                        }
+                        Value {
+                            text: row.todayText; visible: pane.todayColumn
+                            Layout.preferredWidth: 100; font.weight: Font.DemiBold
+                            color: pane.toneColor(row.todayTone)
+                        }
+                        Value {
+                            text: row.changeText; visible: pane.changeColumn
+                            Layout.preferredWidth: 110; font.weight: Font.DemiBold
+                            color: pane.toneColor(row.changeTone)
                         }
                         Value { text: row.typicalText; font.weight: Font.DemiBold; Layout.preferredWidth: 100 }
                         Value { text: row.observedText; visible: pane.rangeColumn; Layout.preferredWidth: 119 }
