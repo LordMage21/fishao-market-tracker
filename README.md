@@ -4,6 +4,11 @@ Offline přehled výkupních cen pro fanouškovský remake FISHAO. Aplikace při
 spuštění internet nepotřebuje, nevyžaduje účet a nic sama nestahuje na pozadí.
 Rozhraní je postavené na **PySide6 + Qt Quick (QML)**.
 
+## Dokumentace
+
+Dokumentace pro vývojáře a přispěvatele je ve složce [`docs/`](docs/README.md):
+architektura, datový model a zdroje, UI, vývoj a pravidla pro přispívání.
+
 ## Spuštění
 
 **Windows**
@@ -128,7 +133,7 @@ ale čtečku může být potřeba upravit.
 | Akce | Počet požadavků |
 |---|---:|
 | Aktualizovat ceny z wiki | **1** (celý trh) |
-| Synchronizace katalogu | **4** (stránka, core, data ryb, překlady), jen ručně |
+| Synchronizace katalogu | **4** assety (+1 pro dnešní ceny, pokud dnes už snímek existuje), jen ručně |
 | Tracker – odhady | **2** (stránka + jeden soubor) |
 | Tracker – historie | **1 na neuzavřený měsíc** |
 
@@ -159,6 +164,9 @@ dist/linux/FishaoMarket/FishaoMarket --check
 distribuci; pro jiné distribuce doporučujeme spuštění ze zdrojů. Při sestavování
 pod WSL lze nastavit `FISHAO_BUILD_VENV` na cestu k virtuálnímu prostředí na
 linuxovém disku.
+
+Podrobnější vývojářský průvodce, architektura, datový model a pravidla pro
+přispívání jsou v [`docs/`](docs/README.md).
 
 Zdrojové soubory rozhraní jsou v `fishao_market/ui/`; QML komponenty v
 `fishao_market/ui/qml/`. Testy rozhraní (`tests/test_ui.py`) běží bez displeje
