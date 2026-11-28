@@ -54,8 +54,8 @@ při vytváření úplně první databáze a zůstává nedotčená.
 `Store.summaries()` počítá pro každou variantu:
 
 - **pozorované rozpětí**: min–max při alespoň 2 dnech,
-- **typická cena**: medián při alespoň 3 dnech (včetně dnešní ceny, pokud
-  existuje),
+- **typická cena**: medián ze všech zaznamenaných cen (už od prvního záznamu,
+  včetně dnešní ceny, pokud existuje),
 - **dnešní cena**: přesná cena aktuálního tržního dne,
 - **předchozí cena**: poslední záznam před dnešním dnem,
 - **změna**: `(dnešní − typická) / typická × 100`, pokud existují obě hodnoty.

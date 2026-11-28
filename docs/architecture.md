@@ -34,7 +34,7 @@ QML nikdy nevolá SQLite ani síť přímo. Vidí pouze vlastnosti a sloty objek
 | `fishao_market/store.py` | SQLite schéma, transakce, importy, export/restore záloh, výpočet statistik a sloupců tabulky. |
 | `fishao_market/sources.py` | Čtení wiki a Trackeru, parsování HTML/JS/CSV, limit velikosti odpovědi, chybové typy. Nikdy nespouští stažené skripty. |
 | `fishao_market/estimate.py` | Vzorec vlastního odhadu, validace konfigurace a načtení `fish_meta.json`. |
-| `fishao_market/timeline.py` | Vzorkování historie pro vykreslení grafu (`sample_runs`, `nearest`). `Viewport` je testovaná pomocná utilita, aktuální UI zoom/posun nenabízí. |
+| `fishao_market/timeline.py` | Vzorkování historie pro vykreslení grafu (`sample_runs`, `nearest`). `Viewport` je testovaná pomocná utilita; aktuální UI zoom nenabízí, historii posouvá vodorovně. |
 | `fishao_market/text.py` | Společné texty a formátování použitelné i mimo Qt. |
 | `fishao_market/ui/app.py` | Vytvoření `QGuiApplication`, načtení QML, volba databázových cest, `--check`, volitelný log. |
 | `fishao_market/ui/controller.py` | `QObject` `Market`: vlastnosti pro QML, fronty úloh, přepínání jazyka a variant, 60s cooldowny. |
