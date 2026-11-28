@@ -25,6 +25,12 @@ SWP_NOACTIVATE = 0x0010
 SWP_SHOWWINDOW = 0x0040
 SWP_FRAMECHANGED = 0x0020
 
+# SetWindowDisplayAffinity(): keep the click-through HUD out of screen captures.
+WDA_NONE = 0x00000000
+WDA_MONITOR = 0x00000001
+WDA_EXCLUDEFROMCAPTURE = 0x00000011
+LOGPIXELSX = 88
+
 
 class _POINT(ctypes.Structure):
     _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
@@ -127,6 +133,55 @@ def apply_click_through(hwnd: int, user32=None) -> bool:
     return True
 
 
+def exclude_from_capture(hwnd: int, user32=None) -> bool:
+    """Hide the HUD window from ``mss``/BitBlt captures to prevent feedback loops.
+
+    ``WDA_EXCLUDEFROMCAPTURE`` requires Windows 10 2004+; older systems fall back
+    to ``WDA_MONITOR`` (the window shows up black in captures but is still visible
+    on screen).
+    """
+    u32 = _get_user32(user32)
+    if u32 is None or not hwnd:
+        return False
+    try:
+        set_affinity = getattr(u32, "SetWindowDisplayAffinity", None)
+        if set_affinity is None:
+            return False
+        if bool(set_affinity(hwnd, WDA_EXCLUDEFROMCAPTURE)):
+            return True
+        return bool(set_affinity(hwnd, WDA_MONITOR))
+    except Exception:
+        return False
+
+
+def window_dpi_scale(hwnd: int, user32=None) -> float:
+    """Return the physical/logical pixel ratio of the monitor hosting ``hwnd``."""
+    u32 = _get_user32(user32)
+    if u32 is None or not hwnd:
+        return 1.0
+    get_dpi = getattr(u32, "GetDpiForWindow", None)
+    if callable(get_dpi):
+        try:
+            dpi = int(get_dpi(hwnd))
+        except (TypeError, ValueError, OSError):
+            dpi = 0
+        # A sane API exists but returned garbage (or a test double): stay at 100 %.
+        return dpi / 96.0 if 48 <= dpi <= 960 else 1.0
+    # Fallback for Windows < 10 1607, where GetDpiForWindow is unavailable.
+    try:
+        gdi32 = ctypes.windll.gdi32
+        dc = u32.GetDC(hwnd)
+        if not dc:
+            return 1.0
+        try:
+            dpi = int(gdi32.GetDeviceCaps(dc, LOGPIXELSX))
+        finally:
+            u32.ReleaseDC(hwnd, dc)
+        return dpi / 96.0 if 48 <= dpi <= 960 else 1.0
+    except Exception:
+        return 1.0
+
+
 class WindowsCaptureBackend:
     """Captures the FISHAO client area on Windows via Win32 + mss."""
 
@@ -171,7 +226,7 @@ class WindowsCaptureBackend:
     def grab_frame(self) -> CapturedFrame | None:
         if not self._active:
             return None
-        _, info = find_game_window(self._user32)
+        hwnd, info = find_game_window(self._user32)
         if not info.running or not info.visible or info.width < 200 or info.height < 200:
             return None
 
@@ -188,4 +243,9 @@ class WindowsCaptureBackend:
         # mss returns BGRA bytes; convert to contiguous RGB.
         bgra = np.frombuffer(shot.bgra, dtype=np.uint8).reshape((shot.height, shot.width, 4))
         rgb = bgra[:, :, 2::-1].copy()
-        return CapturedFrame(rgb=rgb, origin_x=info.x, origin_y=info.y)
+        return CapturedFrame(
+            rgb=rgb,
+            origin_x=info.x,
+            origin_y=info.y,
+            dpr=window_dpi_scale(hwnd, self._user32),
+        )

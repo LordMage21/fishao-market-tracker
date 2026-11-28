@@ -83,6 +83,52 @@ def _is_wayland_session() -> bool:
     return bool(os.environ.get("WAYLAND_DISPLAY")) and os.environ.get("XDG_SESSION_TYPE", "wayland") != "x11"
 
 
+def monitor_for_point(monitors, x: int, y: int):
+    """Return the ``mss`` monitor dict containing desktop point ``(x, y)``.
+
+    Index 0 in ``mss`` is the union of all monitors, so it is only used when no
+    real monitor overlaps the point.
+    """
+    for mon in monitors[1:] if len(monitors) > 1 else monitors:
+        left, top = int(mon["left"]), int(mon["top"])
+        if left <= x < left + int(mon["width"]) and top <= y < top + int(mon["height"]):
+            return mon
+    return None
+
+
+def _xdotool_game_center() -> tuple[int, int] | None:
+    """Best-effort X11 lookup of the FISHAO window centre using ``xdotool``."""
+    exe = shutil.which("xdotool")
+    if exe is None:
+        return None
+    for pattern in ("FISHAO - Reborn", "FISHAO"):
+        try:
+            proc = subprocess.run(
+                [exe, "search", "--name", pattern, "getwindowgeometry", "--shell"],
+                capture_output=True,
+                text=True,
+                timeout=2.0,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if proc.returncode != 0 or not proc.stdout.strip():
+            continue
+        block: dict[str, int] = {}
+        for line in proc.stdout.splitlines():
+            key, _, value = line.partition("=")
+            if key == "WINDOW":
+                if block:
+                    break
+                continue
+            try:
+                block[key] = int(value)
+            except ValueError:
+                continue
+        if {"X", "Y", "WIDTH", "HEIGHT"} <= block.keys():
+            return block["X"] + block["WIDTH"] // 2, block["Y"] + block["HEIGHT"] // 2
+    return None
+
+
 class LinuxCaptureBackend:
     """Captures FISHAO frames on Linux (Wayland ScreenCast+PipeWire or X11 mss)."""
 
@@ -101,6 +147,9 @@ class LinuxCaptureBackend:
         self._session_path: str | None = None
         self._sct = None
         self._use_x11 = False
+        self._x11_monitor = None
+        self._x11_monitor_at = 0.0
+        self._x11_monitor_ttl = 15.0
 
     def _token_path(self) -> Path | None:
         if self._data_dir is None:
@@ -390,6 +439,8 @@ class LinuxCaptureBackend:
             except Exception:
                 pass
             self._sct = None
+        self._x11_monitor = None
+        self._x11_monitor_at = 0.0
 
     def is_ready(self) -> bool:
         if self._use_x11:
@@ -399,6 +450,35 @@ class LinuxCaptureBackend:
     def game_state(self) -> GameWindowInfo:
         running = is_fishao_running(self._proc_root)
         return GameWindowInfo(running=running, visible=running, focused=running)
+
+    def _pick_x11_monitor(self):
+        """Choose the monitor hosting the game (cached briefly to avoid ``xdotool`` churn)."""
+        import time
+
+        now = time.monotonic()
+        if self._x11_monitor is not None and now - self._x11_monitor_at < self._x11_monitor_ttl:
+            return self._x11_monitor
+
+        monitors = self._sct.monitors
+        chosen = None
+        override = os.environ.get("FISHAO_X11_MONITOR")
+        if override is not None:
+            try:
+                index = int(override)
+            except ValueError:
+                index = -1
+            if 0 <= index < len(monitors):
+                chosen = monitors[index]
+        if chosen is None:
+            center = _xdotool_game_center()
+            if center is not None:
+                chosen = monitor_for_point(monitors, *center)
+        if chosen is None:
+            chosen = monitors[1] if len(monitors) > 1 else monitors[0]
+
+        self._x11_monitor = chosen
+        self._x11_monitor_at = now
+        return chosen
 
     def grab_frame(self) -> CapturedFrame | None:
         if not self.is_ready():
@@ -410,7 +490,7 @@ class LinuxCaptureBackend:
                 import mss
 
                 self._sct = mss.mss()
-            mon = self._sct.monitors[1] if len(self._sct.monitors) > 1 else self._sct.monitors[0]
+            mon = self._pick_x11_monitor()
             shot = self._sct.grab(mon)
             bgra = np.frombuffer(shot.bgra, dtype=np.uint8).reshape((shot.height, shot.width, 4))
             rgb = bgra[:, :, 2::-1].copy()

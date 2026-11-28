@@ -15,6 +15,8 @@ class CapturedFrame:
     origin_y: int = 0
     monitor_x: int | None = None
     monitor_y: int | None = None
+    # Physical pixels per device-independent pixel of the captured screen.
+    dpr: float = 1.0
 
 
 @dataclass(frozen=True)
