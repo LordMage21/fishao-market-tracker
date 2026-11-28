@@ -11,10 +11,16 @@ if errorlevel 1 exit /b 1
   --distpath "dist\windows" --workpath "build\windows" --specpath "build\windows" ^
   --collect-all PySide6 ^
   --collect-all rapidocr_onnxruntime ^
-  --collect-all pyclipper ^
-  --collect-all shapely ^
-  --collect-all onnxruntime ^
   --hidden-import mss ^
+  --hidden-import numpy ^
+  --hidden-import onnxruntime ^
+  --hidden-import pyclipper ^
+  --hidden-import shapely ^
+  --exclude-module shapely.tests ^
+  --exclude-module shapely.plotting ^
+  --exclude-module onnxruntime.tools ^
+  --exclude-module onnxruntime.transformers ^
+  --exclude-module onnxruntime.quantization ^
   --add-data "%CD%\fishao_market\seed.json;fishao_market" ^
   --add-data "%CD%\fishao_market\fish_meta.json;fishao_market" ^
   --add-data "%CD%\fishao_market\tracker-2026-11-26.csv;fishao_market" ^

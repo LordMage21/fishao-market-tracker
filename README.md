@@ -87,10 +87,19 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   snímku okna (nezasahuje do hry, paměti ani sítě) a offline OCR (`rapidocr-onnxruntime`)
   se spouští jen při otevřeném obchodě a při změně seznamu.
   - **Windows:** automaticky najde okno `FISHAO - Reborn` a zobrazí průhledné
-    click-through okno (`ShopHudWindow.qml`).
+    click-through okno (`ShopHudWindow.qml`). Souřadnice se přepočítávají podle
+    DPI monitoru (125 %, 150 %, … se nepomíchají) a HUD je vyloučený ze snímání
+    obrazovky (`WDA_EXCLUDEFROMCAPTURE`), takže se detektor nevidí sám.
   - **Linux (Wayland / X11):** na Waylandu používá nativní `xdg-desktop-portal`
     (jednorázový výběr monitoru/okna hry + `gst-launch-1.0` PipeWire stream) a
     `zwlr_layer_shell_v1` overlay; na X11 používá `mss` a Qt okno.
+    - Wayland overlay vyžaduje kompozitor s `zwlr_layer_shell_v1` (KDE Plasma,
+      Hyprland, Sway, …). Na GNOME se HUD zobrazí jako běžné Qt okno a nad
+      fullscreen hrou nemusí zůstat navrchu.
+    - Na X11 se snímá monitor, na kterém leží okno hry (hledá se přes `xdotool`,
+      pokud je nainstalovaný). Monitor lze vynutit proměnnou
+      `FISHAO_X11_MONITOR` s indexem podle `mss` (`1` = první monitor, `0` =
+      všechny dohromady); bez `xdotool` se použije primární monitor.
 - **Aktualizovat ceny z wiki** načte celý trh jedním požadavkem a uloží ceny
   za aktuální tržní den v UTC. Opakované kliknutí ve stejný den dnešní snímek
   nahradí novějšími cenami. Zavřený trh, chybějící ryby a stará odpověď historii

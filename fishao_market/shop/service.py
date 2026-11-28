@@ -26,6 +26,18 @@ from .platform.base import CaptureBackend, CapturedFrame
 from .renderer import render_hud_image
 
 
+def physical_to_logical(rect: Rect, dpr: float) -> Rect:
+    """Convert a physical-pixel rect from screen capture to Qt logical coordinates."""
+    if not dpr or dpr <= 1.0:
+        return rect
+    return Rect(
+        round(rect.x / dpr),
+        round(rect.y / dpr),
+        max(1, round(rect.width / dpr)),
+        max(1, round(rect.height / dpr)),
+    )
+
+
 @dataclass(frozen=True)
 class _TickOutcome:
     shop_open: bool
@@ -56,6 +68,8 @@ class ShopHudService(QObject):
     POLL_MS = 450
     IDLE_POLL_MS = 1800
     CLOSE_DEBOUNCE = 2
+    ERROR_BACKOFF_MS = 5000
+    ERROR_BACKOFF_MAX_MS = 30000
 
     def __init__(
         self,
@@ -87,6 +101,8 @@ class ShopHudService(QObject):
         self._game_running = False
         self._shop_open = False
         self._error = ""
+        self._error_backoff_ms = 0
+        self._last_worker_error = ""
         self._status_key = "hud_off"
 
         self._hud_rect = Rect(0, 0, 380, 190)
@@ -200,6 +216,7 @@ class ShopHudService(QObject):
             return
 
         self._reset_worker_state()
+        self._error_backoff_ms = 0
         self._awaiting_capture = True
         self._status_key = "hud_selecting"
         self.stateChanged.emit()
@@ -210,11 +227,13 @@ class ShopHudService(QObject):
 
     @Slot(int)
     def attachNativeWindow(self, win_id: int) -> None:
-        """Apply platform click-through window styles when using ShopHudWindow.qml."""
+        """Apply platform click-through/anti-capture styles when using ShopHudWindow.qml."""
         if sys.platform == "win32" and win_id:
-            from .platform.windows import apply_click_through
+            from .platform.windows import apply_click_through, exclude_from_capture
 
             apply_click_through(int(win_id))
+            # Keep the overlay out of mss captures so the detector never sees itself.
+            exclude_from_capture(int(win_id))
 
     def _probe_wayland_overlay(self) -> None:
         if self._wayland_probed:
@@ -295,9 +314,14 @@ class ShopHudService(QObject):
     def _run_tick(self, capture: CaptureBackend, matcher: FishMatcher | None) -> None:
         try:
             outcome = self._evaluate_tick(capture, matcher)
+            self._last_worker_error = ""
         except Exception as exc:
-            print(f"[ShopHud] worker error: {exc!r}", file=sys.stderr)
-            outcome = _TickOutcome(shop_open=False, game_running=True, error=str(exc))
+            message = str(exc) or repr(exc)
+            # Log each distinct failure once instead of on every poll tick.
+            if message != self._last_worker_error:
+                print(f"[ShopHud] worker error: {exc!r}", file=sys.stderr)
+                self._last_worker_error = message
+            outcome = _TickOutcome(shop_open=False, game_running=True, error=message)
         if not self._closed:
             self._tickDelivered.emit(outcome)
 
@@ -355,7 +379,11 @@ class ShopHudService(QObject):
             else []
         )
         self._worker_last_hash = digest
-        hud_rect = compute_hud_rect(frame.origin_x, frame.origin_y, geom, len(recognized))
+        # Capture coordinates are physical pixels; QML windows use logical pixels.
+        hud_rect = physical_to_logical(
+            compute_hud_rect(frame.origin_x, frame.origin_y, geom, len(recognized)),
+            frame.dpr,
+        )
         return _TickOutcome(
             shop_open=True,
             unchanged=False,
@@ -385,10 +413,19 @@ class ShopHudService(QObject):
         if outcome.error:
             self._error = outcome.error
             self._hide_hud()
+            # Back off exponentially instead of retrying a failing capture/OCR
+            # every 450 ms; polling keeps running so the HUD recovers by itself.
+            self._error_backoff_ms = min(
+                self.ERROR_BACKOFF_MAX_MS,
+                max(self.ERROR_BACKOFF_MS, self._error_backoff_ms * 2),
+            )
+            if self._timer.interval() != self._error_backoff_ms:
+                self._timer.setInterval(self._error_backoff_ms)
             self.stateChanged.emit()
             return
         if self._error:
             self._error = ""
+        self._error_backoff_ms = 0
 
         # Adjust polling interval dynamically (slow when idle, snappy when game runs).
         target_ms = self.POLL_MS if outcome.game_running else self.IDLE_POLL_MS
