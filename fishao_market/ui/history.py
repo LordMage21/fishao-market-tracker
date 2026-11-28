@@ -82,6 +82,29 @@ class History(QObject):
                 "value": price(row.price, self.lang),
                 "source": self.words["chart_source_" + row.source]}
 
+    @Slot(float, float, result="QVariantMap")
+    def band_hover(self, value, tolerance):
+        hits = []
+        if self.data.estimate:
+            self._band_hits(hits, self.data.estimate, "estimate", value, tolerance)
+        if self.custom_estimate:
+            self._band_hits(hits, self.custom_estimate, "custom", value, tolerance)
+        if not hits:
+            return {}
+        _, _, key, edge, amount = min(hits)
+        text = price(amount, self.lang)
+        return {"price": amount, "value": text,
+                "label": self.words[f"chart_{key}_{edge}"].format(price=text),
+                "band": key, "edge": edge}
+
+    @staticmethod
+    def _band_hits(hits, band, key, value, tolerance):
+        priority = 0 if key == "estimate" else 1
+        for edge, amount in (("bottom", band[0]), ("top", band[1])):
+            distance = abs(value - amount)
+            if distance <= tolerance:
+                hits.append((distance, priority, key, edge, amount))
+
     @Slot(int, result="QVariantMap")
     def frame(self, pixels):
         pixels = max(1, pixels)
@@ -108,9 +131,11 @@ class History(QObject):
         if self.typical is not None:
             level(self.typical, "typical", self.typical)
         if estimate:
-            level(sum(estimate) / 2, "estimate", estimate)
+            center = sum(estimate) / 2
+            level(center, "estimate", center)
         if custom:
-            level(sum(custom) / 2, "custom", custom)
+            center = sum(custom) / 2
+            level(center, "custom", center)
         runs = sample_runs(self.offsets, self.prices, 0, self.total, pixels)
         return {"low": low, "high": high, "band": list(estimate or ()),
                 "customBand": list(custom or ()), "levels": levels,
