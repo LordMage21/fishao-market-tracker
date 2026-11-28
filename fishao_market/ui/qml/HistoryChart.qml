@@ -37,7 +37,7 @@ Item {
     }
     function levelColor(key) {
         return key === "min" ? "#80603d" : key === "max" ? "#a04b35"
-             : key === "typical" ? "#755692" : key === "custom" ? Theme.violet : Theme.blue
+             : key === "typical" ? Theme.muted : key === "custom" ? Theme.blue : Theme.violet
     }
     // Qt Canvas does not implement ctx.roundRect, so build the path manually.
     function roundedPath(ctx, x, y, w, h, r) {
@@ -155,23 +155,17 @@ Item {
             // X axis baseline.
             ctx.strokeStyle = "#b9cbc6"
             ctx.beginPath(); ctx.moveTo(L, B); ctx.lineTo(R, B); ctx.stroke()
-            // Tracker estimate band.
+            // Tracker estimate band: fill only, no outline.
             if (f.band.length === 2) {
                 const y1 = chart.py(f.band[1]), y0 = chart.py(f.band[0])
-                ctx.fillStyle = "#e7eefc"
+                ctx.fillStyle = "#efe9f6"
                 ctx.fillRect(L, y1, R - L, Math.max(2, y0 - y1))
-                ctx.strokeStyle = Theme.blue; ctx.setLineDash([2, 4])
-                for (const y of [y0, y1]) { ctx.beginPath(); ctx.moveTo(L, y); ctx.lineTo(R, y); ctx.stroke() }
-                ctx.setLineDash([])
             }
-            // Custom estimate band, always visible even when it matches Tracker.
+            // Custom estimate band: fill only, translucent enough for overlaps.
             if (f.customBand.length === 2) {
                 const y1 = chart.py(f.customBand[1]), y0 = chart.py(f.customBand[0])
-                ctx.fillStyle = "rgba(117, 86, 146, 0.07)"
+                ctx.fillStyle = "rgba(66, 103, 151, 0.07)"
                 ctx.fillRect(L, y1, R - L, Math.max(2, y0 - y1))
-                ctx.strokeStyle = Theme.violet; ctx.setLineDash([6, 3])
-                for (const y of [y0, y1]) { ctx.beginPath(); ctx.moveTo(L, y); ctx.lineTo(R, y); ctx.stroke() }
-                ctx.setLineDash([])
             }
             // min/max/median/estimate reference lines.
             for (const level of f.levels) {
@@ -205,28 +199,36 @@ Item {
             ctx.restore()
             // Hover crosshair, price line and tooltip, clamped to the visible viewport.
             const h = chart.hover
-            if (h.x !== undefined) {
+            if (h.price !== undefined) {
                 const x = chart.px(h.x), y = chart.py(h.price)
-                ctx.strokeStyle = Theme.teal; ctx.lineWidth = 1; ctx.setLineDash([5, 4])
+                const bandHover = h.band !== undefined
+                const lineColor = h.band === "custom" ? Theme.blue
+                                : h.band === "estimate" ? Theme.violet : Theme.teal
+                ctx.strokeStyle = lineColor; ctx.lineWidth = 1; ctx.setLineDash([5, 4])
                 ctx.beginPath(); ctx.moveTo(L, y); ctx.lineTo(R, y); ctx.stroke()
                 ctx.setLineDash([])
-                ctx.strokeStyle = "#778e9a"; ctx.setLineDash([2, 3])
-                ctx.beginPath(); ctx.moveTo(x, T); ctx.lineTo(x, B); ctx.stroke()
-                ctx.setLineDash([])
-                ctx.fillStyle = Theme.teal; ctx.strokeStyle = Theme.paper; ctx.lineWidth = 2
-                ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
-                const title = h.label, sub = h.source
+                if (!bandHover) {
+                    ctx.strokeStyle = "#778e9a"; ctx.setLineDash([2, 3])
+                    ctx.beginPath(); ctx.moveTo(x, T); ctx.lineTo(x, B); ctx.stroke()
+                    ctx.setLineDash([])
+                    ctx.fillStyle = Theme.teal; ctx.strokeStyle = Theme.paper; ctx.lineWidth = 2
+                    ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
+                }
+                const title = h.label, sub = h.source || ""
                 ctx.font = "bold 12px sans-serif"
                 const tw = Math.max(ctx.measureText(title).width, ctx.measureText(sub).width) + 20
                 ctx.font = "11px sans-serif"
-                const th = 44
+                const th = sub ? 44 : 30
                 let tx = Math.max(2, Math.min(width - tw - 2, x + 12))
                 let ty = Math.min(B - th - 2, Math.max(T + 2, y - th - 10))
                 ctx.fillStyle = "white"; ctx.strokeStyle = "#a4b5c1"
                 chart.roundedPath(ctx, tx, ty, tw, th, 6); ctx.fill(); ctx.stroke()
                 ctx.fillStyle = Theme.ink; ctx.textAlign = "left"; ctx.textBaseline = "top"
                 ctx.font = "bold 12px sans-serif"; ctx.fillText(title, tx + 10, ty + 8)
-                ctx.font = "11px sans-serif"; ctx.fillStyle = "#6b8183"; ctx.fillText(sub, tx + 10, ty + 26)
+                if (sub) {
+                    ctx.font = "11px sans-serif"; ctx.fillStyle = "#6b8183"
+                    ctx.fillText(sub, tx + 10, ty + 26)
+                }
             }
         }
     }
@@ -238,8 +240,23 @@ Item {
         hoverEnabled: true
         acceptedButtons: Qt.NoButton
         onPositionChanged: mouse => {
+            const f = chart.frame
+            if (!f.runs) {
+                chart.hover = {}
+                surface.requestPaint()
+                return
+            }
+            const plotHeight = Math.max(1, chart.plotBottom - chart.plotTop)
+            const value = f.high - (mouse.y - chart.plotTop) / plotHeight * (f.high - f.low)
+            const tolerance = 6 / plotHeight * (f.high - f.low)
             const fx = (mouse.x + scroller.contentX) / chart.plotWidth
-            chart.hover = chart.history.pick(fx, 14 / chart.plotWidth)
+            const band = chart.history.band_hover(value, tolerance)
+            if (band && Object.keys(band).length) {
+                band.x = fx
+                chart.hover = band
+            } else {
+                chart.hover = chart.history.pick(fx, 14 / chart.plotWidth)
+            }
             surface.requestPaint()
         }
         onExited: {
@@ -282,7 +299,7 @@ Item {
                 ctx.font = "11px sans-serif"
             }
             const h = chart.hover
-            if (h.x !== undefined) {
+            if (h.price !== undefined) {
                 const y = chart.py(h.price)
                 ctx.font = "bold 11px sans-serif"
                 const value = h.value || ""
@@ -290,9 +307,11 @@ Item {
                 const vh = 20
                 const vx = 8
                 const vy = Math.min(B - vh, Math.max(T, y - vh / 2))
-                ctx.fillStyle = "white"; ctx.strokeStyle = Theme.teal
+                const tagColor = h.band === "custom" ? Theme.blue
+                               : h.band === "estimate" ? Theme.violet : Theme.teal
+                ctx.fillStyle = "white"; ctx.strokeStyle = tagColor
                 chart.roundedPath(ctx, vx, vy, vw, vh, 4); ctx.fill(); ctx.stroke()
-                ctx.fillStyle = Theme.teal; ctx.textAlign = "left"; ctx.textBaseline = "middle"
+                ctx.fillStyle = tagColor; ctx.textAlign = "left"; ctx.textBaseline = "middle"
                 ctx.fillText(value, vx + 7, vy + vh / 2)
             }
         }
