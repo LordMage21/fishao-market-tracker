@@ -344,19 +344,11 @@ Rectangle {
             }
         }
         Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.line }
-        RowLayout {
-            Layout.fillWidth: true; Layout.margins: 12; spacing: 8
-            Label {
-                Layout.fillWidth: true; elide: Text.ElideRight
-                text: pane.w.results.replace("{shown}", pane.market.catalog.count).replace("{total}", pane.market.catalog.total)
-                color: Theme.muted; font.pixelSize: 13
-            }
-            ActionButton {
-                text: pane.w.open_detail + "  →"
-                enabled: pane.market.catalog.count > 0 && pane.market.catalog.indexOf(pane.market.selectedId) >= 0
-                primary: true
-                onClicked: pane.openFish(pane.market.selectedId)
-            }
+        Label {
+            Layout.fillWidth: true; Layout.margins: 12
+            text: pane.w.results.replace("{shown}", pane.market.catalog.count).replace("{total}", pane.market.catalog.total)
+            color: Theme.muted; font.pixelSize: 13
+            elide: Text.ElideRight
         }
     }
     function focusList() { list.forceActiveFocus() }

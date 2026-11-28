@@ -87,7 +87,7 @@ py -3 -m unittest discover -s tests
 ## UI a QML
 
 - Vycházej z `Theme.qml`; nové barvy přidávej opatrně.
-- Nepřidávej zoom/posun grafu, graf má vždy zobrazovat celou historii.
+- Nepřidávej zoom grafu; historie se posouvá vodorovně s pevným krokem dne.
 - U nových ovládacích prvků nastav `objectName`, `Accessible.name` a oba
   překlady.
 - Barva nesmí být jediný nositel informace (použij šipku, znaménko, text).

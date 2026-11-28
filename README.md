@@ -43,15 +43,17 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   okně. Křížek **×** nebo **Esc** vrátí seznam na stejnou pozici a ryba zůstane
   označená. Při změně řazení se seznam vrátí na začátek, takže neskáče za
   označenou rybou.
-  Graf vždy zobrazuje celou uloženou historii, bez přibližování a posouvání.
+  Graf zobrazuje celou uloženou historii; delší historii posouváš vodorovně,
+  bez přibližování.
   Najetím na bod zobrazíš datum ve formátu `DD-MM-YYYY`, cenu, zdroj a vodorovnou
   čáru s hodnotou; chybějící dny zůstávají mezerami. V grafu je modrý **Odhad**
   a fialový **Vlastní odhad**.
 - **Pozorované rozpětí** je minimum až maximum od dvou zaznamenaných tržních
-  dnů. **Typická cena** je medián od tří dnů. Nejde o předpověď dnešní ceny
-  ani o garantované hranice hry. V grafu se min., max. a medián zobrazují jako
-  vodorovné čáry a odhad jako samostatný pás. Statistiky jsou vždy z celé
-  uložené historie a odhad se do nich nezapočítává.
+  dnů. **Typická cena** je medián ze všech zaznamenaných cen (už od prvního
+  záznamu). Nejde o předpověď dnešní ceny ani o garantované hranice hry.
+  V grafu se min., max. a medián zobrazují jako vodorovné čáry a odhad jako
+  samostatný pás. Statistiky jsou vždy z celé uložené historie a odhad se do
+  nich nezapočítává.
 - **Dnešní cena** je cena aktuálního tržního dne pro zvolenou variantu; v neděli
   se drží sobota, protože trh je zavřený. Zeleně se šipkou nahoru se zobrazí,
   když je vyšší než poslední předchozí záznam, červeně se šipkou dolů, když je

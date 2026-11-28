@@ -21,6 +21,10 @@ def display_day(day):
     return date.fromisoformat(day).strftime("%d-%m-%Y")
 
 
+def short_day(day):
+    return date.fromisoformat(day).strftime("%d-%m")
+
+
 class History(QObject):
     changed = Signal()
 
@@ -56,6 +60,7 @@ class History(QObject):
         self.changed.emit()
 
     pointCount = Property(int, lambda self: len(self.prices), notify=changed)
+    totalDays = Property(int, lambda self: self.total, notify=changed)
     period = Property(str, lambda self: (display_day(self.data.observations[0].day) + "  –  "
                                          + display_day(self.data.observations[-1].day))
                       if self.prices else "—", notify=changed)
@@ -93,8 +98,7 @@ class History(QObject):
         pad = max(2, (high - low) * .14)
         low, high = max(0, low - pad), high + pad
         yt = step((high - low) / 5)
-        xt = step(self.total / max(2, pixels // 95))
-        dates = range(0, self.total, xt)
+        dates = range(0, self.total)
         levels = []
         def level(value, key, amount):
             levels.append([value, key, self.words["chart_" + key].format(price=price(amount, self.lang))])
@@ -111,7 +115,7 @@ class History(QObject):
         return {"low": low, "high": high, "band": list(estimate or ()),
                 "customBand": list(custom or ()), "levels": levels,
                 "yTicks": list(range(ceil(low / yt) * yt, floor(high / yt) * yt + 1, yt)),
-                "xTicks": [[self.x(d + .5), display_day(date.fromordinal(self.origin + d).isoformat())] for d in dates]
+                "xTicks": [[self.x(d + .5), short_day(date.fromordinal(self.origin + d).isoformat())] for d in dates]
                 if self.prices else [],
                 "runs": [[[self.x(self.offsets[i]), self.prices[i]] for i in run] for run in runs],
                 "markers": self.total / pixels <= .22}
