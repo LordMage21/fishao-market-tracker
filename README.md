@@ -37,8 +37,9 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   označená. Při změně řazení se seznam vrátí na začátek, takže neskáče za
   označenou rybou.
   Graf vždy zobrazuje celou uloženou historii, bez přibližování a posouvání.
-  Najetím na bod zobrazíš datum, cenu, zdroj a vodorovnou čáru s hodnotou;
-  chybějící dny zůstávají mezerami.
+  Najetím na bod zobrazíš datum ve formátu `DD-MM-YYYY`, cenu, zdroj a vodorovnou
+  čáru s hodnotou; chybějící dny zůstávají mezerami. V grafu je modrý **Odhad**
+  a fialový **Vlastní odhad**.
 - **Pozorované rozpětí** je minimum až maximum od dvou zaznamenaných tržních
   dnů. **Typická cena** je medián od tří dnů. Nejde o předpověď dnešní ceny
   ani o garantované hranice hry. V grafu se min., max. a medián zobrazují jako
@@ -59,9 +60,11 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   změnit globální koeficient (výchozí `0,9`), základy, krok levelu a násobek
   horní hranice. **Obnovit výchozí** vrátí přesně Tracker vzorec a nechá dialog
   otevřený s vyplněnými hodnotami. Nastavení se ukládá i do JSON zálohy.
-- **Aktualizovat ceny z wiki** přidá jeden snímek za aktuální tržní den v UTC.
-  Zavřený trh, chybějící ryby, stará odpověď a opakovaný import historii
-  nezmění.
+- **Aktualizovat ceny z wiki** načte celý trh jedním požadavkem a uloží ceny
+  za aktuální tržní den v UTC. Opakované kliknutí ve stejný den dnešní snímek
+  nahradí novějšími cenami. Zavřený trh, chybějící ryby a stará odpověď historii
+  nezmění. Pokud wiki přidá novou rybu, cenová aktualizace se zastaví a nabídne
+  **Synchronizaci**.
 - **Aktualizovat z Trackeru** doplní dostupné datované ceny od jeho resetu
   **10. 11. 2026** a obnoví odhady. Živý archiv čte po měsících: jeden dotaz
   načítá celý měsíc pro všechny ryby. Úspěšně načtené uzavřené měsíce nemusí
@@ -86,6 +89,13 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   2026-11-25,310,14
   ```
 
+- **Data a zálohy → Synchronizace…** otevře dialog pro ruční obnovu katalogu.
+  Aktuálně umí **přidat nové ryby z wiki**. Stáhne katalogová data jednou
+  (několik požadavků na assety, nikdy ne po jednotlivých rybách), přidá nové
+  ryby s názvy, vzácností a levelem a zachová stávající historii. Pokud dnes
+  existuje wiki snímek, synchronizace rovnou doplní i dnešní ceny, aby snímek
+  zůstal úplný. Ryby, které Tracker ještě nezná, dostanou vlastní odhad a
+  neblokují aktualizaci odhadů Trackeru.
 - **Data a zálohy → Exportovat zálohu** uloží celý katalog, odhady, jednotlivé denní
   ceny i nastavení do JSON. **Obnovit ze zálohy** nahradí data až po potvrzení
   a ověření zálohy. Databáze se jmenuje `fishao.sqlite3`; starší databázi
@@ -101,6 +111,18 @@ vzácnosti a lokací pro vlastní odhad a jeden snímek
 historie se buduje místně; minulá data se nedopočítávají ze změny v procentech.
 Pokud některý web změní formát nebo katalog, uložená data zůstávají dostupná,
 ale čtečku může být potřeba upravit.
+
+## Požadavky na veřejné zdroje
+
+| Akce | Počet požadavků |
+|---|---:|
+| Aktualizovat ceny z wiki | **1** (celý trh) |
+| Synchronizace katalogu | **4** (stránka, core, data ryb, překlady), jen ručně |
+| Tracker – odhady | **2** (stránka + jeden soubor) |
+| Tracker – historie | **1 na neuzavřený měsíc** |
+
+Aplikace nikdy nedotazuje jednotlivé ryby. Uzavřené měsíce Trackeru se dál
+nestahují a selhání se automaticky neopakuje.
 
 ## Vývoj
 

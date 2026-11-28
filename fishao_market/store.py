@@ -13,7 +13,7 @@ from statistics import median
 from tempfile import NamedTemporaryFile
 from typing import Sequence
 
-from .estimate import default_config, normalize_config
+from .estimate import default_config, load_meta, normalize_config
 from .sources import TRACKER_BUNDLE, Estimates, MarketSnapshot, TrackerHistory, utc_stamp
 
 SEED_PATH = Path(__file__).with_name("seed.json")
@@ -23,6 +23,8 @@ FORMAT = 2
 TRACKER_MONTH_PREFIX = "tracker-month:"
 TRACKER_BUNDLE_KEY = f"tracker-bundle:{TRACKER_BUNDLE.stem}"
 CUSTOM_ESTIMATE_KEY = "custom_estimate"
+CATALOG_ADDED_KEY = "catalog_added"
+FISH_META_EXTRA_KEY = "fish_meta_extra"
 
 TABLES = {
     "catalog": ("id", "name_cs", "name_en"),
@@ -229,6 +231,37 @@ def validate_backup(data: dict) -> None:
     if not ids:
         raise StoreError("The backup catalog is empty.")
 
+    added_dates = {}
+    if settings.get(CATALOG_ADDED_KEY):
+        try:
+            raw_added = json.loads(settings[CATALOG_ADDED_KEY])
+            if not isinstance(raw_added, dict):
+                raise ValueError
+            for raw_id, value in raw_added.items():
+                fish_id = int(raw_id)
+                added_dates[fish_id] = iso_day(value)
+        except (ValueError, TypeError, json.JSONDecodeError) as exc:
+            raise StoreError("Invalid catalog addition dates.") from exc
+        if not added_dates.keys() <= ids:
+            raise StoreError("A catalog addition date references an unknown fish.")
+
+    if settings.get(FISH_META_EXTRA_KEY):
+        try:
+            raw_meta = json.loads(settings[FISH_META_EXTRA_KEY])
+            if not isinstance(raw_meta, dict):
+                raise ValueError
+            for raw_id, value in raw_meta.items():
+                fish_id = int(raw_id)
+                if fish_id not in ids or not isinstance(value, list) or len(value) != 2:
+                    raise ValueError
+                rating, level = value
+                if type(rating) is not int or not 1 <= rating <= 5:
+                    raise ValueError
+                if type(level) is not int or level < 0:
+                    raise ValueError
+        except (ValueError, TypeError, json.JSONDecodeError) as exc:
+            raise StoreError("Invalid custom fish metadata.") from exc
+
     seen = set()
     for fish_id, low, high in data["estimates"]:
         _integer(fish_id)
@@ -261,9 +294,13 @@ def validate_backup(data: dict) -> None:
             if wiki_days.get(day) != stamp:
                 raise StoreError("Observation is missing its wiki snapshot.")
             wiki_counts[day] += 1
-    if any(wiki_counts[day] != 2 * len(ids) for day in wiki_days):
-        raise StoreError("Incomplete wiki snapshot.")
-
+    for day in wiki_days:
+        expected = sum(
+            1 for fish_id in ids
+            if fish_id not in added_dates or added_dates[fish_id] <= date.fromisoformat(day)
+        )
+        if wiki_counts[day] != 2 * expected:
+            raise StoreError("Incomplete wiki snapshot.")
 
 class Store:
     def __init__(self, path: Path, seed: Path = SEED_PATH, *, read_only: bool = False):
@@ -338,6 +375,32 @@ class Store:
             self.connection.execute("DELETE FROM settings WHERE key=?", (CUSTOM_ESTIMATE_KEY,))
         return default_config()
 
+    def fish_meta(self):
+        meta = load_meta()
+        raw = self.setting(FISH_META_EXTRA_KEY)
+        if raw:
+            try:
+                extra = json.loads(raw)
+                if isinstance(extra, dict):
+                    for fish_id, value in extra.items():
+                        rating, level = value
+                        meta[int(fish_id)] = (int(rating), int(level))
+            except (ValueError, TypeError):
+                pass
+        return meta
+
+    def catalog_added_ids(self) -> set[int]:
+        raw = self.setting(CATALOG_ADDED_KEY)
+        if not raw:
+            return set()
+        try:
+            added = json.loads(raw)
+            if not isinstance(added, dict):
+                return set()
+            return {int(fish_id) for fish_id in added}
+        except (ValueError, TypeError, json.JSONDecodeError):
+            return set()
+
     def ids(self) -> set[int]:
         return {row[0] for row in self.connection.execute("SELECT id FROM catalog")}
 
@@ -347,11 +410,7 @@ class Store:
     def has_wiki_day(self, day: str) -> bool:
         return self.connection.execute("SELECT 1 FROM wiki_days WHERE day=?", (day,)).fetchone() is not None
 
-    def add_market(self, snapshot: MarketSnapshot) -> bool:
-        if _stamp(snapshot.recorded_at).date() != _trade_day(snapshot.day):
-            raise StoreError("Snapshot timestamp and day do not match.")
-        if self.ids() != snapshot.prices.keys():
-            raise StoreError("Incomplete wiki snapshot.")
+    def _write_market(self, snapshot: MarketSnapshot) -> None:
         rows = []
         for fish_id, prices in snapshot.prices.items():
             if len(prices) != 2:
@@ -359,24 +418,92 @@ class Store:
             for shiny, price in enumerate(prices):
                 _integer(price)
                 rows.append((fish_id, snapshot.day, shiny, price, "wiki", snapshot.recorded_at))
+        self.connection.execute(
+            """INSERT INTO wiki_days VALUES (?,?)
+               ON CONFLICT(day) DO UPDATE SET recorded_at=excluded.recorded_at""",
+            (snapshot.day, snapshot.recorded_at),
+        )
+        self.connection.executemany(
+            """INSERT INTO observations VALUES (?,?,?,?,?,?)
+               ON CONFLICT(fish_id,day,shiny) DO UPDATE SET
+               price=excluded.price, source=excluded.source, recorded_at=excluded.recorded_at""",
+            rows,
+        )
+        self._advance_catalog_added(snapshot.day)
+
+    def _advance_catalog_added(self, day: str) -> None:
+        """A fish seen in an older snapshot cannot start later than that snapshot."""
+        raw = self.setting(CATALOG_ADDED_KEY)
+        if not raw:
+            return
+        try:
+            added = json.loads(raw)
+            if not isinstance(added, dict):
+                return
+            changed = {key: day for key, value in added.items() if value > day}
+        except (ValueError, TypeError, json.JSONDecodeError):
+            return
+        if changed:
+            added.update(changed)
+            self._set(CATALOG_ADDED_KEY, json.dumps(added, separators=(",", ":"), sort_keys=True))
+
+    def add_market(self, snapshot: MarketSnapshot) -> bool:
+        if _stamp(snapshot.recorded_at).date() != _trade_day(snapshot.day):
+            raise StoreError("Snapshot timestamp and day do not match.")
+        if self.ids() != snapshot.prices.keys():
+            raise StoreError("Incomplete wiki snapshot.")
         with self.connection:
-            added = self.connection.execute(
-                "INSERT INTO wiki_days VALUES (?,?) ON CONFLICT(day) DO NOTHING",
-                (snapshot.day, snapshot.recorded_at),
-            ).rowcount
-            if not added:
-                return False
-            self.connection.executemany(
-                """INSERT INTO observations VALUES (?,?,?,?,?,?)
-                   ON CONFLICT(fish_id,day,shiny) DO UPDATE SET
-                   price=excluded.price, source=excluded.source, recorded_at=excluded.recorded_at""",
-                rows,
-            )
+            self._write_market(snapshot)
         return True
+
+    def add_catalog_fish(self, rows, meta, added_day, snapshot=None):
+        """Add newly discovered fish and optionally refresh today's wiki prices."""
+        added = iso_day(added_day)
+        new_ids = {row[0] for row in rows}
+        if not new_ids or len(new_ids) != len(rows):
+            raise StoreError("Invalid new fish rows.")
+        existing = self.ids()
+        if new_ids & existing:
+            raise StoreError("The new fish are already in the catalog.")
+        if set(meta) != new_ids:
+            raise StoreError("Missing metadata for new fish.")
+        for fish_id, name_cs, name_en in rows:
+            _integer(fish_id)
+            _name(name_cs)
+            _name(name_en)
+        for fish_id, (rating, level) in meta.items():
+            if type(rating) is not int or not 1 <= rating <= 5:
+                raise StoreError("Invalid rarity for a new fish.")
+            if type(level) is not int or level < 0:
+                raise StoreError("Invalid location level for a new fish.")
+        if snapshot is not None:
+            if _stamp(snapshot.recorded_at).date() != _trade_day(snapshot.day):
+                raise StoreError("Snapshot timestamp and day do not match.")
+            if (existing | new_ids) != snapshot.prices.keys():
+                raise StoreError("Incomplete wiki snapshot.")
+
+        added_map = {}
+        raw_added = self.setting(CATALOG_ADDED_KEY)
+        if raw_added:
+            added_map = json.loads(raw_added)
+        meta_map = {}
+        raw_meta = self.setting(FISH_META_EXTRA_KEY)
+        if raw_meta:
+            meta_map = json.loads(raw_meta)
+        for fish_id in new_ids:
+            added_map[str(fish_id)] = added.isoformat()
+            meta_map[str(fish_id)] = list(meta[fish_id])
+        with self.connection:
+            self.connection.executemany("INSERT INTO catalog VALUES (?,?,?)", rows)
+            self._set(CATALOG_ADDED_KEY, json.dumps(added_map, separators=(",", ":"), sort_keys=True))
+            self._set(FISH_META_EXTRA_KEY, json.dumps(meta_map, separators=(",", ":"), sort_keys=True))
+            if snapshot is not None:
+                self._write_market(snapshot)
+        return len(new_ids)
 
     def set_estimates(self, snapshot: Estimates) -> None:
         _stamp(snapshot.recorded_at)
-        if self.ids() != snapshot.prices.keys():
+        if not snapshot.prices or not snapshot.prices.keys() <= self.ids():
             raise StoreError("Incomplete Tracker snapshot.")
         rows = []
         for fish_id, (low, high) in snapshot.prices.items():

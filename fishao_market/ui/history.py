@@ -17,6 +17,10 @@ def step(raw):
     return next(round(base * n) for n in (1, 2, 5, 10) if base * n >= raw)
 
 
+def display_day(day):
+    return date.fromisoformat(day).strftime("%d-%m-%Y")
+
+
 class History(QObject):
     changed = Signal()
 
@@ -27,6 +31,7 @@ class History(QObject):
         self.origin, self.total = 1, 1
         self.offsets, self.prices = (), ()
         self.data = FishHistory((), None)
+        self.custom_estimate = None
         self.observed = self.typical = None
         self.load(FishHistory((), None))
 
@@ -34,9 +39,10 @@ class History(QObject):
         self.lang, self.words = lang, strings(lang)
         self.changed.emit()
 
-    def load(self, data):
+    def load(self, data, *, custom=None):
         """Replace the series; the view is always the complete history."""
         self.data = data
+        self.custom_estimate = custom
         days = [date.fromisoformat(row.day).toordinal() for row in data.observations]
         self.origin = days[0] if days else 1
         self.total = max(1, days[-1] - self.origin + 1) if days else 1
@@ -45,8 +51,13 @@ class History(QObject):
         self.observed, self.typical = price_stats(self.prices)
         self.changed.emit()
 
+    def set_custom_estimate(self, custom):
+        self.custom_estimate = custom
+        self.changed.emit()
+
     pointCount = Property(int, lambda self: len(self.prices), notify=changed)
-    period = Property(str, lambda self: (self.data.observations[0].day + "  –  " + self.data.observations[-1].day)
+    period = Property(str, lambda self: (display_day(self.data.observations[0].day) + "  –  "
+                                         + display_day(self.data.observations[-1].day))
                       if self.prices else "—", notify=changed)
 
     def x(self, offset):
@@ -61,7 +72,8 @@ class History(QObject):
         if not 0 <= x <= 1 or abs(x - fraction) > tolerance:
             return {}
         row = self.data.observations[i]
-        return {"x": x, "price": row.price, "label": f"{row.day}  ·  {price(row.price, self.lang)}",
+        return {"x": x, "price": row.price,
+                "label": f"{display_day(row.day)}  ·  {price(row.price, self.lang)}",
                 "value": price(row.price, self.lang),
                 "source": self.words["chart_source_" + row.source]}
 
@@ -70,8 +82,11 @@ class History(QObject):
         pixels = max(1, pixels)
         values = list(self.observed or self.prices)
         estimate = self.data.estimate
+        custom = self.custom_estimate
         if estimate:
             values.extend(estimate)
+        if custom:
+            values.extend(custom)
         if not values:
             return {}
         low, high = min(values), max(values)
@@ -90,10 +105,13 @@ class History(QObject):
             level(self.typical, "typical", self.typical)
         if estimate:
             level(sum(estimate) / 2, "estimate", estimate)
+        if custom:
+            level(sum(custom) / 2, "custom", custom)
         runs = sample_runs(self.offsets, self.prices, 0, self.total, pixels)
-        return {"low": low, "high": high, "band": list(estimate or ()), "levels": levels,
+        return {"low": low, "high": high, "band": list(estimate or ()),
+                "customBand": list(custom or ()), "levels": levels,
                 "yTicks": list(range(ceil(low / yt) * yt, floor(high / yt) * yt + 1, yt)),
-                "xTicks": [[self.x(d + .5), date.fromordinal(self.origin + d).isoformat()] for d in dates]
+                "xTicks": [[self.x(d + .5), display_day(date.fromordinal(self.origin + d).isoformat())] for d in dates]
                 if self.prices else [],
                 "runs": [[[self.x(self.offsets[i]), self.prices[i]] for i in run] for run in runs],
                 "markers": self.total / pixels <= .22}

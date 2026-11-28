@@ -24,6 +24,7 @@ class Catalog(QAbstractListModel):
         self.meta, self.custom_values = {}, {}
         self.custom_config = default_config()
         self.lang, self.query, self.key, self.desc = "cs", "", "name", False
+        self.variant = 0
 
     def roleNames(self):
         return {role: name.encode("ascii") for role, name in self._roles.items()}
@@ -102,14 +103,17 @@ class Catalog(QAbstractListModel):
 
     def _compute_custom(self):
         values = {}
-        for fish_id, row in self.rows.items():
-            meta = self.meta.get(fish_id)
-            if meta is None or row.estimate is None:
-                continue
-            values[fish_id] = estimate(meta[0], meta[1], self.custom_config)
+        if self.variant == 0:
+            for fish_id, row in self.rows.items():
+                meta = self.meta.get(fish_id)
+                if meta is None:
+                    continue
+                values[fish_id] = estimate(meta[0], meta[1], self.custom_config)
         self.custom_values = values
 
-    def replace(self, rows, lang):
+    def replace(self, rows, lang, variant=None):
+        if variant is not None:
+            self.variant = variant
         new = {row.id: row for row in rows}
         changed = {k for k, row in new.items() if self.rows.get(k) != row or lang != self.lang}
         for k in new.keys() - self.keys.keys() | changed:

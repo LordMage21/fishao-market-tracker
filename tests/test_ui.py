@@ -1,8 +1,10 @@
 ﻿import os
+import re
 import tempfile
 import time
 import unittest
 from contextlib import closing
+from datetime import UTC, datetime
 from importlib.util import find_spec
 from pathlib import Path
 from unittest.mock import patch
@@ -20,10 +22,16 @@ if PY_SIDE:
     from fishao_market.ui import jobs
     from fishao_market.ui.app import _paths
     from fishao_market.ui.controller import Market
-    from fishao_market.sources import Estimates, TrackerHistory
+    from fishao_market.sources import CatalogChanged, Estimates, MarketSnapshot, SourceError, TrackerHistory
     from fishao_market.store import Store, price_stats
 
 APP = None
+
+
+class FridayDatetime(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return datetime(2026, 11, 27, 12, tzinfo=UTC)
 
 
 def pump(condition, timeout=10.0):
@@ -170,6 +178,67 @@ class UiTests(unittest.TestCase):
         self.assertEqual(factor.property("text"), "0.9")
         self.assertFalse(self.market.customModified)
 
+    def test_sync_catalog_adds_new_fish(self):
+        jobs.prepare(self.database, self.classic)
+        names = {9999: ("Nová ryba", "New fish")}
+        meta = {9999: (5, 0)}
+        with patch("fishao_market.sources.fetch_catalog_details", return_value=(names, meta)):
+            result = jobs.run_job(self.database, "sync_catalog", ())
+        self.assertFalse(result.failed)
+        self.assertIn("sync_done", [key for key, _ in result.messages])
+        self.assertIn(9999, result.meta)
+        with closing(Store(self.database, read_only=True)) as store:
+            self.assertIn(9999, store.ids())
+            self.assertEqual(store.fish_meta()[9999], (5, 0))
+            row = {item.id: item for item in store.summaries(0)}[9999]
+            self.assertEqual(row.days, 0)
+
+        # The Tracker does not know the new fish yet; that must not block its estimates.
+        def fake_estimates(ids, optional=()):
+            self.assertIn(9999, optional)
+            return Estimates("2026-11-26T12:00:00+00:00", {14: (8, 20)})
+
+        with patch("fishao_market.sources.fetch_tracker_history",
+                   return_value=TrackerHistory("2026-11-26T12:00:00+00:00", {})), \
+             patch("fishao_market.sources.fetch_estimates", side_effect=fake_estimates):
+            out = jobs.run_job(self.database, "tracker", ())
+        self.assertFalse(out.failed)
+        self.assertIn("tracker_estimates_done", [key for key, _ in out.messages])
+        with closing(Store(self.database, read_only=True)) as store:
+            rows = {item.id: item for item in store.summaries(0)}
+            self.assertEqual(rows[14].estimate, (8, 20))
+            self.assertIsNone(rows[9999].estimate)
+
+    def test_sync_catalog_defers_new_fish_when_today_prices_fail(self):
+        jobs.prepare(self.database, self.classic)
+        with closing(Store(self.database)) as store:
+            ids = store.ids()
+            store.add_market(MarketSnapshot(
+                "2026-11-27", "2026-11-27T12:00:00+00:00",
+                {fish: (10, 30) for fish in ids},
+            ))
+        with patch("fishao_market.ui.jobs.datetime", FridayDatetime), \
+             patch("fishao_market.sources.fetch_catalog_details",
+                   return_value=({9999: ("Nová ryba", "New fish")}, {9999: (5, 0)})), \
+             patch("fishao_market.sources.fetch_market", side_effect=SourceError("offline")):
+            result = jobs.run_job(self.database, "sync_catalog", ())
+        self.assertFalse(result.failed)
+        messages = dict(result.messages)
+        self.assertEqual(messages["sync_prices_failed"], {"day": "2026-11-28"})
+        self.assertEqual(messages["sync_done"], {"count": 1, "day": "2026-11-28"})
+        backup = self.base / "fallback.json"
+        with closing(Store(self.database)) as store:
+            self.assertIn(9999, store.ids())
+            self.assertEqual(store.last_wiki_day(), "2026-11-27")
+            store.export(backup)
+        restored = Store(self.base / "restored.sqlite3")
+        try:
+            restored.restore(backup)
+            self.assertIn(9999, restored.ids())
+            self.assertEqual(restored.last_wiki_day(), "2026-11-27")
+        finally:
+            restored.close()
+
     def test_detail_always_shows_the_full_history_and_close_keeps_selection(self):
         self.start()
         self.market.selectFish(17)
@@ -181,8 +250,11 @@ class UiTests(unittest.TestCase):
         self.assertGreaterEqual(history.pointCount, 10)
         full = history.frame(800)
         self.assertTrue(full["runs"])
-        # The Tracker estimate gets its own line through the middle of the band.
+        # The Tracker estimate and the custom estimate each get a line and band.
         self.assertTrue(any(level[1] == "estimate" for level in full["levels"]))
+        self.assertTrue(any(level[1] == "custom" for level in full["levels"]))
+        self.assertEqual(full["customBand"], list(history.data.estimate))
+        self.assertTrue(all(re.fullmatch(r"\d{2}-\d{2}-\d{4}", tick[1]) for tick in full["xTicks"]))
         # The chart has no zoom, pan or fit controls any more.
         for name in ("zoom", "pan", "moveTo", "fit", "canZoom", "position", "fraction"):
             self.assertFalse(hasattr(history, name), name)
@@ -197,7 +269,16 @@ class UiTests(unittest.TestCase):
         self.assertIsNotNone(history.typical)
         hover = history.pick(0.0, 0.2)
         self.assertIn("label", hover)
+        self.assertRegex(hover["label"], r"^\d{2}-\d{2}-\d{4}")
+        self.assertRegex(history.period, r"^\d{2}-\d{2}-\d{4}  –  \d{2}-\d{2}-\d{4}$")
         self.assertTrue(hover["value"].endswith(" FB"))
+        self.assertTrue(self.market.saveCustomEstimate(1.0, 3, 9, 24, 72, 240, 40, 2.5))
+        pump(lambda: not self.market.busy)
+        changed = history.frame(800)
+        self.assertEqual(changed["customBand"], [9, 23])
+        self.assertNotEqual(changed["customBand"], changed["band"])
+        self.market.resetCustomEstimate()
+        pump(lambda: not self.market.busy)
         self.market.closeDetail()
         self.assertEqual(self.market.detailId, -1)
         self.assertEqual(self.market.selectedId, 17)
@@ -245,6 +326,32 @@ class UiTests(unittest.TestCase):
         keys = [key for key, _ in out.messages]
         self.assertIn("tracker_history_done", keys)
         self.assertIn("tracker_estimates_done", keys)
+
+    def test_wiki_same_day_refresh_and_catalog_change_message(self):
+        jobs.prepare(self.database, self.classic)
+        with closing(Store(self.database, read_only=True)) as store:
+            ids = store.ids()
+        day, stamp = "2026-11-27", "2026-11-27T12:00:00+00:00"
+        first = MarketSnapshot(day, stamp, {fish: (10, 30) for fish in ids})
+        second = MarketSnapshot(day, stamp, {fish: (12, 36) for fish in ids})
+
+        with patch("fishao_market.ui.jobs.datetime", FridayDatetime), \
+             patch("fishao_market.sources.fetch_market", return_value=first):
+            result = jobs.run_job(self.database, "wiki", ())
+        self.assertEqual(result.messages[0][0], "wiki_done")
+        with patch("fishao_market.ui.jobs.datetime", FridayDatetime), \
+             patch("fishao_market.sources.fetch_market", return_value=second):
+            result = jobs.run_job(self.database, "wiki", ())
+        self.assertEqual(result.messages[0][0], "wiki_updated")
+        with closing(Store(self.database, read_only=True)) as store:
+            self.assertEqual(store.observation(17, day, 0), (12, "wiki"))
+            self.assertEqual(store.observation(17, day, 1), (36, "wiki"))
+
+        with patch("fishao_market.ui.jobs.datetime", FridayDatetime), \
+             patch("fishao_market.sources.fetch_market", side_effect=CatalogChanged(0, 1)):
+            result = jobs.run_job(self.database, "wiki", ())
+        self.assertEqual(result.messages[0][0], "wiki_catalog_changed")
+        self.assertFalse(result.failed)
 
     def test_search_stays_responsive_during_a_slow_tracker_update(self):
         import threading
@@ -297,6 +404,7 @@ class UiTests(unittest.TestCase):
         self.assertIsNotNone(pane)
         self.assertIsNotNone(detail)
         self.assertIsNotNone(root.findChild(QObject, "customDialog"))
+        self.assertIsNotNone(root.findChild(QObject, "syncDialog"))
         for name in ("wikiAction", "trackerAction", "customAction"):
             self.assertIsNotNone(root.findChild(QObject, name), name)
         pump(lambda: self.market.catalog.rowCount() == 615)
