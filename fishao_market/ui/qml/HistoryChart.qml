@@ -6,7 +6,7 @@ Item {
     required property var history
     property string emptyText: ""
     property string sparseText: ""
-    property int dayWidth: 34
+    property int dayWidth: 68
     readonly property int axisLeft: 52
     readonly property int gutterRight: 190
     readonly property int plotTop: 18
