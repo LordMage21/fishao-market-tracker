@@ -10,7 +10,7 @@ from ..store import MAX_PRICE, FishHistory, market_day
 from . import jobs
 from .catalog import Catalog
 from .history import History
-from .strings import strings
+from .strings import percent, price, strings
 
 
 class Market(QObject):
@@ -67,6 +67,7 @@ class Market(QObject):
     fishName = Property(str, lambda self: self._name(False), notify=detailChanged)
     otherName = Property(str, lambda self: self._name(True), notify=detailChanged)
     detailRating = Property(int, lambda self: self._detail_rating(), notify=detailChanged)
+    detailStats = Property("QVariantMap", lambda self: self._detail_stats(), notify=detailChanged)
     customConfig = Property("QVariantMap", lambda self: self._custom, notify=customChanged)
     customDefaults = Property("QVariantMap", lambda self: default_config(), constant=True)
     customModified = Property(
@@ -85,6 +86,27 @@ class Market(QObject):
     def _detail_rating(self):
         meta = self._meta.get(self._detail)
         return meta[0] if meta else 0
+
+    @staticmethod
+    def _tone(value, reference):
+        if value is None or reference is None:
+            return ""
+        return "up" if value > reference else "down" if value < reference else ""
+
+    def _detail_stats(self):
+        row = None
+        if self._detail >= 0:
+            row = next((item for item in self._rows[self._detail_variant]
+                        if item.id == self._detail), None)
+        change = row.change if row else None
+        return {
+            "todayText": price(row.today if row else None, self._lang),
+            "todayTone": self._tone(row.today, row.previous) if row else "",
+            "changeText": percent(change, self._lang),
+            "changeTone": self._tone(round(change, 1) if change is not None else None, 0),
+            "typicalText": price(row.typical if row else None, self._lang),
+            "days": row.days if row else 0,
+        }
 
     @Property(str, notify=stateChanged)
     def sourceLine(self):
