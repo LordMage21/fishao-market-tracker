@@ -25,6 +25,16 @@ TRACKER_HISTORY_START = date(2026, 11, 10)  # Tracker's published market reset.
 TRACKER_BUNDLE = Path(__file__).with_name("tracker-2026-11-26.csv")
 MAX_RESPONSE = 4 * 1024 * 1024
 NUMBER = r"\d+(?:e[0-9]{1,2})?"
+# Public wiki pages sit behind Cloudflare and reject application-specific UAs.
+BROWSER_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,application/json;q=0.8,*/*;q=0.1",
+    "Accept-Language": "cs,en;q=0.9",
+    "Cache-Control": "no-cache",
+}
 
 
 class SourceError(Exception):
@@ -33,6 +43,14 @@ class SourceError(Exception):
 
 class MarketClosed(SourceError):
     pass
+
+
+class CatalogChanged(SourceError):
+    """The source catalog no longer matches the local one."""
+
+    def __init__(self, missing: int, extra: int):
+        super().__init__(f"Catalog does not match the source ({missing} missing, {extra} unknown).")
+        self.missing, self.extra = missing, extra
 
 
 class SourceHttpError(SourceError):
@@ -82,11 +100,7 @@ def _resource(base: str, path: str) -> str:
 
 
 def _get(url: str) -> tuple[str, str | None, int]:
-    request = Request(url, headers={
-        "User-Agent": "FISHAO Market Offline/1.0",
-        "Accept": "text/html, application/json, application/javascript;q=0.9, */*;q=0.1",
-        "Cache-Control": "no-cache",
-    })
+    request = Request(url, headers=BROWSER_HEADERS)
     try:
         with urlopen(request, timeout=15) as response:
             _resource(url, response.geturl())
@@ -117,13 +131,11 @@ def _pairs(body: str, anchor: str, row: str) -> dict[int, tuple[int, int]]:
     return result
 
 
-def _check_coverage(prices: dict, expected_ids: set[int]) -> None:
-    if prices.keys() != expected_ids:
-        missing = len(expected_ids - prices.keys())
-        extra = len(prices.keys() - expected_ids)
-        raise SourceError(
-            f"Catalog does not match the source ({missing} missing, {extra} unknown)."
-        )
+def _check_coverage(prices: dict, expected_ids: set[int], optional_ids=()) -> None:
+    missing = len(expected_ids - prices.keys() - set(optional_ids))
+    extra = len(prices.keys() - expected_ids)
+    if missing or extra:
+        raise CatalogChanged(missing, extra)
 
 
 def parse_market(html: str, expected_ids: set[int]) -> dict[int, tuple[int, int]]:
@@ -170,20 +182,20 @@ def fetch_market(expected_ids: set[int]) -> MarketSnapshot:
     )
 
 
-def parse_estimates(script: str, expected_ids: set[int]) -> dict[int, tuple[int, int]]:
+def parse_estimates(script: str, expected_ids: set[int], optional_ids=()) -> dict[int, tuple[int, int]]:
     row = rf"({NUMBER})\s*:\s*\{{\s*min\s*:\s*({NUMBER})\s*,\s*max\s*:\s*({NUMBER})\s*"
     prices = _pairs(script, r"\bwindow\.FISHAO_ESTIMATED_PRICES\s*=", row)
-    _check_coverage(prices, expected_ids)
+    _check_coverage(prices, expected_ids, optional_ids)
     return prices
 
 
-def fetch_estimates(expected_ids: set[int]) -> Estimates:
+def fetch_estimates(expected_ids: set[int], optional_ids=()) -> Estimates:
     page, _, _ = _get(TRACKER_URL)
     asset = re.search(r'<script\b[^>]*\bsrc="(/dist/app\.[\w-]+\.min\.js)"', page)
     if asset is None:
         raise SourceError("The Tracker data file could not be found.")
     script, _, _ = _get(_resource(TRACKER_URL, asset[1]))
-    return Estimates(utc_stamp(datetime.now(UTC)), parse_estimates(script, expected_ids))
+    return Estimates(utc_stamp(datetime.now(UTC)), parse_estimates(script, expected_ids, optional_ids))
 
 
 def _tracker_fields(value: dict) -> dict:
@@ -321,27 +333,45 @@ def read_tracker_csv(path: Path, expected_ids: set[int]) -> TrackerHistory:
     return _tracker_snapshot(rows, expected_ids, now)
 
 
-def fetch_catalog() -> dict[int, tuple[str, str]]:
-    """Capture Czech/English names from the wiki's public catalog assets."""
+def fetch_catalog_details():
+    """Capture names, rarities and lowest location levels from the wiki assets."""
     page, _, _ = _get(f"{WIKI}/wiki/fish?lang=cz")
     core_asset = re.search(r'href="(/_app/immutable/nodes/2\.[\w-]+\.js)"', page)
     if core_asset is None:
-        raise SourceError("The wiki language data could not be located.")
+        raise SourceError("The wiki catalog page could not be located.")
     core, _, _ = _get(_resource(WIKI, core_asset[1]))
     fish_asset = re.search(r'\ba as \w+,o as \w+\}from"(\.\./chunks/[\w-]+\.js)"', core)
     cs_asset = re.search(r'/langs/cz\.json":\(\)=>\w+\(\(\)=>import\(`(\.\./chunks/[\w-]+\.js)`', core)
-    if fish_asset is None or cs_asset is None:
-        raise SourceError("The wiki catalog files could not be located.")
+    if cs_asset is None:
+        raise SourceError("The wiki language data could not be located.")
+    if fish_asset is None:
+        # The fish chunk is imported right before the language map declaration.
+        lang_map = core.find('"/src/lib/wiki/langs/cz.json"')
+        imports = re.findall(r'from"(\.\./chunks/[\w.-]+\.js)"', core[:lang_map]) if lang_map > 0 else []
+        fish_path = imports[-1] if imports else None
+    else:
+        fish_path = fish_asset[1]
     core_url = _resource(WIKI, core_asset[1])
-    fish, _, _ = _get(_resource(core_url, fish_asset[1]))
-    cs, _, _ = _get(_resource(core_url, cs_asset[1]))
+    if fish_path is not None:
+        fish = _get(_resource(core_url, fish_path))[0]
+    else:
+        # Minified import aliases change between deployments; find the data chunk.
+        fish = None
+        for chunk in sorted(set(re.findall(r'\.\./chunks/[\w.-]+\.js', core))):
+            candidate = _get(_resource(core_url, chunk))[0]
+            if "fish:[" in candidate and "locations:" in candidate:
+                fish = candidate
+                break
+        if fish is None:
+            raise SourceError("The wiki catalog data could not be located.")
+    cs = _get(_resource(core_url, cs_asset[1]))[0]
     fish_block = re.search(r"\bfish:\[(.*?)\],locations:", fish, re.DOTALL)
     cs_block = re.search(r"JSON\.parse\(`(.*?)`\)", cs, re.DOTALL)
     if fish_block is None or cs_block is None:
         raise SourceError("The wiki catalog format has changed.")
-    rows = re.findall(rf"\{{id:({NUMBER}),name:`([^`\\]+)`,rating:", fish_block[1])
     try:
         translations = json.loads(cs_block[1])
+        rows = re.findall(rf"\{{id:({NUMBER}),name:`([^`\\]+)`,rating:", fish_block[1])
         # Wiki translations address the catalog's positions, not fish IDs.
         names = {
             js_int(raw_id): (translations.get(str(index), {}).get("name", english), english)
@@ -353,6 +383,34 @@ def fetch_catalog() -> dict[int, tuple[str, str]]:
             or not names
         ):
             raise ValueError("Incomplete catalog")
-    except (ValueError, TypeError, AttributeError) as exc:
+
+        levels = {}
+        for location_id, lock in re.findall(
+            r"\{id:(\d+),name:`[^`]*`,lock:(null|\{[^}]*\})", fish[fish_block.end():]
+        ):
+            level = re.search(r"level:(\d+)", lock)
+            levels[int(location_id)] = int(level[1]) if level else 0
+
+        meta = {}
+        positions = list(re.finditer(rf"\{{id:({NUMBER}),name:`", fish_block[1]))
+        for index, match in enumerate(positions):
+            fish_id = js_int(match[1])
+            segment = fish_block[1][match.start():positions[index + 1].start()
+                                     if index + 1 < len(positions) else len(fish_block[1])]
+            rating = int(re.search(r"rating:(\d+)", segment)[1])
+            locs = re.search(r"locs:\[([^\]]*)\]", segment)
+            locations = [int(value) for value in locs[1].split(",") if value.strip()] if locs else []
+            # Lucky Raft (level 100) behaves as a base location in Tracker estimates.
+            location_levels = [0 if levels.get(loc, 0) == 100 else levels.get(loc, 0)
+                               for loc in locations]
+            meta[fish_id] = (rating, min(location_levels) if location_levels else 0)
+        if set(meta) != set(names):
+            raise ValueError("Incomplete metadata")
+        return names, meta
+    except (ValueError, TypeError, AttributeError, IndexError) as exc:
         raise SourceError("The wiki catalog format has changed.") from exc
-    return names
+
+
+def fetch_catalog() -> dict[int, tuple[str, str]]:
+    """Capture Czech/English names from the wiki's public catalog assets."""
+    return fetch_catalog_details()[0]

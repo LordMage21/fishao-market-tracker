@@ -26,7 +26,7 @@ Item {
     }
     function levelColor(key) {
         return key === "min" ? "#80603d" : key === "max" ? "#a04b35"
-             : key === "typical" ? "#755692" : Theme.blue
+             : key === "typical" ? "#755692" : key === "custom" ? Theme.violet : Theme.blue
     }
     // Qt Canvas does not implement ctx.roundRect, so build the path manually.
     function roundedPath(ctx, x, y, w, h, r) {
@@ -87,6 +87,15 @@ Item {
                 ctx.fillStyle = "#e7eefc"
                 ctx.fillRect(L, y1, R - L, Math.max(2, y0 - y1))
                 ctx.strokeStyle = Theme.blue; ctx.setLineDash([2, 4])
+                for (const y of [y0, y1]) { ctx.beginPath(); ctx.moveTo(L, y); ctx.lineTo(R, y); ctx.stroke() }
+                ctx.setLineDash([])
+            }
+            // Custom estimate band, always visible even when it matches Tracker.
+            if (f.customBand.length === 2) {
+                const y1 = chart.py(f.customBand[1]), y0 = chart.py(f.customBand[0])
+                ctx.fillStyle = "rgba(117, 86, 146, 0.07)"
+                ctx.fillRect(L, y1, R - L, Math.max(2, y0 - y1))
+                ctx.strokeStyle = Theme.violet; ctx.setLineDash([6, 3])
                 for (const y of [y0, y1]) { ctx.beginPath(); ctx.moveTo(L, y); ctx.lineTo(R, y); ctx.stroke() }
                 ctx.setLineDash([])
             }

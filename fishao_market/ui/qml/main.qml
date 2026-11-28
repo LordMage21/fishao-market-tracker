@@ -74,6 +74,12 @@ ApplicationWindow {
                     enabled: market.selectedId >= 0
                     onTriggered: manualDialog.open()
                 }
+                MenuSeparator {}
+                MenuItem {
+                    text: market.words.sync
+                    enabled: market.ready && !market.busy
+                    onTriggered: syncDialog.open()
+                }
             }
             ComboBox {
                 id: languageBox
@@ -318,6 +324,43 @@ ApplicationWindow {
                             customDialog.close()
                         }
                     }
+                }
+            }
+        }
+    }
+
+    Dialog {
+        id: syncDialog
+        objectName: "syncDialog"
+        title: market.words.sync_title
+        modal: true
+        width: 440
+        anchors.centerIn: Overlay.overlay
+        ColumnLayout {
+            anchors.fill: parent; spacing: 8
+            Label {
+                Layout.fillWidth: true
+                text: market.words.sync_note
+                color: Theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap
+            }
+            CheckBox {
+                id: syncNewFish
+                text: market.words.sync_new_fish
+                checked: true
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                ActionButton {
+                    text: market.words.cancel
+                    onClicked: syncDialog.close()
+                }
+                ActionButton {
+                    objectName: "syncStart"
+                    text: market.words.sync_start
+                    primary: true
+                    enabled: syncNewFish.checked && market.ready && !market.busy
+                    onClicked: { market.syncCatalog(); syncDialog.close() }
                 }
             }
         }

@@ -4,13 +4,14 @@ import sqlite3
 import tempfile
 import unittest
 from datetime import UTC, date, datetime
+from email.utils import format_datetime
 from pathlib import Path
 from unittest.mock import patch
 
 from fishao_market.sources import (
-    Estimates, MarketClosed, MarketSnapshot, SourceError, SourceHttpError, TrackerHistory,
-    _check_market_date, fetch_tracker_history, parse_estimates, parse_market, parse_tracker_month,
-    read_tracker_csv,
+    CatalogChanged, Estimates, MarketClosed, MarketSnapshot, SourceError, SourceHttpError,
+    TrackerHistory, _check_market_date, fetch_catalog_details, fetch_estimates, fetch_market,
+    fetch_tracker_history, parse_estimates, parse_market, parse_tracker_month, read_tracker_csv,
 )
 from fishao_market.store import SCHEMA, Store, StoreError, atomic_json, data_dir, normalize, read_backup
 
@@ -39,6 +40,74 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(parse_market(html, {14, 1000}), {14: (8, 25), 1000: (59, 178)})
         tracker = "window.FISHAO_ESTIMATED_PRICES = {14:{min:8,max:20},1e3:{min:216,max:540}};"
         self.assertEqual(parse_estimates(tracker, {14, 1000})[1000], (216, 540))
+
+    def test_market_uses_one_request_for_all_fish(self):
+        now = datetime(2026, 11, 27, 12, tzinfo=UTC)
+        html = market_html('"14":{price:8,shiny:25,change:0}')
+        with (
+            patch("fishao_market.sources.datetime", wraps=datetime) as clock,
+            patch("fishao_market.sources._get", return_value=(html, format_datetime(now), 0)) as get,
+        ):
+            clock.now.return_value = now
+            result = fetch_market({14})
+        self.assertEqual(result.prices, {14: (8, 25)})
+        get.assert_called_once_with("https://www.fishao.net/wiki/market")
+
+    def test_estimates_use_two_requests_and_no_fish_urls(self):
+        page = '<script src="/dist/app.test.min.js"></script>'
+        script = "window.FISHAO_ESTIMATED_PRICES = {14:{min:8,max:20}};"
+        with patch("fishao_market.sources._get", side_effect=[(page, None, 0), (script, None, 0)]) as get:
+            result = fetch_estimates({14})
+        self.assertEqual(result.prices, {14: (8, 20)})
+        self.assertEqual(get.call_count, 2)
+        self.assertTrue(all("14" not in call.args[0] for call in get.call_args_list))
+
+    def test_estimates_tolerate_new_catalog_fish_but_require_old_ones(self):
+        tracker = "window.FISHAO_ESTIMATED_PRICES = {14:{min:8,max:20}};"
+        self.assertEqual(parse_estimates(tracker, {14, 9999}, {9999}), {14: (8, 20)})
+        with self.assertRaises(CatalogChanged):
+            parse_estimates(tracker, {14, 9999})
+        with self.assertRaises(CatalogChanged):
+            parse_estimates("window.FISHAO_ESTIMATED_PRICES = {14:{min:8,max:20},9999:{min:1,max:2}};",
+                            {14}, {9999})
+
+    def test_catalog_sync_uses_a_few_assets_and_no_fish_urls(self):
+        page = '<a href="/_app/immutable/nodes/2.abc.js">'
+        core = (
+            'import{o as k,s as A}from"../chunks/fish.js";'
+            'var j=e({load:()=>F}),M=Object.assign({'
+            '"/src/lib/wiki/langs/cz.json":()=>t(()=>import(`../chunks/cz.js`),[],import.meta.url),'
+            '"/src/lib/wiki/langs/en.json":()=>t(()=>import(`../chunks/en.js`),[],import.meta.url)})'
+        )
+        fish = (
+            'fish:[{id:14,name:`Piranha`,rating:4,factor:1,hue:-42,min:11,avg:20,max:40,'
+            'locs:[2,10],baits:[],places:[],times:[],dates:[],collections:[],fruitCombos:[]},'
+            '{id:1000,name:`Greenland Shark`,rating:5,factor:1,hue:0,min:1,avg:2,max:3,'
+            'locs:[7],baits:[],places:[],times:[],dates:[],collections:[],fruitCombos:[]}],'
+            'locations:[{id:2,name:`Pond`,lock:null},{id:7,name:`Sea`,lock:null},'
+            '{id:10,name:`Raft`,lock:{level:100}}]'
+        )
+        cs = 'JSON.parse(`{"0":{"name":"Piraňa"},"1":{"name":"Žralok"}}`)'
+
+        def fake_get(url):
+            if "/wiki/fish?lang=cz" in url:
+                return page, None, 0
+            if "/nodes/2.abc.js" in url:
+                return core, None, 0
+            if url.endswith("/fish.js"):
+                return fish, None, 0
+            if url.endswith("/cz.js"):
+                return cs, None, 0
+            raise AssertionError(url)
+
+        with patch("fishao_market.sources._get", side_effect=fake_get) as get:
+            names, meta = fetch_catalog_details()
+        self.assertEqual(names[14], ("Piraňa", "Piranha"))
+        self.assertEqual(names[1000], ("Žralok", "Greenland Shark"))
+        self.assertEqual(meta, {14: (4, 0), 1000: (5, 0)})
+        self.assertEqual(get.call_count, 4)
+        self.assertTrue(all("14" not in call.args[0] and "1000" not in call.args[0]
+                            for call in get.call_args_list))
 
     def test_incomplete_or_closed_market_is_not_a_snapshot(self):
         row = '"14":{price:8,shiny:25,change:0}'
@@ -176,10 +245,10 @@ class StoreTests(unittest.TestCase):
         day = "2026-01-05"
         self.assertTrue(self.store.add_manual(14, day, 0, 80))
         self.assertTrue(self.store.add_market(snapshot(day)))
-        self.assertFalse(self.store.add_market(snapshot(day, 75)))
+        self.assertTrue(self.store.add_market(snapshot(day, 75)))
         self.assertFalse(self.store.add_manual(14, day, 0, 100))
-        self.assertEqual(self.store.observation(14, day, 0), (40, "wiki"))
-        self.assertEqual(self.store.observation(14, day, 1), (120, "wiki"))
+        self.assertEqual(self.store.observation(14, day, 0), (75, "wiki"))
+        self.assertEqual(self.store.observation(14, day, 1), (225, "wiki"))
         self.assertEqual(self.store.summaries(0)[0].days, 1)
         self.assertIsNone(self.store.summaries(1)[0].estimate)
 
@@ -234,6 +303,52 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.store.custom_estimate_config()["global"], 0.9)
         self.store.restore(backup)
         self.assertEqual(self.store.custom_estimate_config()["global"], 1.0)
+
+    def test_new_catalog_fish_keep_old_wiki_days_valid(self):
+        self.store.add_market(snapshot("2026-01-05"))
+        new_snapshot = MarketSnapshot(
+            "2026-01-06", "2026-01-06T12:00:00+00:00",
+            {14: (12, 36), 999: (216, 540)},
+        )
+        self.assertEqual(self.store.add_catalog_fish(
+            [(999, "Nová ryba", "New fish")], {999: (5, 0)}, "2026-01-06", new_snapshot,
+        ), 1)
+        self.assertEqual(self.store.fish_meta()[999], (5, 0))
+        self.assertEqual(self.store.observation(999, "2026-01-06", 0), (216, "wiki"))
+        backup = self.folder / "synced.json"
+        self.store.export(backup)
+        restored = Store(self.folder / "restored.sqlite3", self.folder / "seed.json")
+        try:
+            restored.restore(backup)
+            self.assertIn(999, restored.ids())
+            self.assertEqual(restored.fish_meta()[999], (5, 0))
+            self.assertEqual(restored.observation(999, "2026-01-06", 1), (540, "wiki"))
+        finally:
+            restored.close()
+
+    def test_snapshot_covering_a_future_added_fish_moves_its_start_day(self):
+        self.store.add_market(snapshot("2026-01-05"))
+        self.store.add_catalog_fish([(999, "Nová ryba", "New fish")], {999: (5, 0)}, "2026-01-06")
+        self.store.add_market(MarketSnapshot(
+            "2026-01-05", "2026-01-05T13:00:00+00:00",
+            {14: (40, 120), 999: (216, 540)},
+        ))
+        backup = self.folder / "advanced.json"
+        self.store.export(backup)
+        restored = Store(self.folder / "advanced.sqlite3", self.folder / "seed.json")
+        try:
+            restored.restore(backup)
+            self.assertEqual(restored.observation(999, "2026-01-05", 0), (216, "wiki"))
+        finally:
+            restored.close()
+
+    def test_tracker_estimates_allow_new_fish_without_tracker_data(self):
+        self.store.add_market(snapshot("2026-01-05"))
+        self.store.add_catalog_fish([(999, "Nová", "New")], {999: (5, 0)}, "2026-01-06")
+        self.store.set_estimates(Estimates("2026-01-06T12:00:00+00:00", {14: (25, 100)}))
+        rows = {row.id: row for row in self.store.summaries(0)}
+        self.assertEqual(rows[14].estimate, (25, 100))
+        self.assertIsNone(rows[999].estimate)
 
     def test_export_restore_and_incomplete_backup(self):
         self.store.add_market(snapshot("2026-01-05"))

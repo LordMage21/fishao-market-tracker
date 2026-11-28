@@ -4,7 +4,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -21,6 +21,7 @@ class Result:
     wiki: str = ""
     tracker: str = ""
     custom_config: dict | None = None
+    meta: dict | None = None
 
     def note(self, key, **values):
         self.messages.append((key, values))
@@ -56,6 +57,7 @@ def refresh(store, result, *, language=False):
     result.wiki = store.last_wiki_day() or ""
     result.tracker = store.setting("estimates_at")[:10]
     result.custom_config = store.custom_estimate_config()
+    result.meta = store.fish_meta()
     if language:
         result.language = store.setting("language", "cs")
     return result
@@ -69,10 +71,11 @@ def add_bundle(store):
 def tracker(store, result):
     # Independent results: losing the archive must not discard new estimates, or vice versa.
     ids, months = store.ids(), store.tracker_archived_months()
+    optional = store.catalog_added_ids() & ids
     success = False
     with ThreadPoolExecutor(max_workers=2) as network:
         history = network.submit(sources.fetch_tracker_history, ids, months)
-        estimates = network.submit(sources.fetch_estimates, ids)
+        estimates = network.submit(sources.fetch_estimates, ids, optional)
         try:
             snapshot = history.result()
             report = store.add_tracker_history(snapshot)
@@ -100,6 +103,41 @@ def tracker(store, result):
     result.failed = not success
 
 
+def sync_catalog(store, result):
+    try:
+        names, meta = sources.fetch_catalog_details()
+    except Exception:
+        result.note("sync_failed")
+        result.failed = True
+        return
+    new_ids = sorted(set(names) - store.ids())
+    if not new_ids:
+        result.note("sync_empty")
+        return
+    rows = [(fish_id, names[fish_id][0], names[fish_id][1]) for fish_id in new_ids]
+    new_meta = {fish_id: meta[fish_id] for fish_id in new_ids}
+    today = datetime.now(UTC).date()
+    snapshot = None
+    added_day = today
+    if store.has_wiki_day(today.isoformat()):
+        try:
+            snapshot = sources.fetch_market(store.ids() | set(new_ids))
+        except (sources.MarketClosed, sources.SourceError):
+            # Keep today's complete snapshot valid; the new fish start later.
+            added_day = today + timedelta(days=1)
+            while added_day.weekday() == 6:
+                added_day += timedelta(days=1)
+            result.note("sync_prices_failed", day=added_day.isoformat())
+    try:
+        count = store.add_catalog_fish(rows, new_meta, added_day.isoformat(), snapshot)
+        result.note("sync_done", count=count, day=added_day.isoformat())
+        if snapshot is not None:
+            result.note("sync_prices_done")
+    except Exception:
+        result.note("sync_failed")
+        result.failed = True
+
+
 def run_job(path: Path, action: str, args: tuple) -> Result:
     result = Result()
     with closing(Store(path)) as store:
@@ -114,6 +152,9 @@ def run_job(path: Path, action: str, args: tuple) -> Result:
                 result.custom_config = store.reset_custom_estimate()
                 result.note("custom_reset")
             return result
+        if action == "sync_catalog":
+            sync_catalog(store, result)
+            return refresh(store, result)
         if action == "export":
             store.export(Path(args[0]))
             result.note("export_done", name=Path(args[0]).name)
@@ -133,16 +174,18 @@ def run_job(path: Path, action: str, args: tuple) -> Result:
             if today.weekday() == 6:
                 result.note("wiki_closed")
                 return result
-            if store.has_wiki_day(today.isoformat()):
-                result.note("wiki_duplicate", day=today.isoformat())
-                return result
+            had_day = store.has_wiki_day(today.isoformat())
             try:
                 snapshot = sources.fetch_market(store.ids())
+            except sources.CatalogChanged:
+                result.note("wiki_catalog_changed")
+                return result
             except sources.MarketClosed:
                 result.note("wiki_closed")
                 return result
-            saved = store.add_market(snapshot)
-            result.note("wiki_done" if saved else "wiki_duplicate", day=snapshot.day, count=len(snapshot.prices))
+            store.add_market(snapshot)
+            result.note("wiki_updated" if had_day else "wiki_done",
+                        day=snapshot.day, count=len(snapshot.prices))
         elif action == "tracker":
             tracker(store, result)
         elif action == "manual":
