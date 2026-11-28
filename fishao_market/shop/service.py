@@ -1,0 +1,474 @@
+"""Qt controller orchestrating two-stage Fishmarket detection and passive HUD display."""
+
+from __future__ import annotations
+
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+
+from PySide6.QtCore import QObject, Property, QTimer, Qt, Signal, Slot
+
+from ..store import Fish
+from .analyzer import HudRow, build_hud_rows
+from .detector import (
+    Rect,
+    ShopGeometry,
+    detect_shop_geometry,
+    is_shop_title,
+    list_content_hash,
+    segment_shop_rows,
+)
+from .layout import compute_hud_rect
+from .ocr import FishMatcher, OcrEngine, RapidOcrEngine, RecognizedRow, extract_rows_with_ocr
+from .platform import create_capture_backend
+from .platform.base import CaptureBackend, CapturedFrame
+from .renderer import render_hud_image
+
+
+@dataclass(frozen=True)
+class _TickOutcome:
+    shop_open: bool
+    unchanged: bool = False
+    geometry: ShopGeometry | None = None
+    hud_rect: Rect | None = None
+    recognized: tuple[RecognizedRow, ...] = ()
+    monitor_x: int | None = None
+    monitor_y: int | None = None
+    game_running: bool = True
+    error: str = ""
+
+
+class ShopHudService(QObject):
+    """Manages passive Fishmarket HUD lifecycle alongside the main FISHAO Market app.
+
+    - Phase 0: Idle when FISHAO is not running (0% OCR / capture work).
+    - Phase 1: Lightweight pixel-signature detector (~2 Hz, <4 ms, NO OCR).
+    - Phase 2: Offline RapidOCR runs ONLY when the shop is open AND list pixels changed.
+    """
+
+    stateChanged = Signal()
+    rowsChanged = Signal()
+    geometryChanged = Signal()
+    _tickDelivered = Signal(object)
+    _portalEvent = Signal(str, str)
+
+    POLL_MS = 450
+    IDLE_POLL_MS = 1800
+    CLOSE_DEBOUNCE = 2
+
+    def __init__(
+        self,
+        parent=None,
+        *,
+        data_dir: Path | None = None,
+        capture_backend: CaptureBackend | None = None,
+        ocr_engine: OcrEngine | None = None,
+        wayland_overlay=None,
+    ):
+        super().__init__(parent)
+        self._data_dir = data_dir
+        self._capture = capture_backend
+        self._capture_custom = capture_backend is not None
+        self._ocr: OcrEngine = ocr_engine if ocr_engine is not None else RapidOcrEngine()
+        self._wayland_overlay = wayland_overlay
+        self._wayland_probed = wayland_overlay is not None
+
+        self._normal_rows: dict[int, Fish] = {}
+        self._shiny_rows: dict[int, Fish] = {}
+        self._matcher: FishMatcher | None = None
+        self._meta: dict[int, tuple[int, int]] = {}
+        self._custom_config: dict | None = None
+        self._lang = "cs"
+        self._words: dict[str, str] = {}
+
+        self._enabled = False
+        self._awaiting_capture = False
+        self._game_running = False
+        self._shop_open = False
+        self._error = ""
+        self._status_key = "hud_off"
+
+        self._hud_rect = Rect(0, 0, 380, 190)
+        self._monitor_xy: tuple[int | None, int | None] = (None, None)
+        self._last_recognized: list[RecognizedRow] = []
+        self._hud_rows: list[HudRow] = []
+        self._qml_rows: list[dict] = []
+
+        # Worker-thread state (guarded by single-thread executor).
+        self._worker_open = False
+        self._worker_miss_streak = 0
+        self._worker_last_hash = b""
+        self._worker_last_geom: ShopGeometry | None = None
+        self._worker_busy = False
+        self._closed = False
+        self._executor = ThreadPoolExecutor(1, thread_name_prefix="shop-hud")
+
+        self._timer = QTimer(self)
+        self._timer.setInterval(self.POLL_MS)
+        self._timer.timeout.connect(self._poll)
+
+        self._tickDelivered.connect(self._on_tick, Qt.ConnectionType.QueuedConnection)
+        self._portalEvent.connect(self._on_portal_event, Qt.ConnectionType.QueuedConnection)
+
+    enabled = Property(bool, lambda self: self._enabled, notify=stateChanged)
+    shopOpen = Property(bool, lambda self: self._shop_open, notify=stateChanged)
+    gameRunning = Property(bool, lambda self: self._game_running, notify=stateChanged)
+    awaitingCapture = Property(bool, lambda self: self._awaiting_capture, notify=stateChanged)
+    useQmlWindow = Property(bool, lambda self: self._use_qml_window(), notify=stateChanged)
+    statusText = Property(str, lambda self: self._status_text(), notify=stateChanged)
+    hudX = Property(int, lambda self: self._hud_rect.x, notify=geometryChanged)
+    hudY = Property(int, lambda self: self._hud_rect.y, notify=geometryChanged)
+    hudWidth = Property(int, lambda self: self._hud_rect.width, notify=geometryChanged)
+    hudHeight = Property(int, lambda self: self._hud_rect.height, notify=geometryChanged)
+    rows = Property("QVariantList", lambda self: self._qml_rows, notify=rowsChanged)
+    headers = Property("QVariantMap", lambda self: self._headers_map(), notify=stateChanged)
+
+    def _use_qml_window(self) -> bool:
+        return self._wayland_overlay is None or not getattr(self._wayland_overlay, "available", False)
+
+    def _headers_map(self) -> dict[str, str]:
+        return {
+            "fish": self._words.get("hud_col_fish", "Ryba"),
+            "min": self._words.get("hud_col_min", "Min"),
+            "change": self._words.get("hud_col_change", "vs. typická"),
+            "max": self._words.get("hud_col_max", "Max"),
+        }
+
+    def _status_text(self) -> str:
+        if self._error:
+            base = self._words.get("hud_error", "HUD chyba")
+            return f"{base}: {self._error}"
+        return self._words.get(self._status_key, "")
+
+    def update_catalog_data(
+        self,
+        normal_rows: list[Fish],
+        shiny_rows: list[Fish],
+        lang: str,
+        words: dict[str, str],
+        meta: dict[int, tuple[int, int]] | None = None,
+        custom_config: dict | None = None,
+    ) -> None:
+        """Keep the HUD synchronized with Market's catalog, prices and language."""
+        self._normal_rows = {f.id: f for f in normal_rows}
+        self._shiny_rows = {f.id: f for f in shiny_rows}
+        self._matcher = FishMatcher(normal_rows) if normal_rows else None
+        self._lang = lang
+        self._words = dict(words)
+        if meta is not None:
+            self._meta = dict(meta)
+        if custom_config is not None:
+            self._custom_config = dict(custom_config)
+
+        if self._shop_open and self._last_recognized:
+            self._rebuild_rows()
+        self.stateChanged.emit()
+
+    def set_language(self, lang: str, words: dict[str, str]) -> None:
+        self._lang = lang
+        self._words = dict(words)
+        if self._shop_open and self._last_recognized:
+            self._rebuild_rows()
+        self.stateChanged.emit()
+
+    @Slot()
+    def toggle(self) -> None:
+        self.setEnabled(not self._enabled)
+
+    @Slot(bool)
+    def setEnabled(self, active: bool) -> None:
+        if active == self._enabled or self._closed:
+            return
+        self._enabled = active
+        self._error = ""
+        if not active:
+            self._stop_tracking()
+            self._status_key = "hud_off"
+            self.stateChanged.emit()
+            return
+
+        # Probe Wayland layer-shell overlay lazily on Linux when HUD is enabled.
+        self._probe_wayland_overlay()
+
+        if self._capture is None and not self._capture_custom:
+            self._capture = create_capture_backend(self._data_dir)
+        if self._capture is None:
+            self._enabled = False
+            self._error = "Unsupported platform"
+            self.stateChanged.emit()
+            return
+
+        self._reset_worker_state()
+        self._awaiting_capture = True
+        self._status_key = "hud_selecting"
+        self.stateChanged.emit()
+        self._capture.start(
+            on_ready=lambda: self._portalEvent.emit("ready", ""),
+            on_error=lambda reason: self._portalEvent.emit("error", reason),
+        )
+
+    @Slot(int)
+    def attachNativeWindow(self, win_id: int) -> None:
+        """Apply platform click-through window styles when using ShopHudWindow.qml."""
+        if sys.platform == "win32" and win_id:
+            from .platform.windows import apply_click_through
+
+            apply_click_through(int(win_id))
+
+    def _probe_wayland_overlay(self) -> None:
+        if self._wayland_probed:
+            return
+        self._wayland_probed = True
+        if not sys.platform.startswith("linux"):
+            return
+        try:
+            from .platform.wayland_overlay import WaylandLayerShellOverlay
+
+            overlay = WaylandLayerShellOverlay()
+            if overlay.connect():
+                self._wayland_overlay = overlay
+            else:
+                overlay.close()
+        except Exception:
+            self._wayland_overlay = None
+
+    @Slot(str, str)
+    def _on_portal_event(self, kind: str, detail: str) -> None:
+        if self._closed or not self._enabled:
+            return
+        self._awaiting_capture = False
+        if kind == "error":
+            self._enabled = False
+            self._error = detail
+            self._stop_tracking()
+            self.stateChanged.emit()
+            return
+        self._status_key = "hud_watching"
+        self._timer.setInterval(self.POLL_MS)
+        self._timer.start()
+        self.stateChanged.emit()
+        self._poll()
+
+    def _reset_worker_state(self) -> None:
+        self._worker_open = False
+        self._worker_miss_streak = 0
+        self._worker_last_hash = b""
+        self._worker_last_geom = None
+
+    def _stop_tracking(self) -> None:
+        self._timer.stop()
+        self._awaiting_capture = False
+        self._game_running = False
+        self._hide_hud()
+        if self._capture is not None:
+            try:
+                self._capture.stop()
+            except Exception:
+                pass
+        self._reset_worker_state()
+
+    def _hide_hud(self) -> None:
+        was_open = self._shop_open
+        self._shop_open = False
+        self._last_recognized = []
+        self._hud_rows = []
+        self._qml_rows = []
+        if self._wayland_overlay is not None:
+            try:
+                self._wayland_overlay.hide()
+            except Exception:
+                pass
+        if was_open:
+            self.rowsChanged.emit()
+            self.stateChanged.emit()
+
+    def _poll(self) -> None:
+        if not self._enabled or self._closed or self._worker_busy or self._capture is None:
+            return
+        if not self._capture.is_ready():
+            return
+        self._worker_busy = True
+        matcher = self._matcher
+        self._executor.submit(self._run_tick, self._capture, matcher)
+
+    def _run_tick(self, capture: CaptureBackend, matcher: FishMatcher | None) -> None:
+        try:
+            outcome = self._evaluate_tick(capture, matcher)
+        except Exception as exc:
+            print(f"[ShopHud] worker error: {exc!r}", file=sys.stderr)
+            outcome = _TickOutcome(shop_open=False, game_running=True, error=str(exc))
+        if not self._closed:
+            self._tickDelivered.emit(outcome)
+
+    def _evaluate_tick(self, capture: CaptureBackend, matcher: FishMatcher | None) -> _TickOutcome:
+        # Phase 0: idle when FISHAO is not running or minimized.
+        state = capture.game_state()
+        if not state.running or not state.visible:
+            self._reset_worker_state()
+            return _TickOutcome(shop_open=False, game_running=state.running)
+
+        frame = capture.grab_frame()
+        if frame is None or frame.rgb is None:
+            return self._handle_missing_shop()
+
+        return self.process_frame(frame, matcher)
+
+    def process_frame(self, frame: CapturedFrame, matcher: FishMatcher | None) -> _TickOutcome:
+        """Pure two-stage frame evaluator (directly callable in unit tests)."""
+        rgb = frame.rgb
+        # Phase 1: fast (<4 ms) visual signature check, NO OCR.
+        geom = detect_shop_geometry(rgb)
+        if geom is None:
+            return self._handle_missing_shop()
+
+        # On first transition closed -> open, verify the title once to prevent false positives.
+        if not self._worker_open:
+            tb = geom.title_box
+            title_crop = rgb[tb.y:tb.bottom, tb.x:tb.right, :3]
+            title_boxes = self._ocr.read(title_crop)
+            title_text = " ".join(b.text for b in title_boxes)
+            if not is_shop_title(title_text):
+                return self._handle_missing_shop()
+            self._worker_open = True
+            self._worker_last_hash = b""
+
+        self._worker_miss_streak = 0
+        self._worker_last_geom = geom
+
+        # Phase 2: skip OCR completely if cream list pixels are unchanged.
+        digest = list_content_hash(rgb, geom)
+        if digest and digest == self._worker_last_hash:
+            return _TickOutcome(
+                shop_open=True,
+                unchanged=True,
+                geometry=geom,
+                monitor_x=frame.monitor_x,
+                monitor_y=frame.monitor_y,
+                game_running=True,
+            )
+
+        rows = segment_shop_rows(rgb, geom)
+        recognized = (
+            extract_rows_with_ocr(rgb, geom, rows, self._ocr, matcher)
+            if matcher is not None
+            else []
+        )
+        self._worker_last_hash = digest
+        hud_rect = compute_hud_rect(frame.origin_x, frame.origin_y, geom, len(recognized))
+        return _TickOutcome(
+            shop_open=True,
+            unchanged=False,
+            geometry=geom,
+            hud_rect=hud_rect,
+            recognized=tuple(recognized),
+            monitor_x=frame.monitor_x,
+            monitor_y=frame.monitor_y,
+            game_running=True,
+        )
+
+    def _handle_missing_shop(self) -> _TickOutcome:
+        if not self._worker_open:
+            return _TickOutcome(shop_open=False, game_running=True)
+        self._worker_miss_streak += 1
+        if self._worker_miss_streak < self.CLOSE_DEBOUNCE:
+            return _TickOutcome(shop_open=True, unchanged=True, game_running=True)
+        self._reset_worker_state()
+        return _TickOutcome(shop_open=False, game_running=True)
+
+    @Slot(object)
+    def _on_tick(self, outcome: _TickOutcome) -> None:
+        self._worker_busy = False
+        if self._closed or not self._enabled:
+            return
+
+        if outcome.error:
+            self._error = outcome.error
+            self._hide_hud()
+            self.stateChanged.emit()
+            return
+        if self._error:
+            self._error = ""
+
+        # Adjust polling interval dynamically (slow when idle, snappy when game runs).
+        target_ms = self.POLL_MS if outcome.game_running else self.IDLE_POLL_MS
+        if self._timer.interval() != target_ms:
+            self._timer.setInterval(target_ms)
+
+        self._game_running = outcome.game_running
+        if not outcome.game_running:
+            self._status_key = "hud_waiting_game"
+            self._hide_hud()
+            self.stateChanged.emit()
+            return
+
+        if not outcome.shop_open:
+            self._status_key = "hud_watching"
+            self._hide_hud()
+            self.stateChanged.emit()
+            return
+
+        self._status_key = "hud_open"
+        if outcome.unchanged:
+            if not self._shop_open:
+                self._shop_open = True
+                self.stateChanged.emit()
+            return
+
+        self._shop_open = True
+        self._last_recognized = list(outcome.recognized)
+        self._monitor_xy = (outcome.monitor_x, outcome.monitor_y)
+        if outcome.hud_rect is not None and outcome.hud_rect != self._hud_rect:
+            self._hud_rect = outcome.hud_rect
+            self.geometryChanged.emit()
+        self._rebuild_rows()
+        self.stateChanged.emit()
+
+    def _rebuild_rows(self) -> None:
+        self._hud_rows = build_hud_rows(
+            self._last_recognized,
+            self._normal_rows,
+            self._shiny_rows,
+            self._lang,
+            self._meta,
+            self._custom_config,
+        )
+        self._qml_rows = [row.to_qml_dict() for row in self._hud_rows]
+        self.rowsChanged.emit()
+        self._present_wayland()
+
+    def _present_wayland(self) -> None:
+        if self._wayland_overlay is None or not getattr(self._wayland_overlay, "available", False):
+            return
+        if not self._shop_open:
+            self._wayland_overlay.hide()
+            return
+        qimg = render_hud_image(
+            self._hud_rows,
+            self._hud_rect.width,
+            self._hud_rect.height,
+            self._headers_map(),
+            empty_text=self._words.get("hud_empty", "—"),
+        )
+        raw = bytes(qimg.constBits())[:qimg.sizeInBytes()]
+        self._wayland_overlay.show_argb(
+            raw,
+            self._hud_rect.x,
+            self._hud_rect.y,
+            qimg.width(),
+            qimg.height(),
+            monitor_x=self._monitor_xy[0],
+            monitor_y=self._monitor_xy[1],
+        )
+
+    def shutdown(self) -> None:
+        self._closed = True
+        self._enabled = False
+        self._stop_tracking()
+        if self._wayland_overlay is not None:
+            try:
+                self._wayland_overlay.close()
+            except Exception:
+                pass
+            self._wayland_overlay = None
+        self._executor.shutdown(wait=True, cancel_futures=True)

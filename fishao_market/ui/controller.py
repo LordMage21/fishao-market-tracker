@@ -6,6 +6,7 @@ from time import monotonic
 from PySide6.QtCore import QObject, Property, QTimer, Qt, QUrl, Signal, Slot
 
 from ..estimate import default_config, estimate, load_meta, normalize_config
+from ..shop.service import ShopHudService
 from ..store import MAX_PRICE, FishHistory, market_day
 from . import jobs
 from .catalog import Catalog
@@ -27,6 +28,7 @@ class Market(QObject):
         super().__init__()
         self.path, self.classic = path, classic
         self._list, self._history = Catalog(self), History(self)
+        self._shop_hud = ShopHudService(self, data_dir=Path(path).parent)
         try:
             self._meta = load_meta()
         except Exception:
@@ -54,6 +56,7 @@ class Market(QObject):
 
     catalog = Property(QObject, lambda self: self._list, constant=True)
     history = Property(QObject, lambda self: self._history, constant=True)
+    shopHud = Property(QObject, lambda self: self._shop_hud, constant=True)
     words = Property("QVariantMap", lambda self: self._words, notify=languageChanged)
     language = Property(str, lambda self: self._lang, notify=languageChanged)
     ready = Property(bool, lambda self: self._ready, notify=stateChanged)
@@ -139,6 +142,7 @@ class Market(QObject):
     def _set_language(self, lang):
         self._lang, self._words = lang, strings(lang)
         self._history.language(lang)
+        self._shop_hud.set_language(lang, self._words)
         self.languageChanged.emit()
 
     def _apply_custom(self, config):
@@ -146,6 +150,10 @@ class Market(QObject):
         self._list.set_custom(self._custom)
         if self._detail >= 0:
             self._history.set_custom_estimate(self._custom_for(self._detail))
+        if self._rows[0]:
+            self._shop_hud.update_catalog_data(
+                self._rows[0], self._rows[1], self._lang, self._words, self._meta, self._custom
+            )
         self.customChanged.emit()
 
     def _custom_for(self, fish_id):
@@ -361,11 +369,16 @@ class Market(QObject):
                 self._read()
             elif self._detail >= 0:
                 self.closeDetail()
+        if self._rows[0]:
+            self._shop_hud.update_catalog_data(
+                self._rows[0], self._rows[1], self._lang, self._words, self._meta, self._custom
+            )
         self.stateChanged.emit()
 
     def shutdown(self):
         self._closed = True
         self._cooldown_timer.stop()
+        self._shop_hud.shutdown()
         self._reader.shutdown(wait=True, cancel_futures=True)
         # Finish any committed user operation/language write before the process exits.
         self._writer.shutdown(wait=True)

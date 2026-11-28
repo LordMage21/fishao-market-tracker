@@ -42,6 +42,7 @@ QML nikdy nevolá SQLite ani síť přímo. Vidí pouze vlastnosti a sloty objek
 | `fishao_market/ui/catalog.py` | `QAbstractListModel` s rolemi, filtrováním, řazením a stabilními ID. |
 | `fishao_market/ui/history.py` | Data pro detail a graf: plná historie, formát data, hover, pásy odhadů. |
 | `fishao_market/ui/strings.py` | České a anglické texty UI a formátování cen/procent. |
+| `fishao_market/shop/` | Pasivní detekce herního obchodu (Fáze 0/1/2), offline OCR (`rapidocr-onnxruntime`), výpočet hodnot, geometrie a renderer HUDu + tenké OS adaptéry (`platform/windows.py`, `platform/linux.py`, `platform/wayland_overlay.py`). |
 | `scripts/` | Ruční údržba přibalených dat (`capture_seed`, `capture_meta`). |
 
 ## Start aplikace

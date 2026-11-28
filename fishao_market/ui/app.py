@@ -172,6 +172,13 @@ def _check():
                 if root.findChild(QObject, "catalogSearch") is None or \
                         root.findChild(QObject, "catalogList") is None:
                     raise RuntimeError("The QML catalog widgets are missing.")
+                if root.findChild(QObject, "hudToggle") is None:
+                    raise RuntimeError("The QML HUD toggle widget is missing.")
+                if getattr(sys, "frozen", False):
+                    import numpy as np
+                    from ..shop.ocr import RapidOcrEngine
+
+                    RapidOcrEngine().read(np.full((48, 128, 3), 240, dtype=np.uint8))
                 print("check ok:", market.catalog.rowCount(), "fish,",
                       market.history.pointCount, "points for fish #17")
                 finish()
