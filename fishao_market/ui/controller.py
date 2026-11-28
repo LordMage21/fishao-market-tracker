@@ -1,11 +1,12 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, timedelta
+from math import ceil
 from pathlib import Path
+from time import monotonic
 
-from PySide6.QtCore import QObject, Property, Qt, QUrl, Signal, Slot
+from PySide6.QtCore import QObject, Property, QTimer, Qt, QUrl, Signal, Slot
 
 from ..estimate import default_config, estimate, load_meta, normalize_config
-from ..store import MAX_PRICE, FishHistory
+from ..store import MAX_PRICE, FishHistory, market_day
 from . import jobs
 from .catalog import Catalog
 from .history import History
@@ -19,6 +20,7 @@ class Market(QObject):
     detailChanged = Signal()
     detailClosed = Signal()
     customChanged = Signal()
+    cooldownChanged = Signal()
     _delivered = Signal(object)
 
     def __init__(self, path, classic):
@@ -43,6 +45,11 @@ class Market(QObject):
         self._reader = ThreadPoolExecutor(1, thread_name_prefix="market-detail")
         self._pending_read = None
         self._closed = False
+        self._cooldown_until = {"wiki": 0.0, "tracker": 0.0}
+        self._cooldown_seen = (0, 0)
+        self._cooldown_timer = QTimer(self)
+        self._cooldown_timer.setInterval(250)
+        self._cooldown_timer.timeout.connect(self._tick_cooldowns)
         self._delivered.connect(self._receive, Qt.ConnectionType.QueuedConnection)
 
     catalog = Property(QObject, lambda self: self._list, constant=True)
@@ -65,6 +72,8 @@ class Market(QObject):
         bool, lambda self: self._custom != normalize_config(default_config()),
         notify=customChanged,
     )
+    wikiCooldown = Property(int, lambda self: self._remaining("wiki"), notify=cooldownChanged)
+    trackerCooldown = Property(int, lambda self: self._remaining("tracker"), notify=cooldownChanged)
 
     def _name(self, alternate):
         row = self._list.rows.get(self._detail)
@@ -122,8 +131,10 @@ class Market(QObject):
 
     @Slot()
     def syncCatalog(self):
-        if self._ready and not self._busy:
-            self._job("sync_catalog")
+        if self._remaining("wiki") > 0:
+            return
+        if self._job("sync_catalog"):
+            self._start_cooldown("wiki")
 
     @Slot(float, float, float, float, float, float, float, float, result=bool)
     def saveCustomEstimate(self, global_factor, base1, base2, base3, base4, base5, level_step, range_factor):
@@ -207,16 +218,38 @@ class Market(QObject):
         self._pending_read = self._submit(self._reader, ("detail", self._ticket), jobs.load_history,
                                           self.path, self._detail, self._detail_variant)
 
+    def _remaining(self, source):
+        return max(0, ceil(self._cooldown_until[source] - monotonic()))
+
+    def _start_cooldown(self, source):
+        self._cooldown_until[source] = monotonic() + 60
+        self._cooldown_timer.start()
+        self.cooldownChanged.emit()
+
+    def _tick_cooldowns(self):
+        values = (self._remaining("wiki"), self._remaining("tracker"))
+        if values != self._cooldown_seen:
+            self._cooldown_seen = values
+            self.cooldownChanged.emit()
+        if not any(values):
+            self._cooldown_timer.stop()
+
     def _job(self, action, *args):
         if self._busy or not self._ready:
-            return
+            return False
         self._busy, self._error = action, False
         self.stateChanged.emit()
         self._submit(self._writer, ("job", action), jobs.run_job, self.path, action, args)
+        return True
 
     @Slot(str)
     def updateFrom(self, action):
-        if action in ("wiki", "tracker", "bundle"):
+        if action in ("wiki", "tracker"):
+            if self._remaining(action) > 0:
+                return
+            if self._job(action):
+                self._start_cooldown(action)
+        elif action == "bundle":
             self._job(action)
 
     @Slot(str, QUrl)
@@ -231,8 +264,7 @@ class Market(QObject):
 
     @Slot(result=str)
     def tradeDay(self):
-        day = datetime.now(UTC).date()
-        return (day - timedelta(days=day.weekday() == 6)).isoformat()
+        return market_day().isoformat()
 
     @Slot(str, str, bool)
     def manual(self, day, amount, replace):
@@ -306,6 +338,7 @@ class Market(QObject):
 
     def shutdown(self):
         self._closed = True
+        self._cooldown_timer.stop()
         self._reader.shutdown(wait=True, cancel_futures=True)
         # Finish any committed user operation/language write before the process exits.
         self._writer.shutdown(wait=True)

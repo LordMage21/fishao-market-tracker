@@ -45,6 +45,13 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   ani o garantované hranice hry. V grafu se min., max. a medián zobrazují jako
   vodorovné čáry a odhad jako samostatný pás. Statistiky jsou vždy z celé
   uložené historie a odhad se do nich nezapočítává.
+- **Dnešní cena** je cena aktuálního tržního dne pro zvolenou variantu; v neděli
+  se drží sobota, protože trh je zavřený. Zeleně se šipkou nahoru se zobrazí,
+  když je vyšší než poslední předchozí záznam, červeně se šipkou dolů, když je
+  nižší. **Změna vs typická** počítá `(dnešní − typická) / typická × 100`
+  a stejně se barví: zeleně při navýšení, červeně při snížení. Bez dnešní ceny
+  nebo typické ceny je ve sloupci `—`. Nové sloupce jde řadit stejně jako
+  ostatní a nevyžadují žádný další požadavek na síť.
 - **Vlastní odhad** je samostatný sloupec vedle odhadu Trackeru. Ve výchozím
   stavu používá stejný vzorec, jaký používá Tracker:
 
@@ -70,6 +77,10 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   načítá celý měsíc pro všechny ryby. Úspěšně načtené uzavřené měsíce nemusí
   při další aktualizaci stahovat znovu. Při limitu `429` se další požadavky
   na archiv v dané aktualizaci přeskočí.
+- Tlačítka **Aktualizovat ceny z wiki** a **Aktualizovat z Trackeru** mají
+  po odeslání požadavku 60sekundovou ochranu proti opakovanému klikání. Wiki
+  a **Synchronizace** sdílejí jeden limit, Tracker má vlastní. Po dobu ochrany
+  je tlačítko neaktivní a ukazuje odpočet; stav se po restartu aplikace resetuje.
 - Aplikace má také [přibalený veřejný archiv Trackeru](fishao_market/tracker-2026-11-26.csv)
   s dostupnými cenami z **10.–26. 11. 2026**. Stejné tlačítko z něj doplní
   mezery i tehdy, když živý archiv není dostupný. Datované ceny Trackeru jsou

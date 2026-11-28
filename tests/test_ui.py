@@ -21,9 +21,11 @@ if PY_SIDE:
 
     from fishao_market.ui import jobs
     from fishao_market.ui.app import _paths
+    from fishao_market.ui.catalog import Catalog
     from fishao_market.ui.controller import Market
+    from fishao_market.ui.strings import percent
     from fishao_market.sources import CatalogChanged, Estimates, MarketSnapshot, SourceError, TrackerHistory
-    from fishao_market.store import Store, price_stats
+    from fishao_market.store import Fish, Store, price_stats
 
 APP = None
 
@@ -124,6 +126,41 @@ class UiTests(unittest.TestCase):
         self.assertEqual(anchors, [])
         self.assertEqual(catalog.sortKey, "typical")
 
+    def test_today_and_change_columns_format_and_sort(self):
+        catalog = Catalog()
+        rising = Fish(2, "Rostoucí", "Rising", (8, 20), (10, 20), 15, 4, "2026-01-04",
+                      today=20, previous=10, change=33.3)
+        falling = Fish(1, "Klesající", "Falling", (8, 20), (10, 20), 15, 4, "2026-01-04",
+                       today=10, previous=20, change=-33.3)
+        missing = Fish(3, "Bez ceny", "No price", None, None, None, 0, None)
+        catalog.replace([rising, falling, missing], "cs", 0)
+        roles = {name: role for role, name in catalog._roles.items()}
+
+        def value(fish_id, name):
+            return catalog.data(catalog.index(catalog.indexOf(fish_id)), roles[name])
+
+        self.assertEqual(value(2, "todayText"), "▲ 20 FB")
+        self.assertEqual(value(2, "changeText"), "+33,3 %")
+        self.assertEqual((value(2, "todayTone"), value(2, "changeTone")), ("up", "up"))
+        self.assertEqual(value(1, "todayText"), "▼ 10 FB")
+        self.assertEqual(value(1, "changeText"), "−33,3 %")
+        self.assertEqual((value(1, "todayTone"), value(1, "changeTone")), ("down", "down"))
+        self.assertEqual((value(3, "todayText"), value(3, "changeText")), ("—", "—"))
+        self.assertEqual((value(3, "todayTone"), value(3, "changeTone")), ("", ""))
+
+        catalog.sortBy("today")
+        self.assertEqual(catalog.idAt(0), 2)
+        catalog.sortBy("today")
+        self.assertEqual(catalog.idAt(0), 1)
+        catalog.sortBy("change")
+        self.assertEqual(catalog.idAt(0), 2)
+
+    def test_percent_formatting(self):
+        self.assertEqual(percent(12.34, "cs"), "+12,3 %")
+        self.assertEqual(percent(-8.1, "en"), "−8.1 %")
+        self.assertEqual(percent(0, "cs"), "0 %")
+        self.assertEqual(percent(None, "cs"), "—")
+
     def test_custom_estimate_defaults_change_and_reset(self):
         self.start()
         market = self.market
@@ -177,6 +214,37 @@ class UiTests(unittest.TestCase):
         self.assertTrue(dialog.property("visible"))
         self.assertEqual(factor.property("text"), "0.9")
         self.assertFalse(self.market.customModified)
+
+    def test_update_cooldown_blocks_repeated_requests(self):
+        self.start()
+        now = [1000.0]
+        calls = []
+
+        def job(action, *args):
+            calls.append(action)
+            return True
+
+        with patch("fishao_market.ui.controller.monotonic", lambda: now[0]), \
+             patch.object(self.market, "_job", side_effect=job):
+            self.market.updateFrom("wiki")
+            self.assertEqual(calls, ["wiki"])
+            self.assertEqual(self.market.wikiCooldown, 60)
+            self.market.updateFrom("wiki")
+            self.assertEqual(calls, ["wiki"])
+            self.market.updateFrom("tracker")
+            self.assertEqual(calls, ["wiki", "tracker"])
+            self.assertEqual(self.market.trackerCooldown, 60)
+            now[0] += 30
+            self.market._tick_cooldowns()
+            self.assertEqual((self.market.wikiCooldown, self.market.trackerCooldown), (30, 30))
+            self.market.syncCatalog()
+            self.assertEqual(calls, ["wiki", "tracker"])
+            now[0] += 31
+            self.market._tick_cooldowns()
+            self.assertEqual((self.market.wikiCooldown, self.market.trackerCooldown), (0, 0))
+            self.market.syncCatalog()
+            self.assertEqual(calls, ["wiki", "tracker", "sync_catalog"])
+            self.assertEqual(self.market.wikiCooldown, 60)
 
     def test_sync_catalog_adds_new_fish(self):
         jobs.prepare(self.database, self.classic)
@@ -365,7 +433,7 @@ class UiTests(unittest.TestCase):
             return TrackerHistory("2026-11-26T12:00:00+00:00", {(17, "2026-11-11"): 21})
 
         with patch("fishao_market.sources.fetch_tracker_history", side_effect=slow_fetch), \
-             patch("fishao_market.sources.fetch_estimates", side_effect=lambda ids: release.wait(5) or Estimates(
+             patch("fishao_market.sources.fetch_estimates", side_effect=lambda ids, optional=(): release.wait(5) or Estimates(
                  "2026-11-26T12:00:00+00:00", {i: (6, 24) for i in ids})):
             self.market.updateFrom("tracker")
             self.assertTrue(started.wait(5))
@@ -405,8 +473,30 @@ class UiTests(unittest.TestCase):
         self.assertIsNotNone(detail)
         self.assertIsNotNone(root.findChild(QObject, "customDialog"))
         self.assertIsNotNone(root.findChild(QObject, "syncDialog"))
+        self.assertIsNotNone(root.findChild(QObject, "syncCooldown"))
         for name in ("wikiAction", "trackerAction", "customAction"):
             self.assertIsNotNone(root.findChild(QObject, name), name)
+        self.assertIsNotNone(root.findChild(QObject, "todayHeading"))
+        self.assertIsNotNone(root.findChild(QObject, "changeHeading"))
+        wiki = root.findChild(QObject, "wikiAction")
+        tracker = root.findChild(QObject, "trackerAction")
+        self.assertTrue(wiki.property("visible"))
+        now = [1000.0]
+        with patch("fishao_market.ui.controller.monotonic", lambda: now[0]), \
+             patch.object(self.market, "_job", return_value=True):
+            self.market.updateFrom("wiki")
+            APP.processEvents()
+            self.assertFalse(wiki.property("enabled"))
+            self.assertEqual(wiki.property("text"), "Wiki za 60 s")
+            self.assertTrue(tracker.property("enabled"))
+            now[0] += 30
+            self.market._tick_cooldowns()
+            APP.processEvents()
+            self.assertEqual(wiki.property("text"), "Wiki za 30 s")
+            now[0] += 31
+            self.market._tick_cooldowns()
+            APP.processEvents()
+            self.assertTrue(wiki.property("enabled"))
         pump(lambda: self.market.catalog.rowCount() == 615)
         search.setProperty("text", "#17")
         pump(lambda: self.market.catalog.rowCount() == 1)

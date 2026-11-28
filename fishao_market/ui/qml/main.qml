@@ -348,6 +348,13 @@ ApplicationWindow {
                 text: market.words.sync_new_fish
                 checked: true
             }
+            Label {
+                objectName: "syncCooldown"
+                Layout.fillWidth: true
+                visible: market.wikiCooldown > 0
+                text: market.words.sync_wait.replace("{seconds}", market.wikiCooldown)
+                color: Theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap
+            }
             RowLayout {
                 Layout.fillWidth: true
                 Item { Layout.fillWidth: true }
@@ -359,7 +366,7 @@ ApplicationWindow {
                     objectName: "syncStart"
                     text: market.words.sync_start
                     primary: true
-                    enabled: syncNewFish.checked && market.ready && !market.busy
+                    enabled: syncNewFish.checked && market.ready && !market.busy && market.wikiCooldown === 0
                     onClicked: { market.syncCatalog(); syncDialog.close() }
                 }
             }

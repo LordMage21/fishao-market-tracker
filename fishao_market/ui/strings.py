@@ -15,6 +15,14 @@ EXTRA = {
     "chart_hint": ("Najeď na bod pro datum, cenu a zdroj.",
                    "Hover over a point for its date, price and source."),
     "days_short": ("Počet záznamů", "Records"),
+    "today": ("Dnešní cena", "Today's price"),
+    "change_typical": ("Změna vs typická", "Change vs typical"),
+    "wiki_wait": ("Wiki za {seconds} s", "Wiki in {seconds} s"),
+    "tracker_wait": ("Tracker za {seconds} s", "Tracker in {seconds} s"),
+    "cooldown_hint": ("Další aktualizace bude možná za {seconds} s.",
+                      "The next update will be available in {seconds} s."),
+    "sync_wait": ("Další wiki požadavek za {seconds} s.",
+                  "The next wiki request is available in {seconds} s."),
     "custom_estimate": ("Vlastní odhad", "Custom estimate"),
     "custom_estimate_title": ("Vlastní odhad", "Custom estimate"),
     "custom_factor": ("Globální koeficient", "Global coefficient"),
@@ -66,3 +74,14 @@ def price(value, lang):
     else:
         number = f"{value:.1f}"
     return (number.replace(".", ",") if lang == "cs" else number) + " FB"
+
+
+def percent(value, lang):
+    if value is None:
+        return "—"
+    if abs(value) < 0.05:
+        return "0 %"
+    number = f"{abs(value):.1f}"
+    if lang == "cs":
+        number = number.replace(".", ",")
+    return ("+" if value > 0 else "−") + number + " %"

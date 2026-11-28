@@ -7,7 +7,7 @@ import sys
 import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from statistics import median
 from tempfile import NamedTemporaryFile
@@ -67,6 +67,9 @@ class Fish:
     typical: int | float | None
     days: int
     latest: str | None
+    today: int | None = None
+    previous: int | None = None
+    change: float | None = None
 
 
 @dataclass(frozen=True)
@@ -92,6 +95,12 @@ def price_stats(prices: Sequence[int]) -> tuple[tuple[int, int] | None, int | fl
     observed = (min(prices), max(prices)) if len(prices) >= 2 else None
     typical = median(prices) if len(prices) >= 3 else None
     return observed, typical
+
+
+def market_day(now: datetime | None = None) -> date:
+    """The current market day in UTC; Sunday keeps Saturday's prices."""
+    day = (now or datetime.now(UTC)).date()
+    return day - timedelta(days=day.weekday() == 6)
 
 
 def data_dir() -> Path:
@@ -586,7 +595,8 @@ class Store:
                 (fish_id, day, shiny, price, "manual", utc_stamp(now)),
             ).rowcount)
 
-    def summaries(self, shiny: int) -> list[Fish]:
+    def summaries(self, shiny: int, today: str | None = None) -> list[Fish]:
+        today = today or market_day().isoformat()
         history = defaultdict(list)
         for fish_id, day, price in self.connection.execute(
             "SELECT fish_id,day,price FROM observations WHERE shiny=?", (shiny,)
@@ -601,10 +611,16 @@ class Store:
             obs = history[fish_id]
             prices = [item[1] for item in obs]
             observed, typical = price_stats(prices)
+            current = next((price for day, price in obs if day == today), None)
+            earlier = max(((day, price) for day, price in obs if day < today), default=None)
+            change = None
+            if current is not None and typical:
+                change = (current - typical) / typical * 100
             result.append(Fish(
                 fish_id, cs, en, (low, high) if not shiny and low is not None else None,
                 observed, typical, len(prices),
                 max((item[0] for item in obs), default=None),
+                current, earlier[1] if earlier else None, change,
             ))
         return result
 

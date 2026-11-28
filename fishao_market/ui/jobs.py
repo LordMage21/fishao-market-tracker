@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .. import sources
-from ..store import Fish, Store, StoreError
+from ..store import Fish, Store, StoreError, market_day
 
 
 @dataclass
@@ -53,7 +53,8 @@ def prepare(path: Path, classic: Path) -> Result:
 
 
 def refresh(store, result, *, language=False):
-    result.rows = store.summaries(0), store.summaries(1)
+    today = market_day().isoformat()
+    result.rows = store.summaries(0, today), store.summaries(1, today)
     result.wiki = store.last_wiki_day() or ""
     result.tracker = store.setting("estimates_at")[:10]
     result.custom_config = store.custom_estimate_config()

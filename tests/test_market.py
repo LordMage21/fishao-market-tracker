@@ -13,7 +13,9 @@ from fishao_market.sources import (
     TrackerHistory, _check_market_date, fetch_catalog_details, fetch_estimates, fetch_market,
     fetch_tracker_history, parse_estimates, parse_market, parse_tracker_month, read_tracker_csv,
 )
-from fishao_market.store import SCHEMA, Store, StoreError, atomic_json, data_dir, normalize, read_backup
+from fishao_market.store import (
+    SCHEMA, Store, StoreError, atomic_json, data_dir, market_day, normalize, read_backup,
+)
 
 
 def snapshot(day, price=40):
@@ -276,6 +278,26 @@ class StoreTests(unittest.TestCase):
         for bad_day in ("2026-01-11", "2026-01-99", "2100-01-01"):
             with self.assertRaises(StoreError):
                 self.store.add_manual(14, bad_day, 0, 20)
+
+    def test_today_price_and_change_follow_the_current_market_day(self):
+        for day, price in (("05", 10), ("06", 20), ("07", 30)):
+            self.assertTrue(self.store.add_manual(14, f"2026-01-{day}", 0, price))
+        row = self.store.summaries(0, today="2026-01-07")[0]
+        self.assertEqual((row.today, row.previous, row.change), (30, 20, 50.0))
+        early = self.store.summaries(0, today="2026-01-06")[0]
+        self.assertEqual((early.today, early.previous, early.change), (20, 10, 0.0))
+        missing = self.store.summaries(0, today="2026-01-08")[0]
+        self.assertIsNone(missing.today)
+        self.assertEqual(missing.previous, 30)
+        self.assertIsNone(missing.change)
+        for day, price in (("05", 30), ("06", 60), ("07", 90)):
+            self.assertTrue(self.store.add_manual(14, f"2026-01-{day}", 1, price))
+        shiny = self.store.summaries(1, today="2026-01-07")[0]
+        self.assertEqual((shiny.today, shiny.previous, shiny.change), (90, 60, 50.0))
+
+    def test_market_day_keeps_saturday_on_sunday(self):
+        self.assertEqual(market_day(datetime(2026, 11, 27, 12, tzinfo=UTC)), date(2026, 11, 27))
+        self.assertEqual(market_day(datetime(2026, 11, 29, 12, tzinfo=UTC)), date(2026, 11, 28))
 
     def test_invalid_imports_leave_original_data(self):
         self.store.add_market(snapshot("2026-01-05"))
