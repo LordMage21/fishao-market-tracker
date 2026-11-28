@@ -4,7 +4,7 @@ import tempfile
 import time
 import unittest
 from contextlib import closing
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from importlib.util import find_spec
 from pathlib import Path
 from unittest.mock import patch
@@ -328,7 +328,8 @@ class UiTests(unittest.TestCase):
         self.assertTrue(any(level[1] == "estimate" for level in full["levels"]))
         self.assertTrue(any(level[1] == "custom" for level in full["levels"]))
         self.assertEqual(full["customBand"], list(history.data.estimate))
-        self.assertTrue(all(re.fullmatch(r"\d{2}-\d{2}-\d{4}", tick[1]) for tick in full["xTicks"]))
+        self.assertTrue(all(re.fullmatch(r"\d{2}-\d{2}", tick[1]) for tick in full["xTicks"]))
+        self.assertEqual(len(full["xTicks"]), history.totalDays)
         # The chart has no zoom, pan or fit controls any more.
         for name in ("zoom", "pan", "moveTo", "fit", "canZoom", "position", "fraction"):
             self.assertFalse(hasattr(history, name), name)
@@ -458,6 +459,35 @@ class UiTests(unittest.TestCase):
         self.assertFalse(self.market.failed)
         self.assertEqual(self.market.catalog.rowCount(), 615)
 
+    def test_chart_scrolls_with_a_fixed_day_width(self):
+        jobs.prepare(self.database, self.classic)
+        with closing(Store(self.database)) as store:
+            day = date(2026, 1, 1)
+            for index in range(60):
+                if day.weekday() != 6:
+                    store.add_manual(17, day.isoformat(), 0, 10 + index % 7)
+                day += timedelta(days=1)
+        self.start()
+        engine = QQmlApplicationEngine()
+        engine.rootContext().setContextProperty("market", self.market)
+        qml = Path(__file__).parent.parent / "fishao_market" / "ui" / "qml" / "main.qml"
+        engine.load(QUrl.fromLocalFile(str(qml)))
+        root = engine.rootObjects()[0]
+        self.market.openFish(17)
+        pump(lambda: not self.market.historyLoading)
+        APP.processEvents()
+        chart = root.findChild(QObject, "historyChart")
+        scroller = root.findChild(QObject, "historyScroller")
+        self.assertIsNotNone(chart)
+        self.assertIsNotNone(scroller)
+        self.assertEqual(chart.property("plotWidth"),
+                         self.market.history.totalDays * chart.property("dayWidth"))
+        self.assertGreater(chart.property("plotWidth"), scroller.property("width"))
+        self.assertGreater(scroller.property("contentX"), 0)
+        scroller.setProperty("contentX", 0)
+        APP.processEvents()
+        self.assertEqual(scroller.property("contentX"), 0)
+
     def test_qml_single_click_opens_the_detail_page_in_the_main_window(self):
         from PySide6.QtCore import QPoint, Qt
         from PySide6.QtTest import QTest
@@ -540,7 +570,9 @@ class UiTests(unittest.TestCase):
         self.assertIsNotNone(rarity)
         self.assertEqual(rarity.property("rating"), 2)
         chart = root.findChild(QObject, "historyChart")
-        self.assertLessEqual(chart.property("plotRight"), chart.property("width") - 180)
+        self.assertEqual(chart.property("plotWidth"),
+                         self.market.history.totalDays * chart.property("dayWidth"))
+        self.assertGreaterEqual(chart.property("contentWidth"), chart.property("plotWidth"))
         # No separate OS window exists any more.
         self.assertFalse([w for w in QGuiApplication.allWindows() if w.objectName() == "detailWindow"])
 

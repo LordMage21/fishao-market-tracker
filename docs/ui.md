@@ -110,8 +110,10 @@ výchozí šířce okna se vejde vše kromě posledního záznamu.
 - Detail je stránka v hlavním okně, ne samostatné okno.
 - Jedno kliknutí na řádek otevře detail; `×` nebo `Esc` zavře a ponechá výběr.
 - V řádku nad grafem je přepínač varianty, vzácnost v pěti hvězdách a období.
-- Graf vždy zobrazuje celou historii; nemá zoom ani posun.
-- Osa a hover používají `DD-MM-YYYY`.
+- Graf zobrazuje celou historii s pevným krokem 34 px na den; delší historii
+  posouváš vodorovně tažením nebo posuvníkem. Po otevření je zobrazený
+  nejnovější konec. Graf nemá zoom.
+- Osa X používá `DD-MM` pro každý den, hover ukazuje celé `DD-MM-YYYY`.
 - Pravý pruh grafu je široký 190 px, aby se popisky a hover hodnota neořezávaly.
 - Modrý pás je odhad Trackeru, fialový vlastní odhad. Oba se kreslí i tehdy,
   když mají stejné hodnoty.
@@ -148,7 +150,7 @@ Geometrii a data grafu připravuje `ui/history.py` (`frame`, `pick`), kreslení
 - Qt `Canvas` neumí `roundRect`; používej ručně skládanou cestu.
 - Pro testovatelné prvky přidej `objectName` (např. `wikiAction`,
   `catalogSearch`, `syncStart`). Testy je hledají přes `findChild`.
-- Nepřidávej zoom/posun grafu; jde o záměrné rozhodnutí.
+- Nepřidávej zoom grafu; historie se posouvá vodorovně s pevným krokem dne.
 - Barva nesmí být jediný nositel informace: u dnešní ceny je šipka, u změny
   znaménko.
 - UI testy běží headless s `QT_QPA_PLATFORM=offscreen`.

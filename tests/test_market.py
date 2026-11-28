@@ -239,7 +239,8 @@ class StoreTests(unittest.TestCase):
                 self.assertEqual(row.days, 1)
                 self.assertIsNotNone(row.estimate)
                 self.assertIsNone(row.observed)
-                self.assertIsNone(row.typical)
+                price = store.fish_history(413, 0).observations[0].price
+                self.assertEqual(row.typical, price)
             finally:
                 store.close()
 
@@ -252,13 +253,14 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.store.observation(14, day, 0), (75, "wiki"))
         self.assertEqual(self.store.observation(14, day, 1), (225, "wiki"))
         self.assertEqual(self.store.summaries(0)[0].days, 1)
+        self.assertEqual(self.store.summaries(0)[0].typical, 75)
         self.assertIsNone(self.store.summaries(1)[0].estimate)
 
     def test_range_median_and_legacy_period_over_distinct_days(self):
         self.store.add_market(snapshot("2026-01-05", 10))
         self.store.add_manual(14, "2026-01-06", 0, 12)
         self.assertEqual(self.store.summaries(0)[0].observed, (10, 12))
-        self.assertIsNone(self.store.summaries(0)[0].typical)
+        self.assertEqual(self.store.summaries(0)[0].typical, 11)
         for day, price in (("07", 14), ("08", 16), ("09", 50)):
             self.store.add_market(snapshot(f"2026-01-{day}", price))
         row = self.store.summaries(0)[0]

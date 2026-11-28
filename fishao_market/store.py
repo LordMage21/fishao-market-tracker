@@ -93,7 +93,7 @@ class TrackerImport:
 
 def price_stats(prices: Sequence[int]) -> tuple[tuple[int, int] | None, int | float | None]:
     observed = (min(prices), max(prices)) if len(prices) >= 2 else None
-    typical = median(prices) if len(prices) >= 3 else None
+    typical = median(prices) if prices else None
     return observed, typical
 
 
