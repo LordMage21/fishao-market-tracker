@@ -46,6 +46,33 @@ Rectangle {
                 words: detail.w; variant: detail.market.detailVariant
                 onChosen: value => detail.market.setDetailVariant(value)
             }
+            Rectangle {
+                objectName: "detailRarityChip"
+                Layout.alignment: Qt.AlignVCenter
+                implicitWidth: rarityRow.implicitWidth + 16
+                implicitHeight: 28
+                radius: 6; color: Theme.mint; border.color: Theme.line
+                Accessible.name: detail.w.rarity + " " + detail.market.detailRating + " / 5"
+                RowLayout {
+                    id: rarityRow
+                    anchors.centerIn: parent
+                    spacing: 6
+                    Label {
+                        text: detail.w.rarity; color: Theme.muted
+                        font.pixelSize: 11; font.bold: true
+                    }
+                    RarityStars {
+                        objectName: "detailRarity"
+                        rating: detail.market.detailRating
+                        starSize: 13
+                        visible: detail.market.detailRating > 0
+                    }
+                    Label {
+                        visible: detail.market.detailRating === 0
+                        text: "—"; color: Theme.muted; font.pixelSize: 12
+                    }
+                }
+            }
             Label {
                 Layout.fillWidth: true
                 text: detail.market.history.period

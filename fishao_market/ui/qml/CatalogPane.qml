@@ -8,13 +8,13 @@ Rectangle {
     required property var market
     signal customEstimateRequested()
     readonly property var w: market.words
-    readonly property bool rangeColumn: width >= 1020
-    readonly property bool daysColumn: width >= 900
-    readonly property bool estimateColumn: width >= 745
-    readonly property bool customColumn: width >= 820
+    readonly property bool rangeColumn: width >= 1140
+    readonly property bool daysColumn: width >= 1000
+    readonly property bool estimateColumn: width >= 820
+    readonly property bool customColumn: width >= 920
     readonly property bool todayColumn: width >= 560
     readonly property bool changeColumn: width >= 660
-    readonly property bool dateColumn: width >= 1120
+    readonly property bool dateColumn: width >= 1280
     readonly property int rowHeight: 52
     property var savedAnchor: null
     property var returnAnchor: null
@@ -83,7 +83,7 @@ Rectangle {
                                 ? (pane.market.catalog.descending ? " ↓" : " ↑") : "")
             color: parent.visualFocus || pane.market.catalog.sortKey === parent.field ? Theme.teal : Theme.muted
             font: parent.font
-            horizontalAlignment: parent.field === "name" ? Text.AlignLeft : Text.AlignRight
+            horizontalAlignment: parent.field === "name" || parent.field === "rarity" ? Text.AlignLeft : Text.AlignRight
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
         }
@@ -104,24 +104,69 @@ Rectangle {
         ColumnLayout {
             Layout.fillWidth: true
             Layout.margins: 16; spacing: 10
-            Item {
-                id: actionHeader
+            ColumnLayout {
+                id: titleBlock
+                objectName: "titleBlock"
                 Layout.fillWidth: true
-                readonly property bool wideHeader: pane.width >= 1100
-                implicitHeight: wideHeader ? 46 : 88
-                ColumnLayout {
-                    id: titleBlock
-                    objectName: "titleBlock"
-                    anchors.left: parent.left
-                    y: 0
-                    spacing: 1
-                    Label { text: pane.w.eyebrow; color: Theme.teal; font.pixelSize: 10; font.bold: true; font.letterSpacing: 1.25 }
-                    Label { text: pane.w.catalog; color: Theme.ink; font.pixelSize: 24; font.weight: Font.DemiBold }
+                spacing: 1
+                Label { text: pane.w.eyebrow; color: Theme.teal; font.pixelSize: 10; font.bold: true; font.letterSpacing: 1.25 }
+                Label { text: pane.w.catalog; color: Theme.ink; font.pixelSize: 24; font.weight: Font.DemiBold }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                VariantSwitch {
+                    objectName: "variantSwitch"
+                    Layout.alignment: Qt.AlignVCenter
+                    Layout.preferredWidth: 168
+                    Layout.fillWidth: false
+                    words: pane.w; variant: pane.market.variant
+                    onChosen: value => pane.market.setVariant(value)
                 }
+                TextField {
+                    id: search; objectName: "catalogSearch"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 140
+                    Layout.maximumWidth: 200
+                    Layout.alignment: Qt.AlignVCenter
+                    implicitHeight: 38
+                    leftPadding: 12; rightPadding: 34
+                    font.pixelSize: 14; color: Theme.ink
+                    placeholderText: pane.w.search_hint
+                    placeholderTextColor: Theme.muted
+                    Accessible.name: pane.w.search
+                    selectByMouse: true
+                    background: Rectangle {
+                        color: "#f7faf9"; radius: 7
+                        border.color: search.activeFocus ? Theme.teal : Theme.line
+                        border.width: search.activeFocus ? 2 : 1
+                    }
+                    onTextChanged: {
+                        pane.market.catalog.filter(text)
+                        list.positionViewAtBeginning()
+                    }
+                    onAccepted: {
+                        const idx = pane.market.catalog.indexOf(pane.market.selectedId)
+                        pane.openFish(pane.market.catalog.idAt(idx < 0 ? 0 : idx))
+                    }
+                    Keys.onDownPressed: { list.forceActiveFocus(); pane.moveSelection(1) }
+                    Keys.onEscapePressed: event => {
+                        if (pane.market.detailId >= 0) pane.market.closeDetail()
+                        else search.clear()
+                        event.accepted = true
+                    }
+                    ToolButton {
+                        anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                        visible: search.text.length > 0
+                        text: "×"; Accessible.name: pane.w.clear
+                        onClicked: { search.clear(); search.forceActiveFocus() }
+                    }
+                }
+                Item { Layout.preferredWidth: 8 }
                 RowLayout {
                     id: actions
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    y: actionHeader.wideHeader ? 5 : 50
+                    objectName: "catalogActions"
+                    Layout.alignment: Qt.AlignVCenter
                     spacing: 8
                     ActionButton {
                         objectName: "wikiAction"
@@ -134,6 +179,7 @@ Rectangle {
                         primary: true
                         font.pixelSize: 13
                         Layout.preferredWidth: 178
+                        Layout.minimumWidth: 140
                         Layout.fillWidth: false
                         enabled: pane.market.ready && !pane.market.busy && pane.market.wikiCooldown === 0
                         onClicked: pane.market.updateFrom("wiki")
@@ -148,6 +194,7 @@ Rectangle {
                               : ""
                         font.pixelSize: 13
                         Layout.preferredWidth: 168
+                        Layout.minimumWidth: 130
                         Layout.fillWidth: false
                         enabled: pane.market.ready && !pane.market.busy && pane.market.trackerCooldown === 0
                         onClicked: pane.market.updateFrom("tracker")
@@ -157,53 +204,16 @@ Rectangle {
                         text: pane.w.custom_estimate + (pane.market.customModified ? " •" : "")
                         font.pixelSize: 13
                         Layout.preferredWidth: 130
+                        Layout.minimumWidth: 100
                         Layout.fillWidth: false
                         enabled: pane.market.ready && !pane.market.busy
                         onClicked: pane.customEstimateRequested()
                     }
                 }
-                VariantSwitch {
-                    objectName: "variantSwitch"
-                    anchors.right: parent.right
-                    y: 0
-                    words: pane.w; variant: pane.market.variant
-                    onChosen: value => pane.market.setVariant(value)
-                }
-            }
-            TextField {
-                id: search; objectName: "catalogSearch"
-                Layout.fillWidth: true
-                implicitHeight: 38
-                leftPadding: 12; rightPadding: 34
-                font.pixelSize: 14; color: Theme.ink
-                placeholderText: pane.w.search_hint
-                placeholderTextColor: Theme.muted
-                Accessible.name: pane.w.search
-                selectByMouse: true
-                background: Rectangle {
-                    color: "#f7faf9"; radius: 7
-                    border.color: search.activeFocus ? Theme.teal : Theme.line
-                    border.width: search.activeFocus ? 2 : 1
-                }
-                onTextChanged: {
-                    pane.market.catalog.filter(text)
-                    list.positionViewAtBeginning()
-                }
-                onAccepted: {
-                    const idx = pane.market.catalog.indexOf(pane.market.selectedId)
-                    pane.openFish(pane.market.catalog.idAt(idx < 0 ? 0 : idx))
-                }
-                Keys.onDownPressed: { list.forceActiveFocus(); pane.moveSelection(1) }
-                Keys.onEscapePressed: event => {
-                    if (pane.market.detailId >= 0) pane.market.closeDetail()
-                    else search.clear()
-                    event.accepted = true
-                }
-                ToolButton {
-                    anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
-                    visible: search.text.length > 0
-                    text: "×"; Accessible.name: pane.w.clear
-                    onClicked: { search.clear(); search.forceActiveFocus() }
+                Item {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.maximumWidth: 220
                 }
             }
         }
@@ -212,6 +222,11 @@ Rectangle {
             RowLayout {
                 anchors.fill: parent; anchors.leftMargin: 16; anchors.rightMargin: 22; spacing: 10
                 Heading { field: "name"; text: pane.w.name; Layout.fillWidth: true }
+                Heading {
+                    objectName: "rarityHeading"
+                    field: "rarity"; text: pane.w.rarity
+                    Layout.preferredWidth: 78
+                }
                 Heading {
                     objectName: "todayHeading"
                     field: "today"; text: pane.w.today
@@ -255,6 +270,7 @@ Rectangle {
                     required property int fishId
                     required property string fishName
                     required property string otherName
+                    required property int rarity
                     required property string typicalText
                     required property string observedText
                     required property string estimateText
@@ -270,7 +286,7 @@ Rectangle {
                     leftPadding: 16; rightPadding: 22; topPadding: 0; bottomPadding: 0
                     hoverEnabled: true
                     focusPolicy: Qt.NoFocus
-                    Accessible.name: fishName + ", " + pane.w.today + " " + todayText + ", " + pane.w.change_typical + " " + changeText
+                    Accessible.name: fishName + ", " + pane.w.rarity + " " + rarity + " / 5, " + pane.w.today + " " + todayText + ", " + pane.w.change_typical + " " + changeText
                     // One click opens the fish detail; openFish selects the row too.
                     onClicked: pane.openFish(fishId)
                     background: Rectangle {
@@ -290,6 +306,16 @@ Rectangle {
                                 Layout.fillWidth: true; text: "#" + row.fishId + (row.otherName !== row.fishName ? "  ·  " + row.otherName : "")
                                 color: Theme.muted; font.pixelSize: 11; elide: Text.ElideRight
                             }
+                        }
+                        RarityStars {
+                            rating: row.rarity
+                            visible: row.rarity > 0
+                            Layout.preferredWidth: 78
+                            Layout.alignment: Qt.AlignVCenter
+                        }
+                        Value {
+                            text: "—"; visible: row.rarity === 0
+                            Layout.preferredWidth: 78; color: Theme.muted
                         }
                         Value {
                             text: row.todayText; visible: pane.todayColumn

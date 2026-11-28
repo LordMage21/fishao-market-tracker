@@ -14,5 +14,6 @@ QtObject {
     readonly property color violet: "#755692"
     readonly property color up: "#2f7d5b"
     readonly property color down: "#b3453a"
+    readonly property color gold: "#b07d2b"
     readonly property color danger: "#944636"
 }

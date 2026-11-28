@@ -66,6 +66,7 @@ class Market(QObject):
     historyLoading = Property(bool, lambda self: self._loading, notify=detailChanged)
     fishName = Property(str, lambda self: self._name(False), notify=detailChanged)
     otherName = Property(str, lambda self: self._name(True), notify=detailChanged)
+    detailRating = Property(int, lambda self: self._detail_rating(), notify=detailChanged)
     customConfig = Property("QVariantMap", lambda self: self._custom, notify=customChanged)
     customDefaults = Property("QVariantMap", lambda self: default_config(), constant=True)
     customModified = Property(
@@ -80,6 +81,10 @@ class Market(QObject):
         if not row:
             return ""
         return row.name_en if (self._lang == "en") != alternate else row.name_cs
+
+    def _detail_rating(self):
+        meta = self._meta.get(self._detail)
+        return meta[0] if meta else 0
 
     @Property(str, notify=stateChanged)
     def sourceLine(self):

@@ -15,7 +15,8 @@ class Catalog(QAbstractListModel):
     reordered = Signal()
     _roles = {int(Qt.ItemDataRole.UserRole) + i: name for i, name in enumerate(
         ("fishId", "fishName", "otherName", "observedText", "typicalText", "estimateText",
-         "customText", "days", "latest", "todayText", "changeText", "todayTone", "changeTone"), 1
+         "customText", "days", "latest", "todayText", "changeText", "todayTone", "changeTone",
+         "rarity"), 1
     )}
 
     def __init__(self, parent=None):
@@ -43,6 +44,9 @@ class Catalog(QAbstractListModel):
             return row.name_en if self.lang == "cs" else row.name_cs
         if name == "fishId":
             return row.id
+        if name == "rarity":
+            meta = self.meta.get(row.id)
+            return meta[0] if meta else 0
         if name == "days":
             return row.days
         if name == "latest":
@@ -95,7 +99,7 @@ class Catalog(QAbstractListModel):
     @Slot(str)
     def sortBy(self, key):
         if key not in ("name", "typical", "observed", "estimate", "custom", "days", "latest",
-                       "today", "change"):
+                       "today", "change", "rarity"):
             return
         self.desc = not self.desc if self.key == key else key != "name"
         self.key = key
@@ -106,7 +110,12 @@ class Catalog(QAbstractListModel):
     def set_meta(self, meta):
         self.meta = dict(meta)
         self._compute_custom()
-        if self.visible:
+        if self.key in ("custom", "rarity"):
+            before = list(self.visible)
+            self._update(set(), preserve=True)
+            if self.visible == before and self.visible:
+                self.dataChanged.emit(self.index(0), self.index(len(self.visible) - 1), [])
+        elif self.visible:
             self.dataChanged.emit(self.index(0), self.index(len(self.visible) - 1), [])
 
     def set_custom(self, config):
@@ -178,6 +187,9 @@ class Catalog(QAbstractListModel):
                 self.dataChanged.emit(self.index(start), self.index(previous), [])
 
     def _sort_value(self, fish_id):
+        if self.key == "rarity":
+            meta = self.meta.get(fish_id)
+            return meta[0] if meta else None
         if self.key == "custom":
             custom = self.custom_values.get(fish_id)
             return custom[0] if custom else None

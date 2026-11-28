@@ -13,6 +13,7 @@ vykresluje a posílá uživatelské akce zpět.
 | `qml/HistoryChart.qml` | Vykreslení grafu na `Canvas`, hover a tooltip. |
 | `qml/ActionButton.qml` | Společný styl tlačítek (primární/sekundární, hint, tmavá hlavička). |
 | `qml/VariantSwitch.qml` | Přepínač Běžné/Zářivé. |
+| `qml/RarityStars.qml` | Pět hvězd pro vzácnost, plné zlaté a prázdné šedé. |
 | `qml/Theme.qml` | Barevná paleta a základní vizuální konstanty. |
 | `qml/qmldir` | Registrace QML modulu. |
 
@@ -32,6 +33,7 @@ importovat Python moduly ani přímo otevírat databázi.
 | `detailId`, `detailVariant` | Otevřený detail a jeho varianta. |
 | `historyLoading` | Načítá se historie detailu. |
 | `fishName`, `otherName` | Názvy otevřené ryby. |
+| `detailRating` | Vzácnost otevřené ryby (1–5, `0` = neznámá). |
 | `customConfig`, `customDefaults`, `customModified` | Stav vlastního odhadu. |
 | `wikiCooldown`, `trackerCooldown` | Zbývající sekundy ochrany aktualizací. |
 | `status`, `sourceLine` | Textový stav a datum posledních zdrojů. |
@@ -51,6 +53,20 @@ importovat Python moduly ani přímo otevírat databázi.
 | `fileAction("export" / "restore" / "csv", url)` | Práce se soubory. |
 | `tradeDay()` | Aktuální tržní den (`YYYY-MM-DD`, v neděli sobota). |
 
+## Hlavička katalogu
+
+Pod titulkem je jeden ovládací řádek:
+
+```text
+[Běžné | Zářivé]  [ hledat… ]  [Aktualizovat ceny z wiki] [Aktualizovat z Trackeru] [Vlastní odhad]
+```
+
+- Přepínač variant je vlevo.
+- Vyhledávání má šířku 140–200 px podle místa.
+- Tlačítka aktualizací jsou hned za vyhledáváním s mezerou a zbytek řádku
+  zabírá flexibilní prostor, takže skupina není nalepená na pravém okraji.
+- Při minimální šířce 900 px se řádek vejde; vyhledávání se zkrátí.
+
 ## Tabulka katalogu
 
 Model `Catalog` je `QAbstractListModel`. Role:
@@ -58,6 +74,7 @@ Model `Catalog` je `QAbstractListModel`. Role:
 | Role | Význam |
 |---|---|
 | `fishId`, `fishName`, `otherName` | Identita a oba názvy. |
+| `rarity` | Vzácnost 1–5 pro hvězdy a řazení; `0` znamená neznámou. |
 | `typicalText`, `observedText` | Typická cena a rozpětí. |
 | `estimateText` | Odhad Trackeru (jen běžná varianta). |
 | `customText` | Vlastní odhad (jen běžná varianta). |
@@ -66,8 +83,8 @@ Model `Catalog` je `QAbstractListModel`. Role:
 | `todayTone`, `changeTone` | `up`, `down` nebo prázdné pro neutrální barvu. |
 | `days`, `latest` | Počet záznamů a poslední den. |
 
-Řazení podporuje `name`, `typical`, `observed`, `estimate`, `custom`, `days`,
-`latest`, `today` a `change`. Chybějící hodnoty jsou vždy na konci.
+Řazení podporuje `name`, `rarity`, `typical`, `observed`, `estimate`, `custom`,
+`days`, `latest`, `today` a `change`. Chybějící hodnoty jsou vždy na konci.
 
 ### Viditelnost sloupců
 
@@ -76,23 +93,26 @@ Tabulka se zmenšuje podle šířky pane; jde o orientační prahy v
 
 | Sloupec | Zobrazí se od |
 |---|---:|
+| Vzácnost | vždy |
 | Dnešní cena | 560 px |
 | Změna vs typická | 660 px |
-| Odhad Trackeru | 745 px |
-| Vlastní odhad | 820 px |
-| Počet záznamů | 900 px |
-| Rozpětí | 1020 px |
-| Poslední záznam | 1120 px |
+| Odhad Trackeru | 820 px |
+| Vlastní odhad | 920 px |
+| Počet záznamů | 1000 px |
+| Rozpětí | 1140 px |
+| Poslední záznam | 1280 px |
 
-Jméno je flexibilní a typická cena zůstává vždy viditelná. Při výchozí šířce
-okna se vejde vše.
+Jméno je flexibilní. Vzácnost a typická cena zůstávají viditelné vždy. Při
+výchozí šířce okna se vejde vše kromě posledního záznamu.
 
 ## Detail a graf
 
 - Detail je stránka v hlavním okně, ne samostatné okno.
 - Jedno kliknutí na řádek otevře detail; `×` nebo `Esc` zavře a ponechá výběr.
+- V řádku nad grafem je přepínač varianty, vzácnost v pěti hvězdách a období.
 - Graf vždy zobrazuje celou historii; nemá zoom ani posun.
 - Osa a hover používají `DD-MM-YYYY`.
+- Pravý pruh grafu je široký 190 px, aby se popisky a hover hodnota neořezávaly.
 - Modrý pás je odhad Trackeru, fialový vlastní odhad. Oba se kreslí i tehdy,
   když mají stejné hodnoty.
 - Hover vrací datum, cenu, zdroj a vodorovnou čáru.
