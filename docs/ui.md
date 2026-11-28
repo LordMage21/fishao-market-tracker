@@ -1,0 +1,141 @@
+# Uživatelské rozhraní
+
+UI je postavené na **Qt Quick/QML**. Python část drží stav a data, QML pouze
+vykresluje a posílá uživatelské akce zpět.
+
+## Komponenty
+
+| Soubor | Role |
+|---|---|
+| `qml/main.qml` | Hlavní okno, hlavička, menu, dialogy (ruční cena, vlastní odhad, synchronizace, export/restore, CSV) a přepínání stránek. |
+| `qml/CatalogPane.qml` | Tabulka katalogu, hledání, řazení, tlačítka aktualizací a přepínač Běžné/Zářivé. |
+| `qml/DetailPane.qml` | Detail ryby s historií, statistikami a grafem. |
+| `qml/HistoryChart.qml` | Vykreslení grafu na `Canvas`, hover a tooltip. |
+| `qml/ActionButton.qml` | Společný styl tlačítek (primární/sekundární, hint, tmavá hlavička). |
+| `qml/VariantSwitch.qml` | Přepínač Běžné/Zářivé. |
+| `qml/Theme.qml` | Barevná paleta a základní vizuální konstanty. |
+| `qml/qmldir` | Registrace QML modulu. |
+
+`Market` se do QML vkládá jako kontextová proměnná `market`. QML nesmí
+importovat Python moduly ani přímo otevírat databázi.
+
+## Model `Market`
+
+### Vlastnosti
+
+| Vlastnost | Význam |
+|---|---|
+| `words` | Mapa aktuálních překladů. |
+| `language` | `cs` nebo `en`. |
+| `ready`, `busy`, `failed` | Stav startu/úlohy/chyby. |
+| `selectedId`, `variant` | Vybraná ryba a varianta tabulky. |
+| `detailId`, `detailVariant` | Otevřený detail a jeho varianta. |
+| `historyLoading` | Načítá se historie detailu. |
+| `fishName`, `otherName` | Názvy otevřené ryby. |
+| `customConfig`, `customDefaults`, `customModified` | Stav vlastního odhadu. |
+| `wikiCooldown`, `trackerCooldown` | Zbývající sekundy ochrany aktualizací. |
+| `status`, `sourceLine` | Textový stav a datum posledních zdrojů. |
+
+### Akce
+
+| Slot | Význam |
+|---|---|
+| `start()` | První načtení databáze. |
+| `updateFrom("wiki" / "tracker" / "bundle")` | Spustí příslušnou aktualizaci. |
+| `syncCatalog()` | Ruční synchronizace katalogu. |
+| `setVariant(0/1)` | Přepne Běžné/Zářivé ryby. |
+| `selectFish(id)`, `openFish(id)`, `closeDetail()` | Práce s výběrem a detailem. |
+| `setDetailVariant(0/1)` | Přepne variantu v otevřeném detailu. |
+| `manual(day, amount, replace)` | Ruční cena. |
+| `saveCustomEstimate(...)`, `resetCustomEstimate()` | Konfigurace vlastního odhadu. |
+| `fileAction("export" / "restore" / "csv", url)` | Práce se soubory. |
+| `tradeDay()` | Aktuální tržní den (`YYYY-MM-DD`, v neděli sobota). |
+
+## Tabulka katalogu
+
+Model `Catalog` je `QAbstractListModel`. Role:
+
+| Role | Význam |
+|---|---|
+| `fishId`, `fishName`, `otherName` | Identita a oba názvy. |
+| `typicalText`, `observedText` | Typická cena a rozpětí. |
+| `estimateText` | Odhad Trackeru (jen běžná varianta). |
+| `customText` | Vlastní odhad (jen běžná varianta). |
+| `todayText` | Dnešní cena včetně šipky pohybu. |
+| `changeText` | Procentuální změna vs typická. |
+| `todayTone`, `changeTone` | `up`, `down` nebo prázdné pro neutrální barvu. |
+| `days`, `latest` | Počet záznamů a poslední den. |
+
+Řazení podporuje `name`, `typical`, `observed`, `estimate`, `custom`, `days`,
+`latest`, `today` a `change`. Chybějící hodnoty jsou vždy na konci.
+
+### Viditelnost sloupců
+
+Tabulka se zmenšuje podle šířky pane; jde o orientační prahy v
+`CatalogPane.qml`:
+
+| Sloupec | Zobrazí se od |
+|---|---:|
+| Dnešní cena | 560 px |
+| Změna vs typická | 660 px |
+| Odhad Trackeru | 745 px |
+| Vlastní odhad | 820 px |
+| Počet záznamů | 900 px |
+| Rozpětí | 1020 px |
+| Poslední záznam | 1120 px |
+
+Jméno je flexibilní a typická cena zůstává vždy viditelná. Při výchozí šířce
+okna se vejde vše.
+
+## Detail a graf
+
+- Detail je stránka v hlavním okně, ne samostatné okno.
+- Jedno kliknutí na řádek otevře detail; `×` nebo `Esc` zavře a ponechá výběr.
+- Graf vždy zobrazuje celou historii; nemá zoom ani posun.
+- Osa a hover používají `DD-MM-YYYY`.
+- Modrý pás je odhad Trackeru, fialový vlastní odhad. Oba se kreslí i tehdy,
+  když mají stejné hodnoty.
+- Hover vrací datum, cenu, zdroj a vodorovnou čáru.
+- Chybějící dny nejsou interpolované; čára se přeruší.
+
+Geometrii a data grafu připravuje `ui/history.py` (`frame`, `pick`), kreslení
+`qml/HistoryChart.qml`. Vzorkování pro velké množství bodů je v `timeline.py`.
+
+## Cooldown aktualizací
+
+- Po odeslání wiki/Tracker požadavku běží 60 s ochrana.
+- Wiki aktualizace a Synchronizace sdílejí `wikiCooldown`.
+- Tracker má `trackerCooldown`.
+- Tlačítka jsou během ochrany disabled a zobrazují např. `Wiki za 42 s`.
+- Dialog Synchronizace zobrazí `syncCooldown` a nepovolí start.
+- Controller kontroluje limit i při přímém volání slotu, takže jej nelze obejít
+  jen z QML.
+- Timer je pouze v paměti a po restartu se resetuje.
+
+## Překlady a formátování
+
+- Všechny viditelné texty patří do `ui/strings.py` nebo `text.py`.
+- `strings(language)` vrací mapu `words`; QML k ní přistupuje přes `market.words`.
+- Ceny formátuje `price()`, procenta `percent()`; česká varianta používá
+  desetinnou čárku a znaménko `−`.
+- Nové texty musí mít českou i anglickou variantu.
+
+## Tipy pro QML
+
+- Používá se `QQuickStyle Fusion`, protože nativní styl ignoruje vlastní pozadí.
+- `ListView` používá `reuseItems`; delegáti musí deklarovat všechny používané
+  role jako `required property`.
+- Qt `Canvas` neumí `roundRect`; používej ručně skládanou cestu.
+- Pro testovatelné prvky přidej `objectName` (např. `wikiAction`,
+  `catalogSearch`, `syncStart`). Testy je hledají přes `findChild`.
+- Nepřidávej zoom/posun grafu; jde o záměrné rozhodnutí.
+- Barva nesmí být jediný nositel informace: u dnešní ceny je šipka, u změny
+  znaménko.
+- UI testy běží headless s `QT_QPA_PLATFORM=offscreen`.
+
+## Úpravy vzhledu
+
+Paleta je v `Theme.qml` (`ocean`, `ink`, `teal`, `mint`, `blue`, `violet`,
+`up`, `down`, …). Pro nové prvky používej existující barvy, aby zůstal vzhled
+konzistentní. Větší změny je dobré ověřit při šířce 900 px (minimum) i 1180 px
+(výchozí).
