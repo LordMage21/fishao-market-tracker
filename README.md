@@ -37,6 +37,8 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
 - Vyhledávej podle českého či anglického názvu (i bez diakritiky) nebo ID ryby.
   Jazyk rozhraní i tabulky přepínáš vpravo nahoře. Běžné a zářivé ryby mají
   samostatnou historii; odhady Trackeru platí jen pro běžné.
+- Vedle názvu ryby je sloupec **Vzácnost** s pěti hvězdami a lze podle něj
+  řadit. Stejné hvězdy se zobrazují i v detailu nad grafem.
 - **Jedno kliknutí na rybu** otevře její detail s grafem jako stránku v hlavním
   okně. Křížek **×** nebo **Esc** vrátí seznam na stejnou pozici a ryba zůstane
   označená. Při změně řazení se seznam vrátí na začátek, takže neskáče za

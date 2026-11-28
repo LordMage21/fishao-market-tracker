@@ -6,7 +6,7 @@ Item {
     property string emptyText: ""
     property string sparseText: ""
     readonly property int plotLeft: 52
-    readonly property int plotRight: width - 142
+    readonly property int plotRight: width - 190
     readonly property int plotTop: 18
     readonly property int plotBottom: height - 34
     readonly property int plotWidth: Math.max(1, plotRight - plotLeft)
