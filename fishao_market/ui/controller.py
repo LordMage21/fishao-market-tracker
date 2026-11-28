@@ -4,7 +4,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Property, Qt, QUrl, Signal, Slot
 
-from ..estimate import default_config, load_meta, normalize_config
+from ..estimate import default_config, estimate, load_meta, normalize_config
 from ..store import MAX_PRICE, FishHistory
 from . import jobs
 from .catalog import Catalog
@@ -26,10 +26,10 @@ class Market(QObject):
         self.path, self.classic = path, classic
         self._list, self._history = Catalog(self), History(self)
         try:
-            self._list.set_meta(load_meta())
+            self._meta = load_meta()
         except Exception:
-            # The catalog still works without the optional custom estimate column.
-            pass
+            self._meta = {}
+        self._list.set_meta(self._meta)
         self._custom = default_config()
         self._rows = [], []
         self._lang, self._words = "cs", strings("cs")
@@ -81,7 +81,7 @@ class Market(QObject):
     def status(self):
         if self._busy:
             key = {"startup": "startup", "wiki": "wiki_busy", "tracker": "tracker_busy",
-                   "bundle": "bundle_busy"}.get(self._busy, "work_busy")
+                   "bundle": "bundle_busy", "sync_catalog": "sync_busy"}.get(self._busy, "work_busy")
             return self._words[key]
         return " ".join(self._words[key].format(**values) + (": " + values["reason"] if "reason" in values else "")
                         for key, values in self._messages) or self._words["ready"]
@@ -108,7 +108,22 @@ class Market(QObject):
     def _apply_custom(self, config):
         self._custom = normalize_config(config)
         self._list.set_custom(self._custom)
+        if self._detail >= 0:
+            self._history.set_custom_estimate(self._custom_for(self._detail))
         self.customChanged.emit()
+
+    def _custom_for(self, fish_id):
+        if self._detail_variant != 0:
+            return None
+        meta = self._meta.get(fish_id)
+        if meta is None:
+            return None
+        return estimate(meta[0], meta[1], self._custom)
+
+    @Slot()
+    def syncCatalog(self):
+        if self._ready and not self._busy:
+            self._job("sync_catalog")
 
     @Slot(float, float, float, float, float, float, float, float, result=bool)
     def saveCustomEstimate(self, global_factor, base1, base2, base3, base4, base5, level_step, range_factor):
@@ -138,7 +153,7 @@ class Market(QObject):
         if not self._ready or lang not in ("cs", "en") or lang == self._lang:
             return
         self._set_language(lang)
-        self._list.replace(self._rows[self._variant], lang)
+        self._list.replace(self._rows[self._variant], lang, self._variant)
         self.detailChanged.emit()
         self.stateChanged.emit()
         self._submit(self._writer, ("setting",), jobs.run_job, self.path, "language", (lang,))
@@ -147,7 +162,7 @@ class Market(QObject):
     def setVariant(self, shiny):
         if shiny in (0, 1) and shiny != self._variant:
             self._variant = shiny
-            self._list.replace(self._rows[shiny], self._lang)
+            self._list.replace(self._rows[shiny], self._lang, shiny)
             self.selectionChanged.emit()
 
     @Slot(int)
@@ -251,6 +266,7 @@ class Market(QObject):
                 self._fail("operation_error", error)
             else:
                 self._history.load(result)
+                self._history.set_custom_estimate(self._custom_for(self._detail))
             self.detailChanged.emit()
             return
         if tag[0] == "setting":
@@ -259,10 +275,15 @@ class Market(QObject):
             return
         self._busy = ""
         if error:
-            self._fail("bad_day" if tag[1] == "manual" and isinstance(error, ValueError)
-                       else "operation_error", error)
+            key = "bad_day" if tag[1] == "manual" and isinstance(error, ValueError) else "operation_error"
+            if tag[1] == "wiki" and getattr(error, "status", None) == 403:
+                key = "source_forbidden"
+            self._fail(key, error)
             return
         self._ready, self._error, self._messages = True, result.failed, result.messages
+        if result.meta is not None:
+            self._meta = result.meta
+            self._list.set_meta(self._meta)
         if result.custom_config is not None:
             try:
                 self._apply_custom(result.custom_config)
@@ -273,7 +294,7 @@ class Market(QObject):
             self._rows, self._dates = result.rows, (result.wiki, result.tracker)
             if result.language and result.language != self._lang:
                 self._set_language(result.language)
-            self._list.replace(self._rows[self._variant], self._lang)
+            self._list.replace(self._rows[self._variant], self._lang, self._variant)
             if self._selected not in self._list.rows:
                 self._selected = -1
                 self.selectionChanged.emit()
