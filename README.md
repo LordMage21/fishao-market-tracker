@@ -48,8 +48,9 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   Nad grafem jsou čtyři karty: **Dnešní cena**, **Proti typické**, **Typická
   cena** a **Počet záznamů**.
   Najetím na bod zobrazíš datum ve formátu `DD-MM-YYYY`, cenu, zdroj a vodorovnou
-  čáru s hodnotou; chybějící dny zůstávají mezerami. V grafu je modrý **Odhad**
-  a fialový **Vlastní odhad**.
+  čáru s hodnotou; chybějící dny zůstávají mezerami. V grafu je fialový
+  **Odhad Trackeru** a modrý **Vlastní odhad**. Hover na okraj pásu ukáže
+  horní nebo spodní hranici odhadu.
 - **Pozorované rozpětí** je minimum až maximum od dvou zaznamenaných tržních
   dnů. **Typická cena** je medián ze všech zaznamenaných cen (už od prvního
   záznamu). Nejde o předpověď dnešní ceny ani o garantované hranice hry.

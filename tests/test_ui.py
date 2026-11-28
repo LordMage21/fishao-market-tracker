@@ -327,6 +327,10 @@ class UiTests(unittest.TestCase):
         # The Tracker estimate and the custom estimate each get a line and band.
         self.assertTrue(any(level[1] == "estimate" for level in full["levels"]))
         self.assertTrue(any(level[1] == "custom" for level in full["levels"]))
+        labels = {level[1]: level[2] for level in full["levels"]}
+        self.assertTrue(labels["estimate"].startswith("Odhad Trackeru "))
+        self.assertTrue(labels["custom"].startswith("Vlastní odhad "))
+        self.assertNotIn("–", labels["estimate"])
         self.assertEqual(full["customBand"], list(history.data.estimate))
         self.assertTrue(all(re.fullmatch(r"\d{2}-\d{2}", tick[1]) for tick in full["xTicks"]))
         self.assertEqual(len(full["xTicks"]), history.totalDays)
@@ -358,6 +362,29 @@ class UiTests(unittest.TestCase):
         self.assertEqual(self.market.detailId, -1)
         self.assertEqual(self.market.selectedId, 17)
         self.assertGreaterEqual(self.market.catalog.indexOf(17), 0)
+
+    def test_band_hover_labels_and_tracker_preference(self):
+        self.start()
+        self.open_fish()
+        history = self.market.history
+        estimate = history.data.estimate
+        top = history.band_hover(estimate[1], 0.01)
+        self.assertEqual((top["band"], top["edge"]), ("estimate", "top"))
+        self.assertIn("Horní odhad Trackeru", top["label"])
+        self.assertTrue(top["label"].endswith("FB"))
+        bottom = history.band_hover(estimate[0], 0.01)
+        self.assertEqual((bottom["band"], bottom["edge"]), ("estimate", "bottom"))
+        self.assertIn("Spodní odhad Trackeru", bottom["label"])
+        self.assertTrue(self.market.saveCustomEstimate(1.2, 3, 9, 24, 72, 240, 40, 2.5))
+        pump(lambda: not self.market.busy)
+        custom = history.custom_estimate
+        self.assertNotEqual(custom, estimate)
+        high = history.band_hover(custom[1], 0.01)
+        self.assertEqual((high["band"], high["edge"]), ("custom", "top"))
+        self.assertIn("Horní vlastní odhad", high["label"])
+        low = history.band_hover(custom[0], 0.01)
+        self.assertEqual((low["band"], low["edge"]), ("custom", "bottom"))
+        self.assertIn("Spodní vlastní odhad", low["label"])
 
     def test_detail_variant_switch_keeps_separate_histories(self):
         self.start()

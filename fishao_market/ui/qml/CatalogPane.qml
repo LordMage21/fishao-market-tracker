@@ -329,8 +329,8 @@ Rectangle {
                         }
                         Value { text: row.typicalText; font.weight: Font.DemiBold; Layout.preferredWidth: 100 }
                         Value { text: row.observedText; visible: pane.rangeColumn; Layout.preferredWidth: 119 }
-                        Value { text: row.estimateText; visible: pane.estimateColumn; Layout.preferredWidth: 113; color: Theme.blue }
-                        Value { text: row.customText; visible: pane.customColumn; Layout.preferredWidth: 113; color: Theme.violet }
+                        Value { text: row.estimateText; visible: pane.estimateColumn; Layout.preferredWidth: 113; color: Theme.violet }
+                        Value { text: row.customText; visible: pane.customColumn; Layout.preferredWidth: 113; color: Theme.blue }
                         Value { text: row.days; visible: pane.daysColumn; Layout.preferredWidth: 100 }
                         Value { text: row.latest; visible: pane.dateColumn; Layout.preferredWidth: 112 }
                     }

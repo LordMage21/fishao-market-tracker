@@ -118,8 +118,8 @@ výchozí šířce okna se vejde vše kromě posledního záznamu.
   nejnovější konec. Graf nemá zoom.
 - Osa X používá `DD-MM` pro každý den, hover ukazuje celé `DD-MM-YYYY`.
 - Pravý pruh grafu je široký 190 px, aby se popisky a hover hodnota neořezávaly.
-- Modrý pás je odhad Trackeru, fialový vlastní odhad. Oba se kreslí i tehdy,
-  když mají stejné hodnoty.
+- Fialový pás je odhad Trackeru, modrý vlastní odhad. Pásy nemají obrysy;
+  hover na jejich okraj ukáže horní nebo spodní hranici s hodnotou.
 - Hover vrací datum, cenu, zdroj a vodorovnou čáru.
 - Chybějící dny nejsou interpolované; čára se přeruší.
 
