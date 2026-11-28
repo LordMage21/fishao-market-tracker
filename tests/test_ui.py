@@ -363,11 +363,17 @@ class UiTests(unittest.TestCase):
         self.start()
         self.open_fish()
         regular = self.market.history.pointCount
+        stats = self.market.detailStats
+        self.assertEqual(stats["days"], regular)
+        self.assertTrue(stats["typicalText"].endswith("FB"))
         self.assertIsNotNone(self.market.history.data.estimate)
         self.market.setDetailVariant(1)
         pump(lambda: not self.market.historyLoading)
         self.assertIsNone(self.market.history.data.estimate)
         self.assertLess(self.market.history.pointCount, regular)
+        shiny = self.market.detailStats
+        self.assertEqual(shiny["days"], self.market.history.pointCount)
+        self.assertNotEqual(shiny["days"], stats["days"])
         self.market.setDetailVariant(0)
         pump(lambda: not self.market.historyLoading)
         self.assertEqual(self.market.history.pointCount, regular)
@@ -569,6 +575,12 @@ class UiTests(unittest.TestCase):
         rarity = root.findChild(QObject, "detailRarity")
         self.assertIsNotNone(rarity)
         self.assertEqual(rarity.property("rating"), 2)
+        for name in ("detailStatToday", "detailStatChange", "detailStatTypical", "detailStatDays"):
+            self.assertIsNotNone(root.findChild(QObject, name), name)
+        self.assertEqual(root.findChild(QObject, "detailStatDays").property("value"),
+                         str(self.market.detailStats["days"]))
+        self.assertEqual(root.findChild(QObject, "detailStatChange").property("value"),
+                         self.market.detailStats["changeText"])
         chart = root.findChild(QObject, "historyChart")
         self.assertEqual(chart.property("plotWidth"),
                          self.market.history.totalDays * chart.property("dayWidth"))

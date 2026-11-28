@@ -45,6 +45,8 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   označenou rybou.
   Graf zobrazuje celou uloženou historii; delší historii posouváš vodorovně,
   bez přibližování.
+  Nad grafem jsou čtyři karty: **Dnešní cena**, **Proti typické**, **Typická
+  cena** a **Počet záznamů**.
   Najetím na bod zobrazíš datum ve formátu `DD-MM-YYYY`, cenu, zdroj a vodorovnou
   čáru s hodnotou; chybějící dny zůstávají mezerami. V grafu je modrý **Odhad**
   a fialový **Vlastní odhad**.

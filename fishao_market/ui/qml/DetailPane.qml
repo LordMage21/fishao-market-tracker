@@ -7,8 +7,47 @@ Rectangle {
     objectName: "detailPage"
     required property var market
     readonly property var w: market.words
+    readonly property var stats: market.detailStats
     color: Theme.paper; radius: 12; border.color: Theme.line
     Accessible.name: w.detail_eyebrow
+
+    function toneColor(tone) {
+        return tone === "up" ? Theme.up : tone === "down" ? Theme.down : Theme.muted
+    }
+
+    component MetricCard: Rectangle {
+        id: metric
+        required property string title
+        required property string value
+        property color valueColor: Theme.ink
+        implicitHeight: 62
+        radius: 8
+        color: "#f7faf9"
+        border.color: Theme.line
+        Accessible.name: metric.title + ": " + metric.value
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 11; anchors.rightMargin: 11
+            anchors.topMargin: 8; anchors.bottomMargin: 8
+            spacing: 2
+            Label {
+                Layout.fillWidth: true
+                text: metric.title
+                color: Theme.muted
+                font.pixelSize: 10
+                font.bold: true
+                elide: Text.ElideRight
+            }
+            Label {
+                Layout.fillWidth: true
+                text: metric.value
+                color: metric.valueColor
+                font.pixelSize: 18
+                font.weight: Font.DemiBold
+                elide: Text.ElideRight
+            }
+        }
+    }
 
     ColumnLayout {
         anchors.fill: parent; anchors.margins: 1; spacing: 0
@@ -78,6 +117,37 @@ Rectangle {
                 text: detail.market.history.period
                 color: Theme.muted; font.pixelSize: 12
                 elide: Text.ElideRight; horizontalAlignment: Text.AlignRight
+            }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.leftMargin: 16; Layout.rightMargin: 16; Layout.bottomMargin: 8
+            spacing: 8
+            MetricCard {
+                objectName: "detailStatToday"
+                Layout.fillWidth: true
+                title: detail.w.today
+                value: detail.stats.todayText
+                valueColor: detail.toneColor(detail.stats.todayTone)
+            }
+            MetricCard {
+                objectName: "detailStatChange"
+                Layout.fillWidth: true
+                title: detail.w.detail_change
+                value: detail.stats.changeText
+                valueColor: detail.toneColor(detail.stats.changeTone)
+            }
+            MetricCard {
+                objectName: "detailStatTypical"
+                Layout.fillWidth: true
+                title: detail.w.typical
+                value: detail.stats.typicalText
+            }
+            MetricCard {
+                objectName: "detailStatDays"
+                Layout.fillWidth: true
+                title: detail.w.days_short
+                value: String(detail.stats.days)
             }
         }
         HistoryChart {

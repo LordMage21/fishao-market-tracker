@@ -18,6 +18,7 @@ EXTRA = {
     "today": ("Dnešní cena", "Today's price"),
     "change_typical": ("Změna vs typická", "Change vs typical"),
     "rarity": ("Vzácnost", "Rarity"),
+    "detail_change": ("Proti typické (v %)", "Against typical (%)"),
     "wiki_wait": ("Wiki za {seconds} s", "Wiki in {seconds} s"),
     "tracker_wait": ("Tracker za {seconds} s", "Tracker in {seconds} s"),
     "cooldown_hint": ("Další aktualizace bude možná za {seconds} s.",
