@@ -133,6 +133,7 @@ class UiTests(unittest.TestCase):
         falling = Fish(1, "Klesající", "Falling", (8, 20), (10, 20), 15, 4, "2026-01-04",
                        today=10, previous=20, change=-33.3)
         missing = Fish(3, "Bez ceny", "No price", None, None, None, 0, None)
+        catalog.set_meta({2: (4, 0), 1: (2, 0), 3: (5, 0)})
         catalog.replace([rising, falling, missing], "cs", 0)
         roles = {name: role for role, name in catalog._roles.items()}
 
@@ -147,6 +148,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual((value(1, "todayTone"), value(1, "changeTone")), ("down", "down"))
         self.assertEqual((value(3, "todayText"), value(3, "changeText")), ("—", "—"))
         self.assertEqual((value(3, "todayTone"), value(3, "changeTone")), ("", ""))
+        self.assertEqual((value(2, "rarity"), value(1, "rarity"), value(3, "rarity")), (4, 2, 5))
 
         catalog.sortBy("today")
         self.assertEqual(catalog.idAt(0), 2)
@@ -154,6 +156,10 @@ class UiTests(unittest.TestCase):
         self.assertEqual(catalog.idAt(0), 1)
         catalog.sortBy("change")
         self.assertEqual(catalog.idAt(0), 2)
+        catalog.sortBy("rarity")
+        self.assertEqual(catalog.idAt(0), 3)
+        catalog.sortBy("rarity")
+        self.assertEqual(catalog.idAt(0), 1)
 
     def test_percent_formatting(self):
         self.assertEqual(percent(12.34, "cs"), "+12,3 %")
@@ -480,6 +486,17 @@ class UiTests(unittest.TestCase):
         self.assertIsNotNone(root.findChild(QObject, "changeHeading"))
         wiki = root.findChild(QObject, "wikiAction")
         tracker = root.findChild(QObject, "trackerAction")
+        variant = root.findChild(QObject, "variantSwitch")
+        actions = root.findChild(QObject, "catalogActions")
+        self.assertIsNotNone(variant)
+        self.assertIsNotNone(actions)
+        self.assertLess(variant.property("x"), search.property("x"))
+        self.assertLess(search.property("x"), actions.property("x"))
+        root.setProperty("width", 900)
+        APP.processEvents()
+        self.assertLessEqual(actions.property("x") + actions.property("width"), pane.property("width"))
+        root.setProperty("width", 1180)
+        APP.processEvents()
         self.assertTrue(wiki.property("visible"))
         now = [1000.0]
         with patch("fishao_market.ui.controller.monotonic", lambda: now[0]), \
@@ -518,6 +535,12 @@ class UiTests(unittest.TestCase):
         self.assertTrue(detail.property("visible"))
         self.assertFalse(pane.property("visible"))
         self.assertTrue(root.property("title").startswith("#17"))
+        self.assertEqual(self.market.detailRating, 2)
+        rarity = root.findChild(QObject, "detailRarity")
+        self.assertIsNotNone(rarity)
+        self.assertEqual(rarity.property("rating"), 2)
+        chart = root.findChild(QObject, "historyChart")
+        self.assertLessEqual(chart.property("plotRight"), chart.property("width") - 180)
         # No separate OS window exists any more.
         self.assertFalse([w for w in QGuiApplication.allWindows() if w.objectName() == "detailWindow"])
 

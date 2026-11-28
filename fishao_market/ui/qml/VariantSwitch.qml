@@ -14,10 +14,10 @@ Rectangle {
         required property int number
         width: (group.width - 8) / 2
         height: group.height - 6
-        horizontalPadding: 10
+        horizontalPadding: 4
         text: number === 0 ? group.words.regular : group.words.shiny
         checked: group.variant === number
-        font.pixelSize: 13
+        font.pixelSize: 12
         font.weight: checked ? Font.DemiBold : Font.Normal
         Accessible.role: Accessible.RadioButton
         Accessible.checked: checked
@@ -27,6 +27,7 @@ Rectangle {
             color: parent.checked ? Theme.teal : Theme.muted
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
         }
         background: Rectangle {
             implicitWidth: 66
