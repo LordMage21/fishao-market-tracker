@@ -110,7 +110,7 @@ výchozí šířce okna se vejde vše kromě posledního záznamu.
 - Detail je stránka v hlavním okně, ne samostatné okno.
 - Jedno kliknutí na řádek otevře detail; `×` nebo `Esc` zavře a ponechá výběr.
 - V řádku nad grafem je přepínač varianty, vzácnost v pěti hvězdách a období.
-- Graf zobrazuje celou historii s pevným krokem 34 px na den; delší historii
+- Graf zobrazuje celou historii s pevným krokem 68 px na den; delší historii
   posouváš vodorovně tažením nebo posuvníkem. Po otevření je zobrazený
   nejnovější konec. Graf nemá zoom.
 - Osa X používá `DD-MM` pro každý den, hover ukazuje celé `DD-MM-YYYY`.
