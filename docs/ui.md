@@ -38,6 +38,7 @@ importovat Python moduly ani přímo otevírat databázi.
 | `customConfig`, `customDefaults`, `customModified` | Stav vlastního odhadu. |
 | `wikiCooldown`, `trackerCooldown` | Zbývající sekundy ochrany aktualizací. |
 | `status`, `sourceLine` | Textový stav a datum posledních zdrojů. |
+| `shopHud` | Stav HUDu: `enabled` (funkce zapnutá), `scanning` (snímání běží), `shopOpen`, `buttonText`, `hotkeyText` a `statusText`. |
 
 ### Akce
 

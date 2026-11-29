@@ -129,6 +129,32 @@ def _xdotool_game_center() -> tuple[int, int] | None:
     return None
 
 
+def _x11_active_window_is_game() -> bool | None:
+    """Return whether the active X11 window looks like FISHAO.
+
+    ``None`` means the check is unavailable (xdotool missing / failure); the
+    caller should then keep capturing instead of pausing on a false negative.
+    """
+    exe = shutil.which("xdotool")
+    if exe is None:
+        return None
+    try:
+        proc = subprocess.run(
+            [exe, "getactivewindow", "getwindowname"],
+            capture_output=True,
+            text=True,
+            timeout=1.0,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    title = proc.stdout.strip().lower()
+    if not title:
+        return None
+    return "fishao" in title or "reborn" in title
+
+
 class LinuxCaptureBackend:
     """Captures FISHAO frames on Linux (Wayland ScreenCast+PipeWire or X11 mss)."""
 
@@ -150,6 +176,9 @@ class LinuxCaptureBackend:
         self._x11_monitor = None
         self._x11_monitor_at = 0.0
         self._x11_monitor_ttl = 15.0
+        self._x11_focus = True
+        self._x11_focus_at = 0.0
+        self._x11_focus_ttl = 1.0
 
     def _token_path(self) -> Path | None:
         if self._data_dir is None:
@@ -449,7 +478,22 @@ class LinuxCaptureBackend:
 
     def game_state(self) -> GameWindowInfo:
         running = is_fishao_running(self._proc_root)
-        return GameWindowInfo(running=running, visible=running, focused=running)
+        if not running:
+            return GameWindowInfo(running=False)
+        focused = True
+        # Wayland does not expose a portable active-window query.  On X11 use
+        # xdotool (when available) so losing focus really pauses capture.
+        if not _is_wayland_session() and self._use_x11:
+            import time
+
+            now = time.monotonic()
+            if now - self._x11_focus_at >= self._x11_focus_ttl:
+                active = _x11_active_window_is_game()
+                if active is not None:
+                    self._x11_focus = active
+                self._x11_focus_at = now
+            focused = self._x11_focus
+        return GameWindowInfo(running=True, visible=True, focused=focused)
 
     def _pick_x11_monitor(self):
         """Choose the monitor hosting the game (cached briefly to avoid ``xdotool`` churn)."""

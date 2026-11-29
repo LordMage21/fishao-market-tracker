@@ -16,6 +16,7 @@ if errorlevel 1 exit /b 1
   --hidden-import onnxruntime ^
   --hidden-import pyclipper ^
   --hidden-import shapely ^
+  --exclude-module Xlib ^
   --exclude-module shapely.tests ^
   --exclude-module shapely.plotting ^
   --exclude-module onnxruntime.tools ^
