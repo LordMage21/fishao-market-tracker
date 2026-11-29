@@ -78,8 +78,9 @@ QML nikdy nevolá SQLite ani síť přímo. Vidí pouze vlastnosti a sloty objek
 - Žádné požadavky se neřadí do fronty ani se automaticky neopakují.
 - HUD snímání se spouští až globální zkratkou (`RegisterHotKey`, `XGrabKey`,
   nebo Wayland `GlobalShortcuts`). Backend dostává jen aktivaci této zkratky,
-  ne ostatní klávesy; při ztrátě fokusu hry se snímání pauzne a při ukončení hry
-  se zastaví.
+  ne ostatní klávesy; na Windows a X11 se při ztrátě fokusu hry snímání pauzne,
+  při ukončení hry se zastaví. Wayland nemá portabilní dotaz na aktivní okno,
+  takže tam snímání zastaví zkratka nebo ukončení hry.
 
 ## Chybový model
 
