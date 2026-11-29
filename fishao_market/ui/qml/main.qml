@@ -57,10 +57,10 @@ ApplicationWindow {
             ActionButton {
                 id: hudToggle
                 objectName: "hudToggle"
-                text: market.shopHud.enabled ? market.words.hud_button_on : market.words.hud_button_off
-                hint: market.words.hud_button_hint
+                text: market.shopHud.buttonText
+                hint: market.words.hud_button_hint.replace("{hotkey}", market.shopHud.hotkeyText)
                 onDark: !market.shopHud.enabled
-                primary: market.shopHud.enabled
+                primary: market.shopHud.scanning
                 enabled: market.ready
                 onClicked: market.shopHud.toggle()
             }
@@ -143,7 +143,8 @@ ApplicationWindow {
                 objectName: "hudStatusLabel"
                 visible: market.shopHud.enabled || market.shopHud.statusText.indexOf(":") >= 0
                 text: market.shopHud.statusText
-                color: market.shopHud.shopOpen ? Theme.up : Theme.teal
+                color: market.shopHud.shopOpen ? Theme.up
+                     : market.shopHud.scanning ? Theme.teal : Theme.muted
                 font.pixelSize: 12
                 font.weight: Font.Medium
             }

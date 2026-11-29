@@ -5,7 +5,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 
@@ -28,7 +28,12 @@ from fishao_market.shop.ocr import (
     parse_name_and_count,
 )
 from fishao_market.shop.platform.base import CapturedFrame, GameWindowInfo
+from fishao_market.shop.platform.hotkey import (
+    DEFAULT_HOTKEY,
+    WindowsHotkeyBackend,
+)
 from fishao_market.shop.platform.linux import (
+    _x11_active_window_is_game,
     is_fishao_running,
     monitor_for_point,
     read_next_ppm_frame,
@@ -48,6 +53,7 @@ from fishao_market.shop.platform.windows import (
     window_dpi_scale,
 )
 from fishao_market.store import Fish
+from fishao_market.ui.strings import strings
 
 try:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -146,6 +152,33 @@ class FakeOcrEngine:
         if not self._line_responses:
             return ""
         return self._line_responses.pop(0)
+
+
+class FakeHotkeyBackend:
+    def __init__(self, ok: bool = True, error: str = ""):
+        self.text = DEFAULT_HOTKEY
+        self.error = error
+        self.available = True
+        self.ok = ok
+        self.registered = False
+        self.callback = None
+        self.on_error = None
+
+    def register(self, callback, on_error=None):
+        self.callback = callback
+        self.on_error = on_error
+        if not self.ok:
+            return False
+        self.registered = True
+        return True
+
+    def unregister(self):
+        self.registered = False
+        self.callback = None
+
+    def press(self):
+        if self.callback is not None:
+            self.callback()
 
 
 class DetectorAndLayoutTests(unittest.TestCase):
@@ -363,6 +396,64 @@ class PlatformAdapterTests(unittest.TestCase):
         self.assertTrue(exclude_from_capture(4242, user32=fake_u32))
         fake_u32.SetWindowDisplayAffinity.assert_called_once_with(4242, WDA_EXCLUDEFROMCAPTURE)
 
+    def test_windows_hotkey_registers_only_the_hud_combination(self):
+        class FakeUser32:
+            def __init__(self, result=1):
+                self.result = result
+                self.registered = []
+                self.unregistered = []
+
+            def RegisterHotKey(self, hwnd, hotkey_id, modifiers, key):
+                self.registered.append((hwnd, hotkey_id, modifiers, key))
+                return self.result
+
+            def UnregisterHotKey(self, hwnd, hotkey_id):
+                self.unregistered.append((hwnd, hotkey_id))
+                return 1
+
+        class FakeApp:
+            def __init__(self):
+                self.filters = []
+
+            def installNativeEventFilter(self, event_filter):
+                self.filters.append(event_filter)
+
+            def removeNativeEventFilter(self, event_filter):
+                self.filters.remove(event_filter)
+
+        user32 = FakeUser32()
+        app = FakeApp()
+        backend = WindowsHotkeyBackend(user32=user32, app=app)
+        self.assertTrue(backend.register(lambda: None))
+        self.assertEqual(len(user32.registered), 1)
+        _, hotkey_id, modifiers, key = user32.registered[0]
+        self.assertEqual(hotkey_id, WindowsHotkeyBackend.HOTKEY_ID)
+        self.assertEqual(
+            modifiers,
+            WindowsHotkeyBackend.MOD_CONTROL
+            | WindowsHotkeyBackend.MOD_ALT
+            | WindowsHotkeyBackend.MOD_NOREPEAT,
+        )
+        self.assertEqual(key, WindowsHotkeyBackend.VK_H)
+        self.assertEqual(len(app.filters), 1)
+
+        backend.unregister()
+        self.assertFalse(backend._registered)
+        self.assertEqual(app.filters, [])
+        self.assertEqual(user32.unregistered, [(None, WindowsHotkeyBackend.HOTKEY_ID)])
+
+    def test_windows_hotkey_reports_a_conflict(self):
+        class FailingUser32:
+            def RegisterHotKey(self, *_args):
+                return 0
+
+            def UnregisterHotKey(self, *_args):
+                return 1
+
+        backend = WindowsHotkeyBackend(user32=FailingUser32(), app=MagicMock())
+        self.assertFalse(backend.register(lambda: None))
+        self.assertIn("RegisterHotKey failed", backend.error)
+
     def test_x11_monitor_for_point(self):
         monitors = [
             {"left": 0, "top": 0, "width": 3840, "height": 1080},
@@ -372,6 +463,21 @@ class PlatformAdapterTests(unittest.TestCase):
         self.assertIs(monitor_for_point(monitors, 50, 50), monitors[1])
         self.assertIs(monitor_for_point(monitors, 2000, 600), monitors[2])
         self.assertIsNone(monitor_for_point(monitors, 9000, 9000))
+
+    def test_x11_active_window_name_controls_focus_pause(self):
+        process = MagicMock()
+        process.returncode = 0
+        process.stdout = "FISHAO - Reborn\n"
+        with patch("fishao_market.shop.platform.linux.shutil.which", return_value="/usr/bin/xdotool"), \
+                patch("fishao_market.shop.platform.linux.subprocess.run", return_value=process):
+            self.assertTrue(_x11_active_window_is_game())
+            process.stdout = "Firefox\n"
+            self.assertFalse(_x11_active_window_is_game())
+            process.returncode = 1
+            self.assertIsNone(_x11_active_window_is_game())
+
+        with patch("fishao_market.shop.platform.linux.shutil.which", return_value=None):
+            self.assertIsNone(_x11_active_window_is_game())
 
 
 @unittest.skipUnless(HAS_QT, "PySide6 is not installed")
@@ -431,6 +537,7 @@ class ShopHudQtTests(unittest.TestCase):
         svc = ShopHudService(ocr_engine=FakeOcrEngine([]))
         try:
             svc._enabled = True
+            svc._scanning = True
             svc._timer.setInterval(svc.POLL_MS)
 
             svc._on_tick(_TickOutcome(shop_open=False, game_running=True, error="capture failed"))
@@ -447,6 +554,127 @@ class ShopHudQtTests(unittest.TestCase):
             self.assertEqual(svc._timer.interval(), svc.POLL_MS)
             self.assertEqual(svc._error, "")
             self.assertEqual(svc._error_backoff_ms, 0)
+        finally:
+            svc.shutdown()
+
+    def test_shortcut_starts_and_stops_capture(self):
+        capture = MagicMock()
+        capture.is_ready.return_value = True
+        capture.game_state.return_value = GameWindowInfo(running=True, visible=True, focused=True)
+        hotkey = FakeHotkeyBackend()
+        svc = ShopHudService(
+            capture_backend=capture,
+            ocr_engine=FakeOcrEngine([]),
+            hotkey_backend=hotkey,
+        )
+        svc.set_language("cs", strings("cs"))
+        try:
+            svc.setEnabled(True)
+            self.assertTrue(svc.enabled)
+            self.assertTrue(hotkey.registered)
+            self.assertFalse(svc.scanning)
+            capture.start.assert_not_called()
+            self.assertIn("Ctrl+Alt+H", svc.statusText)
+
+            hotkey.press()
+            self.app.processEvents()
+            self.assertTrue(svc.scanning)
+            capture.start.assert_called_once()
+            self.assertIn("snímám", svc.buttonText)
+
+            hotkey.press()
+            self.app.processEvents()
+            self.assertFalse(svc.scanning)
+            capture.stop.assert_called_once()
+            self.assertTrue(hotkey.registered)
+        finally:
+            svc.shutdown()
+
+    def test_hotkey_registration_failure_keeps_hud_off(self):
+        hotkey = FakeHotkeyBackend(ok=False, error="already registered")
+        svc = ShopHudService(ocr_engine=FakeOcrEngine([]), hotkey_backend=hotkey)
+        svc.set_language("cs", strings("cs"))
+        try:
+            svc.setEnabled(True)
+            self.assertFalse(svc.enabled)
+            self.assertFalse(svc.scanning)
+            self.assertIn("already registered", svc.statusText)
+            self.assertFalse(hotkey.registered)
+        finally:
+            svc.shutdown()
+
+    def test_async_hotkey_failure_disables_the_feature(self):
+        hotkey = FakeHotkeyBackend()
+        svc = ShopHudService(ocr_engine=FakeOcrEngine([]), hotkey_backend=hotkey)
+        svc.set_language("cs", strings("cs"))
+        try:
+            svc.setEnabled(True)
+            self.assertTrue(svc.enabled)
+            self.assertIsNotNone(hotkey.on_error)
+            hotkey.on_error("portal denied")
+            self.app.processEvents()
+            self.assertFalse(svc.enabled)
+            self.assertIn("portal denied", svc.statusText)
+        finally:
+            svc.shutdown()
+
+    def test_game_exit_stops_capture_but_keeps_feature_ready(self):
+        capture = MagicMock()
+        hotkey = FakeHotkeyBackend()
+        svc = ShopHudService(
+            capture_backend=capture,
+            ocr_engine=FakeOcrEngine([]),
+            hotkey_backend=hotkey,
+        )
+        svc.set_language("cs", strings("cs"))
+        try:
+            svc.setEnabled(True)
+            svc._scanning = True
+            svc._timer.start()
+            svc._on_tick(_TickOutcome(shop_open=False, game_running=False))
+            self.assertTrue(svc.enabled)
+            self.assertFalse(svc.scanning)
+            self.assertFalse(svc._timer.isActive())
+            self.assertTrue(hotkey.registered)
+            self.assertIn("ukončena", svc.statusText)
+        finally:
+            svc.shutdown()
+
+    def test_focus_loss_pauses_without_hiding_the_armed_state(self):
+        capture = MagicMock()
+        hotkey = FakeHotkeyBackend()
+        svc = ShopHudService(
+            capture_backend=capture,
+            ocr_engine=FakeOcrEngine([]),
+            hotkey_backend=hotkey,
+        )
+        svc.set_language("cs", strings("cs"))
+        try:
+            svc.setEnabled(True)
+            svc._scanning = True
+            svc._shop_open = True
+            svc._timer.start()
+            svc._on_tick(_TickOutcome(shop_open=True, game_running=True, game_visible=True, game_focused=False))
+            self.assertTrue(svc.scanning)
+            self.assertFalse(svc.shopOpen)
+            self.assertEqual(svc._timer.interval(), svc.PAUSED_POLL_MS)
+            self.assertIn("pozastaveno", svc.statusText)
+        finally:
+            svc.shutdown()
+
+    def test_unfocused_game_never_grabs_a_frame(self):
+        capture = MagicMock()
+        capture.game_state.return_value = GameWindowInfo(running=True, visible=True, focused=False)
+        svc = ShopHudService(
+            capture_backend=capture,
+            ocr_engine=FakeOcrEngine([]),
+            hotkey_backend=FakeHotkeyBackend(),
+        )
+        try:
+            outcome = svc._evaluate_tick(capture, None)
+            self.assertTrue(outcome.game_running)
+            self.assertFalse(outcome.game_focused)
+            capture.grab_frame.assert_not_called()
         finally:
             svc.shutdown()
 

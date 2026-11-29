@@ -19,6 +19,7 @@ mkdir -p build/linux
     --hidden-import pyclipper \
     --hidden-import shapely \
     --hidden-import jeepney \
+    --hidden-import Xlib \
     --exclude-module shapely.tests \
     --exclude-module shapely.plotting \
     --exclude-module onnxruntime.tools \
