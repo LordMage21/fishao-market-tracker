@@ -85,8 +85,10 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   (`JOHN'S BIDS FOR TODAY!`), objeví se napravo kompaktní click-through panel
   v designu obchodu: **obrázek ryby → jméno → minimum → změna v % oproti typické
   ceně → maximum**. Po zavření obchodu panel zmizí, snímání ale běží dál; druhé
-  stisknutí zkratky ho zastaví. Když hra ztratí fokus nebo se minimalizuje,
-  snímání se pauzne; po ukončení hry se samo zastaví a HUD zůstane připravený.
+  stisknutí zkratky ho zastaví. Na Windows a X11 se snímání pauzne, když hra
+  ztratí fokus nebo se minimalizuje; po ukončení hry se samo zastaví a HUD
+  zůstane připravený. Wayland neumí portabilně zjistit aktivní okno, takže tam
+  snímání zastaví až zkratka nebo ukončení hry.
   - Zkratka je registrovaná nativně (`RegisterHotKey` na Windows, `XGrabKey` na
     X11, `GlobalShortcuts` portál na Waylandu). Aplikace **neinstaluje globální
     keyboard hook** a nedostává ostatní klávesy, jen oznámení o této zkratce.
