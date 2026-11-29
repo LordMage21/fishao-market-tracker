@@ -23,6 +23,7 @@ from .layout import compute_hud_rect
 from .ocr import FishMatcher, OcrEngine, RapidOcrEngine, RecognizedRow, extract_rows_with_ocr
 from .platform import create_capture_backend
 from .platform.base import CaptureBackend, CapturedFrame
+from .platform.hotkey import DEFAULT_HOTKEY, HotkeyBackend, create_hotkey_backend
 from .renderer import render_hud_image
 
 
@@ -48,13 +49,19 @@ class _TickOutcome:
     monitor_x: int | None = None
     monitor_y: int | None = None
     game_running: bool = True
+    game_visible: bool = True
+    game_focused: bool = True
     error: str = ""
 
 
 class ShopHudService(QObject):
     """Manages passive Fishmarket HUD lifecycle alongside the main FISHAO Market app.
 
-    - Phase 0: Idle when FISHAO is not running (0% OCR / capture work).
+    The feature toggle only registers the global shortcut; no screen capture
+    starts until the user presses it.  A second press stops capture again.
+    Focus loss pauses capture and game exit returns to the ready state.
+
+    - Phase 0: Idle while the shortcut has not armed capture (0% OCR / capture).
     - Phase 1: Lightweight pixel-signature detector (~2 Hz, <4 ms, NO OCR).
     - Phase 2: Offline RapidOCR runs ONLY when the shop is open AND list pixels changed.
     """
@@ -64,9 +71,11 @@ class ShopHudService(QObject):
     geometryChanged = Signal()
     _tickDelivered = Signal(object)
     _portalEvent = Signal(str, str)
+    _hotkeyPressed = Signal()
+    _hotkeyError = Signal(str)
 
     POLL_MS = 450
-    IDLE_POLL_MS = 1800
+    PAUSED_POLL_MS = 1200
     CLOSE_DEBOUNCE = 2
     ERROR_BACKOFF_MS = 5000
     ERROR_BACKOFF_MAX_MS = 30000
@@ -79,6 +88,7 @@ class ShopHudService(QObject):
         capture_backend: CaptureBackend | None = None,
         ocr_engine: OcrEngine | None = None,
         wayland_overlay=None,
+        hotkey_backend: HotkeyBackend | None = None,
     ):
         super().__init__(parent)
         self._data_dir = data_dir
@@ -87,6 +97,10 @@ class ShopHudService(QObject):
         self._ocr: OcrEngine = ocr_engine if ocr_engine is not None else RapidOcrEngine()
         self._wayland_overlay = wayland_overlay
         self._wayland_probed = wayland_overlay is not None
+        self._hotkey: HotkeyBackend = (
+            hotkey_backend if hotkey_backend is not None else create_hotkey_backend()
+        )
+        self._hotkey_text = getattr(self._hotkey, "text", DEFAULT_HOTKEY)
 
         self._normal_rows: dict[int, Fish] = {}
         self._shiny_rows: dict[int, Fish] = {}
@@ -97,6 +111,7 @@ class ShopHudService(QObject):
         self._words: dict[str, str] = {}
 
         self._enabled = False
+        self._scanning = False
         self._awaiting_capture = False
         self._game_running = False
         self._shop_open = False
@@ -126,13 +141,18 @@ class ShopHudService(QObject):
 
         self._tickDelivered.connect(self._on_tick, Qt.ConnectionType.QueuedConnection)
         self._portalEvent.connect(self._on_portal_event, Qt.ConnectionType.QueuedConnection)
+        self._hotkeyPressed.connect(self.toggleScanning, Qt.ConnectionType.QueuedConnection)
+        self._hotkeyError.connect(self._on_hotkey_error, Qt.ConnectionType.QueuedConnection)
 
     enabled = Property(bool, lambda self: self._enabled, notify=stateChanged)
+    scanning = Property(bool, lambda self: self._scanning, notify=stateChanged)
     shopOpen = Property(bool, lambda self: self._shop_open, notify=stateChanged)
     gameRunning = Property(bool, lambda self: self._game_running, notify=stateChanged)
     awaitingCapture = Property(bool, lambda self: self._awaiting_capture, notify=stateChanged)
     useQmlWindow = Property(bool, lambda self: self._use_qml_window(), notify=stateChanged)
     statusText = Property(str, lambda self: self._status_text(), notify=stateChanged)
+    hotkeyText = Property(str, lambda self: self._hotkey_text, notify=stateChanged)
+    buttonText = Property(str, lambda self: self._button_text(), notify=stateChanged)
     hudX = Property(int, lambda self: self._hud_rect.x, notify=geometryChanged)
     hudY = Property(int, lambda self: self._hud_rect.y, notify=geometryChanged)
     hudWidth = Property(int, lambda self: self._hud_rect.width, notify=geometryChanged)
@@ -151,11 +171,19 @@ class ShopHudService(QObject):
             "max": self._words.get("hud_col_max", "Max"),
         }
 
+    def _button_text(self) -> str:
+        if not self._enabled:
+            return self._words.get("hud_button_off", "Herní HUD: vyp")
+        if self._scanning:
+            return self._words.get("hud_button_scanning", "● Herní HUD: snímám")
+        return self._words.get("hud_button_ready", "Herní HUD: připraven")
+
     def _status_text(self) -> str:
         if self._error:
             base = self._words.get("hud_error", "HUD chyba")
             return f"{base}: {self._error}"
-        return self._words.get(self._status_key, "")
+        text = self._words.get(self._status_key, "")
+        return text.replace("{hotkey}", self._hotkey_text)
 
     def update_catalog_data(
         self,
@@ -196,34 +224,90 @@ class ShopHudService(QObject):
     def setEnabled(self, active: bool) -> None:
         if active == self._enabled or self._closed:
             return
-        self._enabled = active
         self._error = ""
         if not active:
-            self._stop_tracking()
+            self._stop_scanning()
+            self._hotkey.unregister()
+            self._enabled = False
             self._status_key = "hud_off"
             self.stateChanged.emit()
             return
 
-        # Probe Wayland layer-shell overlay lazily on Linux when HUD is enabled.
-        self._probe_wayland_overlay()
-
-        if self._capture is None and not self._capture_custom:
-            self._capture = create_capture_backend(self._data_dir)
-        if self._capture is None:
+        if not self._hotkey.register(
+            lambda: self._hotkeyPressed.emit(),
+            on_error=lambda reason: self._hotkeyError.emit(reason),
+        ):
             self._enabled = False
-            self._error = "Unsupported platform"
+            self._error = getattr(self._hotkey, "error", "") or self._words.get(
+                "hud_hotkey_unavailable",
+                "Global HUD shortcut could not be registered.",
+            )
+            self._hotkey.unregister()
             self.stateChanged.emit()
             return
 
-        self._reset_worker_state()
+        self._enabled = True
+        self._scanning = False
+        self._status_key = "hud_ready"
+        self.stateChanged.emit()
+
+    @Slot()
+    def toggleScanning(self) -> None:
+        """Start or stop capture; bound to the global HUD shortcut."""
+        if self._closed or not self._enabled:
+            return
+        if self._scanning:
+            self._stop_scanning()
+        else:
+            self._start_scanning()
+
+    def _start_scanning(self) -> None:
+        if self._scanning:
+            return
+        self._probe_wayland_overlay()
+        if self._capture is None and not self._capture_custom:
+            self._capture = create_capture_backend(self._data_dir)
+        if self._capture is None:
+            self._error = "Unsupported platform"
+            self._status_key = "hud_ready"
+            self.stateChanged.emit()
+            return
+
+        self._scanning = True
+        self._error = ""
         self._error_backoff_ms = 0
+        self._reset_worker_state()
         self._awaiting_capture = True
         self._status_key = "hud_selecting"
         self.stateChanged.emit()
-        self._capture.start(
-            on_ready=lambda: self._portalEvent.emit("ready", ""),
-            on_error=lambda reason: self._portalEvent.emit("error", reason),
-        )
+        try:
+            self._capture.start(
+                on_ready=lambda: self._portalEvent.emit("ready", ""),
+                on_error=lambda reason: self._portalEvent.emit("error", reason),
+            )
+        except Exception as exc:
+            self._scanning = False
+            self._awaiting_capture = False
+            self._error = str(exc) or repr(exc)
+            self._status_key = "hud_ready"
+            self.stateChanged.emit()
+
+    def _stop_scanning(self) -> None:
+        was_scanning = self._scanning
+        self._scanning = False
+        self._timer.stop()
+        self._awaiting_capture = False
+        self._game_running = False
+        self._hide_hud()
+        if self._capture is not None:
+            try:
+                self._capture.stop()
+            except Exception:
+                pass
+        self._reset_worker_state()
+        self._status_key = "hud_ready"
+        if was_scanning:
+            self.stateChanged.emit()
 
     @Slot(int)
     def attachNativeWindow(self, win_id: int) -> None:
@@ -252,15 +336,36 @@ class ShopHudService(QObject):
         except Exception:
             self._wayland_overlay = None
 
+    @Slot(str)
+    def _on_hotkey_error(self, reason: str) -> None:
+        if self._closed or not self._enabled:
+            return
+        self._error = reason or self._words.get(
+            "hud_hotkey_unavailable",
+            "Global HUD shortcut could not be registered.",
+        )
+        self._stop_scanning()
+        self._hotkey.unregister()
+        self._enabled = False
+        self._status_key = "hud_off"
+        self.stateChanged.emit()
+
     @Slot(str, str)
     def _on_portal_event(self, kind: str, detail: str) -> None:
-        if self._closed or not self._enabled:
+        if self._closed or not self._enabled or not self._scanning:
             return
         self._awaiting_capture = False
         if kind == "error":
-            self._enabled = False
+            self._scanning = False
             self._error = detail
-            self._stop_tracking()
+            self._timer.stop()
+            self._hide_hud()
+            if self._capture is not None:
+                try:
+                    self._capture.stop()
+                except Exception:
+                    pass
+            self._status_key = "hud_ready"
             self.stateChanged.emit()
             return
         self._status_key = "hud_watching"
@@ -274,18 +379,6 @@ class ShopHudService(QObject):
         self._worker_miss_streak = 0
         self._worker_last_hash = b""
         self._worker_last_geom = None
-
-    def _stop_tracking(self) -> None:
-        self._timer.stop()
-        self._awaiting_capture = False
-        self._game_running = False
-        self._hide_hud()
-        if self._capture is not None:
-            try:
-                self._capture.stop()
-            except Exception:
-                pass
-        self._reset_worker_state()
 
     def _hide_hud(self) -> None:
         was_open = self._shop_open
@@ -303,7 +396,13 @@ class ShopHudService(QObject):
             self.stateChanged.emit()
 
     def _poll(self) -> None:
-        if not self._enabled or self._closed or self._worker_busy or self._capture is None:
+        if (
+            not self._enabled
+            or not self._scanning
+            or self._closed
+            or self._worker_busy
+            or self._capture is None
+        ):
             return
         if not self._capture.is_ready():
             return
@@ -326,11 +425,24 @@ class ShopHudService(QObject):
             self._tickDelivered.emit(outcome)
 
     def _evaluate_tick(self, capture: CaptureBackend, matcher: FishMatcher | None) -> _TickOutcome:
-        # Phase 0: idle when FISHAO is not running or minimized.
+        # Phase 0: never grab a frame unless the game is running, visible and focused.
         state = capture.game_state()
-        if not state.running or not state.visible:
+        if not state.running:
             self._reset_worker_state()
-            return _TickOutcome(shop_open=False, game_running=state.running)
+            return _TickOutcome(
+                shop_open=False,
+                game_running=False,
+                game_visible=False,
+                game_focused=False,
+            )
+        if not state.visible or not state.focused:
+            self._reset_worker_state()
+            return _TickOutcome(
+                shop_open=False,
+                game_running=True,
+                game_visible=state.visible,
+                game_focused=state.focused,
+            )
 
         frame = capture.grab_frame()
         if frame is None or frame.rgb is None:
@@ -407,7 +519,7 @@ class ShopHudService(QObject):
     @Slot(object)
     def _on_tick(self, outcome: _TickOutcome) -> None:
         self._worker_busy = False
-        if self._closed or not self._enabled:
+        if self._closed or not self._enabled or not self._scanning:
             return
 
         if outcome.error:
@@ -427,17 +539,31 @@ class ShopHudService(QObject):
             self._error = ""
         self._error_backoff_ms = 0
 
-        # Adjust polling interval dynamically (slow when idle, snappy when game runs).
-        target_ms = self.POLL_MS if outcome.game_running else self.IDLE_POLL_MS
-        if self._timer.interval() != target_ms:
-            self._timer.setInterval(target_ms)
-
+        # The game exited: stop capture and return to the ready state.  The
+        # feature stays enabled and the shortcut stays registered, so the user
+        # can arm scanning again after restarting FISHAO.
         self._game_running = outcome.game_running
         if not outcome.game_running:
-            self._status_key = "hud_waiting_game"
-            self._hide_hud()
+            self._stop_scanning()
+            self._status_key = "hud_game_closed"
             self.stateChanged.emit()
             return
+
+        # Focus loss or minimizing means do not grab the screen at all: on
+        # Windows the capture rectangle could contain another window.
+        if not outcome.game_visible or not outcome.game_focused:
+            self._status_key = "hud_paused"
+            self._hide_hud()
+            target_ms = self.PAUSED_POLL_MS
+            if self._timer.interval() != target_ms:
+                self._timer.setInterval(target_ms)
+            self.stateChanged.emit()
+            return
+
+        # Adjust polling interval dynamically (slow when idle, snappy when game runs).
+        target_ms = self.POLL_MS
+        if self._timer.interval() != target_ms:
+            self._timer.setInterval(target_ms)
 
         if not outcome.shop_open:
             self._status_key = "hud_watching"
@@ -500,8 +626,9 @@ class ShopHudService(QObject):
 
     def shutdown(self) -> None:
         self._closed = True
+        self._stop_scanning()
+        self._hotkey.unregister()
         self._enabled = False
-        self._stop_tracking()
         if self._wayland_overlay is not None:
             try:
                 self._wayland_overlay.close()

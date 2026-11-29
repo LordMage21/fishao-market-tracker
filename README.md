@@ -79,20 +79,29 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   změnit globální koeficient (výchozí `0,9`), základy, krok levelu a násobek
   horní hranice. **Obnovit výchozí** vrátí přesně Tracker vzorec a nechá dialog
   otevřený s vyplněnými hodnotami. Nastavení se ukládá i do JSON zálohy.
-- **Herní HUD (Fishmarket):** tlačítko **Herní HUD** v horní liště zapne pasivní
-  sledování herního obchodu (`JOHN'S BIDS FOR TODAY!`). Když ve hře otevřeš obchod,
-  napravo od něj se automaticky objeví kompaktní click-through panel v designu obchodu
-  se zobrazenými rybami: **obrázek ryby → jméno → minimum → změna v % oproti typické
-  ceně → maximum**. Po zavření obchodu panel sám zmizí. Funguje 100 % pasivně ze
-  snímku okna (nezasahuje do hry, paměti ani sítě) a offline OCR (`rapidocr-onnxruntime`)
-  se spouští jen při otevřeném obchodě a při změně seznamu.
+- **Herní HUD (Fishmarket):** tlačítko **Herní HUD** v horní liště HUD připraví,
+  ale obrazovku ještě nesnímá. Snímání spustíš a zastavíš globální zkratkou
+  **`Ctrl+Alt+H`**: přijdeš k Johnovi, stiskneš zkratku a jakmile otevřeš obchod
+  (`JOHN'S BIDS FOR TODAY!`), objeví se napravo kompaktní click-through panel
+  v designu obchodu: **obrázek ryby → jméno → minimum → změna v % oproti typické
+  ceně → maximum**. Po zavření obchodu panel zmizí, snímání ale běží dál; druhé
+  stisknutí zkratky ho zastaví. Když hra ztratí fokus nebo se minimalizuje,
+  snímání se pauzne; po ukončení hry se samo zastaví a HUD zůstane připravený.
+  - Zkratka je registrovaná nativně (`RegisterHotKey` na Windows, `XGrabKey` na
+    X11, `GlobalShortcuts` portál na Waylandu). Aplikace **neinstaluje globální
+    keyboard hook** a nedostává ostatní klávesy, jen oznámení o této zkratce.
+  - Funguje 100 % pasivně ze snímku okna (nezasahuje do hry, paměti ani sítě) a
+    offline OCR (`rapidocr-onnxruntime`) se spouští jen při otevřeném obchodě a
+    při změně seznamu.
   - **Windows:** automaticky najde okno `FISHAO - Reborn` a zobrazí průhledné
     click-through okno (`ShopHudWindow.qml`). Souřadnice se přepočítávají podle
     DPI monitoru (125 %, 150 %, … se nepomíchají) a HUD je vyloučený ze snímání
     obrazovky (`WDA_EXCLUDEFROMCAPTURE`), takže se detektor nevidí sám.
   - **Linux (Wayland / X11):** na Waylandu používá nativní `xdg-desktop-portal`
     (jednorázový výběr monitoru/okna hry + `gst-launch-1.0` PipeWire stream) a
-    `zwlr_layer_shell_v1` overlay; na X11 používá `mss` a Qt okno.
+    `zwlr_layer_shell_v1` overlay; na X11 používá `mss` a Qt okno. Globální
+    zkratka na Waylandu jde přes `org.freedesktop.portal.GlobalShortcuts`; pokud
+    ji portál nebo kompozitor nepodporuje, aplikace to oznámí a HUD nepustí.
     - Wayland overlay vyžaduje kompozitor s `zwlr_layer_shell_v1` (KDE Plasma,
       Hyprland, Sway, …). Na GNOME se HUD zobrazí jako běžné Qt okno a nad
       fullscreen hrou nemusí zůstat navrchu.
