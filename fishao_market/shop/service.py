@@ -15,6 +15,7 @@ from .detector import (
     Rect,
     ShopGeometry,
     detect_shop_geometry,
+    geometry_still_valid,
     is_shop_title,
     list_content_hash,
     segment_shop_rows,
@@ -309,15 +310,33 @@ class ShopHudService(QObject):
         if was_scanning:
             self.stateChanged.emit()
 
-    @Slot(int)
-    def attachNativeWindow(self, win_id: int) -> None:
-        """Apply platform click-through/anti-capture styles when using ShopHudWindow.qml."""
-        if sys.platform == "win32" and win_id:
-            from .platform.windows import apply_click_through, exclude_from_capture
+    @Slot(QObject)
+    def attachNativeWindow(self, window) -> None:
+        """Hide the QML HUD from captures so the detector never sees itself."""
+        if sys.platform != "win32" or window is None:
+            return
+        try:
+            win_id = int(window.winId())
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            win_id = 0
+        if not win_id:
+            # The native handle may not exist during the first visible change.
+            retries = getattr(self, "_native_attach_retries", 0)
+            if retries < 3:
+                self._native_attach_retries = retries + 1
+                QTimer.singleShot(50 * (retries + 1), lambda: self.attachNativeWindow(window))
+            return
+        self._native_attach_retries = 0
+        from .platform.windows import exclude_from_capture
 
-            apply_click_through(int(win_id))
-            # Keep the overlay out of mss captures so the detector never sees itself.
-            exclude_from_capture(int(win_id))
+        # Qt already applies click-through/topmost/no-activate from the QML flags.
+        # Only the anti-capture affinity is missing, and it must not alter styles.
+        if not exclude_from_capture(win_id) and getattr(self, "_exclude_warned_hwnd", None) != win_id:
+            self._exclude_warned_hwnd = win_id
+            print(
+                f"[ShopHud] capture exclusion failed for hwnd {win_id}; using cached geometry",
+                file=sys.stderr,
+            )
 
     def _probe_wayland_overlay(self) -> None:
         if self._wayland_probed:
@@ -453,8 +472,16 @@ class ShopHudService(QObject):
     def process_frame(self, frame: CapturedFrame, matcher: FishMatcher | None) -> _TickOutcome:
         """Pure two-stage frame evaluator (directly callable in unit tests)."""
         rgb = frame.rgb
-        # Phase 1: fast (<4 ms) visual signature check, NO OCR.
-        geom = detect_shop_geometry(rgb)
+        # Phase 1: fast (<4 ms) visual signature check, NO OCR.  While the shop
+        # is already open, trust its cached geometry as long as the cream list
+        # and title are intact: the HUD itself sits in the right margin and must
+        # not make a full scan report "shop closed".
+        geom = None
+        known = self._worker_last_geom
+        if self._worker_open and known is not None and geometry_still_valid(rgb, known):
+            geom = known
+        else:
+            geom = detect_shop_geometry(rgb)
         if geom is None:
             return self._handle_missing_shop()
 
@@ -587,8 +614,20 @@ class ShopHudService(QObject):
         self._rebuild_rows()
         self.stateChanged.emit()
 
+    @staticmethod
+    def _same_presentation(a: list[dict], b: list[dict]) -> bool:
+        """Compare visible row content, ignoring freshly re-cropped thumbnails."""
+        if len(a) != len(b):
+            return False
+        for left, right in zip(a, b):
+            if {k: v for k, v in left.items() if k != "thumbnail"} != {
+                k: v for k, v in right.items() if k != "thumbnail"
+            }:
+                return False
+        return True
+
     def _rebuild_rows(self) -> None:
-        self._hud_rows = build_hud_rows(
+        hud_rows = build_hud_rows(
             self._last_recognized,
             self._normal_rows,
             self._shiny_rows,
@@ -596,7 +635,14 @@ class ShopHudService(QObject):
             self._meta,
             self._custom_config,
         )
-        self._qml_rows = [row.to_qml_dict() for row in self._hud_rows]
+        qml_rows = [row.to_qml_dict() for row in hud_rows]
+        # Mouse hover/compression noise changes the thumbnail bytes but not the
+        # actual fish/price texts.  Do not rebuild the QML list in that case:
+        # Image { cache: false } would reload every thumbnail and visibly blink.
+        if self._same_presentation(qml_rows, self._qml_rows):
+            return
+        self._hud_rows = hud_rows
+        self._qml_rows = qml_rows
         self.rowsChanged.emit()
         self._present_wayland()
 

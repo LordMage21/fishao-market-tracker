@@ -264,6 +264,43 @@ def detect_shop_geometry(rgb) -> ShopGeometry | None:
     return ShopGeometry(frame_rect, list_rect, title_rect, width, height, right_bg_edge)
 
 
+def geometry_still_valid(rgb, geom: ShopGeometry) -> bool:
+    """Cheaply verify that a previously detected shop is still on screen.
+
+    While the HUD is visible it overlaps the dark margin next to the shop and can
+    confuse the full frame scan.  The shop's own cream list and yellow title are
+    left untouched, so they are a reliable anchor for keeping the panel stable
+    instead of treating a detector glitch as "shop closed".
+    """
+    if rgb is None or geom is None or getattr(rgb, "ndim", 0) != 3 or rgb.shape[2] < 3:
+        return False
+    height, width = rgb.shape[:2]
+    lb = geom.list_box
+    if lb.width < 60 or lb.height < 80:
+        return False
+    if lb.x < 0 or lb.y < 0 or lb.right > width or lb.bottom > height:
+        return False
+
+    crop = rgb[lb.y:lb.bottom, lb.x:lb.right, :3]
+    if crop.size == 0 or float(_cream_mask(crop).mean()) < 0.35:
+        return False
+
+    tb = geom.title_box
+    if tb.width <= 0 or tb.height <= 0:
+        return False
+    tb = Rect(
+        max(0, tb.x),
+        max(0, tb.y),
+        min(tb.width, width - max(0, tb.x)),
+        min(tb.height, height - max(0, tb.y)),
+    )
+    title = rgb[tb.y:tb.bottom, tb.x:tb.right, :3]
+    if title.size == 0:
+        return False
+    yellow = (title[:, :, 0] > 210) & (title[:, :, 1] > 180) & (title[:, :, 2] < 125)
+    return 0.005 <= float(yellow.mean()) <= 0.40
+
+
 def list_content_hash(rgb, geom: ShopGeometry) -> bytes:
     """Fast perceptual digest of the cream list box to skip OCR when unchanged."""
     import numpy as np

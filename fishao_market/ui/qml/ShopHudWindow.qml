@@ -22,7 +22,9 @@ Window {
 
     onVisibleChanged: {
         if (visible && hud) {
-            hud.attachNativeWindow(hudWindow.winId)
+            // Pass the window object itself: Qt Quick does not expose winId to QML,
+            // so the Python side resolves the native handle via window.winId().
+            hud.attachNativeWindow(hudWindow)
         }
     }
 
