@@ -176,9 +176,15 @@ def _check():
                     raise RuntimeError("The QML HUD toggle widget is missing.")
                 if getattr(sys, "frozen", False):
                     import numpy as np
+                    from PIL import Image, ImageDraw, ImageFont
                     from ..shop.ocr import RapidOcrEngine
 
-                    RapidOcrEngine().read(np.full((48, 128, 3), 240, dtype=np.uint8))
+                    sample = Image.new("RGB", (180, 64), "white")
+                    ImageDraw.Draw(sample).text((12, 4), "Sell: 23", fill="black",
+                                                font=ImageFont.load_default(size=38))
+                    boxes = RapidOcrEngine().read(np.asarray(sample))
+                    if "23" not in " ".join(box.text for box in boxes):
+                        raise RuntimeError("Bundled OCR did not recognize the test price.")
                 print("check ok:", market.catalog.rowCount(), "fish,",
                       market.history.pointCount, "points for fish #17")
                 finish()
