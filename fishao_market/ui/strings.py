@@ -31,6 +31,7 @@ EXTRA = {
     "custom_base": ("Základ {stars}★", "{stars}★ base"),
     "custom_level_step": ("Krok levelu", "Level step"),
     "custom_range": ("Násobek horní hranice", "Upper range multiplier"),
+    "custom_shiny_factor": ("Násobek zářivé ceny", "Shiny price multiplier"),
     "custom_note": ("Výchozí hodnoty přesně odpovídají odhadu Trackeru. Po úpravě je můžeš kdykoli obnovit.",
                     "The defaults match the Tracker estimate exactly. You can restore them at any time."),
     "reset_default": ("Obnovit výchozí", "Reset to default"),

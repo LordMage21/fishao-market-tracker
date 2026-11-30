@@ -45,6 +45,7 @@ TEXT = {
     "chart_source_wiki": ("Wiki", "Wiki"),
     "chart_source_tracker": ("Tracker", "Tracker"),
     "chart_source_manual": ("Ruční záznam", "Manual entry"),
+    "chart_source_derived": ("Odvozeno z běžné ceny", "Derived from the regular price"),
     "quality": ("Do výpočtu vstupuje {days} tržních dní ze všech zdrojů.",
                 "Statistics use {days} market days across all sources."),
     "unavailable": ("Rozpětí od 2 dní. Zatím je dat málo.",

@@ -13,7 +13,7 @@ from statistics import median
 from tempfile import NamedTemporaryFile
 from typing import Sequence
 
-from .estimate import default_config, load_meta, normalize_config
+from .estimate import default_config, load_meta, normalize_config, shiny_price
 from .sources import TRACKER_BUNDLE, Estimates, MarketSnapshot, TrackerHistory, utc_stamp
 
 SEED_PATH = Path(__file__).with_name("seed.json")
@@ -593,14 +593,31 @@ class Store:
         ).fetchone()
 
     def fish_history(self, fish_id: int, shiny: int) -> FishHistory:
-        rows = self.connection.execute(
-            "SELECT day,price,source FROM observations WHERE fish_id=? AND shiny=? ORDER BY day",
-            (fish_id, shiny),
-        )
-        observations = tuple(Observation(*row) for row in rows)
-        estimate = None if shiny else self.connection.execute(
+        if shiny:
+            merged = {}
+            for day, price in self.connection.execute(
+                "SELECT day,price FROM observations WHERE fish_id=? AND shiny=0",
+                (fish_id,),
+            ):
+                merged[day] = Observation(day, shiny_price(price), "derived")
+            for day, price, source in self.connection.execute(
+                "SELECT day,price,source FROM observations WHERE fish_id=? AND shiny=1",
+                (fish_id,),
+            ):
+                merged[day] = Observation(day, price, source)
+            observations = tuple(merged[day] for day in sorted(merged))
+        else:
+            rows = self.connection.execute(
+                "SELECT day,price,source FROM observations WHERE fish_id=? AND shiny=0 ORDER BY day",
+                (fish_id,),
+            )
+            observations = tuple(Observation(*row) for row in rows)
+
+        estimate = self.connection.execute(
             "SELECT low,high FROM estimates WHERE fish_id=?", (fish_id,)
         ).fetchone()
+        if estimate is not None and shiny:
+            estimate = (shiny_price(estimate[0]), shiny_price(estimate[1]))
         return FishHistory(observations, estimate)
 
     def add_manual(self, fish_id: int, day: str, shiny: int, price: int) -> bool:
@@ -621,19 +638,36 @@ class Store:
 
     def summaries(self, shiny: int, today: str | None = None) -> list[Fish]:
         today = today or market_day().isoformat()
-        history = defaultdict(list)
-        for fish_id, day, price in self.connection.execute(
-            "SELECT fish_id,day,price FROM observations WHERE shiny=?", (shiny,)
-        ):
-            history[fish_id].append((day, price))
+        normal = defaultdict(dict)
+        exact = defaultdict(dict)
+        query = (
+            "SELECT fish_id,day,price,shiny FROM observations WHERE shiny IN (0,1)"
+            if shiny else
+            "SELECT fish_id,day,price,shiny FROM observations WHERE shiny=0"
+        )
+        for fish_id, day, price, variant in self.connection.execute(query):
+            (exact if variant else normal)[fish_id][day] = price
 
         result = []
         for fish_id, cs, en, low, high in self.connection.execute(
             "SELECT catalog.id,name_cs,name_en,low,high FROM catalog LEFT JOIN estimates"
             " ON estimates.fish_id=catalog.id"
         ):
-            obs = history[fish_id]
-            prices = [item[1] for item in obs]
+            if shiny:
+                # Exact wiki/manual shiny prices win; regular prices fill the
+                # remaining days with the documented 3x shiny multiplier.
+                merged = {
+                    day: shiny_price(price)
+                    for day, price in normal[fish_id].items()
+                }
+                merged.update(exact[fish_id])
+                obs = sorted(merged.items())
+                estimate = (shiny_price(low), shiny_price(high)) if low is not None else None
+            else:
+                obs = sorted(normal[fish_id].items())
+                estimate = (low, high) if low is not None else None
+
+            prices = [price for _, price in obs]
             observed, typical = price_stats(prices)
             current = next((price for day, price in obs if day == today), None)
             earlier = max(((day, price) for day, price in obs if day < today), default=None)
@@ -641,9 +675,8 @@ class Store:
             if current is not None and typical:
                 change = (current - typical) / typical * 100
             result.append(Fish(
-                fish_id, cs, en, (low, high) if not shiny and low is not None else None,
-                observed, typical, len(prices),
-                max((item[0] for item in obs), default=None),
+                fish_id, cs, en, estimate, observed, typical, len(prices),
+                max((day for day, _ in obs), default=None),
                 current, earlier[1] if earlier else None, change,
             ))
         return result
