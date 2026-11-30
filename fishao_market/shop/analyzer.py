@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from ..estimate import estimate as compute_custom_estimate
 from ..estimate import shiny_estimate as compute_shiny_estimate
 from ..store import Fish
-from ..ui.strings import sale_score_text
+from ..ui.strings import sale_score_text, sale_score_tone
 from ..ui.strings import price as format_price
 from .ocr import RecognizedRow
 
@@ -27,6 +27,7 @@ class HudRow:
     score_text: str
     max_text: str
     thumbnail_png: bytes
+    score_tone: str = ""
 
     @property
     def display_name(self) -> str:
@@ -50,6 +51,7 @@ class HudRow:
             "livePrice": self.live_price if self.live_price is not None else -1,
             "minText": self.min_text,
             "scoreText": self.score_text,
+            "scoreTone": self.score_tone,
             "maxText": self.max_text,
             "rangeIsEstimate": self.range_is_estimate,
             "thumbnail": self.thumbnail_data_url,
@@ -125,6 +127,7 @@ def build_hud_rows(
                 score_text=sale_score_text(fish, live_price, lang) if fish else "—",
                 max_text=_short_price(max_price, lang, range_is_estimate),
                 thumbnail_png=item.row.fish_png,
+                score_tone=sale_score_tone(fish, live_price),
             )
         )
     return result

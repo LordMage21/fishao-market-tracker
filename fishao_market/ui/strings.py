@@ -127,3 +127,14 @@ def sale_score_text(fish, offer, lang):
         number = number.replace(".", ",")
     prefix = "~" if fish.sale_observed_high is None else ""
     return f"{prefix}{number} %"
+
+
+HUD_SALE_HIGH_THRESHOLD = 90.0
+
+
+def sale_score_tone(fish, offer, threshold=HUD_SALE_HIGH_THRESHOLD):
+    """Highlight HUD sale values from 90 % in green."""
+    score = fish.sale_score(offer) if fish is not None else None
+    if score is None or score < threshold:
+        return ""
+    return "up"
