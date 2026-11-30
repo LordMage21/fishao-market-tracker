@@ -55,6 +55,16 @@ ApplicationWindow {
             }
             Item { Layout.fillWidth: true }
             ActionButton {
+                id: hudToggle
+                objectName: "hudToggle"
+                text: market.shopHud.buttonText
+                hint: market.words.hud_button_hint.replace("{hotkey}", market.shopHud.hotkeyText)
+                onDark: !market.shopHud.enabled
+                primary: market.shopHud.scanning
+                enabled: market.ready
+                onClicked: market.shopHud.toggle()
+            }
+            ActionButton {
                 text: market.words.data_menu + "  ▾"
                 onDark: true
                 enabled: market.ready && !market.busy
@@ -128,6 +138,15 @@ ApplicationWindow {
                 color: market.failed ? Theme.danger : Theme.muted
                 font.pixelSize: 12
                 elide: Text.ElideRight
+            }
+            Label {
+                objectName: "hudStatusLabel"
+                visible: market.shopHud.enabled || market.shopHud.statusText.indexOf(":") >= 0
+                text: market.shopHud.statusText
+                color: market.shopHud.shopOpen ? Theme.up
+                     : market.shopHud.scanning ? Theme.teal : Theme.muted
+                font.pixelSize: 12
+                font.weight: Font.Medium
             }
             Label {
                 text: market.sourceLine
@@ -371,5 +390,10 @@ ApplicationWindow {
                 }
             }
         }
+    }
+
+    ShopHudWindow {
+        id: shopHudWindow
+        market: window.ctrl
     }
 }

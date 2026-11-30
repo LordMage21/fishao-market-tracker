@@ -15,6 +15,7 @@ vykresluje a posílá uživatelské akce zpět.
 | `qml/VariantSwitch.qml` | Přepínač Běžné/Zářivé. |
 | `qml/RarityStars.qml` | Pět hvězd pro vzácnost, plné zlaté a prázdné šedé. |
 | `qml/Theme.qml` | Barevná paleta a základní vizuální konstanty. |
+| `qml/ShopHudWindow.qml` | Pasivní bezrámečkové click-through HUD okno v designu herního obchodu (Windows / X11). |
 | `qml/qmldir` | Registrace QML modulu. |
 
 `Market` se do QML vkládá jako kontextová proměnná `market`. QML nesmí
@@ -37,6 +38,7 @@ importovat Python moduly ani přímo otevírat databázi.
 | `customConfig`, `customDefaults`, `customModified` | Stav vlastního odhadu. |
 | `wikiCooldown`, `trackerCooldown` | Zbývající sekundy ochrany aktualizací. |
 | `status`, `sourceLine` | Textový stav a datum posledních zdrojů. |
+| `shopHud` | Stav HUDu: `enabled` (funkce zapnutá), `scanning` (snímání běží), `shopOpen`, `buttonText`, `hotkeyText` a `statusText`. |
 
 ### Akce
 
@@ -80,11 +82,12 @@ Model `Catalog` je `QAbstractListModel`. Role:
 | `customText` | Vlastní odhad (jen běžná varianta). |
 | `todayText` | Dnešní cena včetně šipky pohybu. |
 | `changeText` | Procentuální změna vs typická. |
+| `saleText`, `saleHint` | Skóre nabídky vůči cílové ceně a podklady pro tooltip. |
 | `todayTone`, `changeTone` | `up`, `down` nebo prázdné pro neutrální barvu. |
 | `days`, `latest` | Počet záznamů a poslední den. |
 
 Řazení podporuje `name`, `rarity`, `typical`, `observed`, `estimate`, `custom`,
-`days`, `latest`, `today` a `change`. Chybějící hodnoty jsou vždy na konci.
+`days`, `latest`, `today`, `sale` a `change`. Chybějící hodnoty jsou vždy na konci.
 
 ### Viditelnost sloupců
 
@@ -94,16 +97,16 @@ Tabulka se zmenšuje podle šířky pane; jde o orientační prahy v
 | Sloupec | Zobrazí se od |
 |---|---:|
 | Vzácnost | vždy |
+| Dnešní ziskovost | vždy |
 | Dnešní cena | 560 px |
 | Změna vs typická | 660 px |
 | Odhad Trackeru | 820 px |
 | Vlastní odhad | 920 px |
-| Počet záznamů | 1000 px |
-| Rozpětí | 1140 px |
-| Poslední záznam | 1280 px |
+| Počet záznamů | 1260 px |
+| Rozpětí | 1180 px |
+| Poslední záznam | 1390 px |
 
-Jméno je flexibilní. Vzácnost a typická cena zůstávají viditelné vždy. Při
-výchozí šířce okna se vejde vše kromě posledního záznamu.
+Jméno je flexibilní. Vzácnost a typická cena zůstávají viditelné vždy.
 
 ## Detail a graf
 
