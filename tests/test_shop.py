@@ -15,6 +15,7 @@ from fishao_market.shop.detector import (
     Rect,
     ShopGeometry,
     detect_shop_geometry,
+    geometry_still_valid,
     is_shop_title,
     list_content_hash,
     segment_shop_rows,
@@ -214,6 +215,23 @@ class DetectorAndLayoutTests(unittest.TestCase):
 
         self.assertEqual(list_content_hash(frame_a, geom), list_content_hash(frame_a.copy(), geom))
         self.assertNotEqual(list_content_hash(frame_a, geom), list_content_hash(frame_b, geom))
+
+    def test_cached_geometry_survives_hud_overlay_next_to_shop(self):
+        for w, h in ((1920, 1080), (1280, 720)):
+            frame = _make_synthetic_shop_frame(w, h)
+            geom = detect_shop_geometry(frame)
+            assert geom is not None
+            hud = compute_hud_rect(0, 0, geom, row_count=3)
+
+            # Simulate the HUD itself: full scan becomes ambiguous, but the
+            # shop's own cream list and title are untouched.
+            frame[hud.y:hud.bottom, hud.x:hud.right] = (158, 92, 34)
+            frame[hud.y + 6:hud.bottom - 6, hud.x + 6:hud.right - 6] = (248, 241, 224)
+
+            self.assertTrue(geometry_still_valid(frame, geom), f"valid geometry lost at {w}x{h}")
+
+            dark = np.full((h, w, 3), (25, 10, 6), dtype=np.uint8)
+            self.assertFalse(geometry_still_valid(dark, geom))
 
     def test_hud_rect_is_smaller_to_the_right_and_vertically_centered(self):
         frame = _make_synthetic_shop_frame(1920, 1080)
@@ -484,6 +502,10 @@ class PlatformAdapterTests(unittest.TestCase):
 class ShopHudQtTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        # Keep the QML warnings test independent of the host's native Qt style.
+        from PySide6.QtQuickControls2 import QQuickStyle
+
+        QQuickStyle.setStyle("Fusion")
         cls.app = QGuiApplication.instance() or QGuiApplication([])
 
     def test_two_stage_service_skips_ocr_when_closed_or_unchanged_and_debounces_close(self):
@@ -529,6 +551,48 @@ class ShopHudQtTests(unittest.TestCase):
             self.assertTrue(res1.shop_open)
             res2 = svc.process_frame(CapturedFrame(dark_frame), matcher)
             self.assertFalse(res2.shop_open)
+            self.assertEqual(ocr.calls, 2)
+        finally:
+            svc.shutdown()
+
+    def test_open_shop_survives_hud_self_capture(self):
+        frame = _make_synthetic_shop_frame(1920, 1080)
+        geom = detect_shop_geometry(frame)
+        assert geom is not None
+        rows = segment_shop_rows(frame, geom)
+        list_boxes = [
+            OcrBox(120, rows[0].row_rect.y + 6, 260, rows[0].row_rect.y + 32, "Barbel (3)", 0.92),
+            OcrBox(
+                rows[0].price_box.x + 5,
+                rows[0].price_box.y + 5,
+                rows[0].price_box.right - 15,
+                rows[0].price_box.bottom - 5,
+                "23",
+                0.9,
+            ),
+        ]
+        ocr = FakeOcrEngine([
+            [OcrBox(10, 10, 200, 40, "JOHN'S BIDS FOR TODAY!", 0.95)],
+            list_boxes,
+        ])
+        svc = ShopHudService(ocr_engine=ocr)
+        matcher = FishMatcher(_sample_catalog())
+        try:
+            res = svc.process_frame(CapturedFrame(frame), matcher)
+            self.assertTrue(res.shop_open)
+            self.assertIsNotNone(res.hud_rect)
+            self.assertEqual(ocr.calls, 2)
+
+            # Paint the HUD where the service would place it.  A full frame scan
+            # then fails, but the cached geometry must keep the shop open.
+            hud = compute_hud_rect(0, 0, geom, row_count=3)
+            frame[hud.y:hud.bottom, hud.x:hud.right] = (158, 92, 34)
+            frame[hud.y + 6:hud.bottom - 6, hud.x + 6:hud.right - 6] = (248, 241, 224)
+            self.assertIsNone(detect_shop_geometry(frame))
+
+            res = svc.process_frame(CapturedFrame(frame), matcher)
+            self.assertTrue(res.shop_open)
+            self.assertTrue(res.unchanged)
             self.assertEqual(ocr.calls, 2)
         finally:
             svc.shutdown()
@@ -678,6 +742,43 @@ class ShopHudQtTests(unittest.TestCase):
         finally:
             svc.shutdown()
 
+    def test_recropped_thumbnails_do_not_rebuild_the_qml_row_model(self):
+        normal = {f.id: f for f in _sample_catalog()}
+        svc = ShopHudService(ocr_engine=FakeOcrEngine([]))
+        try:
+            svc._normal_rows = normal
+            svc._lang = "cs"
+            emissions = []
+            svc.rowsChanged.connect(lambda: emissions.append(1))
+
+            def recognized(png: bytes, price: int) -> RecognizedRow:
+                return RecognizedRow(
+                    DetectedRow(Rect(0, 0, 400, 120), png, None),
+                    16,
+                    "Barbel",
+                    3,
+                    False,
+                    price,
+                )
+
+            svc._last_recognized = [recognized(b"png-one", 23)]
+            svc._rebuild_rows()
+            first = [dict(row) for row in svc._qml_rows]
+
+            # Same fish/price, different live crop bytes (hover/compression noise).
+            svc._last_recognized = [recognized(b"png-two", 23)]
+            svc._rebuild_rows()
+            self.assertEqual(emissions, [1])
+            self.assertEqual(svc._qml_rows, first)
+
+            # A real price change must still refresh the panel.
+            svc._last_recognized = [recognized(b"png-two", 24)]
+            svc._rebuild_rows()
+            self.assertEqual(len(emissions), 2)
+            self.assertNotEqual(svc._qml_rows, first)
+        finally:
+            svc.shutdown()
+
     def test_hud_rect_is_converted_from_physical_to_logical_pixels(self):
         physical = Rect(200, 300, 400, 200)
         self.assertEqual(physical_to_logical(physical, 1.0), physical)
@@ -713,6 +814,65 @@ class ShopHudQtTests(unittest.TestCase):
                 engine.deleteLater()
                 market.shutdown()
                 self.app.processEvents()
+
+    def test_qml_passes_hud_window_object_to_native_attach(self):
+        # Regression: QML has no winId property, so passing hudWindow.winId was
+        # undefined and the Windows anti-capture affinity was never applied.
+        from PySide6.QtCore import Property, Slot
+        from PySide6.QtGui import QWindow
+        from PySide6.QtQml import QQmlComponent, QQmlEngine
+
+        class FakeHud(QObject):
+            def __init__(self):
+                super().__init__()
+                self.windows = []
+
+            enabled = Property(bool, lambda self: True)
+            shopOpen = Property(bool, lambda self: True)
+            useQmlWindow = Property(bool, lambda self: True)
+            rows = Property("QVariantList", lambda self: [])
+            headers = Property(
+                "QVariantMap",
+                lambda self: {"fish": "Ryba", "min": "Min", "change": "x", "max": "Max"},
+            )
+
+            @Slot(QObject)
+            def attachNativeWindow(self, window):
+                self.windows.append(window)
+
+        class FakeMarket(QObject):
+            def __init__(self):
+                super().__init__()
+                self._hud = FakeHud()
+
+            shopHud = Property(QObject, lambda self: self._hud, constant=True)
+            words = Property(
+                "QVariantMap",
+                lambda self: {
+                    "hud_title": "HUD",
+                    "hud_col_fish": "Ryba",
+                    "hud_col_min": "Min",
+                    "hud_col_change": "x",
+                    "hud_col_max": "Max",
+                },
+            )
+
+        market = FakeMarket()
+        engine = QQmlEngine()
+        qml_path = Path(__file__).resolve().parents[1] / "fishao_market" / "ui" / "qml" / "ShopHudWindow.qml"
+        component = QQmlComponent(engine, QUrl.fromLocalFile(str(qml_path)))
+        hud_window = component.createWithInitialProperties({"market": market})
+        try:
+            self.assertIsNotNone(hud_window)
+            self.app.processEvents()
+            self.assertEqual(len(market._hud.windows), 1)
+            self.assertIsInstance(market._hud.windows[0], QWindow)
+            self.assertTrue(int(market._hud.windows[0].winId()))
+        finally:
+            if hud_window is not None:
+                hud_window.deleteLater()
+            engine.deleteLater()
+            self.app.processEvents()
 
 
 if __name__ == "__main__":
