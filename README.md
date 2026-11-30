@@ -117,8 +117,10 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   - **Linux (Wayland / X11):** na Waylandu používá nativní `xdg-desktop-portal`
     (jednorázový výběr monitoru/okna hry + `gst-launch-1.0` PipeWire stream) a
     `zwlr_layer_shell_v1` overlay; na X11 používá `mss` a Qt okno. Globální
-    zkratka na Waylandu jde přes `org.freedesktop.portal.GlobalShortcuts`; pokud
-    ji portál nebo kompozitor nepodporuje, aplikace to oznámí a HUD nepustí.
+    zkratka na Waylandu jde přes `org.freedesktop.portal.GlobalShortcuts` (při
+    spuštění mimo sandbox si aplikace zaregistruje `app_id` `net.fishao.Market`
+    přes `org.freedesktop.host.portal.Registry` a skrytý `.desktop` záznam);
+    pokud ji portál nebo kompozitor nepodporuje, aplikace to oznámí a HUD nepustí.
     - Wayland overlay vyžaduje kompozitor s `zwlr_layer_shell_v1` (KDE Plasma,
       Hyprland, Sway, …). Na GNOME se HUD zobrazí jako běžné Qt okno a nad
       fullscreen hrou nemusí zůstat navrchu.

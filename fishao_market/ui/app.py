@@ -82,6 +82,8 @@ def _make_app(argv):
     app = QGuiApplication([argv[0] if argv else "FishaoMarket"])
     app.setApplicationName("FISHAO Market")
     app.setOrganizationName("FishaoMarket")
+    if sys.platform.startswith("linux"):
+        app.setDesktopFileName("net.fishao.Market")
     return app
 
 
