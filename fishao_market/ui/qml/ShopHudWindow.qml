@@ -189,18 +189,18 @@ Window {
                                 font.pixelSize: 12
                             }
 
-                            // 4. Sale value relative to the target price
+                            // 4. Sale value relative to the target price (green from 90 %)
                             Rectangle {
                                 Layout.preferredWidth: 84
                                 Layout.preferredHeight: 24
                                 radius: 0
-                                color: "#eadec0"
+                                color: modelData.scoreTone === "up" ? "#daf2e0" : "#eadec0"
                                 border.width: 1
-                                border.color: "#ccba8e"
+                                border.color: modelData.scoreTone === "up" ? "#94cca6" : "#ccba8e"
                                 Label {
                                     anchors.centerIn: parent
                                     text: modelData.scoreText
-                                    color: "#664c2e"
+                                    color: modelData.scoreTone === "up" ? "#186e3e" : "#664c2e"
                                     font.pixelSize: 12
                                     font.bold: true
                                 }

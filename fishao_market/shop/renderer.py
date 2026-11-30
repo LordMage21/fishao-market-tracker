@@ -29,6 +29,10 @@ _TEXT_HEADER = QColor(94, 54, 16)       # #5E3610 header brown
 _TEXT_MAIN = QColor(58, 32, 10)         # #3A200A crisp dark espresso
 _TEXT_MUTED = QColor(122, 91, 58)       # #7A5B3A muted brown for estimated ranges
 
+_COLOR_UP = QColor(24, 110, 62)         # #186E3E high-contrast forest green (>=90%)
+_PILL_UP = QColor(218, 242, 224)        # #DAF2E0 soft warm green tint
+_PILL_UP_BORDER = QColor(148, 204, 166)
+
 _COLOR_NEUTRAL = QColor(102, 76, 46)
 _PILL_NEUTRAL = QColor(234, 222, 192)
 _PILL_NEUTRAL_BORDER = QColor(204, 186, 142)
@@ -201,14 +205,18 @@ def render_hud_image(
                 row.min_text,
             )
 
-            # 4. Sale value relative to the target price
+            # 4. Sale value relative to the target price (green from 90 %)
+            if row.score_tone == "up":
+                pill_bg, pill_border, pill_fg = _PILL_UP, _PILL_UP_BORDER, _COLOR_UP
+            else:
+                pill_bg, pill_border, pill_fg = _PILL_NEUTRAL, _PILL_NEUTRAL_BORDER, _COLOR_NEUTRAL
             pill_h = min(24, row_h - 12)
             pill_rect = QRect(x_pct + 2, ry + (row_h - pill_h) // 2, pct_w - 4, pill_h)
-            painter.fillRect(pill_rect, _PILL_NEUTRAL)
-            painter.setPen(QPen(_PILL_NEUTRAL_BORDER, 1))
+            painter.fillRect(pill_rect, pill_bg)
+            painter.setPen(QPen(pill_border, 1))
             painter.drawRect(pill_rect.adjusted(0, 0, -1, -1))
             painter.setFont(pct_font)
-            painter.setPen(_COLOR_NEUTRAL)
+            painter.setPen(pill_fg)
             painter.drawText(pill_rect, Qt.AlignmentFlag.AlignCenter, row.score_text)
 
             # 5. Maximum price
