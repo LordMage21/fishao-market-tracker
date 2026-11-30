@@ -168,7 +168,7 @@ class ShopHudService(QObject):
         return {
             "fish": self._words.get("hud_col_fish", "Ryba"),
             "min": self._words.get("hud_col_min", "Min"),
-            "change": self._words.get("hud_col_change", "vs. typická"),
+            "score": self._words.get("hud_col_score", "Výhodnost"),
             "max": self._words.get("hud_col_max", "Max"),
         }
 

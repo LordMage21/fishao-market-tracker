@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from ..estimate import estimate as compute_custom_estimate
 from ..store import Fish
-from ..ui.strings import percent as format_percent
+from ..ui.strings import sale_score_text
 from ..ui.strings import price as format_price
 from .ocr import RecognizedRow
 
@@ -21,14 +21,10 @@ class HudRow:
     live_price: int | None
     min_price: int | None
     max_price: int | None
-    typical_price: float | None
     range_is_estimate: bool
-    change_pct: float | None
     min_text: str
-    change_text: str
+    score_text: str
     max_text: str
-    change_tone: str  # "up", "down", or ""
-    change_arrow: str  # "▲", "▼", or ""
     thumbnail_png: bytes
 
     @property
@@ -52,10 +48,8 @@ class HudRow:
             "shiny": self.shiny,
             "livePrice": self.live_price if self.live_price is not None else -1,
             "minText": self.min_text,
-            "changeText": self.change_text,
+            "scoreText": self.score_text,
             "maxText": self.max_text,
-            "changeTone": self.change_tone,
-            "changeArrow": self.change_arrow,
             "rangeIsEstimate": self.range_is_estimate,
             "thumbnail": self.thumbnail_data_url,
         }
@@ -82,17 +76,21 @@ def build_hud_rows(
 
     for item in recognized:
         lookup = shiny_rows if item.shiny else normal_rows
-        fish = lookup.get(item.fish_id) or normal_rows.get(item.fish_id)
-        if fish is None:
+        fish = lookup.get(item.fish_id)
+        # The normal catalog can supply the name of a shiny fish, never its prices.
+        catalog_fish = fish or normal_rows.get(item.fish_id)
+        if catalog_fish is None:
             continue
 
-        name = fish.name_en if lang == "en" else fish.name_cs
-        live_price = item.live_price if item.live_price is not None else fish.today
-        typical = fish.typical
+        name = catalog_fish.name_en if lang == "en" else catalog_fish.name_cs
+        live_price = item.live_price
+        typical = fish.typical if fish else None
 
         # Prefer observed min/max; fall back to Tracker or custom estimate when <2 days.
         range_is_estimate = False
-        if fish.observed is not None:
+        if fish is None:
+            min_price, max_price = None, None
+        elif fish.observed is not None:
             min_price, max_price = fish.observed
         elif not item.shiny and fish.estimate is not None:
             min_price, max_price = fish.estimate
@@ -108,37 +106,19 @@ def build_hud_rows(
         else:
             min_price, max_price = None, None
 
-        change_pct = None
-        if live_price is not None and typical is not None and typical > 0:
-            change_pct = (live_price - typical) / typical * 100.0
-
-        if change_pct is None or abs(change_pct) < 0.05:
-            tone, arrow = "", ""
-        elif change_pct > 0:
-            tone, arrow = "up", "▲"
-        else:
-            tone, arrow = "down", "▼"
-
-        pct_str = format_percent(change_pct, lang)
-        change_text = f"{arrow} {pct_str}" if arrow else pct_str
-
         result.append(
             HudRow(
-                fish_id=fish.id,
+                fish_id=item.fish_id,
                 name=name,
                 count=item.count,
                 shiny=item.shiny,
                 live_price=live_price,
                 min_price=min_price,
                 max_price=max_price,
-                typical_price=typical,
                 range_is_estimate=range_is_estimate,
-                change_pct=change_pct,
                 min_text=_short_price(min_price, lang, range_is_estimate),
-                change_text=change_text,
+                score_text=sale_score_text(fish, live_price, lang) if fish else "—",
                 max_text=_short_price(max_price, lang, range_is_estimate),
-                change_tone=tone,
-                change_arrow=arrow,
                 thumbnail_png=item.row.fish_png,
             )
         )

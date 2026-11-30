@@ -148,6 +148,14 @@ class UiTests(unittest.TestCase):
         self.assertEqual((value(1, "todayTone"), value(1, "changeTone")), ("down", "down"))
         self.assertEqual((value(3, "todayText"), value(3, "changeText")), ("—", "—"))
         self.assertEqual((value(3, "todayTone"), value(3, "changeTone")), ("", ""))
+        self.assertEqual(value(2, "saleText"), "100 %")
+        self.assertEqual(value(1, "saleText"), "50 %")
+        self.assertEqual(value(3, "saleText"), "—")
+        self.assertIn("10 FB z cílových 20 FB", value(1, "saleHint"))
+        catalog.sortBy("sale")
+        self.assertEqual(catalog.visible, [2, 1, 3])
+        catalog.sortBy("sale")
+        self.assertEqual(catalog.visible, [1, 2, 3])
         self.assertEqual((value(2, "rarity"), value(1, "rarity"), value(3, "rarity")), (4, 2, 5))
 
         catalog.sortBy("today")
@@ -546,6 +554,7 @@ class UiTests(unittest.TestCase):
         for name in ("wikiAction", "trackerAction", "customAction"):
             self.assertIsNotNone(root.findChild(QObject, name), name)
         self.assertIsNotNone(root.findChild(QObject, "todayHeading"))
+        self.assertIsNotNone(root.findChild(QObject, "saleHeading"))
         self.assertIsNotNone(root.findChild(QObject, "changeHeading"))
         wiki = root.findChild(QObject, "wikiAction")
         tracker = root.findChild(QObject, "trackerAction")

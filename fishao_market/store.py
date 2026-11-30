@@ -71,6 +71,30 @@ class Fish:
     previous: int | None = None
     change: float | None = None
 
+    @property
+    def sale_observed_high(self):
+        if self.observed:
+            return self.observed[1]
+        # A single earlier day is a reference for a live offer. Today's first
+        # observation alone cannot tell us how good today's price is.
+        return self.previous if self.days == 1 and self.today is None else None
+
+    @property
+    def sale_target(self):
+        observed = self.sale_observed_high
+        tracker = self.estimate[1] if self.estimate else None
+        if observed is None:
+            return tracker
+        if tracker is None:
+            return observed
+        return (observed + max(observed, tracker)) / 2
+
+    def sale_score(self, offer):
+        target = self.sale_target
+        if offer is None or not target:
+            return None
+        return max(0, min(100, 100 * offer / target))
+
 
 @dataclass(frozen=True)
 class Observation:

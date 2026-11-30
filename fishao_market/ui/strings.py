@@ -78,7 +78,10 @@ EXTRA = {
     "hud_empty": ("Žádné rozpoznané ryby.", "No recognized fish."),
     "hud_col_fish": ("Ryba", "Fish"),
     "hud_col_min": ("Min", "Min"),
-    "hud_col_change": ("vs. typická", "vs. typical"),
+    "sale_heading": ("Dnešní ziskovost", "Today's sale value"),
+    "hud_col_score": ("Výhodnost", "Sale value"),
+    "sale_hint": ("{offer} z cílových {target}. Pozorované maximum: {observed}. Horní odhad Trackeru: {tracker}.",
+                  "{offer} of the {target} target. Observed maximum: {observed}. Tracker upper estimate: {tracker}."),
     "hud_col_max": ("Max", "Max"),
 }
 
@@ -110,3 +113,16 @@ def percent(value, lang):
     if lang == "cs":
         number = number.replace(".", ",")
     return ("+" if value > 0 else "−") + number + " %"
+
+
+def sale_score_text(fish, offer, lang):
+    score = fish.sale_score(offer)
+    if score is None:
+        return "—"
+    # Reserve 100 % for offers that actually meet the target.
+    displayed = 100 if score == 100 else min(round(score, 1), 99.9)
+    number = f"{displayed:g}"
+    if lang == "cs":
+        number = number.replace(".", ",")
+    prefix = "~" if fish.sale_observed_high is None else ""
+    return f"{prefix}{number} %"

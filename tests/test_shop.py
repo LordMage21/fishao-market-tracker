@@ -58,7 +58,7 @@ from fishao_market.ui.strings import strings
 
 try:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtCore import QObject, QUrl
+    from PySide6.QtCore import QEvent, QObject, QUrl
     from PySide6.QtGui import QGuiApplication
     from PySide6.QtQml import QQmlApplicationEngine
 
@@ -290,12 +290,10 @@ class OcrAndValuationTests(unittest.TestCase):
         self.assertEqual(hud_cs[0].display_name, "Parma obecná")
         self.assertEqual(hud_cs[0].min_text, "22 FB")
         self.assertEqual(hud_cs[0].max_text, "54 FB")
-        self.assertEqual(hud_cs[0].change_tone, "down")
-        self.assertEqual(hud_cs[0].change_text, "▼ −47,7 %")
+        self.assertEqual(hud_cs[0].score_text, "42,6 %")
 
         self.assertEqual(hud_cs[1].display_name, "Hořavka duhová")
-        self.assertEqual(hud_cs[1].change_tone, "up")
-        self.assertEqual(hud_cs[1].change_text, "▲ +31,0 %")
+        self.assertEqual(hud_cs[1].score_text, "95 %")
 
         # Estimate fallback when observed range is None (< 2 days)
         rec_est = [RecognizedRow(rows[0], 70, "Blackfin Pearlfish", 3, False, 18)]
@@ -303,7 +301,16 @@ class OcrAndValuationTests(unittest.TestCase):
         self.assertTrue(hud_en[0].range_is_estimate)
         self.assertEqual(hud_en[0].min_text, "~8 FB")
         self.assertEqual(hud_en[0].max_text, "~20 FB")
-        self.assertEqual(hud_en[0].change_text, "▲ +20.0 %")
+        self.assertEqual(hud_en[0].score_text, "~90 %")
+
+        unreadable = RecognizedRow(rows[0], 70, "Blackfin Pearlfish", 3, False, None)
+        self.assertEqual(build_hud_rows([unreadable], normal, {}, "en")[0].score_text, "—")
+        shiny = Fish(70, "Zářivá", "Shiny", None, None, 18, 1, "2026-11-26", today=18)
+        shiny_offer = RecognizedRow(rows[0], 70, "Blackfin Pearlfish", 3, True, 18)
+        shiny_hud = build_hud_rows([shiny_offer], normal, {70: shiny}, "en")
+        self.assertEqual(shiny_hud[0].score_text, "—")
+        unknown = build_hud_rows([shiny_offer], normal, {}, "en")[0]
+        self.assertEqual((unknown.min_text, unknown.score_text, unknown.max_text), ("—", "—", "—"))
 
     def test_single_digit_price_uses_recognition_only_fallback(self):
         frame = _make_synthetic_shop_frame(1920, 1080)
@@ -790,7 +797,7 @@ class ShopHudQtTests(unittest.TestCase):
         normal = {f.id: f for f in _sample_catalog()}
         dummy_row = DetectedRow(Rect(0, 0, 400, 120), b"", None)
         hud_rows = build_hud_rows([RecognizedRow(dummy_row, 16, "Barbel", 3, False, 23)], normal, {}, "cs")
-        img = render_hud_image(hud_rows, 400, 160, {"fish": "Ryba", "min": "Min", "change": "vs. typická", "max": "Max"})
+        img = render_hud_image(hud_rows, 400, 160, {"fish": "Ryba", "min": "Min", "score": "Výhodnost", "max": "Max"})
         self.assertEqual((img.width(), img.height()), (400, 160))
         self.assertFalse(img.isNull())
 
@@ -812,6 +819,7 @@ class ShopHudQtTests(unittest.TestCase):
                 self.assertIsNotNone(root.findChild(QObject, "shopHudWindow"))
             finally:
                 engine.deleteLater()
+                self.app.sendPostedEvents(engine, QEvent.Type.DeferredDelete)
                 market.shutdown()
                 self.app.processEvents()
 
@@ -827,13 +835,18 @@ class ShopHudQtTests(unittest.TestCase):
                 super().__init__()
                 self.windows = []
 
-            enabled = Property(bool, lambda self: True)
-            shopOpen = Property(bool, lambda self: True)
-            useQmlWindow = Property(bool, lambda self: True)
-            rows = Property("QVariantList", lambda self: [])
+            enabled = Property(bool, lambda self: True, constant=True)
+            shopOpen = Property(bool, lambda self: True, constant=True)
+            useQmlWindow = Property(bool, lambda self: True, constant=True)
+            hudX = Property(int, lambda self: 0, constant=True)
+            hudY = Property(int, lambda self: 0, constant=True)
+            hudWidth = Property(int, lambda self: 400, constant=True)
+            hudHeight = Property(int, lambda self: 200, constant=True)
+            rows = Property("QVariantList", lambda self: [], constant=True)
             headers = Property(
                 "QVariantMap",
-                lambda self: {"fish": "Ryba", "min": "Min", "change": "x", "max": "Max"},
+                lambda self: {"fish": "Ryba", "min": "Min", "score": "Výhodnost", "max": "Max"},
+                constant=True,
             )
 
             @Slot(QObject)
@@ -852,9 +865,10 @@ class ShopHudQtTests(unittest.TestCase):
                     "hud_title": "HUD",
                     "hud_col_fish": "Ryba",
                     "hud_col_min": "Min",
-                    "hud_col_change": "x",
+                    "hud_col_score": "Výhodnost",
                     "hud_col_max": "Max",
                 },
+                constant=True,
             )
 
         market = FakeMarket()
@@ -871,6 +885,7 @@ class ShopHudQtTests(unittest.TestCase):
         finally:
             if hud_window is not None:
                 hud_window.deleteLater()
+                self.app.sendPostedEvents(hud_window, QEvent.Type.DeferredDelete)
             engine.deleteLater()
             self.app.processEvents()
 
