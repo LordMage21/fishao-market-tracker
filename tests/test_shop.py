@@ -903,5 +903,156 @@ class ShopHudQtTests(unittest.TestCase):
             self.app.processEvents()
 
 
+class WaylandPortalAppIdTests(unittest.TestCase):
+    def test_ensure_portal_desktop_entry_creates_once_and_preserves_existing(self):
+        from fishao_market.shop.platform.hotkey import ensure_portal_desktop_entry
+
+        with tempfile.TemporaryDirectory() as tmp:
+            user_apps = Path(tmp) / "user_apps"
+            sys_apps = Path(tmp) / "sys_apps"
+            created = ensure_portal_desktop_entry(
+                "net.fishao.Market",
+                search_dirs=[user_apps, sys_apps],
+                executable="/opt/Fishao Market/FishaoMarket",
+            )
+            self.assertEqual(created, user_apps / "net.fishao.Market.desktop")
+            text = created.read_text(encoding="utf-8")
+            self.assertIn("Type=Application", text)
+            self.assertIn("NoDisplay=true", text)
+            self.assertIn('Exec="/opt/Fishao Market/FishaoMarket"', text)
+
+            # Existing desktop entry must not be overwritten.
+            created.write_text("[Desktop Entry]\nName=Custom\n", encoding="utf-8")
+            reused = ensure_portal_desktop_entry(
+                "net.fishao.Market",
+                search_dirs=[user_apps, sys_apps],
+                executable="/other/path",
+            )
+            self.assertEqual(reused, created)
+            self.assertEqual(created.read_text(encoding="utf-8"), "[Desktop Entry]\nName=Custom\n")
+
+    def test_bound_shortcut_trigger_extraction(self):
+        from fishao_market.shop.platform.hotkey import _bound_shortcut_trigger
+
+        empty = {"shortcuts": ("a(sa{sv})", [])}
+        self.assertIsNone(_bound_shortcut_trigger(empty, "toggle-hud"))
+
+        unbound = {"shortcuts": ("a(sa{sv})", [("toggle-hud", {"trigger_description": ("s", "")})])}
+        self.assertIsNone(_bound_shortcut_trigger(unbound, "toggle-hud"))
+
+        bound = {
+            "shortcuts": (
+                "a(sa{sv})",
+                [("toggle-hud", {"trigger_description": ("s", "Ctrl+Alt+H")})],
+            )
+        }
+        self.assertEqual(_bound_shortcut_trigger(bound, "toggle-hud"), "Ctrl+Alt+H")
+
+    def test_wayland_hotkey_always_binds_shortcuts_and_delivers_activated(self):
+        import sys
+        import types
+        from unittest import mock
+
+        from fishao_market.shop.platform import hotkey
+
+        calls = []
+        fired = []
+        session_path = "/org/freedesktop/portal/desktop/session/1_1/s_test"
+
+        class FakeHeader:
+            def __init__(self, msg_type, fields):
+                self.message_type = msg_type
+                self.fields = fields
+
+        class FakeMsg:
+            def __init__(self, msg_type, fields, body):
+                self.header = FakeHeader(msg_type, fields)
+                self.body = body
+
+        class FakeMessageType:
+            method_return = "method_return"
+            signal = "signal"
+
+        class FakeMatchRule:
+            def __init__(self, **kwargs):
+                self.kwargs = kwargs
+
+            def serialise(self):
+                return ",".join(f"{k}={v}" for k, v in sorted(self.kwargs.items()))
+
+        class FakeConn:
+            unique_name = ":1.1"
+
+            def __init__(self):
+                self.closed = False
+                self._delivered = False
+
+            def send_and_get_reply(self, msg):
+                return FakeMsg(FakeMessageType.method_return, {}, ())
+
+            def send(self, msg):
+                return None
+
+            def receive(self, timeout=0.5):
+                if not self._delivered:
+                    self._delivered = True
+                    return FakeMsg(
+                        FakeMessageType.signal,
+                        {2: "org.freedesktop.portal.GlobalShortcuts", 3: "Activated"},
+                        (session_path, "toggle-hud", 0, {}),
+                    )
+                raise TimeoutError
+
+            def close(self):
+                self.closed = True
+
+        fake_jeepney = types.ModuleType("jeepney")
+        fake_jeepney.DBusAddress = lambda *a, **kw: (a, kw)
+        fake_jeepney.MatchRule = FakeMatchRule
+        fake_jeepney.MessageType = FakeMessageType
+        fake_jeepney.new_method_call = lambda *a, **kw: (a, kw)
+        fake_io = types.ModuleType("jeepney.io")
+        fake_blocking = types.ModuleType("jeepney.io.blocking")
+        fake_blocking.open_dbus_connection = lambda **kw: FakeConn()
+
+        backend = hotkey.WaylandHotkeyBackend()
+
+        def fake_portal_request(conn, portal, dbus_daemon, method, signature, body, token, timeout=90.0):
+            calls.append(method)
+            if method == "CreateSession":
+                return 0, {"session_handle": ("s", session_path)}
+            if method == "BindShortcuts":
+                return 0, {
+                    "shortcuts": (
+                        "a(sa{sv})",
+                        [("toggle-hud", {"trigger_description": ("s", "Ctrl+Shift+H")})],
+                    )
+                }
+            raise AssertionError(f"Unexpected portal method: {method}")
+
+        def on_activated():
+            fired.append(True)
+            backend._stop.set()
+
+        backend._callback = on_activated
+        with (
+            mock.patch.dict(
+                sys.modules,
+                {
+                    "jeepney": fake_jeepney,
+                    "jeepney.io": fake_io,
+                    "jeepney.io.blocking": fake_blocking,
+                },
+            ),
+            mock.patch.object(hotkey, "register_portal_app_id", return_value=True),
+            mock.patch.object(backend, "_portal_request", side_effect=fake_portal_request),
+        ):
+            backend._run()
+
+        self.assertEqual(calls, ["CreateSession", "BindShortcuts"])
+        self.assertEqual(backend.text, "Ctrl+Shift+H")
+        self.assertEqual(fired, [True])
+
+
 if __name__ == "__main__":
     unittest.main()

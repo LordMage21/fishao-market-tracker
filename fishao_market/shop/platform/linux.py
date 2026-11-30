@@ -249,6 +249,9 @@ class LinuxCaptureBackend:
         try:
             conn = open_dbus_connection(bus="SESSION", enable_fds=True)
             self._dbus_conn = conn
+            from .hotkey import register_portal_app_id
+
+            register_portal_app_id(conn)
             sender = conn.unique_name.lstrip(":").replace(".", "_")
             portal = DBusAddress(_PORTAL_PATH, bus_name=_PORTAL_BUS, interface=_SCREENCAST_IFACE)
             dbus_daemon = DBusAddress("/org/freedesktop/DBus", "org.freedesktop.DBus", "org.freedesktop.DBus")
