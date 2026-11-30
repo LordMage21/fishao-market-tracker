@@ -3,7 +3,13 @@
 ## Požadavky
 
 - Python **3.11+**
-- PySide6 (`requirements.txt`, aktuálně `PySide6-Essentials==6.11.3`)
+- PySide6 a závislosti pro herní HUD (`requirements.txt`: `PySide6-Essentials==6.11.3`,
+  `Pillow==13.0.0`, `numpy==2.5.5` (na Pythonu 3.11 `2.3.5`), `mss==10.2.0`, `rapidocr-onnxruntime==1.2.3`,
+  `onnxruntime==1.32.0`, `opencv-python==5.1.0.95`, `pyclipper==1.4.0`,
+  `shapely==2.2.0`; na Linuxu navíc `jeepney==0.9.0` a `python-xlib==0.33`)
+- Na Linuxu (Wayland) pro živé snímání herního HUDu navíc `gst-launch-1.0` s pluginy
+  `pipewiresrc` a `pnmenc` (GStreamer `good` + `pipewire`) a portál
+  `org.freedesktop.portal.GlobalShortcuts` pro globální zkratku
 - Pro build: PyInstaller **6.21.0** (instaluje ho build skript)
 - Windows nebo Linux; UI testy umí běžet headless
 
@@ -55,6 +61,7 @@ python3 -m unittest discover -s tests
 - `tests/test_market.py` pokrývá store, zdroje, parsery, zálohy a výpočty.
 - `tests/test_estimate.py` pokrývá vzorec a metadata.
 - `tests/test_timeline.py` pokrývá vzorkování grafu.
+- `tests/test_shop.py` pokrývá detekci obchodu, OCR/párování (včetně jednociferných cen), rozvržení HUDu, renderer, stavový automat zkratky a mockované Windows/Linux adaptéry.
 - `tests/test_ui.py` používá Qt Quick v režimu `offscreen`; pokud PySide6 není
   dostupné, testy se přeskočí.
 
@@ -87,6 +94,12 @@ dist\windows\FishaoMarket\FishaoMarket.exe --check
 
 Skript vytvoří `.venv`, nainstaluje závislosti a PyInstaller a sestaví
 `dist\windows\FishaoMarket\`. Výsledkem je přenosná složka, ne jeden soubor.
+Společný `scripts/FishaoMarket.spec` sbírá Qt podle importovaných modulů. Na Windows
+vynechává video plugin FFmpeg: OCR pracuje s jednotlivými RGB snímky. Zabalený
+`--check` ověřuje načtení QML i přečtení ceny z testovacího obrázku.
+Build záměrně nesbírá celé balíčky `onnxruntime` a `shapely` (jen hooky a
+potřebné moduly) a vylučuje jejich testovací/nástrojové části, aby se výsledek
+zbytečně nezvětšoval.
 
 ### Linux
 

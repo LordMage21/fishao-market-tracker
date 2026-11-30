@@ -64,6 +64,14 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   a stejně se barví: zeleně při navýšení, červeně při snížení. Bez dnešní ceny
   nebo typické ceny je ve sloupci `—`. Nové sloupce jde řadit stejně jako
   ostatní a nevyžadují žádný další požadavek na síť.
+- **Dnešní ziskovost** ukazuje, kolik procent cílové ceny dnešní nabídka dosahuje.
+  Při pozorovaném maximu 100 FB a horním odhadu Trackeru 120 FB je cíl 110 FB:
+  nabídka 99 FB dostane **90 %**. Nižší odhad už dosažené maximum nesnižuje.
+  Bez odhadu se používá pozorované maximum; bez srovnatelné historie jen odhad
+  (značka `~`). Zářivé ryby používají jen vlastní historii. Samotný první dnešní
+  záznam nestačí jako reference. Chybějící cena nebo cíl se zobrazí jako `—`.
+  Kliknutím na záhlaví se nabídky seřadí, najetím na hodnotu se zobrazí výpočet.
+  **100 % znamená dosažení cíle**, nikoli jistotu, že příště nebude lepší nabídka.
 - **Vlastní odhad** je samostatný sloupec vedle odhadu Trackeru. Ve výchozím
   stavu používá stejný vzorec, jaký používá Tracker:
 
@@ -79,6 +87,39 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   změnit globální koeficient (výchozí `0,9`), základy, krok levelu a násobek
   horní hranice. **Obnovit výchozí** vrátí přesně Tracker vzorec a nechá dialog
   otevřený s vyplněnými hodnotami. Nastavení se ukládá i do JSON zálohy.
+- **Herní HUD (Fishmarket):** tlačítko **Herní HUD** v horní liště HUD připraví,
+  ale obrazovku ještě nesnímá. Snímání spustíš a zastavíš globální zkratkou
+  **`Ctrl+Alt+H`**: přijdeš k Johnovi, stiskneš zkratku a jakmile otevřeš obchod
+  (`JOHN'S BIDS FOR TODAY!`), objeví se napravo kompaktní click-through panel
+  v designu obchodu: **obrázek ryby → jméno → minimum → výhodnost → maximum**.
+  Výhodnost používá cenu přímo z tlačítka Sell; při nečitelné ceně ukáže `—`.
+  Po zavření obchodu panel zmizí, snímání ale běží dál; druhé
+  stisknutí zkratky ho zastaví. Na Windows a X11 se snímání pauzne, když hra
+  ztratí fokus nebo se minimalizuje; po ukončení hry se samo zastaví a HUD
+  zůstane připravený. Wayland neumí portabilně zjistit aktivní okno, takže tam
+  snímání zastaví až zkratka nebo ukončení hry.
+  - Zkratka je registrovaná nativně (`RegisterHotKey` na Windows, `XGrabKey` na
+    X11, `GlobalShortcuts` portál na Waylandu). Aplikace **neinstaluje globální
+    keyboard hook** a nedostává ostatní klávesy, jen oznámení o této zkratce.
+  - Funguje 100 % pasivně ze snímku okna (nezasahuje do hry, paměti ani sítě) a
+    offline OCR (`rapidocr-onnxruntime`) se spouští jen při otevřeném obchodě a
+    při změně seznamu.
+  - **Windows:** automaticky najde okno `FISHAO - Reborn` a zobrazí průhledné
+    click-through okno (`ShopHudWindow.qml`). Souřadnice se přepočítávají podle
+    DPI monitoru (125 %, 150 %, … se nepomíchají) a HUD je vyloučený ze snímání
+    obrazovky (`WDA_EXCLUDEFROMCAPTURE`), takže se detektor nevidí sám.
+  - **Linux (Wayland / X11):** na Waylandu používá nativní `xdg-desktop-portal`
+    (jednorázový výběr monitoru/okna hry + `gst-launch-1.0` PipeWire stream) a
+    `zwlr_layer_shell_v1` overlay; na X11 používá `mss` a Qt okno. Globální
+    zkratka na Waylandu jde přes `org.freedesktop.portal.GlobalShortcuts`; pokud
+    ji portál nebo kompozitor nepodporuje, aplikace to oznámí a HUD nepustí.
+    - Wayland overlay vyžaduje kompozitor s `zwlr_layer_shell_v1` (KDE Plasma,
+      Hyprland, Sway, …). Na GNOME se HUD zobrazí jako běžné Qt okno a nad
+      fullscreen hrou nemusí zůstat navrchu.
+    - Na X11 se snímá monitor, na kterém leží okno hry (hledá se přes `xdotool`,
+      pokud je nainstalovaný). Monitor lze vynutit proměnnou
+      `FISHAO_X11_MONITOR` s indexem podle `mss` (`1` = první monitor, `0` =
+      všechny dohromady); bez `xdotool` se použije primární monitor.
 - **Aktualizovat ceny z wiki** načte celý trh jedním požadavkem a uloží ceny
   za aktuální tržní den v UTC. Opakované kliknutí ve stejný den dnešní snímek
   nahradí novějšími cenami. Zavřený trh, chybějící ryby a stará odpověď historii
