@@ -4,7 +4,7 @@ from PySide6.QtCore import QAbstractListModel, QModelIndex, Property, Qt, Signal
 
 from ..estimate import default_config, estimate
 from ..store import normalize
-from .strings import EXTRA, percent, price, sale_score_text
+from .strings import EXTRA, percent, price, sale_score_text, sale_score_tone
 
 
 class Catalog(QAbstractListModel):
@@ -16,7 +16,7 @@ class Catalog(QAbstractListModel):
     _roles = {int(Qt.ItemDataRole.UserRole) + i: name for i, name in enumerate(
         ("fishId", "fishName", "otherName", "observedText", "typicalText", "estimateText",
          "customText", "days", "latest", "todayText", "changeText", "todayTone", "changeTone",
-         "rarity", "saleText", "saleHint"), 1
+         "rarity", "saleText", "saleHint", "saleTone"), 1
     )}
 
     def __init__(self, parent=None):
@@ -70,6 +70,8 @@ class Catalog(QAbstractListModel):
                 observed=price(row.sale_observed_high, self.lang),
                 tracker=price(row.estimate[1] if row.estimate else None, self.lang),
             )
+        if name == "saleTone":
+            return sale_score_tone(row, row.today)
         if name == "todayTone":
             return self._tone(row.today, row.previous)
         if name == "changeTone":

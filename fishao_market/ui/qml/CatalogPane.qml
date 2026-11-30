@@ -283,6 +283,7 @@ Rectangle {
                     required property string todayText
                     required property string saleText
                     required property string saleHint
+                    required property string saleTone
                     required property string changeText
                     required property string todayTone
                     required property string changeTone
@@ -332,6 +333,7 @@ Rectangle {
                         Value {
                             text: row.saleText; Layout.preferredWidth: 120
                             font.weight: Font.DemiBold
+                            color: row.saleTone === "up" ? Theme.up : Theme.ink
                             HoverHandler { id: saleHover }
                             ToolTip.visible: saleHover.hovered
                             ToolTip.delay: 300

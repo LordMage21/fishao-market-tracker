@@ -15,9 +15,115 @@ import ctypes
 import os
 import sys
 import threading
+from collections.abc import Iterable
+from pathlib import Path
 from typing import Callable, Protocol
 
 DEFAULT_HOTKEY = "Ctrl+Alt+H"
+PORTAL_APP_ID = "net.fishao.Market"
+
+
+def _desktop_entry_dirs() -> list[Path]:
+    xdg_data_home = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
+    dirs = [xdg_data_home / "applications"]
+    raw_dirs = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
+    for entry in raw_dirs.split(":"):
+        if entry:
+            dirs.append(Path(entry) / "applications")
+    return dirs
+
+
+def ensure_portal_desktop_entry(
+    app_id: str = PORTAL_APP_ID,
+    *,
+    search_dirs: Iterable[Path] | None = None,
+    executable: str | None = None,
+) -> Path | None:
+    """Ensure a minimal ``<app_id>.desktop`` exists for unsandboxed Wayland portals.
+
+    ``org.freedesktop.host.portal.Registry.Register`` looks up the app ID via
+    ``GDesktopAppInfo`` and rejects unknown IDs.  When FishaoMarket is run from
+    a portable bundle or source tree without a system desktop entry, create a
+    hidden (``NoDisplay=true``) user entry so ``GlobalShortcuts`` and
+    ``ScreenCast`` can associate permissions with ``app_id``.
+    """
+    dirs = list(search_dirs) if search_dirs is not None else _desktop_entry_dirs()
+    filename = f"{app_id}.desktop"
+    for directory in dirs:
+        candidate = directory / filename
+        if candidate.is_file():
+            return candidate
+    if not dirs:
+        return None
+    target = dirs[0] / filename
+    exec_path = executable or sys.executable or "FishaoMarket"
+    if " " in exec_path:
+        escaped = exec_path.replace("\\", "\\\\").replace('"', '\\"')
+        exec_line = f'"{escaped}"'
+    else:
+        exec_line = exec_path
+    content = (
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Name=FISHAO Market\n"
+        "Comment=Offline fish market price journal\n"
+        f"Exec={exec_line}\n"
+        "NoDisplay=true\n"
+    )
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+        return target
+    except OSError:
+        return None
+
+
+def register_portal_app_id(
+    conn,
+    app_id: str = PORTAL_APP_ID,
+    *,
+    search_dirs: Iterable[Path] | None = None,
+) -> bool:
+    """Register ``app_id`` on ``org.freedesktop.host.portal.Registry`` if available.
+
+    Sandboxed apps (Flatpak/Snap) already carry an app ID and older portals may
+    not expose ``Registry``; non-fatal errors are ignored so those setups keep
+    working unchanged.
+    """
+    ensure_portal_desktop_entry(app_id, search_dirs=search_dirs)
+    try:
+        from jeepney import DBusAddress, MessageType, new_method_call
+
+        registry = DBusAddress(
+            "/org/freedesktop/portal/desktop",
+            bus_name="org.freedesktop.portal.Desktop",
+            interface="org.freedesktop.host.portal.Registry",
+        )
+        reply = conn.send_and_get_reply(new_method_call(registry, "Register", "sa{sv}", (app_id, {})))
+        return reply.header.message_type == MessageType.method_return
+    except Exception:
+        return False
+
+
+def _bound_shortcut_trigger(result: dict, shortcut_id: str) -> str | None:
+    """Extract the bound trigger description for ``shortcut_id`` from a portal reply."""
+    entry = result.get("shortcuts")
+    shortcuts = entry[1] if isinstance(entry, tuple) and len(entry) == 2 else entry
+    if not isinstance(shortcuts, (list, tuple)):
+        return None
+    for item in shortcuts:
+        if not isinstance(item, (list, tuple)) or len(item) < 2:
+            continue
+        if str(item[0]) != shortcut_id:
+            continue
+        props = item[1] if isinstance(item[1], dict) else {}
+        trig = props.get("trigger_description")
+        if isinstance(trig, tuple) and len(trig) == 2:
+            trig = trig[1]
+        text = str(trig).strip() if trig else ""
+        if text:
+            return text
+    return None
 
 
 class HotkeyBackend(Protocol):
@@ -385,6 +491,9 @@ class WaylandHotkeyBackend:
 
             conn = open_dbus_connection(bus="SESSION", enable_fds=False)
             self._conn = conn
+            # Unsandboxed apps on Wayland must register an app ID with the host
+            # portal before GlobalShortcuts.CreateSession will accept them.
+            register_portal_app_id(conn)
             portal = DBusAddress(
                 "/org/freedesktop/portal/desktop",
                 bus_name="org.freedesktop.portal.Desktop",
@@ -411,6 +520,11 @@ class WaylandHotkeyBackend:
             session_entry = result["session_handle"]
             self._session_path = session_entry[1] if isinstance(session_entry, tuple) else str(session_entry)
 
+            # Always invoke BindShortcuts for every session, even when the
+            # compositor already remembers the binding: xdg-desktop-portal-kde
+            # (6.7.4+) activates the shortcut in kglobalaccel only on
+            # BindShortcuts, and returns immediately without re-opening the
+            # confirmation dialog for an already-bound shortcut.
             token = "fishao_" + os.urandom(4).hex()
             shortcuts = [
                 (
@@ -421,7 +535,7 @@ class WaylandHotkeyBackend:
                     },
                 )
             ]
-            code, _ = self._portal_request(
+            code, bind_res = self._portal_request(
                 conn,
                 portal,
                 dbus_daemon,
@@ -438,6 +552,9 @@ class WaylandHotkeyBackend:
             )
             if code != 0:
                 raise RuntimeError("GlobalShortcuts BindShortcuts was rejected.")
+            bound_trigger = _bound_shortcut_trigger(bind_res, "toggle-hud")
+            if bound_trigger:
+                self.text = bound_trigger
 
             rule = MatchRule(
                 type="signal",

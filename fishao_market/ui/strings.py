@@ -115,6 +115,9 @@ def percent(value, lang):
     return ("+" if value > 0 else "−") + number + " %"
 
 
+SALE_HIGH_THRESHOLD = 85.0
+
+
 def sale_score_text(fish, offer, lang):
     score = fish.sale_score(offer)
     if score is None:
@@ -126,3 +129,11 @@ def sale_score_text(fish, offer, lang):
         number = number.replace(".", ",")
     prefix = "~" if fish.sale_observed_high is None else ""
     return f"{prefix}{number} %"
+
+
+def sale_score_tone(fish, offer):
+    """Highlight sale values strictly above 85 % in green."""
+    score = fish.sale_score(offer) if fish is not None else None
+    if score is None or score <= SALE_HIGH_THRESHOLD:
+        return ""
+    return "up"
