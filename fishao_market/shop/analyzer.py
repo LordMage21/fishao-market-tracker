@@ -1,0 +1,125 @@
+"""Compare recognized live shop rows against local Store history and estimates."""
+
+from __future__ import annotations
+
+import base64
+from dataclasses import dataclass
+
+from ..estimate import estimate as compute_custom_estimate
+from ..store import Fish
+from ..ui.strings import sale_score_text
+from ..ui.strings import price as format_price
+from .ocr import RecognizedRow
+
+
+@dataclass(frozen=True)
+class HudRow:
+    fish_id: int
+    name: str
+    count: int | None
+    shiny: bool
+    live_price: int | None
+    min_price: int | None
+    max_price: int | None
+    range_is_estimate: bool
+    min_text: str
+    score_text: str
+    max_text: str
+    thumbnail_png: bytes
+
+    @property
+    def display_name(self) -> str:
+        prefix = "★ " if self.shiny else ""
+        return f"{prefix}{self.name}"
+
+    @property
+    def thumbnail_data_url(self) -> str:
+        if not self.thumbnail_png:
+            return ""
+        encoded = base64.b64encode(self.thumbnail_png).decode("ascii")
+        return f"data:image/png;base64,{encoded}"
+
+    def to_qml_dict(self) -> dict:
+        return {
+            "fishId": self.fish_id,
+            "name": self.name,
+            "displayName": self.display_name,
+            "count": self.count if self.count is not None else -1,
+            "shiny": self.shiny,
+            "livePrice": self.live_price if self.live_price is not None else -1,
+            "minText": self.min_text,
+            "scoreText": self.score_text,
+            "maxText": self.max_text,
+            "rangeIsEstimate": self.range_is_estimate,
+            "thumbnail": self.thumbnail_data_url,
+        }
+
+
+def _short_price(value: int | None, lang: str, estimated: bool = False) -> str:
+    if value is None:
+        return "—"
+    text = format_price(value, lang)
+    return f"~{text}" if estimated else text
+
+
+def build_hud_rows(
+    recognized: list[RecognizedRow],
+    normal_rows: dict[int, Fish],
+    shiny_rows: dict[int, Fish],
+    lang: str,
+    meta: dict[int, tuple[int, int]] | None = None,
+    custom_config: dict | None = None,
+) -> list[HudRow]:
+    """Combine live recognized shop rows with local database statistics."""
+    meta = meta or {}
+    result: list[HudRow] = []
+
+    for item in recognized:
+        lookup = shiny_rows if item.shiny else normal_rows
+        fish = lookup.get(item.fish_id)
+        # The normal catalog can supply the name of a shiny fish, never its prices.
+        catalog_fish = fish or normal_rows.get(item.fish_id)
+        if catalog_fish is None:
+            continue
+
+        name = catalog_fish.name_en if lang == "en" else catalog_fish.name_cs
+        live_price = item.live_price
+        typical = fish.typical if fish else None
+
+        # Prefer observed min/max; fall back to Tracker or custom estimate when <2 days.
+        range_is_estimate = False
+        if fish is None:
+            min_price, max_price = None, None
+        elif fish.observed is not None:
+            min_price, max_price = fish.observed
+        elif not item.shiny and fish.estimate is not None:
+            min_price, max_price = fish.estimate
+            range_is_estimate = True
+        elif not item.shiny and item.fish_id in meta:
+            rating, level = meta[item.fish_id]
+            est = compute_custom_estimate(rating, level, custom_config)
+            min_price, max_price = est
+            range_is_estimate = True
+        elif typical is not None:
+            rounded = int(round(typical))
+            min_price, max_price = rounded, rounded
+        else:
+            min_price, max_price = None, None
+
+        result.append(
+            HudRow(
+                fish_id=item.fish_id,
+                name=name,
+                count=item.count,
+                shiny=item.shiny,
+                live_price=live_price,
+                min_price=min_price,
+                max_price=max_price,
+                range_is_estimate=range_is_estimate,
+                min_text=_short_price(min_price, lang, range_is_estimate),
+                score_text=sale_score_text(fish, live_price, lang) if fish else "—",
+                max_text=_short_price(max_price, lang, range_is_estimate),
+                thumbnail_png=item.row.fish_png,
+            )
+        )
+    return result

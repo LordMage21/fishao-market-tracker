@@ -8,13 +8,13 @@ Rectangle {
     required property var market
     signal customEstimateRequested()
     readonly property var w: market.words
-    readonly property bool rangeColumn: width >= 1140
-    readonly property bool daysColumn: width >= 1000
+    readonly property bool rangeColumn: width >= 1180
+    readonly property bool daysColumn: width >= 1260
     readonly property bool estimateColumn: width >= 820
     readonly property bool customColumn: width >= 920
     readonly property bool todayColumn: width >= 560
     readonly property bool changeColumn: width >= 660
-    readonly property bool dateColumn: width >= 1280
+    readonly property bool dateColumn: width >= 1390
     readonly property int rowHeight: 52
     property var savedAnchor: null
     property var returnAnchor: null
@@ -233,6 +233,11 @@ Rectangle {
                     visible: pane.todayColumn; Layout.preferredWidth: 100
                 }
                 Heading {
+                    objectName: "saleHeading"
+                    field: "sale"; text: pane.w.sale_heading
+                    Layout.preferredWidth: 120
+                }
+                Heading {
                     objectName: "changeHeading"
                     field: "change"; text: pane.w.change_typical
                     visible: pane.changeColumn; Layout.preferredWidth: 110
@@ -276,6 +281,8 @@ Rectangle {
                     required property string estimateText
                     required property string customText
                     required property string todayText
+                    required property string saleText
+                    required property string saleHint
                     required property string changeText
                     required property string todayTone
                     required property string changeTone
@@ -286,7 +293,7 @@ Rectangle {
                     leftPadding: 16; rightPadding: 22; topPadding: 0; bottomPadding: 0
                     hoverEnabled: true
                     focusPolicy: Qt.NoFocus
-                    Accessible.name: fishName + ", " + pane.w.rarity + " " + rarity + " / 5, " + pane.w.today + " " + todayText + ", " + pane.w.change_typical + " " + changeText
+                    Accessible.name: fishName + ", " + pane.w.rarity + " " + rarity + " / 5, " + pane.w.today + " " + todayText + ", " + pane.w.sale_heading + " " + saleText + ", " + pane.w.change_typical + " " + changeText
                     // One click opens the fish detail; openFish selects the row too.
                     onClicked: pane.openFish(fishId)
                     background: Rectangle {
@@ -321,6 +328,14 @@ Rectangle {
                             text: row.todayText; visible: pane.todayColumn
                             Layout.preferredWidth: 100; font.weight: Font.DemiBold
                             color: pane.toneColor(row.todayTone)
+                        }
+                        Value {
+                            text: row.saleText; Layout.preferredWidth: 120
+                            font.weight: Font.DemiBold
+                            HoverHandler { id: saleHover }
+                            ToolTip.visible: saleHover.hovered
+                            ToolTip.delay: 300
+                            ToolTip.text: row.saleHint
                         }
                         Value {
                             text: row.changeText; visible: pane.changeColumn

@@ -57,6 +57,32 @@ EXTRA = {
     "clear": ("Vymazat hledání", "Clear search"),
     "manual_allow": ("Nahradit případný dřívější ruční záznam či cenu Trackeru", "Replace an existing manual or Tracker price"),
     "restore_title": ("Obnovit lokální kopii?", "Restore the local copy?"),
+    "hud_title": ("Fishmarket HUD", "Fishmarket HUD"),
+    "hud_button_off": ("Herní HUD: vyp", "Game HUD: off"),
+    "hud_button_ready": ("Herní HUD: připraven", "Game HUD: ready"),
+    "hud_button_scanning": ("● Herní HUD: snímám", "● Game HUD: scanning"),
+    "hud_button_hint": ("HUD zapneš tlačítkem; snímání spustíš a zastavíš zkratkou {hotkey}.",
+                        "Turn the HUD on here; press {hotkey} to start and stop capturing."),
+    "hud_off": ("Herní HUD vypnutý.", "Game HUD is off."),
+    "hud_ready": ("HUD připraven – stiskni {hotkey} pro spuštění snímání.",
+                  "HUD ready – press {hotkey} to start capturing."),
+    "hud_paused": ("Snímání pozastaveno – hra není aktivní.", "Capture paused – the game is not active."),
+    "hud_game_closed": ("Snímání zastaveno – hra byla ukončena. Stiskni {hotkey} pro nové spuštění.",
+                        "Capture stopped – the game exited. Press {hotkey} to start again."),
+    "hud_hotkey_unavailable": ("Globální zkratka pro HUD není dostupná.", "The global HUD shortcut is not available."),
+    "hud_selecting": ("HUD: vyber okno nebo obrazovku FISHAO…", "HUD: select the FISHAO window or screen…"),
+    "hud_waiting_game": ("HUD aktivní – čekám na spuštění FISHAO.", "HUD active – waiting for FISHAO."),
+    "hud_watching": ("HUD aktivní – čekám na otevření obchodu.", "HUD active – waiting for the shop."),
+    "hud_open": ("HUD: obchod detekován.", "HUD: shop detected."),
+    "hud_error": ("Herní HUD chyba", "Game HUD error"),
+    "hud_empty": ("Žádné rozpoznané ryby.", "No recognized fish."),
+    "hud_col_fish": ("Ryba", "Fish"),
+    "hud_col_min": ("Min", "Min"),
+    "sale_heading": ("Dnešní ziskovost", "Today's sale value"),
+    "hud_col_score": ("Výhodnost", "Sale value"),
+    "sale_hint": ("{offer} z cílových {target}. Pozorované maximum: {observed}. Horní odhad Trackeru: {tracker}.",
+                  "{offer} of the {target} target. Observed maximum: {observed}. Tracker upper estimate: {tracker}."),
+    "hud_col_max": ("Max", "Max"),
 }
 
 
@@ -87,3 +113,16 @@ def percent(value, lang):
     if lang == "cs":
         number = number.replace(".", ",")
     return ("+" if value > 0 else "−") + number + " %"
+
+
+def sale_score_text(fish, offer, lang):
+    score = fish.sale_score(offer)
+    if score is None:
+        return "—"
+    # Reserve 100 % for offers that actually meet the target.
+    displayed = 100 if score == 100 else min(round(score, 1), 99.9)
+    number = f"{displayed:g}"
+    if lang == "cs":
+        number = number.replace(".", ",")
+    prefix = "~" if fish.sale_observed_high is None else ""
+    return f"{prefix}{number} %"

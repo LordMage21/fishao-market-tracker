@@ -42,6 +42,7 @@ QML nikdy nevolá SQLite ani síť přímo. Vidí pouze vlastnosti a sloty objek
 | `fishao_market/ui/catalog.py` | `QAbstractListModel` s rolemi, filtrováním, řazením a stabilními ID. |
 | `fishao_market/ui/history.py` | Data pro detail a graf: plná historie, formát data, hover, pásy odhadů. |
 | `fishao_market/ui/strings.py` | České a anglické texty UI a formátování cen/procent. |
+| `fishao_market/shop/` | Pasivní detekce herního obchodu (Fáze 0/1/2), offline OCR (`rapidocr-onnxruntime`), výpočet hodnot, geometrie a renderer HUDu + tenké OS adaptéry (`platform/windows.py`, `platform/linux.py`, `platform/wayland_overlay.py`, `platform/hotkey.py`). Snímání se spouští jen po stisku globální zkratky. |
 | `scripts/` | Ruční údržba přibalených dat (`capture_seed`, `capture_meta`). |
 
 ## Start aplikace
@@ -75,6 +76,11 @@ QML nikdy nevolá SQLite ani síť přímo. Vidí pouze vlastnosti a sloty objek
   - Tracker má vlastní.
 - Cooldown běží i po chybě a je pouze v paměti; restart ho resetuje.
 - Žádné požadavky se neřadí do fronty ani se automaticky neopakují.
+- HUD snímání se spouští až globální zkratkou (`RegisterHotKey`, `XGrabKey`,
+  nebo Wayland `GlobalShortcuts`). Backend dostává jen aktivaci této zkratky,
+  ne ostatní klávesy; na Windows a X11 se při ztrátě fokusu hry snímání pauzne,
+  při ukončení hry se zastaví. Wayland nemá portabilní dotaz na aktivní okno,
+  takže tam snímání zastaví zkratka nebo ukončení hry.
 
 ## Chybový model
 

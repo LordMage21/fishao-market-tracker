@@ -5,3 +5,4 @@ RarityStars 1.0 RarityStars.qml
 CatalogPane 1.0 CatalogPane.qml
 DetailPane 1.0 DetailPane.qml
 HistoryChart 1.0 HistoryChart.qml
+ShopHudWindow 1.0 ShopHudWindow.qml

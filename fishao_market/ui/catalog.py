@@ -4,7 +4,7 @@ from PySide6.QtCore import QAbstractListModel, QModelIndex, Property, Qt, Signal
 
 from ..estimate import default_config, estimate
 from ..store import normalize
-from .strings import percent, price
+from .strings import EXTRA, percent, price, sale_score_text
 
 
 class Catalog(QAbstractListModel):
@@ -16,7 +16,7 @@ class Catalog(QAbstractListModel):
     _roles = {int(Qt.ItemDataRole.UserRole) + i: name for i, name in enumerate(
         ("fishId", "fishName", "otherName", "observedText", "typicalText", "estimateText",
          "customText", "days", "latest", "todayText", "changeText", "todayTone", "changeTone",
-         "rarity"), 1
+         "rarity", "saleText", "saleHint"), 1
     )}
 
     def __init__(self, parent=None):
@@ -62,6 +62,14 @@ class Catalog(QAbstractListModel):
             return arrow + price(row.today, self.lang)
         if name == "changeText":
             return percent(row.change, self.lang) if row.change is not None else "—"
+        if name == "saleText":
+            return sale_score_text(row, row.today, self.lang)
+        if name == "saleHint":
+            return EXTRA["sale_hint"][self.lang == "en"].format(
+                offer=price(row.today, self.lang), target=price(row.sale_target, self.lang),
+                observed=price(row.sale_observed_high, self.lang),
+                tracker=price(row.estimate[1] if row.estimate else None, self.lang),
+            )
         if name == "todayTone":
             return self._tone(row.today, row.previous)
         if name == "changeTone":
@@ -99,7 +107,7 @@ class Catalog(QAbstractListModel):
     @Slot(str)
     def sortBy(self, key):
         if key not in ("name", "typical", "observed", "estimate", "custom", "days", "latest",
-                       "today", "change", "rarity"):
+                       "today", "change", "rarity", "sale"):
             return
         self.desc = not self.desc if self.key == key else key != "name"
         self.key = key
@@ -187,6 +195,9 @@ class Catalog(QAbstractListModel):
                 self.dataChanged.emit(self.index(start), self.index(previous), [])
 
     def _sort_value(self, fish_id):
+        if self.key == "sale":
+            row = self.rows[fish_id]
+            return row.sale_score(row.today)
         if self.key == "rarity":
             meta = self.meta.get(fish_id)
             return meta[0] if meta else None
