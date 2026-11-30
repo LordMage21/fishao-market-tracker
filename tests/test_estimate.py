@@ -4,6 +4,7 @@ from pathlib import Path
 
 from fishao_market.estimate import (
     DEFAULT_CONFIG, EstimateError, default_config, estimate, load_meta, normalize_config,
+    shiny_estimate, shiny_price,
 )
 from fishao_market.store import SEED_PATH
 
@@ -32,6 +33,16 @@ class EstimateTests(unittest.TestCase):
         with self.assertRaises(EstimateError):
             normalize_config({"global": float("nan"), "base": [1, 2, 3, 4, 5],
                               "level_step": 40, "range": 2.5})
+
+    def test_shiny_multiplier_defaults_and_is_configurable(self):
+        self.assertEqual(default_config()["shiny_factor"], 3.0)
+        self.assertEqual(shiny_price(20), 60)
+        self.assertEqual(shiny_estimate(2, 0), (24, 60))
+        custom = default_config()
+        custom["shiny_factor"] = 2
+        self.assertEqual(shiny_estimate(2, 0, custom), (16, 40))
+        with self.assertRaises(EstimateError):
+            normalize_config({**default_config(), "shiny_factor": 0.5})
 
     def test_config_validation(self):
         self.assertEqual(normalize_config(DEFAULT_CONFIG)["base"][4], 240)

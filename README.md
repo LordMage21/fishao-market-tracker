@@ -36,7 +36,9 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
 
 - Vyhledávej podle českého či anglického názvu (i bez diakritiky) nebo ID ryby.
   Jazyk rozhraní i tabulky přepínáš vpravo nahoře. Běžné a zářivé ryby mají
-  samostatnou historii; odhady Trackeru platí jen pro běžné.
+  samostatnou historii. Zářivá cena se odvozuje z běžné ceny trojnásobkem;
+  přesná zářivá cena z wiki má přednost. Odhad Trackeru se pro zářivou variantu
+  násobí třemi, vlastní odhad volitelným násobkem (výchozí `3`).
 - Vedle názvu ryby je sloupec **Vzácnost** s pěti hvězdami a lze podle něj
   řadit. Stejné hvězdy se zobrazují i v detailu nad grafem.
 - **Jedno kliknutí na rybu** otevře její detail s grafem jako stránku v hlavním
@@ -68,8 +70,9 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   Při pozorovaném maximu 100 FB a horním odhadu Trackeru 120 FB je cíl 110 FB:
   nabídka 99 FB dostane **90 %**. Nižší odhad už dosažené maximum nesnižuje.
   Bez odhadu se používá pozorované maximum; bez srovnatelné historie jen odhad
-  (značka `~`). Zářivé ryby používají jen vlastní historii. Samotný první dnešní
-  záznam nestačí jako reference. Chybějící cena nebo cíl se zobrazí jako `—`.
+  (značka `~`). Zářivé ryby používají odvozenou cenu z běžné historie, pokud pro
+  ně nemáme přesný záznam. Samotný první dnešní záznam nestačí jako reference.
+  Chybějící cena nebo cíl se zobrazí jako `—`.
   Kliknutím na záhlaví se nabídky seřadí, najetím na hodnotu se zobrazí výpočet.
   **100 % znamená dosažení cíle**, nikoli jistotu, že příště nebude lepší nabídka.
 - **Vlastní odhad** je samostatný sloupec vedle odhadu Trackeru. Ve výchozím
@@ -79,14 +82,17 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   raw  = 0,9 × základ[vzácnost] × (1 + nejnižší_level_lokace / 40)
   low  = round_half_up(raw)
   high = round_half_up(2,5 × raw)
+  shiny = round_half_up(shiny_factor × low/high)
   ```
 
   Základy jsou `3, 9, 24, 72, 240` pro 1★–5★. Vzácnost a nejnižší level
   lokace jsou přibalené z wiki, takže výpočet funguje offline a výchozí vzorec
   reprodukuje všech 615 odhadů Trackeru. Tlačítkem **Vlastní odhad** můžeš
-  změnit globální koeficient (výchozí `0,9`), základy, krok levelu a násobek
-  horní hranice. **Obnovit výchozí** vrátí přesně Tracker vzorec a nechá dialog
-  otevřený s vyplněnými hodnotami. Nastavení se ukládá i do JSON zálohy.
+  změnit globální koeficient (výchozí `0,9`), základy, krok levelu, násobek
+  horní hranice a násobek zářivé ceny (výchozí `3`). Odhad Trackeru se pro
+  zářivou variantu násobí třemi, vlastní odhad používá tento volitelný násobek.
+  **Obnovit výchozí** vrátí přesně Tracker vzorec a nechá dialog otevřený
+  s vyplněnými hodnotami. Nastavení se ukládá i do JSON zálohy.
 - **Herní HUD (Fishmarket):** tlačítko **Herní HUD** v horní liště HUD připraví,
   ale obrazovku ještě nesnímá. Snímání spustíš a zastavíš globální zkratkou
   **`Ctrl+Alt+H`**: přijdeš k Johnovi, stiskneš zkratku a jakmile otevřeš obchod

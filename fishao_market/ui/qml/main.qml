@@ -93,10 +93,16 @@ ApplicationWindow {
             }
             ComboBox {
                 id: languageBox
-                model: ["Čeština", "English"]
-                currentIndex: market.language === "en" ? 1 : 0
+                objectName: "languageBox"
+                // Keep the currently selected language at the top of the popup.
+                model: market.language === "en" ? ["English", "Čeština"] : ["Čeština", "English"]
+                currentIndex: 0
                 implicitWidth: 118
-                onActivated: index => market.setLanguage(index === 1 ? "en" : "cs")
+                onActivated: index => {
+                    if (index === 0)
+                        return
+                    market.setLanguage(market.language === "en" ? "cs" : "en")
+                }
             }
         }
     }
@@ -248,6 +254,7 @@ ApplicationWindow {
             base5Field.text = config.base[4].toString()
             stepField.text = config["level_step"].toString()
             rangeField.text = config["range"].toString()
+            shinyField.text = config["shiny_factor"].toString()
         }
         onOpened: {
             load(market.customConfig)
@@ -311,6 +318,17 @@ ApplicationWindow {
                     id: rangeField; Layout.fillWidth: true
                     validator: DoubleValidator { bottom: 1; top: 1000 }
                 }
+                Item {
+                    Layout.columnSpan: 2
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 12
+                }
+                Label { text: market.words.custom_shiny_factor }
+                TextField {
+                    id: shinyField; objectName: "customShinyFactor"
+                    Layout.fillWidth: true
+                    validator: DoubleValidator { bottom: 1; top: 1000 }
+                }
             }
             RowLayout {
                 Layout.fillWidth: true
@@ -339,7 +357,8 @@ ApplicationWindow {
                                 customDialog.number(base4Field),
                                 customDialog.number(base5Field),
                                 customDialog.number(stepField),
-                                customDialog.number(rangeField))) {
+                                customDialog.number(rangeField),
+                                customDialog.number(shinyField))) {
                             customDialog.close()
                         }
                     }
