@@ -248,6 +248,19 @@ class DetectorAndLayoutTests(unittest.TestCase):
 
 
 class OcrAndValuationTests(unittest.TestCase):
+    def test_shiny_hud_uses_the_scaled_tracker_estimate(self):
+        row = DetectedRow(Rect(0, 0, 400, 120), b"", None)
+        shiny = Fish(17, "Hořavka duhová", "Bitterling", (24, 60), None, None, 0, None)
+        hud = build_hud_rows(
+            [RecognizedRow(row, 17, "Bitterling", 1, True, 28)],
+            {},
+            {17: shiny},
+            "en",
+        )
+        self.assertEqual(len(hud), 1)
+        self.assertTrue(hud[0].range_is_estimate)
+        self.assertEqual(hud[0].min_text, "~24 FB")
+        self.assertEqual(hud[0].max_text, "~60 FB")
     def test_parse_name_count_and_shiny(self):
         self.assertEqual(parse_name_and_count("Barbel (3)"), ("Barbel", 3, False))
         self.assertEqual(parse_name_and_count("Shiny Barbel (2)"), ("Barbel", 2, True))

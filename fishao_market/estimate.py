@@ -5,11 +5,13 @@ from math import floor, isfinite
 from pathlib import Path
 
 META_PATH = Path(__file__).with_name("fish_meta.json")
+SHINY_FACTOR = 3.0
 DEFAULT_CONFIG = {
     "global": 0.9,
     "base": [3, 9, 24, 72, 240],
     "level_step": 40,
     "range": 2.5,
+    "shiny_factor": SHINY_FACTOR,
 }
 
 
@@ -40,9 +42,15 @@ def normalize_config(value):
         "base": [_number(item, f"The rarity {index + 1} base") for index, item in enumerate(base)],
         "level_step": _number(value.get("level_step"), "The level step"),
         "range": _number(value.get("range"), "The upper range multiplier"),
+        "shiny_factor": _number(
+            value.get("shiny_factor", SHINY_FACTOR),
+            "The shiny price multiplier",
+        ),
     }
     if config["range"] < 1:
         raise EstimateError("The upper range multiplier must be at least 1.")
+    if config["shiny_factor"] < 1:
+        raise EstimateError("The shiny price multiplier must be at least 1.")
     return config
 
 
@@ -54,6 +62,19 @@ def estimate(rating, level, config=None):
     config = DEFAULT_CONFIG if config is None else normalize_config(config)
     raw = config["global"] * config["base"][rating - 1] * (1 + level / config["level_step"])
     return floor(raw + 0.5), floor(raw * config["range"] + 0.5)
+
+
+def shiny_price(value, factor=SHINY_FACTOR):
+    """Return the shiny price derived from a regular price."""
+    return floor(value * factor + 0.5)
+
+
+def shiny_estimate(rating, level, config=None):
+    """Custom estimate for the shiny variant, using the configured multiplier."""
+    config = DEFAULT_CONFIG if config is None else normalize_config(config)
+    low, high = estimate(rating, level, config)
+    factor = config["shiny_factor"]
+    return shiny_price(low, factor), shiny_price(high, factor)
 
 
 def load_meta(path=META_PATH):

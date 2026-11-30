@@ -254,7 +254,24 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.store.observation(14, day, 1), (225, "wiki"))
         self.assertEqual(self.store.summaries(0)[0].days, 1)
         self.assertEqual(self.store.summaries(0)[0].typical, 75)
-        self.assertIsNone(self.store.summaries(1)[0].estimate)
+        self.assertEqual(self.store.summaries(1)[0].estimate, (60, 240))
+
+    def test_shiny_history_derives_missing_days_and_exact_prices_win(self):
+        self.store.add_market(snapshot("2026-01-05", 10))
+        self.store.add_manual(14, "2026-01-06", 0, 12)
+        self.store.add_manual(14, "2026-01-06", 1, 40)
+        self.store.add_manual(14, "2026-01-07", 0, 14)
+
+        history = self.store.fish_history(14, 1)
+        self.assertEqual(
+            [(o.day, o.price, o.source) for o in history.observations],
+            [("2026-01-05", 30, "wiki"), ("2026-01-06", 40, "manual"),
+             ("2026-01-07", 42, "derived")],
+        )
+        self.assertEqual(history.estimate, (60, 240))
+        row = self.store.summaries(1, today="2026-01-07")[0]
+        self.assertEqual((row.today, row.previous, row.observed, row.typical, row.days),
+                         (42, 40, (30, 42), 40, 3))
 
     def test_range_median_and_legacy_period_over_distinct_days(self):
         self.store.add_market(snapshot("2026-01-05", 10))
@@ -275,8 +292,15 @@ class StoreTests(unittest.TestCase):
              ("2026-01-07", 14, "wiki"), ("2026-01-08", 16, "wiki"), ("2026-01-09", 50, "wiki")],
         )
         self.assertEqual(history.estimate, (20, 80))
-        self.assertEqual(len(self.store.fish_history(14, 1).observations), 4)
-        self.assertIsNone(self.store.fish_history(14, 1).estimate)
+        shiny = self.store.fish_history(14, 1)
+        self.assertEqual(len(shiny.observations), 5)
+        self.assertEqual(
+            [(o.day, o.price, o.source) for o in shiny.observations],
+            [("2026-01-05", 30, "wiki"), ("2026-01-06", 36, "derived"),
+             ("2026-01-07", 42, "wiki"), ("2026-01-08", 48, "wiki"),
+             ("2026-01-09", 150, "wiki")],
+        )
+        self.assertEqual(shiny.estimate, (60, 240))
         for bad_day in ("2026-01-11", "2026-01-99", "2100-01-01"):
             with self.assertRaises(StoreError):
                 self.store.add_manual(14, bad_day, 0, 20)
@@ -303,10 +327,11 @@ class StoreTests(unittest.TestCase):
         normal = self.store.summaries(0, today="2026-01-05")[0]
         shiny = self.store.summaries(1, today="2026-01-05")[0]
         self.assertEqual(normal.sale_score(normal.today), 50)
-        self.assertIsNone(shiny.sale_score(shiny.today))
+        self.assertEqual(shiny.sale_score(shiny.today), 50)
         earlier_shiny = self.store.summaries(1, today="2026-01-06")[0]
         self.assertIsNone(earlier_shiny.sale_score(earlier_shiny.today))
-        self.assertEqual(earlier_shiny.sale_score(60), 50)  # live offer vs yesterday's 120
+        # The shiny target also blends the scaled Tracker upper bound (240).
+        self.assertAlmostEqual(earlier_shiny.sale_score(60), 33.333333, places=5)
 
         self.store.add_market(snapshot("2026-01-06", 60))
         normal = self.store.summaries(0, today="2026-01-06")[0]
@@ -334,18 +359,22 @@ class StoreTests(unittest.TestCase):
     def test_custom_estimate_config_persists_and_resets(self):
         default = self.store.custom_estimate_config()
         self.assertEqual(default["global"], 0.9)
+        self.assertEqual(default["shiny_factor"], 3.0)
         changed = {
             "global": 1.0,
             "base": [3, 9, 24, 72, 240],
             "level_step": 40,
             "range": 2.5,
+            "shiny_factor": 2.5,
         }
         self.store.set_custom_estimate(changed)
         self.assertEqual(self.store.custom_estimate_config()["global"], 1.0)
+        self.assertEqual(self.store.custom_estimate_config()["shiny_factor"], 2.5)
         backup = self.folder / "custom.json"
         self.store.export(backup)
         self.store.reset_custom_estimate()
         self.assertEqual(self.store.custom_estimate_config()["global"], 0.9)
+        self.assertEqual(self.store.custom_estimate_config()["shiny_factor"], 3.0)
         self.store.restore(backup)
         self.assertEqual(self.store.custom_estimate_config()["global"], 1.0)
 
@@ -426,7 +455,8 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.store.observation(14, "2026-01-07", 0), (23, "tracker"))
         row = self.store.summaries(0)[0]
         self.assertEqual((row.observed, row.typical, row.days), ((10, 30), 23, 3))
-        self.assertEqual(self.store.summaries(1)[0].days, 1)
+        shiny = self.store.summaries(1)[0]
+        self.assertEqual((shiny.observed, shiny.typical, shiny.days), ((30, 90), 69, 3))
         backup = self.folder / "sources.json"
         self.store.export(backup)
         self.store.add_manual(14, "2026-01-07", 0, 45)

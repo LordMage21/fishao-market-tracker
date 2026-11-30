@@ -64,6 +64,12 @@ Dnešní cena se barví podle předchozí ceny; změna podle znaménka. Chyběj�
 hodnoty se zobrazují jako `—`. Výpočty jsou čistě lokální a nevyžadují žádný
 požadavek na síť.
 
+Pro zářivou variantu se nejdřív použijí přesné uložené ceny. Dny, pro které
+existuje jen běžná cena, se dopočítají jako `round(3 × běžná cena)` a v paměti
+dostanou zdroj `derived`; do databáze se neukládají. Odhad Trackeru se pro
+zářivou variantu násobí třemi, vlastní odhad násobkem `shiny_factor`
+z konfigurace (výchozí `3`). Přesná zářivá cena má vždy přednost před derivací.
+
 ## Zálohy
 
 Export vytváří JSON s `format: 2` a těmito částmi:
@@ -166,18 +172,20 @@ prohledání chunků, ale primární cesta se snaží stáhnout jen potřebné a
 Výchozí konfigurace:
 
 ```text
-global     = 0.9
-base       = [3, 9, 24, 72, 240]   # 1★–5★
-level_step = 40
-range      = 2.5
+global       = 0.9
+base         = [3, 9, 24, 72, 240]   # 1★–5★
+level_step   = 40
+range        = 2.5
+shiny_factor = 3                     # násobek zářivé ceny
 ```
 
 Výpočet:
 
 ```text
-raw  = global × base[rating] × (1 + level / level_step)
-low  = round_half_up(raw)
-high = round_half_up(range × raw)
+raw   = global × base[rating] × (1 + level / level_step)
+low   = round_half_up(raw)
+high  = round_half_up(range × raw)
+shiny = round_half_up(shiny_factor × low/high)
 ```
 
 Metadata vzácnosti a nejnižšího levelu jsou v `fish_meta.json`. Výchozí

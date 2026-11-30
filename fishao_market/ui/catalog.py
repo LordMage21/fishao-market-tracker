@@ -2,7 +2,7 @@
 
 from PySide6.QtCore import QAbstractListModel, QModelIndex, Property, Qt, Signal, Slot
 
-from ..estimate import default_config, estimate
+from ..estimate import default_config, estimate, shiny_estimate
 from ..store import normalize
 from .strings import EXTRA, percent, price, sale_score_text
 
@@ -139,12 +139,15 @@ class Catalog(QAbstractListModel):
 
     def _compute_custom(self):
         values = {}
-        if self.variant == 0:
-            for fish_id, row in self.rows.items():
-                meta = self.meta.get(fish_id)
-                if meta is None:
-                    continue
-                values[fish_id] = estimate(meta[0], meta[1], self.custom_config)
+        for fish_id in self.rows:
+            meta = self.meta.get(fish_id)
+            if meta is None:
+                continue
+            values[fish_id] = (
+                shiny_estimate(meta[0], meta[1], self.custom_config)
+                if self.variant
+                else estimate(meta[0], meta[1], self.custom_config)
+            )
         self.custom_values = values
 
     def replace(self, rows, lang, variant=None):

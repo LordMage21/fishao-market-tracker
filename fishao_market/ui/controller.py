@@ -5,7 +5,7 @@ from time import monotonic
 
 from PySide6.QtCore import QObject, Property, QTimer, Qt, QUrl, Signal, Slot
 
-from ..estimate import default_config, estimate, load_meta, normalize_config
+from ..estimate import default_config, estimate, load_meta, normalize_config, shiny_estimate
 from ..shop.service import ShopHudService
 from ..store import MAX_PRICE, FishHistory, market_day
 from . import jobs
@@ -157,11 +157,11 @@ class Market(QObject):
         self.customChanged.emit()
 
     def _custom_for(self, fish_id):
-        if self._detail_variant != 0:
-            return None
         meta = self._meta.get(fish_id)
         if meta is None:
             return None
+        if self._detail_variant:
+            return shiny_estimate(meta[0], meta[1], self._custom)
         return estimate(meta[0], meta[1], self._custom)
 
     @Slot()
@@ -171,8 +171,9 @@ class Market(QObject):
         if self._job("sync_catalog"):
             self._start_cooldown("wiki")
 
-    @Slot(float, float, float, float, float, float, float, float, result=bool)
-    def saveCustomEstimate(self, global_factor, base1, base2, base3, base4, base5, level_step, range_factor):
+    @Slot(float, float, float, float, float, float, float, float, float, result=bool)
+    def saveCustomEstimate(self, global_factor, base1, base2, base3, base4, base5,
+                           level_step, range_factor, shiny_factor):
         if not self._ready or self._busy:
             return False
         config = {
@@ -180,6 +181,7 @@ class Market(QObject):
             "base": [base1, base2, base3, base4, base5],
             "level_step": level_step,
             "range": range_factor,
+            "shiny_factor": shiny_factor,
         }
         try:
             normalize_config(config)

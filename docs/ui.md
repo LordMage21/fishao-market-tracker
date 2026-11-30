@@ -78,8 +78,8 @@ Model `Catalog` je `QAbstractListModel`. Role:
 | `fishId`, `fishName`, `otherName` | Identita a oba názvy. |
 | `rarity` | Vzácnost 1–5 pro hvězdy a řazení; `0` znamená neznámou. |
 | `typicalText`, `observedText` | Typická cena a rozpětí. |
-| `estimateText` | Odhad Trackeru (jen běžná varianta). |
-| `customText` | Vlastní odhad (jen běžná varianta). |
+| `estimateText` | Odhad Trackeru (u zářivé varianty násobený trojkou). |
+| `customText` | Vlastní odhad (u zářivé varianty násobený `shiny_factor`). |
 | `todayText` | Dnešní cena včetně šipky pohybu. |
 | `changeText` | Procentuální změna vs typická. |
 | `saleText`, `saleHint` | Skóre nabídky vůči cílové ceně a podklady pro tooltip. |
@@ -144,6 +144,8 @@ Geometrii a data grafu připravuje `ui/history.py` (`frame`, `pick`), kreslení
 
 - Všechny viditelné texty patří do `ui/strings.py` nebo `text.py`.
 - `strings(language)` vrací mapu `words`; QML k ní přistupuje přes `market.words`.
+- Jazykový `ComboBox` řadí aktuálně vybraný jazyk na první místo; přepnutí je
+  proto vždy na indexu `1`.
 - Ceny formátuje `price()`, procenta `percent()`; česká varianta používá
   desetinnou čárku a znaménko `−`.
 - Nové texty musí mít českou i anglickou variantu.

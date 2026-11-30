@@ -6,6 +6,7 @@ import base64
 from dataclasses import dataclass
 
 from ..estimate import estimate as compute_custom_estimate
+from ..estimate import shiny_estimate as compute_shiny_estimate
 from ..store import Fish
 from ..ui.strings import sale_score_text
 from ..ui.strings import price as format_price
@@ -92,12 +93,16 @@ def build_hud_rows(
             min_price, max_price = None, None
         elif fish.observed is not None:
             min_price, max_price = fish.observed
-        elif not item.shiny and fish.estimate is not None:
+        elif fish.estimate is not None:
             min_price, max_price = fish.estimate
             range_is_estimate = True
-        elif not item.shiny and item.fish_id in meta:
+        elif item.fish_id in meta:
             rating, level = meta[item.fish_id]
-            est = compute_custom_estimate(rating, level, custom_config)
+            est = (
+                compute_shiny_estimate(rating, level, custom_config)
+                if item.shiny
+                else compute_custom_estimate(rating, level, custom_config)
+            )
             min_price, max_price = est
             range_is_estimate = True
         elif typical is not None:
