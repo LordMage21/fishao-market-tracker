@@ -297,6 +297,27 @@ class StoreTests(unittest.TestCase):
         shiny = self.store.summaries(1, today="2026-01-07")[0]
         self.assertEqual((shiny.today, shiny.previous, shiny.change), (90, 60, 50.0))
 
+    def test_sale_target_blends_only_a_higher_tracker_bound(self):
+        # Tracker upper bound is 80. First recorded price alone isn't an independent reference.
+        self.store.add_market(snapshot("2026-01-05", 40))
+        normal = self.store.summaries(0, today="2026-01-05")[0]
+        shiny = self.store.summaries(1, today="2026-01-05")[0]
+        self.assertEqual(normal.sale_score(normal.today), 50)
+        self.assertIsNone(shiny.sale_score(shiny.today))
+        earlier_shiny = self.store.summaries(1, today="2026-01-06")[0]
+        self.assertIsNone(earlier_shiny.sale_score(earlier_shiny.today))
+        self.assertEqual(earlier_shiny.sale_score(60), 50)  # live offer vs yesterday's 120
+
+        self.store.add_market(snapshot("2026-01-06", 60))
+        normal = self.store.summaries(0, today="2026-01-06")[0]
+        self.assertEqual(normal.sale_target, 70)
+        self.assertEqual(normal.sale_score(63), 90)
+        self.assertEqual(normal.sale_score(75), 100)
+        self.store.add_market(snapshot("2026-01-07", 100))
+        normal = self.store.summaries(0, today="2026-01-07")[0]
+        self.assertEqual(normal.sale_target, 100)
+        self.assertEqual(normal.sale_score(99), 99)
+
     def test_market_day_keeps_saturday_on_sunday(self):
         self.assertEqual(market_day(datetime(2026, 11, 27, 12, tzinfo=UTC)), date(2026, 11, 27))
         self.assertEqual(market_day(datetime(2026, 11, 29, 12, tzinfo=UTC)), date(2026, 11, 28))
