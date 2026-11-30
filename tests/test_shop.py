@@ -261,6 +261,30 @@ class OcrAndValuationTests(unittest.TestCase):
         self.assertTrue(hud[0].range_is_estimate)
         self.assertEqual(hud[0].min_text, "~24 FB")
         self.assertEqual(hud[0].max_text, "~60 FB")
+
+    def test_hud_sale_score_turns_green_from_90_percent(self):
+        from fishao_market.ui.strings import sale_score_tone
+
+        # target = 100 (observed_high=100, tracker_high=100)
+        fish = Fish(1, "Ryba", "Fish", (40, 100), (40, 100), 70.0, 5, "2026-11-30", 90, 70, None)
+        self.assertEqual(sale_score_tone(fish, None), "")
+        self.assertEqual(sale_score_tone(fish, 89), "")
+        self.assertEqual(sale_score_tone(fish, 90), "up")
+        self.assertEqual(sale_score_tone(fish, 91), "up")
+        self.assertEqual(sale_score_tone(fish, 100), "up")
+
+        dummy_row = DetectedRow(Rect(0, 0, 400, 120), b"", None)
+        hud_at_89 = build_hud_rows([RecognizedRow(dummy_row, 1, "Fish", 1, False, 89)], {1: fish}, {}, "cs")
+        hud_at_90 = build_hud_rows([RecognizedRow(dummy_row, 1, "Fish", 1, False, 90)], {1: fish}, {}, "cs")
+        self.assertEqual(hud_at_89[0].score_tone, "")
+        self.assertEqual(hud_at_90[0].score_tone, "up")
+        self.assertEqual(hud_at_90[0].to_qml_dict()["scoreTone"], "up")
+
+        if HAS_QT:
+            from fishao_market.ui.catalog import Catalog
+
+            self.assertNotIn("saleTone", Catalog._roles.values())
+
     def test_parse_name_count_and_shiny(self):
         self.assertEqual(parse_name_and_count("Barbel (3)"), ("Barbel", 3, False))
         self.assertEqual(parse_name_and_count("Shiny Barbel (2)"), ("Barbel", 2, True))
