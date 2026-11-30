@@ -82,7 +82,7 @@ Model `Catalog` je `QAbstractListModel`. Role:
 | `customText` | Vlastní odhad (u zářivé varianty násobený `shiny_factor`). |
 | `todayText` | Dnešní cena včetně šipky pohybu. |
 | `changeText` | Procentuální změna vs typická. |
-| `saleText`, `saleHint` | Skóre nabídky vůči cílové ceně a podklady pro tooltip. |
+| `saleText`, `saleHint`, `saleTone` | Skóre nabídky vůči cílové ceně, podklady pro tooltip a zelené zvýraznění od 90 %. |
 | `todayTone`, `changeTone` | `up`, `down` nebo prázdné pro neutrální barvu. |
 | `days`, `latest` | Počet záznamů a poslední den. |
 
