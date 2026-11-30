@@ -72,8 +72,9 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   Bez odhadu se používá pozorované maximum; bez srovnatelné historie jen odhad
   (značka `~`). Zářivé ryby používají odvozenou cenu z běžné historie, pokud pro
   ně nemáme přesný záznam. Samotný první dnešní záznam nestačí jako reference.
-  Chybějící cena nebo cíl se zobrazí jako `—`. Kliknutím na záhlaví se nabídky
-  seřadí, najetím na hodnotu se zobrazí výpočet.
+  Chybějící cena nebo cíl se zobrazí jako `—`. Hodnoty od 90 % se zvýrazní
+  zeleně. Kliknutím na záhlaví se nabídky seřadí, najetím na hodnotu se zobrazí
+  výpočet.
   **100 % znamená dosažení cíle**, nikoli jistotu, že příště nebude lepší nabídka.
 - **Vlastní odhad** je samostatný sloupec vedle odhadu Trackeru. Ve výchozím
   stavu používá stejný vzorec, jaký používá Tracker:

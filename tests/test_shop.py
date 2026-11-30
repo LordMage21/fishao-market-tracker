@@ -262,7 +262,7 @@ class OcrAndValuationTests(unittest.TestCase):
         self.assertEqual(hud[0].min_text, "~24 FB")
         self.assertEqual(hud[0].max_text, "~60 FB")
 
-    def test_hud_sale_score_turns_green_from_90_percent(self):
+    def test_sale_score_turns_green_from_90_percent(self):
         from fishao_market.ui.strings import sale_score_tone
 
         # target = 100 (observed_high=100, tracker_high=100)
@@ -283,7 +283,13 @@ class OcrAndValuationTests(unittest.TestCase):
         if HAS_QT:
             from fishao_market.ui.catalog import Catalog
 
-            self.assertNotIn("saleTone", Catalog._roles.values())
+            cat = Catalog()
+            fish_low = Fish(2, "Nízká", "Low", (40, 100), (40, 100), 70.0, 5, "2026-11-30", 89, 70, None)
+            fish_high = Fish(3, "Vysoká", "High", (40, 100), (40, 100), 70.0, 5, "2026-11-30", 90, 70, None)
+            cat.replace([fish_low, fish_high], "cs", 0)
+            tone_role = next(r for r, name in cat._roles.items() if name == "saleTone")
+            self.assertEqual(cat.data(cat.index(cat.indexOf(2)), tone_role), "")
+            self.assertEqual(cat.data(cat.index(cat.indexOf(3)), tone_role), "up")
 
     def test_parse_name_count_and_shiny(self):
         self.assertEqual(parse_name_and_count("Barbel (3)"), ("Barbel", 3, False))
