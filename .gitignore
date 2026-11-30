@@ -19,6 +19,7 @@ venv/
 build/
 dist/
 *.spec
+!scripts/FishaoMarket.spec
 
 # Local databases, logs, backups & debug captures
 *.sqlite3
