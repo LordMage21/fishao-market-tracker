@@ -96,7 +96,7 @@ Window {
                         Label {
                             Layout.preferredWidth: 84
                             horizontalAlignment: Text.AlignHCenter
-                            text: (hud && hud.headers.change) || (market ? market.words.hud_col_change : "")
+                            text: (hud && hud.headers.score) || (market ? market.words.hud_col_score : "")
                             color: "#5e3610"
                             font.pixelSize: 11
                             font.bold: true
@@ -119,7 +119,7 @@ Window {
                     }
                 }
 
-                // Visible fish rows: image -> name -> min -> % vs typical -> max
+                // Visible fish rows: image -> name -> min -> sale value -> max
                 ListView {
                     id: hudList
                     objectName: "shopHudList"
@@ -189,24 +189,18 @@ Window {
                                 font.pixelSize: 12
                             }
 
-                            // 4. % vs typical badge (sharp rectangle, color + arrow + sign)
+                            // 4. Sale value relative to the target price
                             Rectangle {
                                 Layout.preferredWidth: 84
                                 Layout.preferredHeight: 24
                                 radius: 0
-                                color: modelData.changeTone === "up" ? "#daf2e0"
-                                     : modelData.changeTone === "down" ? "#faded8"
-                                     : "#eadec0"
+                                color: "#eadec0"
                                 border.width: 1
-                                border.color: modelData.changeTone === "up" ? "#94cca6"
-                                            : modelData.changeTone === "down" ? "#e2a096"
-                                            : "#ccba8e"
+                                border.color: "#ccba8e"
                                 Label {
                                     anchors.centerIn: parent
-                                    text: modelData.changeText
-                                    color: modelData.changeTone === "up" ? "#186e3e"
-                                         : modelData.changeTone === "down" ? "#ae2e24"
-                                         : "#664c2e"
+                                    text: modelData.scoreText
+                                    color: "#664c2e"
                                     font.pixelSize: 12
                                     font.bold: true
                                 }

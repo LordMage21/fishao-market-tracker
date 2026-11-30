@@ -64,6 +64,14 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   a stejně se barví: zeleně při navýšení, červeně při snížení. Bez dnešní ceny
   nebo typické ceny je ve sloupci `—`. Nové sloupce jde řadit stejně jako
   ostatní a nevyžadují žádný další požadavek na síť.
+- **Dnešní ziskovost** ukazuje, kolik procent cílové ceny dnešní nabídka dosahuje.
+  Při pozorovaném maximu 100 FB a horním odhadu Trackeru 120 FB je cíl 110 FB:
+  nabídka 99 FB dostane **90 %**. Nižší odhad už dosažené maximum nesnižuje.
+  Bez odhadu se používá pozorované maximum; bez srovnatelné historie jen odhad
+  (značka `~`). Zářivé ryby používají jen vlastní historii. Samotný první dnešní
+  záznam nestačí jako reference. Chybějící cena nebo cíl se zobrazí jako `—`.
+  Kliknutím na záhlaví se nabídky seřadí, najetím na hodnotu se zobrazí výpočet.
+  **100 % znamená dosažení cíle**, nikoli jistotu, že příště nebude lepší nabídka.
 - **Vlastní odhad** je samostatný sloupec vedle odhadu Trackeru. Ve výchozím
   stavu používá stejný vzorec, jaký používá Tracker:
 
@@ -83,8 +91,9 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   ale obrazovku ještě nesnímá. Snímání spustíš a zastavíš globální zkratkou
   **`Ctrl+Alt+H`**: přijdeš k Johnovi, stiskneš zkratku a jakmile otevřeš obchod
   (`JOHN'S BIDS FOR TODAY!`), objeví se napravo kompaktní click-through panel
-  v designu obchodu: **obrázek ryby → jméno → minimum → změna v % oproti typické
-  ceně → maximum**. Po zavření obchodu panel zmizí, snímání ale běží dál; druhé
+  v designu obchodu: **obrázek ryby → jméno → minimum → výhodnost → maximum**.
+  Výhodnost používá cenu přímo z tlačítka Sell; při nečitelné ceně ukáže `—`.
+  Po zavření obchodu panel zmizí, snímání ale běží dál; druhé
   stisknutí zkratky ho zastaví. Na Windows a X11 se snímání pauzne, když hra
   ztratí fokus nebo se minimalizuje; po ukončení hry se samo zastaví a HUD
   zůstane připravený. Wayland neumí portabilně zjistit aktivní okno, takže tam
