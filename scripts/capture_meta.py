@@ -1,4 +1,4 @@
-"""Refresh bundled fish metadata (rarity and lowest location level) from the wiki."""
+"""Refresh bundled fish metadata (rarity, lowest location level and rarity factor)."""
 
 import json
 import re
@@ -9,6 +9,7 @@ from urllib.request import Request, urlopen
 
 WIKI = "https://www.fishao.net"
 OUTPUT = Path(__file__).parent.parent / "fishao_market" / "fish_meta.json"
+FACTORS = Path(__file__).parent.parent / "fishao_market" / "fish_factors.json"
 SEED = Path(__file__).parent.parent / "fishao_market" / "seed.json"
 HEADERS = {
     "User-Agent": (
@@ -47,11 +48,18 @@ def fetch():
         levels[int(lid)] = int(level[1]) if level else 0
 
     result = {}
+    factors = {}
     positions = list(re.finditer(r"\{id:(\d+),name:`", block))
     for index, match in enumerate(positions):
         fish_id = int(match[1])
         segment = block[match.start():positions[index + 1].start() if index + 1 < len(positions) else len(block)]
         rating = int(re.search(r"rating:(\d+)", segment)[1])
+        factor_match = re.search(r"\bfactor:([0-9]*\.?[0-9]+(?:[eE][+-]?[0-9]+)?)", segment)
+        factor = float(factor_match[1]) if factor_match else 1.0
+        if not 0 < factor <= 1:
+            raise RuntimeError(f"Invalid rarity factor for fish {fish_id}.")
+        if factor < 1:
+            factors[fish_id] = factor
         locs = re.search(r"locs:\[([^\]]*)\]", segment)
         ids = [int(value) for value in locs[1].split(",") if value.strip()] if locs else []
         # Lucky Raft (level 100) behaves as a base location in Tracker estimates.
@@ -64,11 +72,11 @@ def fetch():
     missing = sorted({row[0] for row in seed["catalog"]} - result.keys())
     if missing:
         raise RuntimeError(f"Metadata missing for fish IDs: {missing}")
-    return result
+    return result, factors
 
 
 def main():
-    fish = fetch()
+    fish, factors = fetch()
     output = {
         "format": 1,
         "source": f"{WIKI}/wiki/fish",
@@ -76,7 +84,14 @@ def main():
         "fish": {str(fish_id): fish[fish_id] for fish_id in sorted(fish)},
     }
     OUTPUT.write_text(json.dumps(output, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    print(f"{len(fish)} fish written to {OUTPUT}")
+    factor_output = {
+        "format": 1,
+        "source": f"{WIKI}/wiki/fish",
+        "captured": datetime.now(UTC).date().isoformat(),
+        "fish": {str(fish_id): factors[fish_id] for fish_id in sorted(factors)},
+    }
+    FACTORS.write_text(json.dumps(factor_output, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    print(f"{len(fish)} fish and {len(factors)} rarity factors written")
 
 
 if __name__ == "__main__":

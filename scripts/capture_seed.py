@@ -1,7 +1,7 @@
 """Optional maintainer task: refresh the offline snapshot from public sources."""
 
 from fishao_market.sources import fetch_catalog, fetch_estimates, fetch_market
-from fishao_market.store import FORMAT, SEED_PATH, atomic_json, validate_backup
+from fishao_market.store import FORMAT, RARITY_PRICE_KEY, SEED_PATH, atomic_json, validate_backup
 
 
 def main():
@@ -18,7 +18,7 @@ def main():
             [fish_id, wiki.day, shiny, price, "wiki", wiki.recorded_at]
             for fish_id in sorted(ids) for shiny, price in enumerate(wiki.prices[fish_id])
         ],
-        "settings": {"language": "cs", "estimates_at": estimates.recorded_at},
+        "settings": {"language": "cs", "estimates_at": estimates.recorded_at, RARITY_PRICE_KEY: "1"},
     }
     validate_backup(seed)
     atomic_json(SEED_PATH, seed)

@@ -13,7 +13,7 @@ from statistics import median
 from tempfile import NamedTemporaryFile
 from typing import Sequence
 
-from .estimate import default_config, load_meta, normalize_config, shiny_price
+from .estimate import default_config, load_factors, load_meta, normalize_config, scale_price, shiny_price
 from .sources import TRACKER_BUNDLE, Estimates, MarketSnapshot, TrackerHistory, utc_stamp
 
 SEED_PATH = Path(__file__).with_name("seed.json")
@@ -25,6 +25,9 @@ TRACKER_BUNDLE_KEY = f"tracker-bundle:{TRACKER_BUNDLE.stem}"
 CUSTOM_ESTIMATE_KEY = "custom_estimate"
 CATALOG_ADDED_KEY = "catalog_added"
 FISH_META_EXTRA_KEY = "fish_meta_extra"
+FISH_FACTOR_EXTRA_KEY = "fish_factor_extra"
+RARITY_PRICE_START = "2026-12-01"  # First market day with within-rarity pricing.
+RARITY_PRICE_KEY = "rarity_prices_v1"
 
 TABLES = {
     "catalog": ("id", "name_cs", "name_en"),
@@ -295,6 +298,20 @@ def validate_backup(data: dict) -> None:
         except (ValueError, TypeError, json.JSONDecodeError) as exc:
             raise StoreError("Invalid custom fish metadata.") from exc
 
+    if settings.get(FISH_FACTOR_EXTRA_KEY):
+        try:
+            raw_factors = json.loads(settings[FISH_FACTOR_EXTRA_KEY])
+            if not isinstance(raw_factors, dict):
+                raise ValueError
+            for raw_id, value in raw_factors.items():
+                fish_id = int(raw_id)
+                if fish_id not in ids or isinstance(value, bool) or not isinstance(value, (int, float)):
+                    raise ValueError
+                if not 0 < value <= 1:
+                    raise ValueError
+        except (ValueError, TypeError, json.JSONDecodeError) as exc:
+            raise StoreError("Invalid custom fish rarity factors.") from exc
+
     seen = set()
     for fish_id, low, high in data["estimates"]:
         _integer(fish_id)
@@ -348,6 +365,7 @@ class Store:
             self._upgrade()
             if not self.ids():
                 self._replace(read_backup(seed))
+            self._apply_rarity_prices()
         except Exception:
             self.close()
             raise
@@ -422,6 +440,75 @@ class Store:
                 pass
         return meta
 
+    def fish_factors(self):
+        """Within-rarity spawn factors; a lower factor means a rarer fish."""
+        factors = load_factors()
+        raw = self.setting(FISH_FACTOR_EXTRA_KEY)
+        if raw:
+            try:
+                extra = json.loads(raw)
+                if isinstance(extra, dict):
+                    for fish_id, value in extra.items():
+                        factor = float(value)
+                        if not 0 < factor <= 1:
+                            continue
+                        if factor < 1:
+                            factors[int(fish_id)] = factor
+                        else:
+                            factors.pop(int(fish_id), None)
+            except (ValueError, TypeError):
+                pass
+        return factors
+
+    def _factor_overrides(self, factors, ids):
+        bundled = load_factors()
+        return {
+            str(fish_id): factors.get(fish_id, 1.0)
+            for fish_id in ids
+            if factors.get(fish_id, 1.0) != bundled.get(fish_id, 1.0)
+        }
+
+    def set_fish_factors(self, factors) -> None:
+        """Refresh overrides for the current catalog after a wiki synchronization."""
+        for fish_id, factor in factors.items():
+            if type(fish_id) is not int or isinstance(factor, bool) or not isinstance(factor, (int, float)):
+                raise StoreError("Invalid fish rarity factor.")
+            if not 0 < factor <= 1:
+                raise StoreError("Invalid fish rarity factor.")
+        overrides = self._factor_overrides(factors, self.ids())
+        with self.connection:
+            if overrides:
+                self._set(FISH_FACTOR_EXTRA_KEY,
+                          json.dumps(overrides, separators=(",", ":"), sort_keys=True))
+            else:
+                self.connection.execute("DELETE FROM settings WHERE key=?", (FISH_FACTOR_EXTRA_KEY,))
+
+    def _apply_rarity_prices(self) -> None:
+        """One-time rewrite of pre-2026-12-01 prices to the current rarity model."""
+        if self.setting(RARITY_PRICE_KEY):
+            return
+        factors = {fish_id: factor for fish_id, factor in self.fish_factors().items() if factor < 1}
+        with self.connection:
+            for fish_id, factor in factors.items():
+                rows = self.connection.execute(
+                    "SELECT day,shiny,price FROM observations WHERE fish_id=? AND day<?",
+                    (fish_id, RARITY_PRICE_START),
+                ).fetchall()
+                self.connection.executemany(
+                    "UPDATE observations SET price=? WHERE fish_id=? AND day=? AND shiny=?",
+                    [(scale_price(price, factor), fish_id, day, shiny)
+                     for day, shiny, price in rows],
+                )
+                estimate = self.connection.execute(
+                    "SELECT low,high FROM estimates WHERE fish_id=?", (fish_id,)
+                ).fetchone()
+                if estimate is not None:
+                    self.connection.execute(
+                        "UPDATE estimates SET low=?,high=? WHERE fish_id=?",
+                        (scale_price(estimate[0], factor), scale_price(estimate[1], factor), fish_id),
+                    )
+            self._set(RARITY_PRICE_KEY, "1")
+
     def catalog_added_ids(self) -> set[int]:
         raw = self.setting(CATALOG_ADDED_KEY)
         if not raw:
@@ -445,11 +532,15 @@ class Store:
 
     def _write_market(self, snapshot: MarketSnapshot) -> None:
         rows = []
+        factors = self.fish_factors() if snapshot.day < RARITY_PRICE_START else {}
         for fish_id, prices in snapshot.prices.items():
             if len(prices) != 2:
                 raise StoreError("Expected a regular and shiny price.")
+            factor = factors.get(fish_id, 1.0)
             for shiny, price in enumerate(prices):
                 _integer(price)
+                if factor < 1:
+                    price = scale_price(price, factor)
                 rows.append((fish_id, snapshot.day, shiny, price, "wiki", snapshot.recorded_at))
         self.connection.execute(
             """INSERT INTO wiki_days VALUES (?,?)
@@ -489,10 +580,11 @@ class Store:
             self._write_market(snapshot)
         return True
 
-    def add_catalog_fish(self, rows, meta, added_day, snapshot=None):
+    def add_catalog_fish(self, rows, meta, added_day, snapshot=None, factors=None):
         """Add newly discovered fish and optionally refresh today's wiki prices."""
         added = iso_day(added_day)
         new_ids = {row[0] for row in rows}
+        factors = factors or {}
         if not new_ids or len(new_ids) != len(rows):
             raise StoreError("Invalid new fish rows.")
         existing = self.ids()
@@ -500,6 +592,8 @@ class Store:
             raise StoreError("The new fish are already in the catalog.")
         if set(meta) != new_ids:
             raise StoreError("Missing metadata for new fish.")
+        if not set(factors) <= new_ids:
+            raise StoreError("Unexpected rarity factor for a fish.")
         for fish_id, name_cs, name_en in rows:
             _integer(fish_id)
             _name(name_cs)
@@ -509,6 +603,9 @@ class Store:
                 raise StoreError("Invalid rarity for a new fish.")
             if type(level) is not int or level < 0:
                 raise StoreError("Invalid location level for a new fish.")
+        for fish_id, factor in factors.items():
+            if isinstance(factor, bool) or not isinstance(factor, (int, float)) or not 0 < factor <= 1:
+                raise StoreError("Invalid rarity factor for a new fish.")
         if snapshot is not None:
             if _stamp(snapshot.recorded_at).date() != _trade_day(snapshot.day):
                 raise StoreError("Snapshot timestamp and day do not match.")
@@ -523,13 +620,24 @@ class Store:
         raw_meta = self.setting(FISH_META_EXTRA_KEY)
         if raw_meta:
             meta_map = json.loads(raw_meta)
+        factor_map = {}
+        raw_factors = self.setting(FISH_FACTOR_EXTRA_KEY)
+        if raw_factors:
+            factor_map = json.loads(raw_factors)
+        bundled = load_factors()
         for fish_id in new_ids:
             added_map[str(fish_id)] = added.isoformat()
             meta_map[str(fish_id)] = list(meta[fish_id])
+            factor = factors.get(fish_id, 1.0)
+            if factor != bundled.get(fish_id, 1.0):
+                factor_map[str(fish_id)] = factor
         with self.connection:
             self.connection.executemany("INSERT INTO catalog VALUES (?,?,?)", rows)
             self._set(CATALOG_ADDED_KEY, json.dumps(added_map, separators=(",", ":"), sort_keys=True))
             self._set(FISH_META_EXTRA_KEY, json.dumps(meta_map, separators=(",", ":"), sort_keys=True))
+            if factor_map:
+                self._set(FISH_FACTOR_EXTRA_KEY,
+                          json.dumps(factor_map, separators=(",", ":"), sort_keys=True))
             if snapshot is not None:
                 self._write_market(snapshot)
         return len(new_ids)
@@ -561,17 +669,24 @@ class Store:
     def add_tracker_history(self, snapshot: TrackerHistory, *, bundled: bool = False) -> TrackerImport:
         captured = _stamp(snapshot.recorded_at).date()
         ids = self.ids()
+        factors = self.fish_factors()
         for month in snapshot.archived_months:
             if iso_day(month + "-01") >= captured.replace(day=1):
                 raise StoreError("Cannot mark the current or a future archive month as finished.")
+        prices = {}
         for (fish_id, day), price in snapshot.prices.items():
             _integer(fish_id)
             _integer(price)
             if fish_id not in ids or _trade_day(day) > captured:
                 raise StoreError("Invalid Tracker observation.")
+            factor = factors.get(fish_id, 1.0)
+            if day < RARITY_PRICE_START and factor < 1:
+                price = scale_price(price, factor)
+                _integer(price)
+            prices[(fish_id, day)] = price
         added = conflicts = 0
         with self.connection:
-            for (fish_id, day), price in snapshot.prices.items():
+            for (fish_id, day), price in prices.items():
                 changed = self.connection.execute(
                     "INSERT INTO observations VALUES (?,?,0,?,'tracker',?) "
                     "ON CONFLICT(fish_id,day,shiny) DO NOTHING",
@@ -627,6 +742,10 @@ class Store:
         now = datetime.now(UTC)
         if _trade_day(day) > now.date():
             raise StoreError("The date cannot be in the future.")
+        factor = self.fish_factors().get(fish_id, 1.0)
+        if day < RARITY_PRICE_START and factor < 1:
+            price = scale_price(price, factor)
+            _integer(price)
         with self.connection:
             return bool(self.connection.execute(
                 """INSERT INTO observations VALUES (?,?,?,?,?,?)
@@ -709,3 +828,4 @@ class Store:
                     f"INSERT INTO {table} VALUES ({','.join('?' for _ in columns)})", data[table]
                 )
             self.connection.executemany("INSERT INTO settings VALUES (?,?)", data["settings"].items())
+        self._apply_rarity_prices()

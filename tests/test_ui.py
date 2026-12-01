@@ -295,7 +295,8 @@ class UiTests(unittest.TestCase):
         jobs.prepare(self.database, self.classic)
         names = {9999: ("Nová ryba", "New fish")}
         meta = {9999: (5, 0)}
-        with patch("fishao_market.sources.fetch_catalog_details", return_value=(names, meta)):
+        factors = {606: 0.01, 9999: 0.5}
+        with patch("fishao_market.sources.fetch_catalog_details", return_value=(names, meta, factors)):
             result = jobs.run_job(self.database, "sync_catalog", ())
         self.assertFalse(result.failed)
         self.assertIn("sync_done", [key for key, _ in result.messages])
@@ -303,6 +304,8 @@ class UiTests(unittest.TestCase):
         with closing(Store(self.database, read_only=True)) as store:
             self.assertIn(9999, store.ids())
             self.assertEqual(store.fish_meta()[9999], (5, 0))
+            self.assertEqual(store.fish_factors()[9999], 0.5)
+            self.assertEqual(store.fish_factors()[606], 0.01)
             row = {item.id: item for item in store.summaries(0)}[9999]
             self.assertEqual(row.days, 0)
 
@@ -332,7 +335,7 @@ class UiTests(unittest.TestCase):
             ))
         with patch("fishao_market.ui.jobs.datetime", FridayDatetime), \
              patch("fishao_market.sources.fetch_catalog_details",
-                   return_value=({9999: ("Nová ryba", "New fish")}, {9999: (5, 0)})), \
+                   return_value=({9999: ("Nová ryba", "New fish")}, {9999: (5, 0)}, {})), \
              patch("fishao_market.sources.fetch_market", side_effect=SourceError("offline")):
             result = jobs.run_job(self.database, "sync_catalog", ())
         self.assertFalse(result.failed)
@@ -401,6 +404,16 @@ class UiTests(unittest.TestCase):
         self.assertEqual(self.market.detailId, -1)
         self.assertEqual(self.market.selectedId, 17)
         self.assertGreaterEqual(self.market.catalog.indexOf(17), 0)
+
+    def test_detail_shows_the_within_rarity_multiplier(self):
+        self.start()
+        self.open_fish(606)
+        self.assertEqual(self.market.detailRating, 4)
+        self.assertAlmostEqual(self.market.detailFactor, 0.01)
+        self.assertEqual(self.market.detailRarityNote, "100× vzácnější")
+        self.assertEqual(self.market.history.data.estimate, (6_500, 16_200))
+        custom = self.market.catalog.custom_values[606]
+        self.assertEqual(custom, (6_500, 16_200))
 
     def test_band_hover_labels_and_tracker_preference(self):
         self.start()
@@ -644,6 +657,11 @@ class UiTests(unittest.TestCase):
         rarity = root.findChild(QObject, "detailRarity")
         self.assertIsNotNone(rarity)
         self.assertEqual(rarity.property("rating"), 2)
+        category = root.findChild(QObject, "detailCategoryRarity")
+        self.assertIsNotNone(category)
+        self.assertEqual(category.property("text"), self.market.detailRarityNote)
+        self.assertEqual(self.market.detailRarityNote, "Běžná v kategorii")
+        self.assertFalse(root.findChild(QObject, "detailCategoryLabel").property("visible"))
         for name in ("detailStatToday", "detailStatChange", "detailStatTypical", "detailStatDays"):
             self.assertIsNotNone(root.findChild(QObject, name), name)
         self.assertEqual(root.findChild(QObject, "detailStatDays").property("value"),

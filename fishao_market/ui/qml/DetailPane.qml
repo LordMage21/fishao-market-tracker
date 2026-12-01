@@ -112,6 +112,33 @@ Rectangle {
                     }
                 }
             }
+            Rectangle {
+                objectName: "detailCategoryChip"
+                Layout.alignment: Qt.AlignVCenter
+                implicitWidth: categoryRow.implicitWidth + 16
+                implicitHeight: 28
+                radius: 6
+                color: detail.market.detailFactor < 1 ? "#eef2f8" : Theme.mint
+                border.color: Theme.line
+                Accessible.name: detail.market.detailRarityNote
+                RowLayout {
+                    id: categoryRow
+                    anchors.centerIn: parent
+                    spacing: 6
+                    Label {
+                        objectName: "detailCategoryLabel"
+                        visible: detail.market.detailFactor < 1
+                        text: detail.w.rarity_category; color: Theme.muted
+                        font.pixelSize: 11; font.bold: true
+                    }
+                    Label {
+                        objectName: "detailCategoryRarity"
+                        text: detail.market.detailRarityNote
+                        color: detail.market.detailFactor < 1 ? Theme.blue : Theme.muted
+                        font.pixelSize: 11; font.bold: true
+                    }
+                }
+            }
             Label {
                 Layout.fillWidth: true
                 text: detail.market.history.period
