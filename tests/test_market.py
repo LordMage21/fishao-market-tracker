@@ -3,6 +3,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from datetime import UTC, date, datetime
 from email.utils import format_datetime
 from pathlib import Path
@@ -84,7 +85,7 @@ class SourceTests(unittest.TestCase):
         fish = (
             'fish:[{id:14,name:`Piranha`,rating:4,factor:1,hue:-42,min:11,avg:20,max:40,'
             'locs:[2,10],baits:[],places:[],times:[],dates:[],collections:[],fruitCombos:[]},'
-            '{id:1000,name:`Greenland Shark`,rating:5,factor:1,hue:0,min:1,avg:2,max:3,'
+            '{id:1000,name:`Greenland Shark`,rating:5,factor:.01,hue:0,min:1,avg:2,max:3,'
             'locs:[7],baits:[],places:[],times:[],dates:[],collections:[],fruitCombos:[]}],'
             'locations:[{id:2,name:`Pond`,lock:null},{id:7,name:`Sea`,lock:null},'
             '{id:10,name:`Raft`,lock:{level:100}}]'
@@ -103,10 +104,11 @@ class SourceTests(unittest.TestCase):
             raise AssertionError(url)
 
         with patch("fishao_market.sources._get", side_effect=fake_get) as get:
-            names, meta = fetch_catalog_details()
+            names, meta, factors = fetch_catalog_details()
         self.assertEqual(names[14], ("Piraňa", "Piranha"))
         self.assertEqual(names[1000], ("Žralok", "Greenland Shark"))
         self.assertEqual(meta, {14: (4, 0), 1000: (5, 0)})
+        self.assertEqual(factors, {1000: 0.01})
         self.assertEqual(get.call_count, 4)
         self.assertTrue(all("14" not in call.args[0] and "1000" not in call.args[0]
                             for call in get.call_args_list))
@@ -243,6 +245,22 @@ class StoreTests(unittest.TestCase):
                 self.assertEqual(row.typical, price)
             finally:
                 store.close()
+
+    def test_rarity_prices_are_rewritten_once_for_older_days(self):
+        path = self.folder / "rarity.sqlite3"
+        with closing(Store(path)) as store:
+            # Senegal Bichir is 100x rarer than ordinary 4-star fish.
+            self.assertEqual(store.fish_factors()[606], 0.01)
+            history = store.fish_history(606, 0)
+            self.assertEqual(history.observations[0].price, 16_100)
+            self.assertEqual(store.fish_history(606, 1).observations[0].price, 48_300)
+            self.assertEqual(history.estimate, (6_500, 16_200))
+            store.add_manual(606, "2026-12-01", 0, 500)
+        with closing(Store(path)) as store:
+            # Reopening must not apply the multiplier again.
+            self.assertEqual(store.fish_history(606, 1).observations[0].price, 48_300)
+            self.assertEqual(store.fish_history(606, 0).observations[-1].price, 500)
+            self.assertEqual(store.fish_history(606, 0).estimate, (6_500, 16_200))
 
     def test_deduplication_and_precedence_over_manual(self):
         day = "2026-01-05"
@@ -399,6 +417,34 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(restored.observation(999, "2026-01-06", 1), (540, "wiki"))
         finally:
             restored.close()
+
+    def test_new_fish_rarity_factor_is_kept_and_refreshed(self):
+        self.store.add_catalog_fish(
+            [(999, "Nová ryba", "New fish")], {999: (4, 0)}, "2026-01-06", factors={999: 0.01},
+        )
+        self.assertEqual(self.store.fish_factors()[999], 0.01)
+        self.store.set_fish_factors({999: 0.2})
+        self.assertEqual(self.store.fish_factors()[999], 0.2)
+        self.store.add_tracker_history(TrackerHistory("2026-12-01T12:00:00+00:00", {
+            (999, "2026-11-30"): 10, (999, "2026-12-01"): 10,
+        }))
+        self.assertEqual(self.store.observation(999, "2026-11-30", 0), (50, "tracker"))
+        self.assertEqual(self.store.observation(999, "2026-12-01", 0), (10, "tracker"))
+        backup = self.folder / "factor.json"
+        self.store.export(backup)
+        restored = Store(self.folder / "factor-restored.sqlite3", self.folder / "seed.json")
+        try:
+            restored.restore(backup)
+            self.assertEqual(restored.fish_factors()[999], 0.2)
+            self.assertEqual(restored.observation(999, "2026-11-30", 0), (50, "tracker"))
+        finally:
+            restored.close()
+        self.store.set_fish_factors({999: 1.0})
+        self.assertNotIn(999, self.store.fish_factors())
+        with self.assertRaises(StoreError):
+            self.store.add_catalog_fish(
+                [(998, "Další", "Another")], {998: (4, 0)}, "2026-01-06", factors={999: 0.1},
+            )
 
     def test_snapshot_covering_a_future_added_fish_moves_its_start_day(self):
         self.store.add_market(snapshot("2026-01-05"))

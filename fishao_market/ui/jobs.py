@@ -22,6 +22,7 @@ class Result:
     tracker: str = ""
     custom_config: dict | None = None
     meta: dict | None = None
+    factors: dict | None = None
 
     def note(self, key, **values):
         self.messages.append((key, values))
@@ -59,6 +60,7 @@ def refresh(store, result, *, language=False):
     result.tracker = store.setting("estimates_at")[:10]
     result.custom_config = store.custom_estimate_config()
     result.meta = store.fish_meta()
+    result.factors = store.fish_factors()
     if language:
         result.language = store.setting("language", "cs")
     return result
@@ -106,17 +108,20 @@ def tracker(store, result):
 
 def sync_catalog(store, result):
     try:
-        names, meta = sources.fetch_catalog_details()
+        names, meta, factors = sources.fetch_catalog_details()
     except Exception:
         result.note("sync_failed")
         result.failed = True
         return
     new_ids = sorted(set(names) - store.ids())
     if not new_ids:
+        store.set_fish_factors(factors)
+        result.meta, result.factors = store.fish_meta(), store.fish_factors()
         result.note("sync_empty")
         return
     rows = [(fish_id, names[fish_id][0], names[fish_id][1]) for fish_id in new_ids]
     new_meta = {fish_id: meta[fish_id] for fish_id in new_ids}
+    new_factors = {fish_id: factors[fish_id] for fish_id in new_ids if fish_id in factors}
     today = datetime.now(UTC).date()
     snapshot = None
     added_day = today
@@ -130,7 +135,8 @@ def sync_catalog(store, result):
                 added_day += timedelta(days=1)
             result.note("sync_prices_failed", day=added_day.isoformat())
     try:
-        count = store.add_catalog_fish(rows, new_meta, added_day.isoformat(), snapshot)
+        count = store.add_catalog_fish(rows, new_meta, added_day.isoformat(), snapshot, new_factors)
+        store.set_fish_factors(factors)
         result.note("sync_done", count=count, day=added_day.isoformat())
         if snapshot is not None:
             result.note("sync_prices_done")

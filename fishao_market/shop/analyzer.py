@@ -71,10 +71,12 @@ def build_hud_rows(
     shiny_rows: dict[int, Fish],
     lang: str,
     meta: dict[int, tuple[int, int]] | None = None,
+    factors: dict[int, float] | None = None,
     custom_config: dict | None = None,
 ) -> list[HudRow]:
     """Combine live recognized shop rows with local database statistics."""
     meta = meta or {}
+    factors = factors or {}
     result: list[HudRow] = []
 
     for item in recognized:
@@ -100,10 +102,11 @@ def build_hud_rows(
             range_is_estimate = True
         elif item.fish_id in meta:
             rating, level = meta[item.fish_id]
+            factor = factors.get(item.fish_id, 1.0)
             est = (
-                compute_shiny_estimate(rating, level, custom_config)
+                compute_shiny_estimate(rating, level, custom_config, factor)
                 if item.shiny
-                else compute_custom_estimate(rating, level, custom_config)
+                else compute_custom_estimate(rating, level, custom_config, factor)
             )
             min_price, max_price = est
             range_is_estimate = True

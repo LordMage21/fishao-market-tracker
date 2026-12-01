@@ -22,7 +22,7 @@ class Catalog(QAbstractListModel):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.rows, self.keys, self.visible, self.positions = {}, {}, [], {}
-        self.meta, self.custom_values = {}, {}
+        self.meta, self.factors, self.custom_values = {}, {}, {}
         self.custom_config = default_config()
         self.lang, self.query, self.key, self.desc = "cs", "", "name", False
         self.variant = 0
@@ -139,16 +139,28 @@ class Catalog(QAbstractListModel):
         elif self.visible:
             self.dataChanged.emit(self.index(0), self.index(len(self.visible) - 1), [])
 
+    def set_factors(self, factors):
+        self.factors = dict(factors)
+        self._compute_custom()
+        if self.key == "custom":
+            before = list(self.visible)
+            self._update(set(), preserve=True)
+            if self.visible == before and self.visible:
+                self.dataChanged.emit(self.index(0), self.index(len(self.visible) - 1), [])
+        elif self.visible:
+            self.dataChanged.emit(self.index(0), self.index(len(self.visible) - 1), [])
+
     def _compute_custom(self):
         values = {}
         for fish_id in self.rows:
             meta = self.meta.get(fish_id)
             if meta is None:
                 continue
+            factor = self.factors.get(fish_id, 1.0)
             values[fish_id] = (
-                shiny_estimate(meta[0], meta[1], self.custom_config)
+                shiny_estimate(meta[0], meta[1], self.custom_config, factor)
                 if self.variant
-                else estimate(meta[0], meta[1], self.custom_config)
+                else estimate(meta[0], meta[1], self.custom_config, factor)
             )
         self.custom_values = values
 
