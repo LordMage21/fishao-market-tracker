@@ -334,7 +334,7 @@ def read_tracker_csv(path: Path, expected_ids: set[int]) -> TrackerHistory:
 
 
 def fetch_catalog_details():
-    """Capture names, rarities and lowest location levels from the wiki assets."""
+    """Capture names, rarities, lowest location levels and rarity factors from the wiki assets."""
     page, _, _ = _get(f"{WIKI}/wiki/fish?lang=cz")
     core_asset = re.search(r'href="(/_app/immutable/nodes/2\.[\w-]+\.js)"', page)
     if core_asset is None:
@@ -392,12 +392,19 @@ def fetch_catalog_details():
             levels[int(location_id)] = int(level[1]) if level else 0
 
         meta = {}
+        factors = {}
         positions = list(re.finditer(rf"\{{id:({NUMBER}),name:`", fish_block[1]))
         for index, match in enumerate(positions):
             fish_id = js_int(match[1])
             segment = fish_block[1][match.start():positions[index + 1].start()
                                      if index + 1 < len(positions) else len(fish_block[1])]
             rating = int(re.search(r"rating:(\d+)", segment)[1])
+            factor_match = re.search(r"\bfactor:([0-9]*\.?[0-9]+(?:[eE][+-]?[0-9]+)?)", segment)
+            factor = float(factor_match[1]) if factor_match else 1.0
+            if not 0 < factor <= 1:
+                raise ValueError("Invalid rarity factor")
+            if factor < 1:
+                factors[fish_id] = factor
             locs = re.search(r"locs:\[([^\]]*)\]", segment)
             locations = [int(value) for value in locs[1].split(",") if value.strip()] if locs else []
             # Lucky Raft (level 100) behaves as a base location in Tracker estimates.
@@ -406,7 +413,7 @@ def fetch_catalog_details():
             meta[fish_id] = (rating, min(location_levels) if location_levels else 0)
         if set(meta) != set(names):
             raise ValueError("Incomplete metadata")
-        return names, meta
+        return names, meta, factors
     except (ValueError, TypeError, AttributeError, IndexError) as exc:
         raise SourceError("The wiki catalog format has changed.") from exc
 

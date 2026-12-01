@@ -55,6 +55,7 @@ fishao_market/
   timeline.py               vzorkování dat pro graf
   seed.json                 přibalený offline katalog a snímek trhu
   fish_meta.json            přibalená vzácnost a levely lokací
+  fish_factors.json         přibalená vzácnost v rámci hvězdiček
   tracker-2026-11-26.csv    přibalený archiv Trackeru
   ui/
     app.py                  start aplikace, cesty, --check, logování

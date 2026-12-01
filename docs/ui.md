@@ -35,6 +35,8 @@ importovat Python moduly ani přímo otevírat databázi.
 | `historyLoading` | Načítá se historie detailu. |
 | `fishName`, `otherName` | Názvy otevřené ryby. |
 | `detailRating` | Vzácnost otevřené ryby (1–5, `0` = neznámá). |
+| `detailFactor` | Faktor vzácnosti v kategorii (`1` = běžná, `0,01` = 100× vzácnější). |
+| `detailRarityNote` | Lokalizovaný text do políčka „V kategorii“, např. `100× vzácnější`. |
 | `customConfig`, `customDefaults`, `customModified` | Stav vlastního odhadu. |
 | `wikiCooldown`, `trackerCooldown` | Zbývající sekundy ochrany aktualizací. |
 | `status`, `sourceLine` | Textový stav a datum posledních zdrojů. |
@@ -79,7 +81,7 @@ Model `Catalog` je `QAbstractListModel`. Role:
 | `rarity` | Vzácnost 1–5 pro hvězdy a řazení; `0` znamená neznámou. |
 | `typicalText`, `observedText` | Typická cena a rozpětí. |
 | `estimateText` | Odhad Trackeru (u zářivé varianty násobený trojkou). |
-| `customText` | Vlastní odhad (u zářivé varianty násobený `shiny_factor`). |
+| `customText` | Vlastní odhad (u zářivé varianty násobený `shiny_factor`, u vzácných ryb násobený vzácností v kategorii). |
 | `todayText` | Dnešní cena včetně šipky pohybu. |
 | `changeText` | Procentuální změna vs typická. |
 | `saleText`, `saleHint`, `saleTone` | Skóre nabídky vůči cílové ceně, podklady pro tooltip a zelené zvýraznění od 90 %. |
@@ -112,7 +114,9 @@ Jméno je flexibilní. Vzácnost a typická cena zůstávají viditelné vždy.
 
 - Detail je stránka v hlavním okně, ne samostatné okno.
 - Jedno kliknutí na řádek otevře detail; `×` nebo `Esc` zavře a ponechá výběr.
-- V řádku nad grafem je přepínač varianty, vzácnost v pěti hvězdách a období.
+- V řádku nad grafem je přepínač varianty, vzácnost v pěti hvězdách, políčko
+  **V kategorii** (např. `100× vzácnější`, u běžné ryby jen `Běžná v kategorii`)
+  a období. Vzácnost v kategorii se týká obou variant.
 - Pod tímto řádkem jsou čtyři karty s názvem a hodnotou pod ním: Dnešní cena,
   Proti typické, Typická cena a Počet záznamů. Graf se kvůli nim automaticky
   zmenší.

@@ -107,6 +107,7 @@ class ShopHudService(QObject):
         self._shiny_rows: dict[int, Fish] = {}
         self._matcher: FishMatcher | None = None
         self._meta: dict[int, tuple[int, int]] = {}
+        self._factors: dict[int, float] = {}
         self._custom_config: dict | None = None
         self._lang = "cs"
         self._words: dict[str, str] = {}
@@ -193,6 +194,7 @@ class ShopHudService(QObject):
         lang: str,
         words: dict[str, str],
         meta: dict[int, tuple[int, int]] | None = None,
+        factors: dict[int, float] | None = None,
         custom_config: dict | None = None,
     ) -> None:
         """Keep the HUD synchronized with Market's catalog, prices and language."""
@@ -203,6 +205,8 @@ class ShopHudService(QObject):
         self._words = dict(words)
         if meta is not None:
             self._meta = dict(meta)
+        if factors is not None:
+            self._factors = dict(factors)
         if custom_config is not None:
             self._custom_config = dict(custom_config)
 
@@ -633,6 +637,7 @@ class ShopHudService(QObject):
             self._shiny_rows,
             self._lang,
             self._meta,
+            self._factors,
             self._custom_config,
         )
         qml_rows = [row.to_qml_dict() for row in hud_rows]

@@ -3,8 +3,8 @@ import unittest
 from pathlib import Path
 
 from fishao_market.estimate import (
-    DEFAULT_CONFIG, EstimateError, default_config, estimate, load_meta, normalize_config,
-    shiny_estimate, shiny_price,
+    DEFAULT_CONFIG, EstimateError, default_config, estimate, load_factors, load_meta,
+    normalize_config, rarity_multiplier, shiny_estimate, shiny_price,
 )
 from fishao_market.store import SEED_PATH
 
@@ -63,6 +63,20 @@ class EstimateTests(unittest.TestCase):
         meta = load_meta()
         self.assertEqual(meta[1000], (5, 0))
         self.assertTrue(Path(SEED_PATH).with_name("fish_meta.json").is_file())
+
+    def test_within_rarity_factor_scales_both_bounds(self):
+        factors = load_factors()
+        self.assertEqual(len(factors), 47)
+        self.assertEqual(factors[606], 0.01)
+        self.assertEqual(rarity_multiplier(factors[606]), 100)
+        low, high = estimate(4, 0)
+        self.assertEqual(estimate(4, 0, factor=factors[606]), (low * 100, high * 100))
+        self.assertEqual(shiny_estimate(4, 0, factor=factors[606]),
+                         (shiny_price(low * 100), shiny_price(high * 100)))
+        self.assertEqual(estimate(2, 0, factor=0.2), (40, 100))
+        for invalid in (0, 1.01, True):
+            with self.assertRaises(EstimateError):
+                estimate(2, 0, factor=invalid)
 
 
 if __name__ == "__main__":

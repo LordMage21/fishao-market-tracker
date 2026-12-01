@@ -34,6 +34,8 @@ při vytváření úplně první databáze a zůstává nedotčená.
 | `custom_estimate` | JSON konfigurace vlastního odhadu. |
 | `catalog_added` | JSON mapa `{fish_id: "YYYY-MM-DD"}` pro ryby přidané synchronizací. |
 | `fish_meta_extra` | JSON mapa `{fish_id: [vzácnost, level]}` pro nové ryby. |
+| `fish_factor_extra` | JSON mapa `{fish_id: factor}` pro změny faktoru vůči přibalenému `fish_factors.json`. `1` znamená běžnou rybu. |
+| `rarity_prices_v1` | `1` znamená, že historie už byla jednorázově přepočítána na model vzácnosti v kategorii. |
 | `tracker-month:YYYY-MM` | `1` znamená, že měsíc je uzavřený a znovu se nestahuje. |
 | `tracker-bundle:…` | `1` znamená, že přibalený CSV archiv už byl importován. |
 | `market_start` | Volitelný starší údaj o začátku trhu; validuje se, pokud existuje. |
@@ -48,6 +50,23 @@ při vytváření úplně první databáze a zůstává nedotčená.
   snímek novějšími cenami.
 - Neúplný nebo zastaralý wiki snímek se odmítne a historie zůstane beze změny.
 - V neděli je trh zavřený; „aktuální tržní den“ se bere jako sobota.
+
+### Přepočet historie na vzácnost v kategorii
+
+FishMarket od **1. 12. 2026** oceňuje ryby i podle toho, jak jsou vzácné vůči
+ostatním rybám stejné hvězdičkové kategorie. Aplikace proto při prvním otevření
+starší databáze jednorázově vynásobí všechny ceny a odhady 47 dotčených ryb
+přepočtem `round_half_up(cena / factor)`, ale jen pro dny **do 30. 11. 2026**
+včetně. Ceny od 1. 12. 2026 jsou už v novém modelu a zůstanou beze změny.
+Příznak `rarity_prices_v1` zaručí, že se přepočet nikdy nezopakuje; přenáší se
+i v JSON záloze. Starší záloha bez příznaku se při obnovení přepočítá stejně
+jako databáze.
+
+Přepočet se týká běžné i zářivé varianty a zdrojů `wiki`, `manual` i `tracker`.
+Surová přibalená data v `seed.json` zůstávají ve starém modelu a přepočet
+proběhne až v lokální databázi. Pozdější změna faktoru při synchronizaci už
+historii nepřepisuje; nový faktor se použije pro vlastní odhad a pro ceny
+zapsané od 1. 12. 2026 dál.
 
 ## Odvozené hodnoty v tabulce
 
@@ -91,7 +110,7 @@ Záloha se před obnovením validuje:
 - neprázdný a unikátní katalog,
 - platná ID, ceny, dny, časy a zdroje,
 - jazyk a konfigurace vlastního odhadu,
-- data přidaných ryb a jejich metadata,
+- data přidaných ryb, jejich metadata a faktory vzácnosti,
 - úplnost každého wiki snímku: dvě ceny pro každou rybu, která v daný den
   už byla v katalogu,
 - odhady pouze pro existující ryby.
@@ -105,8 +124,11 @@ Synchronizace je ruční akce z **Data a zálohy → Synchronizace…**:
 
 1. Stáhne aktuální katalogové assety (4 požadavky).
 2. Porovná ID s lokálním katalogem.
-3. Přidá nové ryby, jejich české/anglické názvy, vzácnost a nejnižší level.
-4. Zapíše `catalog_added` a `fish_meta_extra`.
+3. Přidá nové ryby, jejich české/anglické názvy, vzácnost, nejnižší level
+   a faktor vzácnosti v kategorii.
+4. Zapíše `catalog_added`, `fish_meta_extra` a případné změny
+   `fish_factor_extra`. Faktory se obnoví i tehdy, když žádná nová ryba
+   nepřibyla.
 5. Pokud dnes už existuje wiki snímek, zkusí doplnit i dnešní ceny; tím vznikne
    jeden požadavek navíc.
 6. Když se dnešní ceny nepodaří stáhnout, nové ryby se přidají až od dalšího
@@ -156,9 +178,10 @@ Výsledkem je `MarketSnapshot` s cenou pro běžnou i zářivou variantu.
 3. chunk s daty ryb,
 4. české překlady.
 
-Data ryb obsahují názvy, vzácnost, lokace a levely. Level 100 (Lucky Raft) se
-pro odhad bere jako level 0. Pokud se změní minifikace, existuje záložní
-prohledání chunků, ale primární cesta se snaží stáhnout jen potřebné assety.
+Data ryb obsahují názvy, vzácnost, lokace, levely a faktor vzácnosti
+v kategorii (`factor`, výchozí `1`). Level 100 (Lucky Raft) se pro odhad bere
+jako level 0. Pokud se změní minifikace, existuje záložní prohledání chunků,
+ale primární cesta se snaží stáhnout jen potřebné assety.
 
 ### Tracker
 
@@ -185,18 +208,25 @@ Výpočet:
 raw   = global × base[rating] × (1 + level / level_step)
 low   = round_half_up(raw)
 high  = round_half_up(range × raw)
+low  *= 1 / factor
+high *= 1 / factor
 shiny = round_half_up(shiny_factor × low/high)
 ```
 
-Metadata vzácnosti a nejnižšího levelu jsou v `fish_meta.json`. Výchozí
-hodnoty přesně reprodukují všech 615 odhadů Trackeru. Uživatel může konfiguraci
-změnit; ukládá se do databáze i do zálohy a kdykoli ji může obnovit.
+Metadata vzácnosti a nejnižšího levelu jsou v `fish_meta.json`; faktory
+vzácných ryb v `fish_factors.json`. Výchozí hodnoty přesně reprodukují odhady
+Trackeru (u ryb, které Tracker vede). Uživatel může konfiguraci změnit; ukládá
+se do databáze i do zálohy a kdykoli ji může obnovit.
+
+Odhady Trackeru se ukládají už s aplikovaným faktorem, protože je Tracker sám
+započítává. Jednorázový přepočet historie se týká pouze uložených pozorování
+a starých odhadů z doby před 1. 12. 2026.
 
 ## Údržbové skripty
 
 ```powershell
 py -3 -m scripts.capture_seed   # obnoví seed.json z wiki + Trackeru
-py -3 -m scripts.capture_meta   # obnoví fish_meta.json z wiki
+py -3 -m scripts.capture_meta   # obnoví fish_meta.json a fish_factors.json z wiki
 ```
 
 Skripty mění pouze přibalené soubory v repozitáři, ne uživatelskou databázi.

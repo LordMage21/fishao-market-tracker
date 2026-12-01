@@ -33,7 +33,7 @@ QML nikdy nevolá SQLite ani síť přímo. Vidí pouze vlastnosti a sloty objek
 |---|---|
 | `fishao_market/store.py` | SQLite schéma, transakce, importy, export/restore záloh, výpočet statistik a sloupců tabulky. |
 | `fishao_market/sources.py` | Čtení wiki a Trackeru, parsování HTML/JS/CSV, limit velikosti odpovědi, chybové typy. Nikdy nespouští stažené skripty. |
-| `fishao_market/estimate.py` | Vzorec vlastního odhadu, validace konfigurace a načtení `fish_meta.json`. |
+| `fishao_market/estimate.py` | Vzorec vlastního odhadu, vzácnost v kategorii, validace konfigurace a načtení `fish_meta.json` / `fish_factors.json`. |
 | `fishao_market/timeline.py` | Vzorkování historie pro vykreslení grafu (`sample_runs`, `nearest`). `Viewport` je testovaná pomocná utilita; aktuální UI zoom nenabízí, historii posouvá vodorovně. |
 | `fishao_market/text.py` | Společné texty a formátování použitelné i mimo Qt. |
 | `fishao_market/ui/app.py` | Vytvoření `QGuiApplication`, načtení QML, volba databázových cest, `--check`, volitelný log. |
@@ -106,6 +106,10 @@ QML nikdy nevolá SQLite ani síť přímo. Vidí pouze vlastnosti a sloty objek
   variantu násobí (`shiny_factor`, výchozí 3).
 - Katalog se nikdy nemaže; nové ryby se přidávají se datem `catalog_added`,
   aby zůstaly staré snímky validní.
+- Vzácnost v rámci hvězdičkové kategorie je uložená jako `factor` (běžná ryba
+  `1`, stokrát vzácnější `0.01`). Ceny a odhady do 30. 11. 2026 se při prvním
+  otevření starší databáze jednorázově vynásobí `1 / factor`; od 1. 12. 2026
+  už trh používá nový model a data se dál nepřepočítávají.
 
 ## Kde co měnit
 

@@ -5,6 +5,7 @@ from math import floor, isfinite
 from pathlib import Path
 
 META_PATH = Path(__file__).with_name("fish_meta.json")
+FACTORS_PATH = Path(__file__).with_name("fish_factors.json")
 SHINY_FACTOR = 3.0
 DEFAULT_CONFIG = {
     "global": 0.9,
@@ -31,6 +32,24 @@ def _number(value, name, *, positive=True):
     return float(value)
 
 
+def _factor(value):
+    """Validate the wiki's within-rarity spawn factor (1 = an ordinary fish)."""
+    factor = _number(value, "The rarity factor")
+    if factor > 1:
+        raise EstimateError("The rarity factor must be at most 1.")
+    return factor
+
+
+def rarity_multiplier(factor):
+    """How many times rarer the fish is than an ordinary fish of its rarity."""
+    return 1 / _factor(factor)
+
+
+def scale_price(value, factor):
+    """Apply the within-rarity multiplier, rounding half up."""
+    return floor(value / _factor(factor) + 0.5)
+
+
 def normalize_config(value):
     if not isinstance(value, dict):
         raise EstimateError("The estimate configuration must be an object.")
@@ -54,14 +73,14 @@ def normalize_config(value):
     return config
 
 
-def estimate(rating, level, config=None):
+def estimate(rating, level, config=None, factor=1.0):
     if type(rating) is not int or not 1 <= rating <= 5:
         raise EstimateError("Rarity must be between 1 and 5.")
     if type(level) is not int or level < 0:
         raise EstimateError("The location level must be a non-negative integer.")
     config = DEFAULT_CONFIG if config is None else normalize_config(config)
     raw = config["global"] * config["base"][rating - 1] * (1 + level / config["level_step"])
-    return floor(raw + 0.5), floor(raw * config["range"] + 0.5)
+    return scale_price(floor(raw + 0.5), factor), scale_price(floor(raw * config["range"] + 0.5), factor)
 
 
 def shiny_price(value, factor=SHINY_FACTOR):
@@ -69,12 +88,12 @@ def shiny_price(value, factor=SHINY_FACTOR):
     return floor(value * factor + 0.5)
 
 
-def shiny_estimate(rating, level, config=None):
+def shiny_estimate(rating, level, config=None, factor=1.0):
     """Custom estimate for the shiny variant, using the configured multiplier."""
     config = DEFAULT_CONFIG if config is None else normalize_config(config)
-    low, high = estimate(rating, level, config)
-    factor = config["shiny_factor"]
-    return shiny_price(low, factor), shiny_price(high, factor)
+    low, high = estimate(rating, level, config, factor)
+    shiny_factor = config["shiny_factor"]
+    return shiny_price(low, shiny_factor), shiny_price(high, shiny_factor)
 
 
 def load_meta(path=META_PATH):
@@ -94,4 +113,20 @@ def load_meta(path=META_PATH):
         if type(level) is not int or level < 0:
             raise EstimateError("Invalid location level in fish metadata.")
         result[int(raw_id)] = (rating, level)
+    return result
+
+
+def load_factors(path=FACTORS_PATH):
+    """Load the bundled within-rarity factors; ordinary fish are omitted."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeError) as exc:
+        raise EstimateError("The fish rarity factors could not be read.") from exc
+    if not isinstance(data, dict) or data.get("format") != 1 or not isinstance(data.get("fish"), dict):
+        raise EstimateError("Unsupported fish rarity factors.")
+    result = {}
+    for raw_id, value in data["fish"].items():
+        if not isinstance(raw_id, str) or not raw_id.isdecimal():
+            raise EstimateError("Invalid fish rarity factor.")
+        result[int(raw_id)] = _factor(value)
     return result

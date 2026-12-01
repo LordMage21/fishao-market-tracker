@@ -5,7 +5,7 @@ from time import monotonic
 
 from PySide6.QtCore import QObject, Property, QTimer, Qt, QUrl, Signal, Slot
 
-from ..estimate import default_config, estimate, load_meta, normalize_config, shiny_estimate
+from ..estimate import default_config, estimate, load_factors, load_meta, normalize_config, shiny_estimate
 from ..shop.service import ShopHudService
 from ..store import MAX_PRICE, FishHistory, market_day
 from . import jobs
@@ -33,7 +33,12 @@ class Market(QObject):
             self._meta = load_meta()
         except Exception:
             self._meta = {}
+        try:
+            self._factors = load_factors()
+        except Exception:
+            self._factors = {}
         self._list.set_meta(self._meta)
+        self._list.set_factors(self._factors)
         self._custom = default_config()
         self._rows = [], []
         self._lang, self._words = "cs", strings("cs")
@@ -70,6 +75,8 @@ class Market(QObject):
     fishName = Property(str, lambda self: self._name(False), notify=detailChanged)
     otherName = Property(str, lambda self: self._name(True), notify=detailChanged)
     detailRating = Property(int, lambda self: self._detail_rating(), notify=detailChanged)
+    detailFactor = Property(float, lambda self: self._detail_factor(), notify=detailChanged)
+    detailRarityNote = Property(str, lambda self: self._detail_rarity_note(), notify=detailChanged)
     detailStats = Property("QVariantMap", lambda self: self._detail_stats(), notify=detailChanged)
     customConfig = Property("QVariantMap", lambda self: self._custom, notify=customChanged)
     customDefaults = Property("QVariantMap", lambda self: default_config(), constant=True)
@@ -89,6 +96,18 @@ class Market(QObject):
     def _detail_rating(self):
         meta = self._meta.get(self._detail)
         return meta[0] if meta else 0
+
+    def _detail_factor(self):
+        return self._factors.get(self._detail, 1.0)
+
+    def _detail_rarity_note(self):
+        factor = self._detail_factor()
+        if factor >= 1:
+            return self._words["rarity_common_note"]
+        number = f"{1 / factor:g}"
+        if self._lang == "cs":
+            number = number.replace(".", ",")
+        return self._words["rarity_extra_note"].format(multiplier=number)
 
     @staticmethod
     def _tone(value, reference):
@@ -152,7 +171,8 @@ class Market(QObject):
             self._history.set_custom_estimate(self._custom_for(self._detail))
         if self._rows[0]:
             self._shop_hud.update_catalog_data(
-                self._rows[0], self._rows[1], self._lang, self._words, self._meta, self._custom
+                self._rows[0], self._rows[1], self._lang, self._words, self._meta,
+                self._factors, self._custom
             )
         self.customChanged.emit()
 
@@ -160,9 +180,10 @@ class Market(QObject):
         meta = self._meta.get(fish_id)
         if meta is None:
             return None
+        factor = self._factors.get(fish_id, 1.0)
         if self._detail_variant:
-            return shiny_estimate(meta[0], meta[1], self._custom)
-        return estimate(meta[0], meta[1], self._custom)
+            return shiny_estimate(meta[0], meta[1], self._custom, factor)
+        return estimate(meta[0], meta[1], self._custom, factor)
 
     @Slot()
     def syncCatalog(self):
@@ -353,6 +374,9 @@ class Market(QObject):
         if result.meta is not None:
             self._meta = result.meta
             self._list.set_meta(self._meta)
+        if result.factors is not None:
+            self._factors = result.factors
+            self._list.set_factors(self._factors)
         if result.custom_config is not None:
             try:
                 self._apply_custom(result.custom_config)
@@ -373,7 +397,8 @@ class Market(QObject):
                 self.closeDetail()
         if self._rows[0]:
             self._shop_hud.update_catalog_data(
-                self._rows[0], self._rows[1], self._lang, self._words, self._meta, self._custom
+                self._rows[0], self._rows[1], self._lang, self._words, self._meta,
+                self._factors, self._custom
             )
         self.stateChanged.emit()
 

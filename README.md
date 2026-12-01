@@ -40,7 +40,9 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   přesná zářivá cena z wiki má přednost. Odhad Trackeru se pro zářivou variantu
   násobí třemi, vlastní odhad volitelným násobkem (výchozí `3`).
 - Vedle názvu ryby je sloupec **Vzácnost** s pěti hvězdami a lze podle něj
-  řadit. Stejné hvězdy se zobrazují i v detailu nad grafem.
+  řadit. Stejné hvězdy se zobrazují i v detailu nad grafem. Vedle nich je
+  políčko **V kategorii**, které u vzácnějších ryb ukáže např. `100× vzácnější`;
+  u běžné ryby jen `Běžná v kategorii`.
 - **Jedno kliknutí na rybu** otevře její detail s grafem jako stránku v hlavním
   okně. Křížek **×** nebo **Esc** vrátí seznam na stejnou pozici a ryba zůstane
   označená. Při změně řazení se seznam vrátí na začátek, takže neskáče za
@@ -83,17 +85,22 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   raw  = 0,9 × základ[vzácnost] × (1 + nejnižší_level_lokace / 40)
   low  = round_half_up(raw)
   high = round_half_up(2,5 × raw)
-  shiny = round_half_up(shiny_factor × low/high)
+  nízká = round_half_up(low / factor)
+  vysoká = round_half_up(high / factor)
+  shiny = round_half_up(shiny_factor × nízká/vysoká)
   ```
 
   Základy jsou `3, 9, 24, 72, 240` pro 1★–5★. Vzácnost a nejnižší level
-  lokace jsou přibalené z wiki, takže výpočet funguje offline a výchozí vzorec
-  reprodukuje všech 615 odhadů Trackeru. Tlačítkem **Vlastní odhad** můžeš
-  změnit globální koeficient (výchozí `0,9`), základy, krok levelu, násobek
-  horní hranice a násobek zářivé ceny (výchozí `3`). Odhad Trackeru se pro
-  zářivou variantu násobí třemi, vlastní odhad používá tento volitelný násobek.
-  **Obnovit výchozí** vrátí přesně Tracker vzorec a nechá dialog otevřený
-  s vyplněnými hodnotami. Nastavení se ukládá i do JSON zálohy.
+  lokace jsou přibalené z wiki, takže výpočet funguje offline. `factor` je
+  vzácnost v rámci hvězdičkové kategorie z wiki: `1` pro běžnou rybu, `0,01`
+  pro stokrát vzácnější. Pro 47 takových ryb se obě hranice vynásobí
+  `1 / factor`. Výchozí vzorec tak reprodukuje odhady Trackeru. Tlačítkem
+  **Vlastní odhad** můžeš změnit globální koeficient (výchozí `0,9`), základy,
+  krok levelu, násobek horní hranice a násobek zářivé ceny (výchozí `3`).
+  Odhad Trackeru se pro zářivou variantu násobí třemi, vlastní odhad používá
+  tento volitelný násobek. **Obnovit výchozí** vrátí přesně Tracker vzorec
+  a nechá dialog otevřený s vyplněnými hodnotami. Nastavení se ukládá i do
+  JSON zálohy.
 - **Herní HUD (Fishmarket):** tlačítko **Herní HUD** v horní liště HUD připraví,
   ale obrazovku ještě nesnímá. Snímání spustíš a zastavíš globální zkratkou
   **`Ctrl+Alt+H`**: přijdeš k Johnovi, stiskneš zkratku a jakmile otevřeš obchod
@@ -166,10 +173,10 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
 - **Data a zálohy → Synchronizace…** otevře dialog pro ruční obnovu katalogu.
   Aktuálně umí **přidat nové ryby z wiki**. Stáhne katalogová data jednou
   (několik požadavků na assety, nikdy ne po jednotlivých rybách), přidá nové
-  ryby s názvy, vzácností a levelem a zachová stávající historii. Pokud dnes
-  existuje wiki snímek, synchronizace rovnou doplní i dnešní ceny, aby snímek
-  zůstal úplný. Ryby, které Tracker ještě nezná, dostanou vlastní odhad a
-  neblokují aktualizaci odhadů Trackeru.
+  ryby s názvy, vzácností, levelem a vzácností v kategorii a zachová stávající
+  historii. Pokud dnes existuje wiki snímek, synchronizace rovnou doplní i
+  dnešní ceny, aby snímek zůstal úplný. Ryby, které Tracker ještě nezná,
+  dostanou vlastní odhad a neblokují aktualizaci odhadů Trackeru.
 - **Data a zálohy → Exportovat zálohu** uloží celý katalog, odhady, jednotlivé denní
   ceny i nastavení do JSON. **Obnovit ze zálohy** nahradí data až po potvrzení
   a ověření zálohy. Databáze se jmenuje `fishao.sqlite3`; starší databázi
@@ -180,11 +187,13 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
 
 Základ aplikace obsahuje 615 názvů z [wiki remaku](https://www.fishao.net/wiki/fish),
 615 odhadů z [FISHAO Trackeru](https://fishao-tracker.cz/), přibalená metadata
-vzácnosti a lokací pro vlastní odhad a jeden snímek
-[Marketu remaku](https://www.fishao.net/wiki/market) z 26. 11. 2026. Úplná
-historie se buduje místně; minulá data se nedopočítávají ze změny v procentech.
-Pokud některý web změní formát nebo katalog, uložená data zůstávají dostupná,
-ale čtečku může být potřeba upravit.
+vzácnosti a lokací pro vlastní odhad, 47 faktorů vzácnějších ryb a jeden snímek
+[Marketu remaku](https://www.fishao.net/wiki/market) z 26. 11. 2026. Při prvním
+otevření starší databáze aplikace jednorázově přepočítá ceny a odhady těchto
+47 ryb do 30. 11. 2026 včetně; od 1. 12. 2026 už trh používá nový model a uložené
+ceny se dál nemění. Úplná historie se buduje místně; minulá data se nedopočítávají
+ze změny v procentech. Pokud některý web změní formát nebo katalog, uložená data
+zůstávají dostupná, ale čtečku může být potřeba upravit.
 
 ## Požadavky na veřejné zdroje
 
