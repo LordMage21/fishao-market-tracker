@@ -276,27 +276,34 @@ class UiTests(unittest.TestCase):
             self.assertEqual(self.market.wikiCooldown, 60)
             self.market.updateFrom("wiki")
             self.assertEqual(calls, ["wiki"])
-            self.market.updateFrom("tracker")
+            self.market.loadTracker(True, True)
             self.assertEqual(calls, ["wiki", "tracker"])
             self.assertEqual(self.market.trackerCooldown, 60)
             now[0] += 30
             self.market._tick_cooldowns()
             self.assertEqual((self.market.wikiCooldown, self.market.trackerCooldown), (30, 30))
-            self.market.syncCatalog()
+            self.market.syncCatalog(True, False)
             self.assertEqual(calls, ["wiki", "tracker"])
             now[0] += 31
             self.market._tick_cooldowns()
             self.assertEqual((self.market.wikiCooldown, self.market.trackerCooldown), (0, 0))
-            self.market.syncCatalog()
+            self.market.syncCatalog(True, False)
             self.assertEqual(calls, ["wiki", "tracker", "sync_catalog"])
             self.assertEqual(self.market.wikiCooldown, 60)
+            self.market.loadTracker(False, True)
+            self.assertEqual(calls, ["wiki", "tracker", "sync_catalog", "tracker"])
+            self.assertEqual(self.market.trackerCooldown, 60)
+            self.market.loadTracker(False, True)
+            self.assertEqual(calls, ["wiki", "tracker", "sync_catalog", "tracker"])
 
     def test_sync_catalog_adds_new_fish(self):
         jobs.prepare(self.database, self.classic)
         names = {9999: ("Nová ryba", "New fish")}
         meta = {9999: (5, 0)}
         factors = {606: 0.01, 9999: 0.5}
-        with patch("fishao_market.sources.fetch_catalog_details", return_value=(names, meta, factors)):
+        baits = {9999: ("fish", "lures")}
+        with patch("fishao_market.sources.fetch_catalog_details",
+                   return_value=(names, meta, factors, baits)):
             result = jobs.run_job(self.database, "sync_catalog", ())
         self.assertFalse(result.failed)
         self.assertIn("sync_done", [key for key, _ in result.messages])
@@ -306,6 +313,7 @@ class UiTests(unittest.TestCase):
             self.assertEqual(store.fish_meta()[9999], (5, 0))
             self.assertEqual(store.fish_factors()[9999], 0.5)
             self.assertEqual(store.fish_factors()[606], 0.01)
+            self.assertEqual(store.fish_baits()[9999], ("fish", "lures"))
             row = {item.id: item for item in store.summaries(0)}[9999]
             self.assertEqual(row.days, 0)
 
@@ -325,6 +333,44 @@ class UiTests(unittest.TestCase):
             self.assertEqual(rows[14].estimate, (8, 20))
             self.assertIsNone(rows[9999].estimate)
 
+    def test_sync_catalog_updates_existing_fish_without_touching_history(self):
+        jobs.prepare(self.database, self.classic)
+        with closing(Store(self.database, read_only=True)) as store:
+            before = store.fish_history(17, 0).observations
+        names = {17: ("Hořavka nová", "New bitterling")}
+        meta = {17: (3, 20)}
+        baits = {17: ("dough",)}
+        with patch("fishao_market.sources.fetch_catalog_details",
+                   return_value=(names, meta, {}, baits)):
+            result = jobs.run_job(self.database, "sync_catalog", (False, True))
+        self.assertFalse(result.failed)
+        self.assertEqual(dict(result.messages)["sync_updated"], {"count": 1})
+        with closing(Store(self.database, read_only=True)) as store:
+            self.assertEqual(store.fish_history(17, 0).observations, before)
+            self.assertEqual({row.id: row for row in store.summaries(0)}[17].name_cs, "Hořavka nová")
+            self.assertEqual(store.fish_meta()[17], (3, 20))
+            self.assertEqual(store.fish_baits()[17], ("dough",))
+
+    def test_tracker_options_only_request_selected_parts(self):
+        jobs.prepare(self.database, self.classic)
+        stamp = "2026-11-26T12:00:00+00:00"
+        with closing(Store(self.database, read_only=True)) as store:
+            ids = store.ids()
+        with patch("fishao_market.sources.fetch_tracker_history",
+                   return_value=TrackerHistory(stamp, {})) as history, \
+             patch("fishao_market.sources.fetch_estimates") as estimates:
+            result = jobs.run_job(self.database, "tracker", (True, False))
+            self.assertFalse(result.failed)
+            history.assert_called_once()
+            estimates.assert_not_called()
+        with patch("fishao_market.sources.fetch_estimates",
+                   return_value=Estimates(stamp, {i: (6, 24) for i in ids})) as estimates, \
+             patch("fishao_market.sources.fetch_tracker_history") as history:
+            result = jobs.run_job(self.database, "tracker", (False, True))
+            self.assertFalse(result.failed)
+            estimates.assert_called_once()
+            history.assert_not_called()
+
     def test_sync_catalog_defers_new_fish_when_today_prices_fail(self):
         jobs.prepare(self.database, self.classic)
         with closing(Store(self.database)) as store:
@@ -335,7 +381,7 @@ class UiTests(unittest.TestCase):
             ))
         with patch("fishao_market.ui.jobs.datetime", FridayDatetime), \
              patch("fishao_market.sources.fetch_catalog_details",
-                   return_value=({9999: ("Nová ryba", "New fish")}, {9999: (5, 0)}, {})), \
+                   return_value=({9999: ("Nová ryba", "New fish")}, {9999: (5, 0)}, {}, {})), \
              patch("fishao_market.sources.fetch_market", side_effect=SourceError("offline")):
             result = jobs.run_job(self.database, "sync_catalog", ())
         self.assertFalse(result.failed)
@@ -411,6 +457,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(self.market.detailRating, 4)
         self.assertAlmostEqual(self.market.detailFactor, 0.01)
         self.assertEqual(self.market.detailRarityNote, "100× vzácnější")
+        self.assertEqual(self.market.detailBaits, "Ryba, Hmyz")
         self.assertEqual(self.market.history.data.estimate, (6_500, 16_200))
         custom = self.market.catalog.custom_values[606]
         self.assertEqual(custom, (6_500, 16_200))
@@ -529,7 +576,7 @@ class UiTests(unittest.TestCase):
         with patch("fishao_market.sources.fetch_tracker_history", side_effect=slow_fetch), \
              patch("fishao_market.sources.fetch_estimates", side_effect=lambda ids, optional=(): release.wait(5) or Estimates(
                  "2026-11-26T12:00:00+00:00", {i: (6, 24) for i in ids})):
-            self.market.updateFrom("tracker")
+            self.market.loadTracker(True, True)
             self.assertTrue(started.wait(5))
             self.assertTrue(self.market.busy)
             # The UI thread is free while the network worker sleeps.
@@ -597,13 +644,19 @@ class UiTests(unittest.TestCase):
         self.assertIsNotNone(root.findChild(QObject, "customDialog"))
         self.assertIsNotNone(root.findChild(QObject, "syncDialog"))
         self.assertIsNotNone(root.findChild(QObject, "syncCooldown"))
-        for name in ("wikiAction", "trackerAction", "customAction"):
+        self.assertIsNotNone(root.findChild(QObject, "syncUpdateFish"))
+        self.assertIsNotNone(root.findChild(QObject, "trackerDialog"))
+        self.assertIsNotNone(root.findChild(QObject, "trackerCooldown"))
+        self.assertIsNotNone(root.findChild(QObject, "trackerHistory"))
+        self.assertIsNotNone(root.findChild(QObject, "trackerEstimates"))
+        self.assertIsNotNone(root.findChild(QObject, "trackerOpen"))
+        for name in ("wikiAction", "customAction"):
             self.assertIsNotNone(root.findChild(QObject, name), name)
+        self.assertIsNone(root.findChild(QObject, "trackerAction"))
         self.assertIsNotNone(root.findChild(QObject, "todayHeading"))
         self.assertIsNotNone(root.findChild(QObject, "saleHeading"))
         self.assertIsNotNone(root.findChild(QObject, "changeHeading"))
         wiki = root.findChild(QObject, "wikiAction")
-        tracker = root.findChild(QObject, "trackerAction")
         variant = root.findChild(QObject, "variantSwitch")
         actions = root.findChild(QObject, "catalogActions")
         self.assertIsNotNone(variant)
@@ -623,7 +676,7 @@ class UiTests(unittest.TestCase):
             APP.processEvents()
             self.assertFalse(wiki.property("enabled"))
             self.assertEqual(wiki.property("text"), "Wiki za 60 s")
-            self.assertTrue(tracker.property("enabled"))
+            self.assertTrue(root.findChild(QObject, "trackerOpen").property("enabled"))
             now[0] += 30
             self.market._tick_cooldowns()
             APP.processEvents()
@@ -662,6 +715,9 @@ class UiTests(unittest.TestCase):
         self.assertEqual(category.property("text"), self.market.detailRarityNote)
         self.assertEqual(self.market.detailRarityNote, "Běžná v kategorii")
         self.assertFalse(root.findChild(QObject, "detailCategoryLabel").property("visible"))
+        baits = root.findChild(QObject, "detailBaits")
+        self.assertIsNotNone(baits)
+        self.assertEqual(baits.property("text"), self.market.detailBaits)
         for name in ("detailStatToday", "detailStatChange", "detailStatTypical", "detailStatDays"):
             self.assertIsNotNone(root.findChild(QObject, name), name)
         self.assertEqual(root.findChild(QObject, "detailStatDays").property("value"),

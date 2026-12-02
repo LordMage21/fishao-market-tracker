@@ -23,6 +23,7 @@ class Result:
     custom_config: dict | None = None
     meta: dict | None = None
     factors: dict | None = None
+    baits: dict | None = None
 
     def note(self, key, **values):
         self.messages.append((key, values))
@@ -61,6 +62,7 @@ def refresh(store, result, *, language=False):
     result.custom_config = store.custom_estimate_config()
     result.meta = store.fish_meta()
     result.factors = store.fish_factors()
+    result.baits = store.fish_baits()
     if language:
         result.language = store.setting("language", "cs")
     return result
@@ -71,78 +73,102 @@ def add_bundle(store):
     return store.add_tracker_history(snapshot, bundled=True)
 
 
-def tracker(store, result):
+def tracker(store, result, history_enabled=True, estimates_enabled=True):
     # Independent results: losing the archive must not discard new estimates, or vice versa.
     ids, months = store.ids(), store.tracker_archived_months()
     optional = store.catalog_added_ids() & ids
     success = False
     with ThreadPoolExecutor(max_workers=2) as network:
-        history = network.submit(sources.fetch_tracker_history, ids, months)
-        estimates = network.submit(sources.fetch_estimates, ids, optional)
-        try:
-            snapshot = history.result()
-            report = store.add_tracker_history(snapshot)
-            result.note("tracker_history_done", count=report.added, conflicts=report.conflicts + snapshot.ambiguous,
-                        unknown=snapshot.unknown)
-            if snapshot.interruption:
-                result.note("tracker_history_partial")
-                if getattr(snapshot.interruption, "status", None) == 429:
-                    result.note("tracker_history_quota")
-            success = True
-        except Exception as exc:
-            result.note("tracker_history_quota" if getattr(exc, "status", None) == 429 else "tracker_history_failed")
-        if not store.has_tracker_bundle():
+        history = (
+            network.submit(sources.fetch_tracker_history, ids, months)
+            if history_enabled else None
+        )
+        estimates = (
+            network.submit(sources.fetch_estimates, ids, optional)
+            if estimates_enabled else None
+        )
+        if history is not None:
             try:
-                result.note("tracker_bundle_done", count=add_bundle(store).added)
+                snapshot = history.result()
+                report = store.add_tracker_history(snapshot)
+                result.note("tracker_history_done", count=report.added,
+                            conflicts=report.conflicts + snapshot.ambiguous,
+                            unknown=snapshot.unknown)
+                if snapshot.interruption:
+                    result.note("tracker_history_partial")
+                    if getattr(snapshot.interruption, "status", None) == 429:
+                        result.note("tracker_history_quota")
+                success = True
+            except Exception as exc:
+                result.note("tracker_history_quota" if getattr(exc, "status", None) == 429
+                            else "tracker_history_failed")
+            if not store.has_tracker_bundle():
+                try:
+                    result.note("tracker_bundle_done", count=add_bundle(store).added)
+                    success = True
+                except Exception:
+                    result.note("tracker_bundle_failed")
+        if estimates is not None:
+            try:
+                store.set_estimates(estimates.result())
+                result.note("tracker_estimates_done")
                 success = True
             except Exception:
-                result.note("tracker_bundle_failed")
-        try:
-            store.set_estimates(estimates.result())
-            result.note("tracker_estimates_done")
-            success = True
-        except Exception:
-            result.note("tracker_estimates_failed")
+                result.note("tracker_estimates_failed")
     result.failed = not success
 
 
-def sync_catalog(store, result):
+def sync_catalog(store, result, add_new=True, update_existing=False):
+    if not add_new and not update_existing:
+        result.note("sync_none")
+        result.failed = True
+        return
     try:
-        names, meta, factors = sources.fetch_catalog_details()
+        names, meta, factors, baits = sources.fetch_catalog_details()
     except Exception:
         result.note("sync_failed")
         result.failed = True
         return
-    new_ids = sorted(set(names) - store.ids())
-    if not new_ids:
-        store.set_fish_factors(factors)
-        result.meta, result.factors = store.fish_meta(), store.fish_factors()
+    known = store.ids()
+    new_ids = sorted(set(names) - known) if add_new else []
+    update_ids = (set(names) & known) if update_existing else set()
+    if add_new and not new_ids:
         result.note("sync_empty")
-        return
-    rows = [(fish_id, names[fish_id][0], names[fish_id][1]) for fish_id in new_ids]
-    new_meta = {fish_id: meta[fish_id] for fish_id in new_ids}
-    new_factors = {fish_id: factors[fish_id] for fish_id in new_ids if fish_id in factors}
-    today = datetime.now(UTC).date()
-    snapshot = None
-    added_day = today
-    if store.has_wiki_day(today.isoformat()):
+    if new_ids:
+        rows = [(fish_id, names[fish_id][0], names[fish_id][1]) for fish_id in new_ids]
+        new_meta = {fish_id: meta[fish_id] for fish_id in new_ids}
+        new_factors = {fish_id: factors[fish_id] for fish_id in new_ids if fish_id in factors}
+        new_baits = {fish_id: baits[fish_id] for fish_id in new_ids if fish_id in baits}
+        today = datetime.now(UTC).date()
+        snapshot = None
+        added_day = today
+        if store.has_wiki_day(today.isoformat()):
+            try:
+                snapshot = sources.fetch_market(known | set(new_ids))
+            except (sources.MarketClosed, sources.SourceError):
+                # Keep today's complete snapshot valid; the new fish start later.
+                added_day = today + timedelta(days=1)
+                while added_day.weekday() == 6:
+                    added_day += timedelta(days=1)
+                result.note("sync_prices_failed", day=added_day.isoformat())
         try:
-            snapshot = sources.fetch_market(store.ids() | set(new_ids))
-        except (sources.MarketClosed, sources.SourceError):
-            # Keep today's complete snapshot valid; the new fish start later.
-            added_day = today + timedelta(days=1)
-            while added_day.weekday() == 6:
-                added_day += timedelta(days=1)
-            result.note("sync_prices_failed", day=added_day.isoformat())
-    try:
-        count = store.add_catalog_fish(rows, new_meta, added_day.isoformat(), snapshot, new_factors)
-        store.set_fish_factors(factors)
-        result.note("sync_done", count=count, day=added_day.isoformat())
-        if snapshot is not None:
-            result.note("sync_prices_done")
-    except Exception:
-        result.note("sync_failed")
-        result.failed = True
+            count = store.add_catalog_fish(
+                rows, new_meta, added_day.isoformat(), snapshot, new_factors, new_baits,
+            )
+            result.note("sync_done", count=count, day=added_day.isoformat())
+            if snapshot is not None:
+                result.note("sync_prices_done")
+        except Exception:
+            result.note("sync_failed")
+            result.failed = True
+            return
+    if update_ids:
+        try:
+            count = store.update_catalog_fish(names, meta, factors, baits, update_ids)
+            result.note("sync_updated", count=count)
+        except Exception:
+            result.note("sync_failed")
+            result.failed = True
 
 
 def run_job(path: Path, action: str, args: tuple) -> Result:
@@ -160,7 +186,8 @@ def run_job(path: Path, action: str, args: tuple) -> Result:
                 result.note("custom_reset")
             return result
         if action == "sync_catalog":
-            sync_catalog(store, result)
+            add_new, update_existing = args if args else (True, False)
+            sync_catalog(store, result, add_new, update_existing)
             return refresh(store, result)
         if action == "export":
             store.export(Path(args[0]))
@@ -194,7 +221,8 @@ def run_job(path: Path, action: str, args: tuple) -> Result:
             result.note("wiki_updated" if had_day else "wiki_done",
                         day=snapshot.day, count=len(snapshot.prices))
         elif action == "tracker":
-            tracker(store, result)
+            history, estimates = args if args else (True, True)
+            tracker(store, result, history, estimates)
         elif action == "manual":
             fish, day, shiny, amount, replace = args
             existing = store.observation(fish, day, shiny)

@@ -1,0 +1,2396 @@
+{
+ "format": 1,
+ "source": "https://www.fishao.net/wiki/fish",
+ "captured": "2026-12-02",
+ "fish": {
+  "14": [
+   "fish",
+   "meat",
+   "vegetal",
+   "insects"
+  ],
+  "15": [
+   "fish",
+   "lures"
+  ],
+  "16": [
+   "fish",
+   "dough",
+   "vegetal",
+   "insects"
+  ],
+  "17": [
+   "dough",
+   "insects"
+  ],
+  "18": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "20": [
+   "insects",
+   "dough",
+   "vegetal",
+   "lures"
+  ],
+  "22": [
+   "fish"
+  ],
+  "28": [
+   "dough",
+   "vegetal",
+   "insects"
+  ],
+  "32": [
+   "fish",
+   "meat",
+   "vegetal",
+   "insects",
+   "dough"
+  ],
+  "33": [
+   "fish"
+  ],
+  "34": [
+   "fish",
+   "lures"
+  ],
+  "35": [
+   "fish",
+   "insects"
+  ],
+  "36": [
+   "fish"
+  ],
+  "37": [
+   "dough",
+   "vegetal",
+   "insects"
+  ],
+  "38": [
+   "fish",
+   "insects"
+  ],
+  "40": [
+   "insects",
+   "dough",
+   "vegetal"
+  ],
+  "41": [
+   "fish",
+   "lures"
+  ],
+  "42": [
+   "fish",
+   "meat",
+   "insects"
+  ],
+  "43": [
+   "insects"
+  ],
+  "44": [
+   "fish",
+   "lures"
+  ],
+  "45": [
+   "fish",
+   "lures"
+  ],
+  "46": [
+   "dough",
+   "vegetal",
+   "insects"
+  ],
+  "47": [
+   "fish",
+   "meat",
+   "shark"
+  ],
+  "48": [
+   "fish"
+  ],
+  "49": [
+   "fish",
+   "lures"
+  ],
+  "50": [
+   "fish"
+  ],
+  "51": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "52": [
+   "fish",
+   "lures"
+  ],
+  "54": [
+   "fish",
+   "insects"
+  ],
+  "55": [
+   "dough",
+   "insects"
+  ],
+  "56": [
+   "dough",
+   "insects"
+  ],
+  "57": [
+   "dough",
+   "insects"
+  ],
+  "58": [
+   "fish",
+   "lures",
+   "dough",
+   "insects"
+  ],
+  "59": [
+   "fish",
+   "lures"
+  ],
+  "60": [
+   "fish",
+   "lures"
+  ],
+  "61": [
+   "fish",
+   "lures"
+  ],
+  "62": [
+   "meat",
+   "shark"
+  ],
+  "63": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "64": [
+   "dough",
+   "insects"
+  ],
+  "65": [
+   "lures",
+   "insects"
+  ],
+  "66": [
+   "dough",
+   "insects"
+  ],
+  "67": [
+   "insects"
+  ],
+  "68": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "69": [
+   "fish",
+   "meat"
+  ],
+  "70": [
+   "dough",
+   "insects"
+  ],
+  "71": [
+   "dough",
+   "insects"
+  ],
+  "72": [
+   "fish",
+   "insects"
+  ],
+  "73": [
+   "vegetal",
+   "insects"
+  ],
+  "74": [
+   "fish",
+   "dough",
+   "insects"
+  ],
+  "75": [
+   "fish",
+   "lures",
+   "barracuda"
+  ],
+  "76": [
+   "fish",
+   "lures"
+  ],
+  "77": [
+   "fish",
+   "lures"
+  ],
+  "80": [
+   "fish"
+  ],
+  "81": [
+   "fish",
+   "lures"
+  ],
+  "82": [
+   "fish",
+   "insects"
+  ],
+  "83": [
+   "dough",
+   "insects"
+  ],
+  "84": [
+   "fish",
+   "lures"
+  ],
+  "85": [
+   "fish",
+   "insects"
+  ],
+  "86": [
+   "dough",
+   "insects"
+  ],
+  "87": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "88": [
+   "fish",
+   "insects"
+  ],
+  "89": [
+   "fish",
+   "lures"
+  ],
+  "90": [
+   "fish",
+   "dough",
+   "insects"
+  ],
+  "91": [
+   "fish",
+   "dough",
+   "insects"
+  ],
+  "92": [
+   "dough",
+   "insects"
+  ],
+  "93": [
+   "fish",
+   "meat",
+   "vegetal",
+   "insects",
+   "dough"
+  ],
+  "94": [
+   "fish"
+  ],
+  "95": [
+   "vegetal",
+   "insects"
+  ],
+  "96": [
+   "fish",
+   "insects"
+  ],
+  "97": [
+   "fish",
+   "meat",
+   "vegetal",
+   "insects",
+   "dough"
+  ],
+  "98": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "99": [
+   "fish",
+   "insects"
+  ],
+  "100": [
+   "insects"
+  ],
+  "101": [
+   "fish",
+   "meat",
+   "vegetal",
+   "insects",
+   "dough"
+  ],
+  "102": [
+   "vegetal",
+   "dough"
+  ],
+  "105": [
+   "dough",
+   "vegetal",
+   "insects"
+  ],
+  "107": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "108": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "109": [
+   "fish",
+   "lures"
+  ],
+  "110": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "111": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "112": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "113": [
+   "dough",
+   "insects"
+  ],
+  "114": [
+   "dough",
+   "insects"
+  ],
+  "115": [
+   "fish"
+  ],
+  "116": [
+   "dough",
+   "vegetal",
+   "insects"
+  ],
+  "117": [
+   "insects"
+  ],
+  "118": [
+   "fish",
+   "lures"
+  ],
+  "119": [
+   "fish",
+   "insects"
+  ],
+  "120": [
+   "fish",
+   "vegetal",
+   "dough"
+  ],
+  "121": [
+   "dough",
+   "insects"
+  ],
+  "122": [
+   "fish",
+   "meat",
+   "shark"
+  ],
+  "123": [
+   "fish"
+  ],
+  "124": [
+   "fish",
+   "insects"
+  ],
+  "125": [
+   "fish",
+   "insects"
+  ],
+  "126": [
+   "dough",
+   "insects"
+  ],
+  "127": [
+   "fish",
+   "meat",
+   "vegetal",
+   "insects",
+   "dough"
+  ],
+  "128": [
+   "fish",
+   "lures",
+   "dough",
+   "insects"
+  ],
+  "129": [
+   "fish",
+   "lures",
+   "meat"
+  ],
+  "130": [
+   "fish",
+   "lures"
+  ],
+  "131": [
+   "hook"
+  ],
+  "132": [
+   "fish",
+   "insects"
+  ],
+  "133": [
+   "dough",
+   "vegetal"
+  ],
+  "134": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "135": [
+   "fish",
+   "lures"
+  ],
+  "136": [
+   "fish",
+   "lures"
+  ],
+  "137": [
+   "fish",
+   "lures"
+  ],
+  "138": [
+   "dough",
+   "vegetal",
+   "insects"
+  ],
+  "139": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "140": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "141": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "142": [
+   "fish",
+   "lures"
+  ],
+  "143": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "144": [
+   "fish",
+   "lures"
+  ],
+  "145": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "146": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "147": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "148": [
+   "vegetal",
+   "insects"
+  ],
+  "149": [
+   "fish",
+   "vegetal",
+   "dough",
+   "insects"
+  ],
+  "150": [
+   "fish",
+   "lures",
+   "dough",
+   "insects"
+  ],
+  "151": [
+   "fish",
+   "lures",
+   "dough",
+   "insects"
+  ],
+  "152": [
+   "fish",
+   "lures",
+   "dough",
+   "insects"
+  ],
+  "154": [
+   "fish"
+  ],
+  "155": [
+   "fish"
+  ],
+  "156": [
+   "insects"
+  ],
+  "157": [
+   "vegetal",
+   "insects"
+  ],
+  "158": [
+   "fish",
+   "insects"
+  ],
+  "159": [
+   "fish",
+   "insects"
+  ],
+  "160": [
+   "fish",
+   "insects"
+  ],
+  "161": [
+   "insects"
+  ],
+  "162": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "164": [
+   "vegetal",
+   "insects"
+  ],
+  "165": [
+   "fish",
+   "dough",
+   "vegetal",
+   "insects",
+   "lures"
+  ],
+  "166": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "167": [
+   "fish",
+   "meat",
+   "insects",
+   "vegetal",
+   "dough"
+  ],
+  "168": [
+   "dough",
+   "vegetal",
+   "insects"
+  ],
+  "169": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "170": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "171": [
+   "vegetal",
+   "dough"
+  ],
+  "172": [
+   "hook"
+  ],
+  "173": [
+   "fish",
+   "insects"
+  ],
+  "174": [
+   "dough",
+   "vegetal"
+  ],
+  "175": [
+   "vegetal"
+  ],
+  "176": [
+   "fish",
+   "insects"
+  ],
+  "177": [
+   "fish",
+   "meat",
+   "vegetal",
+   "insects",
+   "dough"
+  ],
+  "179": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "180": [
+   "dough",
+   "insects"
+  ],
+  "181": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "182": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "183": [
+   "fish",
+   "lures"
+  ],
+  "184": [
+   "dough",
+   "insects"
+  ],
+  "185": [
+   "fish"
+  ],
+  "187": [
+   "fish",
+   "meat",
+   "vegetal",
+   "insects",
+   "dough"
+  ],
+  "188": [
+   "dough",
+   "vegetal",
+   "insects"
+  ],
+  "189": [
+   "fish",
+   "insects"
+  ],
+  "190": [
+   "dough",
+   "insects"
+  ],
+  "191": [
+   "vegetal",
+   "dough"
+  ],
+  "192": [
+   "dough",
+   "vegetal",
+   "insects"
+  ],
+  "193": [
+   "dough",
+   "vegetal"
+  ],
+  "194": [
+   "fish",
+   "meat",
+   "vegetal",
+   "insects",
+   "dough"
+  ],
+  "195": [
+   "vegetal",
+   "insects",
+   "dough"
+  ],
+  "196": [
+   "fish",
+   "dough",
+   "vegetal",
+   "insects"
+  ],
+  "197": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "198": [
+   "dough",
+   "insects"
+  ],
+  "199": [
+   "fish",
+   "insects"
+  ],
+  "200": [
+   "fish",
+   "insects"
+  ],
+  "201": [
+   "fish",
+   "insects"
+  ],
+  "202": [
+   "fish",
+   "meat",
+   "vegetal",
+   "insects",
+   "dough"
+  ],
+  "203": [
+   "fish",
+   "meat"
+  ],
+  "204": [
+   "fish",
+   "lures"
+  ],
+  "205": [
+   "fish",
+   "meat",
+   "shark"
+  ],
+  "206": [
+   "fish",
+   "insects"
+  ],
+  "207": [
+   "insects"
+  ],
+  "208": [
+   "fish"
+  ],
+  "209": [
+   "fish",
+   "insects",
+   "dough",
+   "lures"
+  ],
+  "210": [
+   "fish",
+   "insects",
+   "dough"
+  ],
+  "211": [
+   "fish",
+   "insects",
+   "vegetal",
+   "dough",
+   "meat"
+  ],
+  "212": [
+   "insects"
+  ],
+  "213": [
+   "insects"
+  ],
+  "214": [
+   "fish",
+   "insects",
+   "lures"
+  ],
+  "215": [
+   "fish"
+  ],
+  "216": [
+   "dough"
+  ],
+  "217": [
+   "dough",
+   "insects",
+   "vegetal"
+  ],
+  "218": [
+   "meat",
+   "insects"
+  ],
+  "219": [
+   "insects"
+  ],
+  "220": [
+   "insects"
+  ],
+  "221": [
+   "fish"
+  ],
+  "222": [
+   "fish",
+   "insects"
+  ],
+  "223": [
+   "fish",
+   "insects"
+  ],
+  "224": [
+   "fish",
+   "insects"
+  ],
+  "225": [
+   "fish"
+  ],
+  "226": [
+   "fish"
+  ],
+  "227": [
+   "fish"
+  ],
+  "228": [
+   "vegetal",
+   "insects"
+  ],
+  "229": [
+   "vegetal",
+   "insects"
+  ],
+  "230": [
+   "fish",
+   "meat",
+   "vegetal",
+   "insects",
+   "dough",
+   "shark"
+  ],
+  "231": [
+   "fish",
+   "meat",
+   "insects"
+  ],
+  "232": [
+   "fish",
+   "meat",
+   "insects"
+  ],
+  "233": [
+   "insects"
+  ],
+  "234": [
+   "fish",
+   "insects"
+  ],
+  "235": [
+   "fish",
+   "insects"
+  ],
+  "236": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "237": [
+   "fish",
+   "meat",
+   "insects"
+  ],
+  "238": [
+   "shark"
+  ],
+  "239": [
+   "shark"
+  ],
+  "240": [
+   "shark"
+  ],
+  "241": [
+   "shark"
+  ],
+  "242": [
+   "shark"
+  ],
+  "243": [
+   "shark"
+  ],
+  "244": [
+   "shark"
+  ],
+  "245": [
+   "shark"
+  ],
+  "246": [
+   "shark"
+  ],
+  "247": [
+   "shark"
+  ],
+  "248": [
+   "shark"
+  ],
+  "249": [
+   "shark"
+  ],
+  "250": [
+   "shark"
+  ],
+  "251": [
+   "shark"
+  ],
+  "252": [
+   "shark"
+  ],
+  "253": [
+   "shark"
+  ],
+  "254": [
+   "shark"
+  ],
+  "255": [
+   "shark"
+  ],
+  "256": [
+   "shark"
+  ],
+  "257": [
+   "shark"
+  ],
+  "258": [
+   "shark"
+  ],
+  "259": [
+   "shark"
+  ],
+  "260": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "261": [
+   "fish"
+  ],
+  "262": [
+   "meat"
+  ],
+  "263": [
+   "hook"
+  ],
+  "264": [
+   "fish",
+   "vegetal",
+   "insects"
+  ],
+  "265": [
+   "fish",
+   "vegetal",
+   "insects"
+  ],
+  "266": [
+   "insects"
+  ],
+  "267": [
+   "fish",
+   "lures"
+  ],
+  "268": [
+   "fish"
+  ],
+  "269": [
+   "vegetal"
+  ],
+  "270": [
+   "insects"
+  ],
+  "271": [
+   "vegetal",
+   "dough"
+  ],
+  "272": [
+   "fish"
+  ],
+  "273": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "274": [
+   "fish",
+   "lures"
+  ],
+  "275": [
+   "fish",
+   "insects"
+  ],
+  "276": [
+   "fish"
+  ],
+  "277": [
+   "fish",
+   "insects"
+  ],
+  "278": [
+   "fish",
+   "insects"
+  ],
+  "279": [
+   "fish",
+   "insects"
+  ],
+  "280": [
+   "fish",
+   "insects"
+  ],
+  "281": [
+   "fish",
+   "insects"
+  ],
+  "282": [
+   "fish",
+   "insects"
+  ],
+  "283": [
+   "fish",
+   "insects"
+  ],
+  "284": [
+   "fish",
+   "insects"
+  ],
+  "285": [
+   "fish",
+   "insects"
+  ],
+  "286": [
+   "fish",
+   "insects"
+  ],
+  "287": [
+   "fish",
+   "meat",
+   "vegetal",
+   "insects"
+  ],
+  "300": [
+   "fish"
+  ],
+  "301": [
+   "dough",
+   "insects",
+   "vegetal"
+  ],
+  "302": [
+   "dough",
+   "insects"
+  ],
+  "303": [
+   "fish",
+   "lures"
+  ],
+  "304": [
+   "fish"
+  ],
+  "305": [
+   "fish"
+  ],
+  "306": [
+   "fish"
+  ],
+  "307": [
+   "fish"
+  ],
+  "308": [
+   "fish",
+   "lures"
+  ],
+  "309": [
+   "prehistoric"
+  ],
+  "310": [
+   "prehistoric"
+  ],
+  "311": [
+   "prehistoric"
+  ],
+  "312": [
+   "prehistoric"
+  ],
+  "313": [
+   "prehistoric"
+  ],
+  "314": [
+   "prehistoric"
+  ],
+  "315": [
+   "prehistoric"
+  ],
+  "316": [
+   "prehistoric"
+  ],
+  "317": [
+   "prehistoric"
+  ],
+  "318": [
+   "prehistoric"
+  ],
+  "319": [
+   "prehistoric"
+  ],
+  "320": [
+   "prehistoric"
+  ],
+  "321": [
+   "prehistoric"
+  ],
+  "322": [
+   "prehistoric"
+  ],
+  "323": [
+   "prehistoric"
+  ],
+  "324": [
+   "prehistoric"
+  ],
+  "325": [
+   "prehistoric"
+  ],
+  "326": [
+   "prehistoric"
+  ],
+  "327": [
+   "prehistoric"
+  ],
+  "328": [
+   "prehistoric"
+  ],
+  "329": [
+   "prehistoric"
+  ],
+  "330": [
+   "prehistoric"
+  ],
+  "331": [
+   "prehistoric"
+  ],
+  "332": [
+   "prehistoric"
+  ],
+  "333": [
+   "prehistoric"
+  ],
+  "334": [
+   "prehistoric"
+  ],
+  "335": [
+   "prehistoric"
+  ],
+  "336": [
+   "prehistoric"
+  ],
+  "337": [
+   "prehistoric"
+  ],
+  "338": [
+   "prehistoric"
+  ],
+  "339": [
+   "prehistoric"
+  ],
+  "340": [
+   "prehistoric"
+  ],
+  "341": [
+   "prehistoric"
+  ],
+  "342": [
+   "prehistoric"
+  ],
+  "343": [
+   "prehistoric"
+  ],
+  "400": [
+   "vegetal"
+  ],
+  "401": [
+   "insects"
+  ],
+  "402": [
+   "fish"
+  ],
+  "403": [
+   "fish",
+   "insects",
+   "vegetal"
+  ],
+  "404": [
+   "dough",
+   "insects"
+  ],
+  "405": [
+   "vegetal"
+  ],
+  "406": [
+   "vegetal"
+  ],
+  "407": [
+   "fish",
+   "insects"
+  ],
+  "408": [
+   "insects"
+  ],
+  "409": [
+   "fish",
+   "insects",
+   "lures"
+  ],
+  "410": [
+   "dough",
+   "vegetal"
+  ],
+  "411": [
+   "insects",
+   "vegetal"
+  ],
+  "412": [
+   "fish",
+   "insects",
+   "lures"
+  ],
+  "413": [
+   "fish",
+   "insects"
+  ],
+  "414": [
+   "dough",
+   "insects",
+   "vegetal"
+  ],
+  "415": [
+   "vegetal"
+  ],
+  "416": [
+   "insects",
+   "vegetal"
+  ],
+  "417": [
+   "fish",
+   "insects",
+   "vegetal"
+  ],
+  "418": [
+   "insects"
+  ],
+  "419": [
+   "fish",
+   "insects",
+   "vegetal"
+  ],
+  "420": [
+   "insects",
+   "vegetal"
+  ],
+  "421": [
+   "insects",
+   "vegetal"
+  ],
+  "422": [
+   "insects",
+   "lures"
+  ],
+  "423": [
+   "vegetal"
+  ],
+  "424": [
+   "fish",
+   "insects"
+  ],
+  "425": [
+   "fish"
+  ],
+  "426": [
+   "vegetal"
+  ],
+  "427": [
+   "insects",
+   "lures"
+  ],
+  "428": [
+   "insects",
+   "vegetal"
+  ],
+  "429": [
+   "fish",
+   "insects",
+   "vegetal"
+  ],
+  "430": [
+   "insects",
+   "vegetal"
+  ],
+  "431": [
+   "shark"
+  ],
+  "432": [
+   "shark"
+  ],
+  "433": [
+   "shark"
+  ],
+  "434": [
+   "shark"
+  ],
+  "435": [
+   "shark"
+  ],
+  "436": [
+   "shark"
+  ],
+  "437": [
+   "fish",
+   "insects"
+  ],
+  "438": [
+   "insects"
+  ],
+  "439": [
+   "vegetal"
+  ],
+  "440": [
+   "shark"
+  ],
+  "441": [
+   "insects"
+  ],
+  "442": [
+   "insects",
+   "fish",
+   "lures"
+  ],
+  "443": [
+   "dough",
+   "vegetal"
+  ],
+  "444": [
+   "insects",
+   "fish"
+  ],
+  "445": [
+   "insects",
+   "vegetal"
+  ],
+  "446": [
+   "fish",
+   "lures"
+  ],
+  "447": [
+   "vegetal"
+  ],
+  "448": [
+   "insects",
+   "lures"
+  ],
+  "449": [
+   "dough",
+   "vegetal"
+  ],
+  "450": [
+   "insects",
+   "lures"
+  ],
+  "451": [
+   "insects",
+   "vegetal"
+  ],
+  "452": [
+   "dough",
+   "vegetal",
+   "fish",
+   "insects"
+  ],
+  "453": [
+   "fish",
+   "insects"
+  ],
+  "454": [
+   "vegetal"
+  ],
+  "455": [
+   "meat",
+   "vegetal",
+   "insects"
+  ],
+  "456": [
+   "fish",
+   "insects"
+  ],
+  "500": [
+   "insects"
+  ],
+  "501": [
+   "insects",
+   "fish"
+  ],
+  "502": [
+   "insects",
+   "fish",
+   "lures"
+  ],
+  "503": [
+   "fish",
+   "lures"
+  ],
+  "504": [
+   "fish"
+  ],
+  "505": [
+   "insects",
+   "fish"
+  ],
+  "506": [
+   "fish",
+   "lures"
+  ],
+  "507": [
+   "fish"
+  ],
+  "508": [
+   "insects",
+   "meat"
+  ],
+  "509": [
+   "insects",
+   "fish",
+   "meat"
+  ],
+  "510": [
+   "insects",
+   "fish",
+   "meat"
+  ],
+  "511": [
+   "lures"
+  ],
+  "512": [
+   "insects"
+  ],
+  "513": [
+   "hook"
+  ],
+  "514": [
+   "meat"
+  ],
+  "515": [
+   "insects",
+   "meat"
+  ],
+  "516": [
+   "insects",
+   "fish"
+  ],
+  "517": [
+   "hook"
+  ],
+  "518": [
+   "fish",
+   "lures"
+  ],
+  "519": [
+   "fish",
+   "insects"
+  ],
+  "520": [
+   "fish",
+   "lures"
+  ],
+  "521": [
+   "fish"
+  ],
+  "522": [
+   "insects"
+  ],
+  "523": [
+   "fish",
+   "lures"
+  ],
+  "524": [
+   "insects"
+  ],
+  "525": [
+   "dough",
+   "insects",
+   "vegetal"
+  ],
+  "526": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "527": [
+   "fish",
+   "insects"
+  ],
+  "528": [
+   "fish",
+   "lures"
+  ],
+  "529": [
+   "fish",
+   "insects"
+  ],
+  "530": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "531": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "532": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "533": [
+   "fish",
+   "meat"
+  ],
+  "600": [
+   "dough",
+   "vegetal"
+  ],
+  "601": [
+   "dough",
+   "vegetal"
+  ],
+  "602": [
+   "vegetal"
+  ],
+  "603": [
+   "insects",
+   "vegetal"
+  ],
+  "604": [
+   "fish",
+   "insects"
+  ],
+  "605": [
+   "fish",
+   "insects",
+   "dough"
+  ],
+  "606": [
+   "fish",
+   "insects"
+  ],
+  "607": [
+   "fish",
+   "insects",
+   "vegetal",
+   "dough"
+  ],
+  "608": [
+   "fish"
+  ],
+  "609": [
+   "fish",
+   "insects"
+  ],
+  "610": [
+   "insects"
+  ],
+  "611": [
+   "dough",
+   "vegetal",
+   "insects"
+  ],
+  "612": [
+   "fish",
+   "insects"
+  ],
+  "613": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "614": [
+   "vegetal",
+   "insects"
+  ],
+  "615": [
+   "vegetal",
+   "insects"
+  ],
+  "616": [
+   "fish"
+  ],
+  "617": [
+   "vegetal",
+   "insects"
+  ],
+  "618": [
+   "fish",
+   "lures"
+  ],
+  "619": [
+   "insects"
+  ],
+  "620": [
+   "vegetal"
+  ],
+  "621": [
+   "fish",
+   "insects"
+  ],
+  "700": [
+   "shark"
+  ],
+  "701": [
+   "pelican"
+  ],
+  "702": [
+   "fish"
+  ],
+  "703": [
+   "fish"
+  ],
+  "704": [
+   "monkfish"
+  ],
+  "705": [
+   "star"
+  ],
+  "706": [
+   "fish"
+  ],
+  "707": [
+   "fish",
+   "insects"
+  ],
+  "708": [
+   "vegetal"
+  ],
+  "709": [
+   "insects",
+   "meat",
+   "vegetal"
+  ],
+  "710": [
+   "vegetal",
+   "insects"
+  ],
+  "711": [
+   "vegetal"
+  ],
+  "712": [
+   "fish",
+   "insects"
+  ],
+  "713": [
+   "fish",
+   "insects",
+   "vegetal"
+  ],
+  "714": [
+   "fish",
+   "insects"
+  ],
+  "715": [
+   "fish"
+  ],
+  "716": [
+   "insects",
+   "fish"
+  ],
+  "717": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "718": [
+   "fish",
+   "insects",
+   "lures"
+  ],
+  "719": [
+   "fish",
+   "insects",
+   "lures"
+  ],
+  "720": [
+   "dough",
+   "insects",
+   "vegetal"
+  ],
+  "721": [
+   "fish"
+  ],
+  "722": [
+   "fish",
+   "lures"
+  ],
+  "723": [
+   "insects"
+  ],
+  "724": [
+   "shark"
+  ],
+  "725": [
+   "fish",
+   "insects"
+  ],
+  "726": [
+   "fish",
+   "insects"
+  ],
+  "727": [
+   "insects"
+  ],
+  "728": [
+   "shark"
+  ],
+  "729": [
+   "fish",
+   "insects",
+   "vegetal",
+   "dough"
+  ],
+  "730": [
+   "fish",
+   "insects"
+  ],
+  "731": [
+   "fish",
+   "insects"
+  ],
+  "732": [
+   "fish",
+   "lures"
+  ],
+  "733": [
+   "fish",
+   "lures"
+  ],
+  "734": [
+   "dough",
+   "insects",
+   "vegetal"
+  ],
+  "735": [
+   "insects"
+  ],
+  "736": [
+   "dough",
+   "insects",
+   "vegetal"
+  ],
+  "737": [
+   "vegetal"
+  ],
+  "738": [
+   "fish",
+   "insects"
+  ],
+  "739": [
+   "fish",
+   "insects"
+  ],
+  "740": [
+   "vegetal",
+   "insects"
+  ],
+  "741": [
+   "fish",
+   "insects"
+  ],
+  "742": [
+   "dough",
+   "insects",
+   "vegetal"
+  ],
+  "743": [
+   "insects"
+  ],
+  "744": [
+   "fish"
+  ],
+  "745": [
+   "fish"
+  ],
+  "746": [
+   "dough",
+   "vegetal"
+  ],
+  "747": [
+   "insects",
+   "vegetal"
+  ],
+  "748": [
+   "insects",
+   "vegetal"
+  ],
+  "749": [
+   "insects"
+  ],
+  "750": [
+   "fish",
+   "lures"
+  ],
+  "751": [
+   "insects"
+  ],
+  "752": [
+   "insects",
+   "fish"
+  ],
+  "753": [
+   "insects",
+   "dough",
+   "vegetal"
+  ],
+  "754": [
+   "insects"
+  ],
+  "755": [
+   "fish",
+   "insects"
+  ],
+  "756": [
+   "dough",
+   "insects",
+   "vegetal"
+  ],
+  "757": [
+   "insects",
+   "dough",
+   "vegetal"
+  ],
+  "758": [
+   "fish"
+  ],
+  "759": [
+   "insects"
+  ],
+  "760": [
+   "fish",
+   "lures"
+  ],
+  "761": [
+   "insects",
+   "dough",
+   "vegetal"
+  ],
+  "762": [
+   "dough",
+   "vegetal"
+  ],
+  "763": [
+   "fish"
+  ],
+  "764": [
+   "fish"
+  ],
+  "765": [
+   "fish",
+   "lures"
+  ],
+  "800": [
+   "tuna"
+  ],
+  "801": [
+   "tuna"
+  ],
+  "802": [
+   "tuna"
+  ],
+  "803": [
+   "marlin"
+  ],
+  "804": [
+   "marlin"
+  ],
+  "805": [
+   "marlin"
+  ],
+  "806": [
+   "barracuda"
+  ],
+  "807": [
+   "barracuda"
+  ],
+  "808": [
+   "barracuda"
+  ],
+  "809": [
+   "barracuda"
+  ],
+  "810": [
+   "fish",
+   "lures"
+  ],
+  "811": [
+   "dough",
+   "vegetal",
+   "insects"
+  ],
+  "812": [
+   "dough",
+   "vegetal"
+  ],
+  "813": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "814": [
+   "dough",
+   "vegetal"
+  ],
+  "815": [
+   "barracuda"
+  ],
+  "816": [
+   "barracuda"
+  ],
+  "817": [
+   "barracuda"
+  ],
+  "818": [
+   "barracuda"
+  ],
+  "819": [
+   "barracuda"
+  ],
+  "1001": [
+   "monster"
+  ],
+  "1002": [
+   "monster"
+  ],
+  "1003": [
+   "insects"
+  ],
+  "1004": [
+   "fish",
+   "meat",
+   "insects"
+  ],
+  "1005": [
+   "fish",
+   "lures",
+   "insects"
+  ],
+  "1006": [
+   "shark"
+  ],
+  "1007": [
+   "shark"
+  ],
+  "1008": [
+   "dough",
+   "vegetal"
+  ],
+  "1009": [
+   "fish",
+   "insects"
+  ],
+  "1010": [
+   "insects"
+  ],
+  "1011": [
+   "dough",
+   "vegetal",
+   "insects"
+  ],
+  "1012": [
+   "fish",
+   "insects"
+  ],
+  "1013": [
+   "fish",
+   "vegetal",
+   "meat",
+   "insects"
+  ],
+  "1014": [
+   "dough",
+   "vegetal",
+   "insects"
+  ],
+  "1100": [
+   "dough",
+   "insects",
+   "vegetal"
+  ],
+  "1101": [
+   "dough",
+   "insects",
+   "vegetal"
+  ],
+  "1102": [
+   "fish",
+   "insects"
+  ],
+  "1103": [
+   "fish",
+   "insects"
+  ],
+  "1104": [
+   "fish",
+   "insects"
+  ],
+  "1105": [
+   "tuna"
+  ],
+  "1106": [
+   "tuna"
+  ],
+  "1107": [
+   "tuna"
+  ],
+  "1108": [
+   "tuna"
+  ],
+  "1109": [
+   "tuna"
+  ],
+  "1110": [
+   "insects"
+  ],
+  "1111": [
+   "fish",
+   "insects"
+  ],
+  "1112": [
+   "insects"
+  ],
+  "1113": [
+   "dough",
+   "insects"
+  ],
+  "1114": [
+   "insects"
+  ],
+  "1115": [
+   "insects"
+  ],
+  "1116": [
+   "insects",
+   "vegetal",
+   "dough"
+  ],
+  "1117": [
+   "insects"
+  ],
+  "1118": [
+   "insects",
+   "dough"
+  ],
+  "1119": [
+   "vegetal",
+   "insects",
+   "dough"
+  ],
+  "1120": [
+   "fish"
+  ],
+  "1121": [
+   "dough",
+   "vegetal",
+   "insects"
+  ],
+  "1122": [
+   "dough",
+   "vegetal",
+   "insects"
+  ],
+  "1123": [
+   "dough",
+   "vegetal",
+   "insects"
+  ],
+  "1124": [
+   "fish"
+  ],
+  "1125": [
+   "dough",
+   "insects"
+  ],
+  "1126": [
+   "dough",
+   "insects"
+  ],
+  "1127": [
+   "insects"
+  ],
+  "1128": [
+   "dough",
+   "vegetal",
+   "insects"
+  ],
+  "1129": [
+   "dough",
+   "vegetal",
+   "insects"
+  ],
+  "1130": [
+   "insects"
+  ],
+  "1131": [
+   "insects"
+  ],
+  "1132": [
+   "fish",
+   "lures"
+  ],
+  "1133": [
+   "fish",
+   "lures"
+  ],
+  "1134": [
+   "shark"
+  ],
+  "1135": [
+   "shark"
+  ],
+  "1136": [
+   "shark"
+  ],
+  "1137": [
+   "shark"
+  ],
+  "1138": [
+   "shark"
+  ],
+  "1139": [
+   "fish",
+   "insects"
+  ],
+  "1140": [
+   "shark"
+  ],
+  "1141": [
+   "shark"
+  ],
+  "1142": [
+   "dough",
+   "vegetal"
+  ],
+  "1143": [
+   "insects",
+   "vegetal"
+  ],
+  "1144": [
+   "vegetal",
+   "insects"
+  ],
+  "1145": [
+   "vegetal",
+   "insects"
+  ],
+  "1146": [
+   "fish",
+   "lures"
+  ],
+  "1147": [
+   "dough",
+   "insects",
+   "vegetal"
+  ],
+  "1148": [
+   "insects"
+  ],
+  "1149": [
+   "insects",
+   "fish"
+  ],
+  "1150": [
+   "fish",
+   "insects"
+  ],
+  "1151": [
+   "insects",
+   "dough"
+  ],
+  "1152": [
+   "insects"
+  ],
+  "1153": [
+   "insects"
+  ],
+  "1154": [
+   "prehistoric"
+  ],
+  "1155": [
+   "prehistoric"
+  ],
+  "1156": [
+   "prehistoric"
+  ],
+  "1157": [
+   "prehistoric"
+  ],
+  "1158": [
+   "prehistoric"
+  ],
+  "1159": [
+   "prehistoric"
+  ],
+  "1160": [
+   "prehistoric"
+  ],
+  "1161": [
+   "prehistoric"
+  ],
+  "1162": [
+   "prehistoric"
+  ],
+  "1163": [
+   "prehistoric"
+  ],
+  "1164": [
+   "fish",
+   "insects"
+  ],
+  "1165": [
+   "fish",
+   "insects"
+  ],
+  "1166": [
+   "fish",
+   "insects"
+  ],
+  "1167": [
+   "fish",
+   "lures"
+  ],
+  "1168": [
+   "vegetal",
+   "insects",
+   "dough"
+  ],
+  "1169": [
+   "vegetal",
+   "insects",
+   "dough"
+  ],
+  "1170": [
+   "vegetal",
+   "insects"
+  ],
+  "1171": [
+   "fish"
+  ],
+  "1172": [
+   "insects"
+  ],
+  "1173": [
+   "fish"
+  ],
+  "1174": [
+   "fish"
+  ],
+  "1175": [
+   "fish"
+  ],
+  "1176": [
+   "fish",
+   "vegetal"
+  ],
+  "1177": [
+   "fish"
+  ],
+  "1178": [
+   "insects"
+  ],
+  "1179": [
+   "fish",
+   "insects"
+  ],
+  "1180": [
+   "fish",
+   "insects"
+  ],
+  "1181": [
+   "fish",
+   "insects"
+  ],
+  "1182": [
+   "fish"
+  ],
+  "1183": [
+   "fish"
+  ],
+  "1184": [
+   "fish"
+  ],
+  "1185": [
+   "fish"
+  ],
+  "1186": [
+   "fish"
+  ],
+  "1187": [
+   "fish",
+   "insects"
+  ],
+  "1188": [
+   "fish"
+  ],
+  "1189": [
+   "fish"
+  ],
+  "1190": [
+   "fish"
+  ],
+  "1191": [
+   "fish",
+   "insects"
+  ],
+  "1192": [
+   "dough",
+   "insects"
+  ],
+  "1193": [
+   "insects",
+   "fish"
+  ],
+  "1194": [
+   "fish"
+  ],
+  "1195": [
+   "dough",
+   "insects"
+  ],
+  "1196": [
+   "fish"
+  ],
+  "1197": [
+   "insects",
+   "fish"
+  ],
+  "1198": [
+   "lures",
+   "fish"
+  ],
+  "1199": [
+   "insects"
+  ],
+  "1200": [
+   "fish"
+  ],
+  "1201": [
+   "fish"
+  ],
+  "1202": [
+   "insects"
+  ],
+  "1203": [
+   "insects"
+  ]
+ }
+}

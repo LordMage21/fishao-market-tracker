@@ -80,6 +80,9 @@ py -3 -m unittest discover -s tests
   starších formátů, pokud to jde.
 - Nové sloupce tabulky přidej do `Fish`, `summaries`, rolí `Catalog` a QML.
 - U nových ryb z wiki synchronizace vždy nastav `catalog_added` a metadata.
+  Metadata, faktory a návnady se ukládají jako override mapy v `settings`; při
+  aktualizaci stávajících ryb měň jen předaná ID, ať zůstanou lokální hodnoty
+  ostatních ryb.
 - Staré wiki snímky musí zůstat validní; nepožaduj ceny pro ryby, které v daný
   den ještě v katalogu nebyly.
 - Ověř export, restore a neúplnou zálohu testem.

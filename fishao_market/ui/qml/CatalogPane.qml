@@ -185,21 +185,6 @@ Rectangle {
                         onClicked: pane.market.updateFrom("wiki")
                     }
                     ActionButton {
-                        objectName: "trackerAction"
-                        text: pane.market.trackerCooldown > 0
-                              ? pane.w.tracker_wait.replace("{seconds}", pane.market.trackerCooldown)
-                              : pane.w.tracker
-                        hint: pane.market.trackerCooldown > 0
-                              ? pane.w.cooldown_hint.replace("{seconds}", pane.market.trackerCooldown)
-                              : ""
-                        font.pixelSize: 13
-                        Layout.preferredWidth: 168
-                        Layout.minimumWidth: 130
-                        Layout.fillWidth: false
-                        enabled: pane.market.ready && !pane.market.busy && pane.market.trackerCooldown === 0
-                        onClicked: pane.market.updateFrom("tracker")
-                    }
-                    ActionButton {
                         objectName: "customAction"
                         text: pane.w.custom_estimate + (pane.market.customModified ? " •" : "")
                         font.pixelSize: 13

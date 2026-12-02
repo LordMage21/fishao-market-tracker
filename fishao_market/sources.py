@@ -334,7 +334,7 @@ def read_tracker_csv(path: Path, expected_ids: set[int]) -> TrackerHistory:
 
 
 def fetch_catalog_details():
-    """Capture names, rarities, lowest location levels and rarity factors from the wiki assets."""
+    """Capture names, rarities, locations, rarity factors and baits from the wiki assets."""
     page, _, _ = _get(f"{WIKI}/wiki/fish?lang=cz")
     core_asset = re.search(r'href="(/_app/immutable/nodes/2\.[\w-]+\.js)"', page)
     if core_asset is None:
@@ -393,6 +393,7 @@ def fetch_catalog_details():
 
         meta = {}
         factors = {}
+        baits = {}
         positions = list(re.finditer(rf"\{{id:({NUMBER}),name:`", fish_block[1]))
         for index, match in enumerate(positions):
             fish_id = js_int(match[1])
@@ -405,6 +406,12 @@ def fetch_catalog_details():
                 raise ValueError("Invalid rarity factor")
             if factor < 1:
                 factors[fish_id] = factor
+            bait_match = re.search(r"baits:\[([^\]]*)\]", segment)
+            keys = tuple(re.findall(r"`([^`]+)`", bait_match[1])) if bait_match else ()
+            if any(not 0 < len(value) <= 40 for value in keys):
+                raise ValueError("Invalid bait")
+            if keys:
+                baits[fish_id] = keys
             locs = re.search(r"locs:\[([^\]]*)\]", segment)
             locations = [int(value) for value in locs[1].split(",") if value.strip()] if locs else []
             # Lucky Raft (level 100) behaves as a base location in Tracker estimates.
@@ -413,7 +420,7 @@ def fetch_catalog_details():
             meta[fish_id] = (rating, min(location_levels) if location_levels else 0)
         if set(meta) != set(names):
             raise ValueError("Incomplete metadata")
-        return names, meta, factors
+        return names, meta, factors, baits
     except (ValueError, TypeError, AttributeError, IndexError) as exc:
         raise SourceError("The wiki catalog format has changed.") from exc
 

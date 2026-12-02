@@ -78,6 +78,12 @@ ApplicationWindow {
                 MenuSeparator {}
                 MenuItem { text: market.words.tracker_csv; onTriggered: csvDialog.open() }
                 MenuItem { text: market.words.bundle; onTriggered: market.updateFrom("bundle") }
+                MenuItem {
+                    objectName: "trackerOpen"
+                    text: market.words.tracker_open
+                    enabled: market.ready && !market.busy
+                    onTriggered: trackerDialog.open()
+                }
                 MenuSeparator {}
                 MenuItem {
                     text: market.words.manual_button
@@ -383,8 +389,15 @@ ApplicationWindow {
             }
             CheckBox {
                 id: syncNewFish
+                objectName: "syncNewFish"
                 text: market.words.sync_new_fish
                 checked: true
+            }
+            CheckBox {
+                id: syncUpdateFish
+                objectName: "syncUpdateFish"
+                text: market.words.sync_update_fish
+                checked: false
             }
             Label {
                 objectName: "syncCooldown"
@@ -404,8 +417,67 @@ ApplicationWindow {
                     objectName: "syncStart"
                     text: market.words.sync_start
                     primary: true
-                    enabled: syncNewFish.checked && market.ready && !market.busy && market.wikiCooldown === 0
-                    onClicked: { market.syncCatalog(); syncDialog.close() }
+                    enabled: (syncNewFish.checked || syncUpdateFish.checked) && market.ready
+                             && !market.busy && market.wikiCooldown === 0
+                    onClicked: {
+                        market.syncCatalog(syncNewFish.checked, syncUpdateFish.checked)
+                        syncDialog.close()
+                    }
+                }
+            }
+        }
+    }
+
+    Dialog {
+        id: trackerDialog
+        objectName: "trackerDialog"
+        title: market.words.tracker_title
+        modal: true
+        width: 440
+        anchors.centerIn: Overlay.overlay
+        ColumnLayout {
+            anchors.fill: parent; spacing: 8
+            Label {
+                Layout.fillWidth: true
+                text: market.words.tracker_note
+                color: Theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap
+            }
+            CheckBox {
+                id: trackerHistory
+                objectName: "trackerHistory"
+                text: market.words.tracker_history
+                checked: true
+            }
+            CheckBox {
+                id: trackerEstimates
+                objectName: "trackerEstimates"
+                text: market.words.tracker_estimates
+                checked: true
+            }
+            Label {
+                objectName: "trackerCooldown"
+                Layout.fillWidth: true
+                visible: market.trackerCooldown > 0
+                text: market.words.tracker_wait.replace("{seconds}", market.trackerCooldown)
+                color: Theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                ActionButton {
+                    text: market.words.cancel
+                    onClicked: trackerDialog.close()
+                }
+                ActionButton {
+                    objectName: "trackerStart"
+                    text: market.words.tracker_start
+                    primary: true
+                    enabled: (trackerHistory.checked || trackerEstimates.checked) && market.ready
+                             && !market.busy && market.trackerCooldown === 0
+                    onClicked: {
+                        market.loadTracker(trackerHistory.checked, trackerEstimates.checked)
+                        trackerDialog.close()
+                    }
                 }
             }
         }
