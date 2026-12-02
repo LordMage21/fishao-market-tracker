@@ -76,6 +76,7 @@ def fetch():
 
     # The Greenland Shark is present in the seed but not in the current JS catalog.
     result.setdefault(1000, [5, 0])
+    baits.setdefault(1000, ["monster"])
     seed = json.loads(SEED.read_text(encoding="utf-8"))
     missing = sorted({row[0] for row in seed["catalog"]} - result.keys())
     if missing:

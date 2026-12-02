@@ -260,6 +260,7 @@ ApplicationWindow {
             stepField.text = config["level_step"].toString()
             rangeField.text = config["range"].toString()
             shinyField.text = config["shiny_factor"].toString()
+            monsterField.text = config["monster_factor"].toString()
         }
         onOpened: {
             load(market.customConfig)
@@ -334,6 +335,12 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     validator: DoubleValidator { bottom: 1; top: 1000 }
                 }
+                Label { text: market.words.custom_monster_factor }
+                TextField {
+                    id: monsterField; objectName: "customMonsterFactor"
+                    Layout.fillWidth: true
+                    validator: DoubleValidator { bottom: 1; top: 1000 }
+                }
             }
             RowLayout {
                 Layout.fillWidth: true
@@ -363,7 +370,8 @@ ApplicationWindow {
                                 customDialog.number(base5Field),
                                 customDialog.number(stepField),
                                 customDialog.number(rangeField),
-                                customDialog.number(shinyField))) {
+                                customDialog.number(shinyField),
+                                customDialog.number(monsterField))) {
                             customDialog.close()
                         }
                     }

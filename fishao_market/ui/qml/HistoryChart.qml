@@ -155,7 +155,7 @@ Item {
             // X axis baseline.
             ctx.strokeStyle = "#b9cbc6"
             ctx.beginPath(); ctx.moveTo(L, B); ctx.lineTo(R, B); ctx.stroke()
-            // Tracker estimate band: fill only, no outline.
+            // Default estimate band: fill only, no outline.
             if (f.band.length === 2) {
                 const y1 = chart.py(f.band[1]), y0 = chart.py(f.band[0])
                 ctx.fillStyle = "#efe9f6"

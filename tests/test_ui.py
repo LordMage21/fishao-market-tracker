@@ -195,12 +195,13 @@ class UiTests(unittest.TestCase):
         self.assertEqual(market.words["wiki"], "Aktualizovat ceny z wiki")
         self.assertEqual(market.customConfig["global"], 0.9)
         self.assertEqual(market.customConfig["shiny_factor"], 3.0)
+        self.assertEqual(market.customConfig["monster_factor"], 2.0)
         self.assertFalse(market.customModified)
         self.assertEqual(custom_text(17), "8–20 FB")
         market.setVariant(1)
         self.assertEqual(custom_text(17), "24–60 FB")
         market.setVariant(0)
-        self.assertTrue(market.saveCustomEstimate(1.0, 3, 9, 24, 72, 240, 40, 2.5, 2.0))
+        self.assertTrue(market.saveCustomEstimate(1.0, 3, 9, 24, 72, 240, 40, 2.5, 2.0, 3.0))
         pump(lambda: not market.busy)
         self.assertTrue(market.customModified)
         self.assertEqual(custom_text(17), "9–23 FB")
@@ -223,7 +224,7 @@ class UiTests(unittest.TestCase):
         from PySide6.QtCore import QMetaObject
 
         self.start()
-        self.assertTrue(self.market.saveCustomEstimate(1.0, 3, 9, 24, 72, 240, 40, 2.5, 3.0))
+        self.assertTrue(self.market.saveCustomEstimate(1.0, 3, 9, 24, 72, 240, 40, 2.5, 3.0, 2.0))
         pump(lambda: not self.market.busy)
         engine = QQmlApplicationEngine()
         engine.rootContext().setContextProperty("market", self.market)
@@ -233,21 +234,25 @@ class UiTests(unittest.TestCase):
         dialog = root.findChild(QObject, "customDialog")
         factor = root.findChild(QObject, "customFactor")
         shiny = root.findChild(QObject, "customShinyFactor")
+        monster = root.findChild(QObject, "customMonsterFactor")
         reset = root.findChild(QObject, "customReset")
         self.assertIsNotNone(dialog)
         self.assertIsNotNone(factor)
         self.assertIsNotNone(shiny)
+        self.assertIsNotNone(monster)
         self.assertIsNotNone(reset)
         QMetaObject.invokeMethod(dialog, "open")
         APP.processEvents()
         self.assertEqual(factor.property("text"), "1")
         self.assertEqual(shiny.property("text"), "3")
+        self.assertEqual(monster.property("text"), "2")
         QMetaObject.invokeMethod(reset, "click")
         APP.processEvents()
         pump(lambda: not self.market.busy)
         self.assertTrue(dialog.property("visible"))
         self.assertEqual(factor.property("text"), "0.9")
         self.assertEqual(shiny.property("text"), "3")
+        self.assertEqual(monster.property("text"), "2")
         self.assertFalse(self.market.customModified)
 
     def test_language_combo_keeps_the_selected_language_first(self):
@@ -422,11 +427,11 @@ class UiTests(unittest.TestCase):
         self.assertGreaterEqual(history.pointCount, 10)
         full = history.frame(800)
         self.assertTrue(full["runs"])
-        # The Tracker estimate and the custom estimate each get a line and band.
+        # The default estimate and the custom estimate each get a line and band.
         self.assertTrue(any(level[1] == "estimate" for level in full["levels"]))
         self.assertTrue(any(level[1] == "custom" for level in full["levels"]))
         labels = {level[1]: level[2] for level in full["levels"]}
-        self.assertTrue(labels["estimate"].startswith("Odhad Trackeru "))
+        self.assertTrue(labels["estimate"].startswith("Výchozí odhad "))
         self.assertTrue(labels["custom"].startswith("Vlastní odhad "))
         self.assertNotIn("–", labels["estimate"])
         self.assertEqual(full["customBand"], list(history.data.estimate))
@@ -449,7 +454,7 @@ class UiTests(unittest.TestCase):
         self.assertRegex(hover["label"], r"^\d{2}-\d{2}-\d{4}")
         self.assertRegex(history.period, r"^\d{2}-\d{2}-\d{4}  –  \d{2}-\d{2}-\d{4}$")
         self.assertTrue(hover["value"].endswith(" FB"))
-        self.assertTrue(self.market.saveCustomEstimate(1.0, 3, 9, 24, 72, 240, 40, 2.5, 3.0))
+        self.assertTrue(self.market.saveCustomEstimate(1.0, 3, 9, 24, 72, 240, 40, 2.5, 3.0, 2.0))
         pump(lambda: not self.market.busy)
         changed = history.frame(800)
         self.assertEqual(changed["customBand"], [9, 23])
@@ -460,6 +465,21 @@ class UiTests(unittest.TestCase):
         self.assertEqual(self.market.detailId, -1)
         self.assertEqual(self.market.selectedId, 17)
         self.assertGreaterEqual(self.market.catalog.indexOf(17), 0)
+
+    def test_monster_bait_scales_default_estimate(self):
+        self.start()
+        roles = {name: role for role, name in self.market.catalog._roles.items()}
+
+        def text(name, fish_id):
+            index = self.market.catalog.index(self.market.catalog.indexOf(fish_id))
+            return self.market.catalog.data(index, roles[name])
+
+        self.assertEqual(text("estimateText", 1000), "432–1080 FB")
+        self.assertEqual(text("customText", 1000), "432–1080 FB")
+        self.open_fish(1000)
+        self.assertEqual(self.market.history.data.estimate, (432, 1080))
+        self.assertEqual(self.market.history.custom_estimate, (432, 1080))
+        self.assertEqual(self.market.detailBaits, "Návnada na monstra")
 
     def test_detail_shows_the_within_rarity_multiplier(self):
         self.start()
@@ -479,12 +499,12 @@ class UiTests(unittest.TestCase):
         estimate = history.data.estimate
         top = history.band_hover(estimate[1], 0.01)
         self.assertEqual((top["band"], top["edge"]), ("estimate", "top"))
-        self.assertIn("Horní odhad Trackeru", top["label"])
+        self.assertIn("Horní výchozí odhad", top["label"])
         self.assertTrue(top["label"].endswith("FB"))
         bottom = history.band_hover(estimate[0], 0.01)
         self.assertEqual((bottom["band"], bottom["edge"]), ("estimate", "bottom"))
-        self.assertIn("Spodní odhad Trackeru", bottom["label"])
-        self.assertTrue(self.market.saveCustomEstimate(1.2, 3, 9, 24, 72, 240, 40, 2.5, 3.0))
+        self.assertIn("Spodní výchozí odhad", bottom["label"])
+        self.assertTrue(self.market.saveCustomEstimate(1.2, 3, 9, 24, 72, 240, 40, 2.5, 3.0, 2.0))
         pump(lambda: not self.market.busy)
         custom = history.custom_estimate
         self.assertNotEqual(custom, estimate)

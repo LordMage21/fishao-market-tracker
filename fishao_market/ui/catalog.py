@@ -22,7 +22,7 @@ class Catalog(QAbstractListModel):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.rows, self.keys, self.visible, self.positions = {}, {}, [], {}
-        self.meta, self.factors, self.custom_values = {}, {}, {}
+        self.meta, self.factors, self.baits, self.custom_values = {}, {}, {}, {}
         self.custom_config = default_config()
         self.lang, self.query, self.key, self.desc = "cs", "", "name", False
         self.variant = 0
@@ -150,6 +150,12 @@ class Catalog(QAbstractListModel):
         elif self.visible:
             self.dataChanged.emit(self.index(0), self.index(len(self.visible) - 1), [])
 
+    def set_baits(self, baits):
+        self.baits = dict(baits)
+        self._compute_custom()
+        if self.visible:
+            self.dataChanged.emit(self.index(0), self.index(len(self.visible) - 1), [])
+
     def _compute_custom(self):
         values = {}
         for fish_id in self.rows:
@@ -157,10 +163,11 @@ class Catalog(QAbstractListModel):
             if meta is None:
                 continue
             factor = self.factors.get(fish_id, 1.0)
+            baits = self.baits.get(fish_id, ())
             values[fish_id] = (
-                shiny_estimate(meta[0], meta[1], self.custom_config, factor)
+                shiny_estimate(meta[0], meta[1], self.custom_config, factor, baits)
                 if self.variant
-                else estimate(meta[0], meta[1], self.custom_config, factor)
+                else estimate(meta[0], meta[1], self.custom_config, factor, baits)
             )
         self.custom_values = values
 
