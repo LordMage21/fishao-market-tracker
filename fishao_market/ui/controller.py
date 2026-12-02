@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from math import ceil
 from pathlib import Path
 from time import monotonic
@@ -45,6 +46,7 @@ class Market(QObject):
             self._baits = {}
         self._list.set_meta(self._meta)
         self._list.set_factors(self._factors)
+        self._list.set_baits(self._baits)
         self._custom = default_config()
         self._rows = [], []
         self._lang, self._words = "cs", strings("cs")
@@ -189,14 +191,27 @@ class Market(QObject):
             )
         self.customChanged.emit()
 
-    def _custom_for(self, fish_id):
+    def _estimate_for(self, fish_id, variant, config):
         meta = self._meta.get(fish_id)
         if meta is None:
             return None
         factor = self._factors.get(fish_id, 1.0)
-        if self._detail_variant:
-            return shiny_estimate(meta[0], meta[1], self._custom, factor)
-        return estimate(meta[0], meta[1], self._custom, factor)
+        baits = self._baits.get(fish_id, ())
+        calculator = shiny_estimate if variant else estimate
+        return calculator(meta[0], meta[1], config, factor, baits)
+
+    def _default_for(self, fish_id, variant):
+        return self._estimate_for(fish_id, variant, default_config())
+
+    def _custom_for(self, fish_id):
+        return self._estimate_for(fish_id, self._detail_variant, self._custom)
+
+    def _with_default_estimates(self, rows, variant):
+        result = []
+        for row in rows:
+            default = self._default_for(row.id, variant)
+            result.append(replace(row, estimate=default) if default is not None else row)
+        return result
 
     @Slot(bool, bool)
     def syncCatalog(self, add_new, update_existing):
@@ -216,9 +231,9 @@ class Market(QObject):
         if self._job("tracker", bool(history), bool(estimates)):
             self._start_cooldown("tracker")
 
-    @Slot(float, float, float, float, float, float, float, float, float, result=bool)
+    @Slot(float, float, float, float, float, float, float, float, float, float, result=bool)
     def saveCustomEstimate(self, global_factor, base1, base2, base3, base4, base5,
-                           level_step, range_factor, shiny_factor):
+                           level_step, range_factor, shiny_factor, monster_factor):
         if not self._ready or self._busy:
             return False
         config = {
@@ -227,6 +242,7 @@ class Market(QObject):
             "level_step": level_step,
             "range": range_factor,
             "shiny_factor": shiny_factor,
+            "monster_factor": monster_factor,
         }
         try:
             normalize_config(config)
@@ -377,6 +393,9 @@ class Market(QObject):
             if error:
                 self._fail("operation_error", error)
             else:
+                default = self._default_for(self._detail, self._detail_variant)
+                if default is not None:
+                    result = FishHistory(result.observations, default)
                 self._history.load(result)
                 self._history.set_custom_estimate(self._custom_for(self._detail))
             self.detailChanged.emit()
@@ -401,6 +420,7 @@ class Market(QObject):
             self._list.set_factors(self._factors)
         if result.baits is not None:
             self._baits = result.baits
+            self._list.set_baits(self._baits)
         if result.custom_config is not None:
             try:
                 self._apply_custom(result.custom_config)
@@ -408,7 +428,9 @@ class Market(QObject):
                 self._fail("custom_invalid", exc)
                 return
         if result.rows is not None:
-            self._rows, self._dates = result.rows, (result.wiki, result.tracker)
+            self._rows = (self._with_default_estimates(result.rows[0], 0),
+                          self._with_default_estimates(result.rows[1], 1))
+            self._dates = (result.wiki, result.tracker)
             if result.language and result.language != self._lang:
                 self._set_language(result.language)
             self._list.replace(self._rows[self._variant], self._lang, self._variant)

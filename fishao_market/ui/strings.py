@@ -34,8 +34,9 @@ EXTRA = {
     "custom_level_step": ("Krok levelu", "Level step"),
     "custom_range": ("Násobek horní hranice", "Upper range multiplier"),
     "custom_shiny_factor": ("Násobek zářivé ceny", "Shiny price multiplier"),
-    "custom_note": ("Výchozí hodnoty přesně odpovídají odhadu Trackeru. Po úpravě je můžeš kdykoli obnovit.",
-                    "The defaults match the Tracker estimate exactly. You can restore them at any time."),
+    "custom_monster_factor": ("Násobek Monster Baitu", "Monster Bait multiplier"),
+    "custom_note": ("Výchozí hodnoty odpovídají výchozímu odhadu aplikace. Monster Bait má vlastní násobek. Po úpravě je můžeš kdykoli obnovit.",
+                    "The defaults match the app's default estimate. Monster Bait has its own multiplier. You can restore them at any time."),
     "reset_default": ("Obnovit výchozí", "Reset to default"),
     "custom_saved": ("Vlastní odhad uložen.", "Custom estimate saved."),
     "custom_reset": ("Výchozí odhad obnoven.", "Default estimate restored."),
@@ -94,8 +95,8 @@ EXTRA = {
     "hud_col_min": ("Min", "Min"),
     "sale_heading": ("Dnešní ziskovost", "Today's sale value"),
     "hud_col_score": ("Výhodnost", "Sale value"),
-    "sale_hint": ("{offer} z cílových {target}. Pozorované maximum: {observed}. Horní odhad Trackeru: {tracker}.",
-                  "{offer} of the {target} target. Observed maximum: {observed}. Tracker upper estimate: {tracker}."),
+    "sale_hint": ("{offer} z cílových {target}. Pozorované maximum: {observed}. Horní výchozí odhad: {tracker}.",
+                  "{offer} of the {target} target. Observed maximum: {observed}. Upper default estimate: {tracker}."),
     "hud_col_max": ("Max", "Max"),
 }
 

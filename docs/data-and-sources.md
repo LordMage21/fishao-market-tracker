@@ -85,7 +85,7 @@ požadavek na síť.
 
 Pro zářivou variantu se nejdřív použijí přesné uložené ceny. Dny, pro které
 existuje jen běžná cena, se dopočítají jako `round(3 × běžná cena)` a v paměti
-dostanou zdroj `derived`; do databáze se neukládají. Odhad Trackeru se pro
+dostanou zdroj `derived`; do databáze se neukládají. Výchozí odhad se pro
 zářivou variantu násobí třemi, vlastní odhad násobkem `shiny_factor`
 z konfigurace (výchozí `3`). Přesná zářivá cena má vždy přednost před derivací.
 
@@ -211,6 +211,7 @@ base         = [3, 9, 24, 72, 240]   # 1★–5★
 level_step   = 40
 range        = 2.5
 shiny_factor = 3                     # násobek zářivé ceny
+monster_factor = 2                   # násobek pro ryby s Monster Baitem
 ```
 
 Výpočet:
@@ -221,14 +222,22 @@ low   = round_half_up(raw)
 high  = round_half_up(range × raw)
 low  *= 1 / factor
 high *= 1 / factor
+pokud baits obsahují „monster“:
+    low  = round_half_up(monster_factor × low)
+    high = round_half_up(monster_factor × high)
 shiny = round_half_up(shiny_factor × low/high)
 ```
 
 Metadata vzácnosti a nejnižšího levelu jsou v `fish_meta.json`; faktory
 vzácných ryb v `fish_factors.json` a návnady v `fish_baits.json`. Výchozí
-hodnoty přesně reprodukují odhady Trackeru (u ryb, které Tracker vede).
-Uživatel může konfiguraci změnit; ukládá se do databáze i do zálohy a kdykoli
-ji může obnovit.
+hodnoty reprodukují odhady Trackeru u všech ryb kromě tří s Monster Baitem,
+kde Tracker změnu z 1. 12. 2026 nezahrnuje. Uživatel může konfiguraci změnit;
+ukládá se do databáze i do zálohy a kdykoli ji může obnovit.
+
+Při zobrazení se **Výchozí odhad** počítá vždy z výchozí konfigurace, zatímco
+**Vlastní odhad** používá uloženou uživatelskou konfiguraci. Uložené odhady
+Trackeru zůstávají surové; Monster Bait se aplikuje až při výpočtu zobrazeného
+výchozího odhadu. Změna `monster_factor` se tak projeví bez přepisu databáze.
 
 Odhady Trackeru se ukládají už s aplikovaným faktorem, protože je Tracker sám
 započítává. Jednorázový přepočet historie se týká pouze uložených pozorování

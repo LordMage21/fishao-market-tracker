@@ -37,8 +37,8 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
 - Vyhledávej podle českého či anglického názvu (i bez diakritiky) nebo ID ryby.
   Jazyk rozhraní i tabulky přepínáš vpravo nahoře. Běžné a zářivé ryby mají
   samostatnou historii. Zářivá cena se odvozuje z běžné ceny trojnásobkem;
-  přesná zářivá cena z wiki má přednost. Odhad Trackeru se pro zářivou variantu
-  násobí třemi, vlastní odhad volitelným násobkem (výchozí `3`).
+  přesná zářivá cena z wiki má přednost. Výchozí i vlastní odhad se pro zářivou
+  variantu násobí třemi, vlastní odhad volitelným násobkem (výchozí `3`).
 - Vedle názvu ryby je sloupec **Vzácnost** s pěti hvězdami a lze podle něj
   řadit. Stejné hvězdy se zobrazují i v detailu nad grafem. Vedle nich je
   políčko **V kategorii**, které u vzácnějších ryb ukáže např. `100× vzácnější`;
@@ -54,7 +54,7 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   cena** a **Počet záznamů**.
   Najetím na bod zobrazíš datum ve formátu `DD-MM-YYYY`, cenu, zdroj a vodorovnou
   čáru s hodnotou; chybějící dny zůstávají mezerami. V grafu je fialový
-  **Odhad Trackeru** a modrý **Vlastní odhad**. Hover na okraj pásu ukáže
+  **Výchozí odhad** a modrý **Vlastní odhad**. Hover na okraj pásu ukáže
   horní nebo spodní hranici odhadu.
 - **Pozorované rozpětí** je minimum až maximum od dvou zaznamenaných tržních
   dnů. **Typická cena** je medián ze všech zaznamenaných cen (už od prvního
@@ -70,7 +70,7 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   nebo typické ceny je ve sloupci `—`. Nové sloupce jde řadit stejně jako
   ostatní a nevyžadují žádný další požadavek na síť.
 - **Dnešní ziskovost** ukazuje, kolik procent cílové ceny dnešní nabídka dosahuje.
-  Při pozorovaném maximu 100 FB a horním odhadu Trackeru 120 FB je cíl 110 FB:
+  Při pozorovaném maximu 100 FB a horním výchozím odhadu 120 FB je cíl 110 FB:
   nabídka 99 FB dostane **90 %**. Nižší odhad už dosažené maximum nesnižuje.
   Bez odhadu se používá pozorované maximum; bez srovnatelné historie jen odhad
   (značka `~`). Zářivé ryby používají odvozenou cenu z běžné historie, pokud pro
@@ -79,8 +79,9 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   zeleně. Kliknutím na záhlaví se nabídky seřadí, najetím na hodnotu se zobrazí
   výpočet.
   **100 % znamená dosažení cíle**, nikoli jistotu, že příště nebude lepší nabídka.
-- **Vlastní odhad** je samostatný sloupec vedle odhadu Trackeru. Ve výchozím
-  stavu používá stejný vzorec, jaký používá Tracker:
+- **Výchozí odhad** je fialový sloupec a pás v grafu. Počítá se stejným
+  vzorcem jako **Vlastní odhad**, ale vždy s výchozími konstantami aplikace.
+  **Vlastní odhad** je samostatný sloupec vedle něj:
 
   ```text
   raw  = 0,9 × základ[vzácnost] × (1 + nejnižší_level_lokace / 40)
@@ -88,6 +89,9 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   high = round_half_up(2,5 × raw)
   nízká = round_half_up(low / factor)
   vysoká = round_half_up(high / factor)
+  pokud má ryba Monster Bait:
+      nízká  = round_half_up(monster_factor × nízká)
+      vysoká = round_half_up(monster_factor × vysoká)
   shiny = round_half_up(shiny_factor × nízká/vysoká)
   ```
 
@@ -95,13 +99,14 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   lokace jsou přibalené z wiki, takže výpočet funguje offline. `factor` je
   vzácnost v rámci hvězdičkové kategorie z wiki: `1` pro běžnou rybu, `0,01`
   pro stokrát vzácnější. Pro 47 takových ryb se obě hranice vynásobí
-  `1 / factor`. Výchozí vzorec tak reprodukuje odhady Trackeru. Tlačítkem
-  **Vlastní odhad** můžeš změnit globální koeficient (výchozí `0,9`), základy,
-  krok levelu, násobek horní hranice a násobek zářivé ceny (výchozí `3`).
-  Odhad Trackeru se pro zářivou variantu násobí třemi, vlastní odhad používá
-  tento volitelný násobek. **Obnovit výchozí** vrátí přesně Tracker vzorec
-  a nechá dialog otevřený s vyplněnými hodnotami. Nastavení se ukládá i do
-  JSON zálohy.
+  `1 / factor`. Pro tři ryby s **Monster Baitem** (`#1000`–`#1002`) se od
+  1. 12. 2026 navíc obě hranice násobí `monster_factor` (výchozí `2`), protože
+  je Tracker sám nezahrnuje. Pro ostatní ryby výchozí vzorec reprodukuje
+  odhady Trackeru. Tlačítkem **Vlastní odhad** můžeš změnit globální koeficient
+  (výchozí `0,9`), základy, krok levelu, násobek horní hranice, násobek zářivé
+  ceny (výchozí `3`) a násobek Monster Baitu (výchozí `2`). **Obnovit výchozí**
+  vrátí konstanty aplikace a nechá dialog otevřený s vyplněnými hodnotami.
+  Nastavení se ukládá i do JSON zálohy.
 - **Herní HUD (Fishmarket):** tlačítko **Herní HUD** v horní liště HUD připraví,
   ale obrazovku ještě nesnímá. Snímání spustíš a zastavíš globální zkratkou
   **`Ctrl+Alt+H`**: přijdeš k Johnovi, stiskneš zkratku a jakmile otevřeš obchod

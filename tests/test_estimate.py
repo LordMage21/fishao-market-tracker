@@ -8,6 +8,8 @@ from fishao_market.estimate import (
 )
 from fishao_market.store import SEED_PATH
 
+MONSTER_IDS = {1000, 1001, 1002}
+
 
 class EstimateTests(unittest.TestCase):
     def test_default_formula_matches_every_bundled_estimate(self):
@@ -17,7 +19,7 @@ class EstimateTests(unittest.TestCase):
         mismatches = [
             (fish_id, (low, high), estimate(*meta[fish_id]))
             for fish_id, low, high in seed["estimates"]
-            if estimate(*meta[fish_id]) != (low, high)
+            if fish_id not in MONSTER_IDS and estimate(*meta[fish_id]) != (low, high)
         ]
         self.assertEqual(mismatches, [])
 
@@ -46,6 +48,8 @@ class EstimateTests(unittest.TestCase):
 
     def test_config_validation(self):
         self.assertEqual(normalize_config(DEFAULT_CONFIG)["base"][4], 240)
+        self.assertEqual(normalize_config({"global": 1, "base": [1, 2, 3, 4, 5],
+                                           "level_step": 40, "range": 2.5})["monster_factor"], 2.0)
         for invalid in (
             {"global": 0, "base": [1, 2, 3, 4, 5], "level_step": 40, "range": 2.5},
             {"global": 1, "base": [1, 2, 3, 4], "level_step": 40, "range": 2.5},
@@ -54,6 +58,8 @@ class EstimateTests(unittest.TestCase):
         ):
             with self.assertRaises(EstimateError):
                 normalize_config(invalid)
+        with self.assertRaises(EstimateError):
+            normalize_config({**default_config(), "monster_factor": 0.5})
         with self.assertRaises(EstimateError):
             estimate(6, 0)
         with self.assertRaises(EstimateError):
@@ -78,11 +84,21 @@ class EstimateTests(unittest.TestCase):
             with self.assertRaises(EstimateError):
                 estimate(2, 0, factor=invalid)
 
+    def test_monster_bait_multiplier_scales_both_bounds(self):
+        baits = load_baits()
+        self.assertEqual(baits[1000], ("monster",))
+        self.assertEqual(estimate(5, 0, baits=baits[1000]), (432, 1080))
+        custom = default_config()
+        custom["monster_factor"] = 2.5
+        self.assertEqual(estimate(5, 0, custom, baits=baits[1000]), (540, 1350))
+        self.assertEqual(shiny_estimate(5, 0, baits=baits[1000]), (1296, 3240))
+        self.assertEqual(estimate(5, 0, baits=("fish",)), (216, 540))
+
     def test_bundled_baits_cover_the_catalog(self):
         baits = load_baits()
-        self.assertEqual(len(baits), 614)
+        self.assertEqual(len(baits), 615)
         self.assertEqual(baits[606], ("fish", "insects"))
-        self.assertNotIn(1000, baits)
+        self.assertEqual(baits[1000], ("monster",))
         self.assertTrue(Path(SEED_PATH).with_name("fish_baits.json").is_file())
 
 
