@@ -112,7 +112,10 @@ def sync_catalog(store, result, add_new=True, update_existing=False):
         result.failed = True
         return
     try:
-        names, meta, factors, baits = sources.fetch_catalog_details()
+        cache = sources.CatalogAssetCache(
+            store.source_asset, store.save_source_asset, store.keep_source_assets
+        )
+        names, meta, factors, baits = sources.fetch_catalog_details(cache)
     except Exception:
         result.note("sync_failed")
         result.failed = True

@@ -21,6 +21,7 @@ při vytváření úplně první databáze a zůstává nedotčená.
 | `wiki_days(day, recorded_at)` | Dny, pro které existuje úplný wiki snímek. |
 | `observations(fish_id, day, shiny, price, source, recorded_at)` | Jednotlivé ceny. Primární klíč je `(fish_id, day, shiny)`. |
 | `settings(key, value)` | Jazyk, konfigurace, metadata a stav archivů. |
+| `source_assets(url, body, fetched_at)` | Místní cache verzovaných wiki assetů. Není součástí JSON zálohy. |
 
 `shiny` je `0` pro běžnou a `1` pro zářivou variantu. `source` je `wiki`,
 `manual` nebo `tracker`. Cena musí být kladná a nejvýše `1_000_000_000`.
@@ -134,7 +135,9 @@ nezávislé volby:
 
 Obě volby se provedou z jednoho stažení:
 
-1. Stáhne aktuální katalogové assety (4 požadavky).
+1. Vždy se čerstvě načte vstupní stránka `wiki/fish`. Verzované soubory
+   (hlavní JS, data ryb, české překlady) se stáhnou, jen pokud jejich přesná
+   URL ještě není v místní cache.
 2. Porovná ID s lokálním katalogem.
 3. Podle voleb přidá nové ryby a/nebo aktualizuje známé ryby. Nové ryby dostanou
    `catalog_added`, metadata, faktor a návnady; u známých se změny ukládají jako
@@ -143,6 +146,12 @@ Obě volby se provedou z jednoho stažení:
    i dnešní ceny; tím vznikne jeden požadavek navíc.
 5. Když se dnešní ceny nepodaří stáhnout, nové ryby se přidají až od dalšího
    tržního dne, aby zůstal dnešní snímek úplný.
+
+Cache neskracuje samotnou akci: při stejné verzi wiki se znovu použije stažený
+obsah, ale zvolené přidání nebo aktualizace se provedou vždy. Po úspěšném
+zpracování se v cache ponechají jen soubory aktuální verze; staré verze se
+odstraní. Vstupní stránka se nikdy nekešuje, aby se zjistila právě platná verze.
+Aktualizace cen z wiki tuto cache vůbec nepoužívá a vždy žádá aktuální trh.
 
 Nové ryby nemusí mít odhad Trackeru. Tracker při aktualizaci dostane seznam
 „volitelných“ ID, takže chybějící nové ryby neblokují aktualizaci ostatních.
@@ -153,8 +162,8 @@ Jejich cena se počítá z vlastního odhadu.
 | Akce | Požadavky | Poznámka |
 |---|---:|---|
 | Wiki – ceny | **1** | Celý trh v jednom HTML dokumentu. |
-| Wiki – katalog | **4** | Stránka, core asset, data ryb, české překlady. Jen ručně. |
-| Wiki – doplnění dnešních cen při sync | **+1** | Jen když dnes už snímek existuje. |
+| Wiki – katalog | **4** při první nebo změněné verzi, **1** při opakování | Stránka se načítá vždy; tři verzované assety se berou z cache podle přesné URL. Jen ručně. |
+| Wiki – doplnění dnešních cen při sync | **+1** | Jen když dnes už snímek existuje a přidávají se nové ryby. |
 | Tracker – odhady | **2** | Stránka + jeden JS soubor. |
 | Tracker – historie | **1 na neuzavřený měsíc** | Uzavřené měsíce se přeskakují. |
 
@@ -163,10 +172,12 @@ Zásady:
 - Nikdy se nedotahují jednotlivé ryby.
 - Žádné automatické opakování při chybě.
 - Při `429` se další archivní požadavky v dané aktualizaci přeskočí.
-- Odpověď je omezená na 4 MB.
+- Odpověď je omezená na 4 MB, a to i po rozbalení gzipu.
 - Wiki používá browser-like hlavičky, protože Cloudflare odmítá aplikací
   specifické User-Agent hodnoty. Nejde o obcházení přihlášení ani placeného
   obsahu, jen o čtení veřejných stránek.
+- Verzované assety se neukládají do HTTP cache s plošným `Cache-Control:
+  no-cache`; jejich opakované použití řídí místní cache podle přesné URL.
 - Stažený JavaScript se nikdy nespouští; pouze se z něj parsují data.
 
 ### Wiki trh
@@ -183,15 +194,22 @@ Výsledkem je `MarketSnapshot` s cenou pro běžnou i zářivou variantu.
 
 `fetch_catalog_details()` hledá data v assetech SvelteKit aplikace. Pořadí:
 
-1. stránka `wiki/fish`,
-2. core node soubor,
-3. chunk s daty ryb,
-4. české překlady.
+1. vždy čerstvá stránka `wiki/fish`,
+2. hlavní JS soubor (z cache, pokud už je jeho URL známá),
+3. data ryb (z cache, pokud už je jejich URL známá),
+4. české překlady (z cache, pokud už je jejich URL známá).
+
+Odkaz na data ryb se hledá podle známých tvarů importu v hlavním JS souboru.
+Jako další vodítko slouží pořadí `modulepreload` odkazů: SvelteKit uvádí
+závislosti route před jejím modulem. Nalezený kandidát se vždy ověří podle
+obsahu (`fish:[` a `locations:`); bez ověření se nepoužije.
 
 Data ryb obsahují názvy, vzácnost, lokace, levely, faktor vzácnosti v kategorii
 (`factor`, výchozí `1`) a klíče návnad (`baits`). Level 100 (Lucky Raft) se pro
-odhad bere jako level 0. Pokud se změní minifikace, existuje záložní
-prohledání chunků, ale primární cesta se snaží stáhnout jen potřebné assety.
+odhad bere jako level 0. Pokud se změní minifikace nebo struktura stránky a
+čtečka odkazy jednoznačně neurčí, synchronizace skončí chybou po načtení
+stránky a hlavního JS souboru. Nespouští žádné postupné prohledávání ostatních
+chunků, takže počet požadavků zůstává omezený.
 
 ### Tracker
 
