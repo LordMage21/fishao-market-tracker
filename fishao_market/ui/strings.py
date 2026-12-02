@@ -5,8 +5,6 @@ EXTRA = {
     "eyebrow": ("TRŽNÍ PŘEHLED", "MARKET OVERVIEW"),
     "detail_eyebrow": ("CENOVÁ HISTORIE", "PRICE HISTORY"),
     "search_hint": ("Český či anglický název, nebo #ID", "Czech or English name, or #ID"),
-    "bundle": ("Doplnit přibalený archiv (offline)", "Import bundled archive (offline)"),
-    "bundle_busy": ("Zpracovávám přibalený archiv…", "Importing the bundled archive…"),
     "work_busy": ("Zpracovávám data…", "Processing data…"),
     "startup": ("Otevírám lokální katalog…", "Opening your local catalog…"),
     "history_loading": ("Načítám historii…", "Loading history…"),
