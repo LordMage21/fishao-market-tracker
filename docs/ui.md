@@ -48,7 +48,7 @@ importovat Python moduly ani přímo otevírat databázi.
 | Slot | Význam |
 |---|---|
 | `start()` | První načtení databáze. |
-| `updateFrom("wiki" / "bundle")` | Spustí příslušnou aktualizaci. |
+| `updateFrom("wiki")` | Spustí aktualizaci cen z wiki. |
 | `loadTracker(history, estimates)` | Načte z Trackeru zvolené části: historii a/nebo odhady. |
 | `syncCatalog(addNew, updateExisting)` | Ruční synchronizace katalogu s volbou přidání a aktualizace. |
 | `setVariant(0/1)` | Přepne Běžné/Zářivé ryby. |

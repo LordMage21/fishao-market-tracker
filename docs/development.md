@@ -127,14 +127,15 @@ znovu. `dist/` a `build/` jsou v `.gitignore`.
 
 Aplikace používá skutečnou datovou složku podle platformy (viz
 [data a zdroje](data-and-sources.md)). Pro testování je lepší používat
-dočasnou databázi v testech nebo vlastní `TemporaryDirectory`; necommituj
-`fishao.sqlite3` ani zálohy s osobními daty.
+dočasnou databázi v testech nebo vlastní `TemporaryDirectory`; pracovní
+`fishao.sqlite3` do Gitu necommituj. Dlouhodobé datované zálohy patří do
+adresáře `data/`.
 
 Při startu se použije:
 
 - existující `fishao.sqlite3`, pokud je,
 - jinak starší `quick.sqlite3`, pokud je,
-- jinak přibalený `seed.json` a `tracker-2026-11-26.csv`.
+- jinak přibalený `seed.json`.
 
 ## Logování a diagnostika
 

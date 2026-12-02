@@ -42,9 +42,8 @@ def prepare(path: Path, classic: Path) -> Result:
                 import sqlite3
                 with closing(Store(classic, read_only=True)) as old, closing(sqlite3.connect(stage)) as new:
                     old.connection.backup(new)
-            with closing(Store(stage)) as store:
-                if not classic.is_file():
-                    add_bundle(store)
+            else:
+                Store(stage).close()  # Creates and seeds the initial catalog.
             try:
                 os.link(stage, path)
             except FileExistsError:
@@ -66,11 +65,6 @@ def refresh(store, result, *, language=False):
     if language:
         result.language = store.setting("language", "cs")
     return result
-
-
-def add_bundle(store):
-    snapshot = sources.read_tracker_csv(sources.TRACKER_BUNDLE, store.ids())
-    return store.add_tracker_history(snapshot, bundled=True)
 
 
 def tracker(store, result, history_enabled=True, estimates_enabled=True):
@@ -102,12 +96,6 @@ def tracker(store, result, history_enabled=True, estimates_enabled=True):
             except Exception as exc:
                 result.note("tracker_history_quota" if getattr(exc, "status", None) == 429
                             else "tracker_history_failed")
-            if not store.has_tracker_bundle():
-                try:
-                    result.note("tracker_bundle_done", count=add_bundle(store).added)
-                    success = True
-                except Exception:
-                    result.note("tracker_bundle_failed")
         if estimates is not None:
             try:
                 store.set_estimates(estimates.result())
@@ -196,8 +184,6 @@ def run_job(path: Path, action: str, args: tuple) -> Result:
         if action == "restore":
             store.restore(Path(args[0]))
             result.note("restore_done")
-        elif action == "bundle":
-            result.note("tracker_bundle_done", count=add_bundle(store).added)
         elif action == "csv":
             snapshot = sources.read_tracker_csv(Path(args[0]), store.ids())
             report = store.add_tracker_history(snapshot)

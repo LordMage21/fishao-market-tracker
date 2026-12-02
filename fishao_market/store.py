@@ -14,14 +14,13 @@ from tempfile import NamedTemporaryFile
 from typing import Sequence
 
 from .estimate import default_config, load_baits, load_factors, load_meta, normalize_config, scale_price, shiny_price
-from .sources import TRACKER_BUNDLE, Estimates, MarketSnapshot, TrackerHistory, utc_stamp
+from .sources import Estimates, MarketSnapshot, TrackerHistory, utc_stamp
 
 SEED_PATH = Path(__file__).with_name("seed.json")
 MAX_BACKUP = 128 * 1024 * 1024
 MAX_PRICE = 1_000_000_000
 FORMAT = 2
 TRACKER_MONTH_PREFIX = "tracker-month:"
-TRACKER_BUNDLE_KEY = f"tracker-bundle:{TRACKER_BUNDLE.stem}"
 CUSTOM_ESTIMATE_KEY = "custom_estimate"
 CATALOG_ADDED_KEY = "catalog_added"
 FISH_META_EXTRA_KEY = "fish_meta_extra"
@@ -404,6 +403,9 @@ class Store:
                 "COMMIT;"
             )
         self.connection.executescript(SCHEMA + f"PRAGMA user_version={FORMAT};")
+        # Remove the marker used by the retired bundled Tracker archive.
+        with self.connection:
+            self.connection.execute("DELETE FROM settings WHERE key GLOB 'tracker-bundle:*'")
 
     def close(self) -> None:
         self.connection.close()
@@ -771,10 +773,7 @@ class Store:
             )
         }
 
-    def has_tracker_bundle(self) -> bool:
-        return self.setting(TRACKER_BUNDLE_KEY) == "1"
-
-    def add_tracker_history(self, snapshot: TrackerHistory, *, bundled: bool = False) -> TrackerImport:
+    def add_tracker_history(self, snapshot: TrackerHistory) -> TrackerImport:
         captured = _stamp(snapshot.recorded_at).date()
         ids = self.ids()
         factors = self.fish_factors()
@@ -805,8 +804,6 @@ class Store:
                     conflicts += 1
             for month in snapshot.archived_months:
                 self._set(TRACKER_MONTH_PREFIX + month, "1")
-            if bundled:
-                self._set(TRACKER_BUNDLE_KEY, "1")
         return TrackerImport(added, conflicts)
 
     def observation(self, fish_id: int, day: str, shiny: int) -> tuple[int, str] | None:

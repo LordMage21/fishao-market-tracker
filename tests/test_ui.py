@@ -69,6 +69,16 @@ class UiTests(unittest.TestCase):
         self.market.openFish(fish)
         pump(lambda: not self.market.historyLoading)
 
+    def add_history(self, fish=17, days=12):
+        with closing(Store(self.database)) as store:
+            day = date(2026, 11, 10)
+            added = 0
+            while added < days:
+                if day.weekday() != 6:
+                    store.add_manual(fish, day.isoformat(), 0, 18 + added)
+                    added += 1
+                day += timedelta(days=1)
+
     def test_first_run_copies_the_classic_database_and_keeps_the_database(self):
         with closing(Store(self.classic)) as classic:
             classic.add_manual(17, "2026-11-24", 0, 42)
@@ -95,13 +105,12 @@ class UiTests(unittest.TestCase):
         with closing(Store(current, read_only=True)) as store:
             self.assertEqual(store.observation(17, "2026-11-11", 0), (77, "manual"))
 
-    def test_first_run_without_classic_seeds_and_imports_the_bundle(self):
+    def test_first_run_without_classic_seeds_the_catalog(self):
         result = jobs.prepare(self.database, self.classic)
         self.assertEqual(len(result.rows[0]), 615)
         with closing(Store(self.database, read_only=True)) as database:
-            self.assertEqual(database.observation(17, "2026-11-10", 0), (18, "tracker"))
+            self.assertIsNone(database.observation(17, "2026-11-10", 0))
             self.assertEqual(database.observation(17, "2026-11-26", 0), (20, "wiki"))
-            self.assertTrue(database.has_tracker_bundle())
 
     def test_catalog_filters_bilingually_and_sorts(self):
         self.start()
@@ -402,6 +411,7 @@ class UiTests(unittest.TestCase):
             restored.close()
 
     def test_detail_always_shows_the_full_history_and_close_keeps_selection(self):
+        self.add_history()
         self.start()
         self.market.selectFish(17)
         self.open_fish()
@@ -486,6 +496,7 @@ class UiTests(unittest.TestCase):
         self.assertIn("Spodní vlastní odhad", low["label"])
 
     def test_detail_variant_switch_keeps_separate_histories(self):
+        self.add_history()
         self.start()
         self.open_fish()
         regular = self.market.history.pointCount
@@ -508,7 +519,7 @@ class UiTests(unittest.TestCase):
 
     def test_jobs_manual_language_and_tracker_parts(self):
         jobs.prepare(self.database, self.classic)
-        # manual entry validates the day and stores the price (2026-11-11 is outside the bundle)
+        # manual entry validates the day and stores the price
         out = jobs.run_job(self.database, "manual", (17, "2026-11-11", 0, 33, False))
         self.assertEqual(out.messages[0][0], "manual_done")
         # a second manual price without confirmation is not replaced

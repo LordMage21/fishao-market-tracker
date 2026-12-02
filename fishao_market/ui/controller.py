@@ -152,7 +152,7 @@ class Market(QObject):
     def status(self):
         if self._busy:
             key = {"startup": "startup", "wiki": "wiki_busy", "tracker": "tracker_busy",
-                   "bundle": "bundle_busy", "sync_catalog": "sync_busy"}.get(self._busy, "work_busy")
+                   "sync_catalog": "sync_busy"}.get(self._busy, "work_busy")
             return self._words[key]
         return " ".join(self._words[key].format(**values) + (": " + values["reason"] if "reason" in values else "")
                         for key, values in self._messages) or self._words["ready"]
@@ -331,8 +331,6 @@ class Market(QObject):
                 return
             if self._job(action):
                 self._start_cooldown(action)
-        elif action == "bundle":
-            self._job(action)
 
     @Slot(str, QUrl)
     def fileAction(self, action, url):

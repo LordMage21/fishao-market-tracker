@@ -56,7 +56,7 @@ QML nikdy nevolá SQLite ani síť přímo. Vidí pouze vlastnosti a sloty objek
 5. `prepare` publikuje první databázi:
    - pokud existuje databáze z původní Tk verze (`market.sqlite3`), použije se
      jako zdroj,
-   - jinak se použije přibalený `seed.json` a archiv Trackeru,
+   - jinak se použije přibalený `seed.json`,
    - existující databáze se nikdy nepřepíše.
 6. `jobs.refresh` načte řádky pro obě varianty, datum poslední wiki/Tracker
    aktualizace, vlastní odhad a metadata.

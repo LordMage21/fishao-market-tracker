@@ -22,7 +22,6 @@ TRACKER_DAILY = (
     "(default)/documents/fishao_market_daily"
 )
 TRACKER_HISTORY_START = date(2026, 11, 10)  # Tracker's published market reset.
-TRACKER_BUNDLE = Path(__file__).with_name("tracker-2026-11-26.csv")
 MAX_RESPONSE = 4 * 1024 * 1024
 NUMBER = r"\d+(?:e[0-9]{1,2})?"
 # Public wiki pages sit behind Cloudflare and reject application-specific UAs.
