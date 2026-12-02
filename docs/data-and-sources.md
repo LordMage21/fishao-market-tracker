@@ -38,7 +38,6 @@ při vytváření úplně první databáze a zůstává nedotčená.
 | `fish_bait_extra` | JSON mapa `{fish_id: [klíče návnad]}` pro změny vůči přibalenému `fish_baits.json`. |
 | `rarity_prices_v1` | `1` znamená, že historie už byla jednorázově přepočítána na model vzácnosti v kategorii. |
 | `tracker-month:YYYY-MM` | `1` znamená, že měsíc je uzavřený a znovu se nestahuje. |
-| `tracker-bundle:…` | `1` znamená, že přibalený CSV archiv už byl importován. |
 | `market_start` | Volitelný starší údaj o začátku trhu; validuje se, pokud existuje. |
 
 ## Pravidla zápisu cen
@@ -119,6 +118,11 @@ Záloha se před obnovením validuje:
 Obnova nejdřív všechno ověří a potom v jedné transakci nahradí tabulky i
 nastavení. Maximální velikost zálohy je 128 MB.
 
+Dlouhodobé datované zálohy jsou v [adresáři `data/`](../data/README.md). Leží
+v repozitáři, aby přežily výpadek Trackeru nebo ztrátu počítače; aplikace je
+automaticky nenačítá. Vedle úplné zálohy je tam i zdrojový archiv původních cen
+Trackeru před přepočtem na vzácnost v kategorii.
+
 ## Katalogová synchronizace
 
 Synchronizace je ruční akce z **Data a zálohy → Synchronizace…**. Dialog má dvě
@@ -194,9 +198,8 @@ prohledání chunků, ale primární cesta se snaží stáhnout jen potřebné a
 - Odhady: `window.FISHAO_ESTIMATED_PRICES` v JS assetu.
 - Historie: veřejný Firestore endpoint `fishao_market_daily`, jeden dotaz na
   měsíc. Data začínají resetem **10. 11. 2026**.
-- Přibalený archiv `tracker-2026-11-26.csv` slouží jako offline záloha.
 - Obě části se stahují jen na základě voleb v dialogu **Načíst data
-  z Trackeru…**; volba samotných odhadů archiv vůbec nestahuje.
+  z Trackeru…**; aplikace nic nedoplňuje z přibaleného archivu.
 
 ## Vlastní odhad
 

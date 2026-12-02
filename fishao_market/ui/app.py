@@ -156,8 +156,8 @@ def _check():
                 if market.historyLoading:
                     QTimer.singleShot(20, pump2)
                     return
-                if market.history.pointCount < 10:
-                    raise RuntimeError("The bundled history did not load.")
+                if market.history.pointCount < 1:
+                    raise RuntimeError("The seed history did not load.")
                 if hasattr(market.history, "zoom") or hasattr(market.history, "fit"):
                     raise RuntimeError("The fixed chart still exposes zoom controls.")
                 frame = market.history.frame(800)

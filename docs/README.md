@@ -57,7 +57,6 @@ fishao_market/
   fish_meta.json            přibalená vzácnost a levely lokací
   fish_factors.json         přibalená vzácnost v rámci hvězdiček
   fish_baits.json           přibalené návnady jednotlivých ryb
-  tracker-2026-11-26.csv    přibalený archiv Trackeru
   ui/
     app.py                  start aplikace, cesty, --check, logování
     controller.py           stav UI, fronty úloh, cooldowny
@@ -68,6 +67,7 @@ fishao_market/
     strings.py, text.py     překlady a formátování
 scripts/                    pomocné údržbové skripty
 tests/                      unit a headless UI testy
+data/                       dlouhodobé JSON zálohy a původní archiv Trackeru
 ```
 
 ## Poznámka k dokumentaci

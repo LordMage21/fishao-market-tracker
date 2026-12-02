@@ -155,11 +155,9 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   proti opakovanému klikání. Načítání z Trackeru má vlastní limit. Po dobu
   ochrany je tlačítko neaktivní a dialog ukazuje odpočet; stav se po restartu
   aplikace resetuje.
-- Aplikace má také [přibalený veřejný archiv Trackeru](fishao_market/tracker-2026-11-26.csv)
-  s dostupnými cenami z **10.–26. 11. 2026**. Volba historie z něj doplní
-  mezery i tehdy, když živý archiv není dostupný. Datované ceny Trackeru jsou
-  pro běžné ryby a vstupují do stejných statistik jako ostatní záznamy.
-  Pro nové dny je hlavním zdrojem wiki remaku.
+- Aplikace nepřibaluje archiv Trackeru. Všechna stažená data zůstávají v místní
+  databázi a pro dlouhodobé uchování slouží JSON záloha; datované exporty jsou
+  v [adresáři `data/`](data/README.md).
 - Jedna ryba a varianta může mít za den jen jednu cenu. Pokud pro tentýž den
   Tracker uvádí více různých cen, aplikace mezi nimi nehádá. Import Trackeru
   nepřepisuje existující záznamy. Záznam z wiki má přednost a při pozdějším

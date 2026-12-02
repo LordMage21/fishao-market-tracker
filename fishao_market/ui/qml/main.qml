@@ -77,7 +77,6 @@ ApplicationWindow {
                 MenuItem { text: market.words.restore; onTriggered: restoreDialog.open() }
                 MenuSeparator {}
                 MenuItem { text: market.words.tracker_csv; onTriggered: csvDialog.open() }
-                MenuItem { text: market.words.bundle; onTriggered: market.updateFrom("bundle") }
                 MenuItem {
                     objectName: "trackerOpen"
                     text: market.words.tracker_open
