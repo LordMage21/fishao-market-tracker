@@ -56,6 +56,7 @@ fishao_market/
   seed.json                 přibalený offline katalog a snímek trhu
   fish_meta.json            přibalená vzácnost a levely lokací
   fish_factors.json         přibalená vzácnost v rámci hvězdiček
+  fish_baits.json           přibalené návnady jednotlivých ryb
   tracker-2026-11-26.csv    přibalený archiv Trackeru
   ui/
     app.py                  start aplikace, cesty, --check, logování

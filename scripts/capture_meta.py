@@ -1,4 +1,4 @@
-"""Refresh bundled fish metadata (rarity, lowest location level and rarity factor)."""
+"""Refresh bundled fish metadata (rarity, locations, rarity factors and baits)."""
 
 import json
 import re
@@ -10,6 +10,7 @@ from urllib.request import Request, urlopen
 WIKI = "https://www.fishao.net"
 OUTPUT = Path(__file__).parent.parent / "fishao_market" / "fish_meta.json"
 FACTORS = Path(__file__).parent.parent / "fishao_market" / "fish_factors.json"
+BAITS = Path(__file__).parent.parent / "fishao_market" / "fish_baits.json"
 SEED = Path(__file__).parent.parent / "fishao_market" / "seed.json"
 HEADERS = {
     "User-Agent": (
@@ -49,6 +50,7 @@ def fetch():
 
     result = {}
     factors = {}
+    baits = {}
     positions = list(re.finditer(r"\{id:(\d+),name:`", block))
     for index, match in enumerate(positions):
         fish_id = int(match[1])
@@ -60,6 +62,12 @@ def fetch():
             raise RuntimeError(f"Invalid rarity factor for fish {fish_id}.")
         if factor < 1:
             factors[fish_id] = factor
+        bait_match = re.search(r"baits:\[([^\]]*)\]", segment)
+        keys = [value for value in re.findall(r"`([^`]+)`", bait_match[1])] if bait_match else []
+        if any(not 0 < len(value) <= 40 for value in keys):
+            raise RuntimeError(f"Invalid bait for fish {fish_id}.")
+        if keys:
+            baits[fish_id] = keys
         locs = re.search(r"locs:\[([^\]]*)\]", segment)
         ids = [int(value) for value in locs[1].split(",") if value.strip()] if locs else []
         # Lucky Raft (level 100) behaves as a base location in Tracker estimates.
@@ -72,26 +80,34 @@ def fetch():
     missing = sorted({row[0] for row in seed["catalog"]} - result.keys())
     if missing:
         raise RuntimeError(f"Metadata missing for fish IDs: {missing}")
-    return result, factors
+    return result, factors, baits
 
 
 def main():
-    fish, factors = fetch()
+    fish, factors, baits = fetch()
+    captured = datetime.now(UTC).date().isoformat()
     output = {
         "format": 1,
         "source": f"{WIKI}/wiki/fish",
-        "captured": datetime.now(UTC).date().isoformat(),
+        "captured": captured,
         "fish": {str(fish_id): fish[fish_id] for fish_id in sorted(fish)},
     }
     OUTPUT.write_text(json.dumps(output, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     factor_output = {
         "format": 1,
         "source": f"{WIKI}/wiki/fish",
-        "captured": datetime.now(UTC).date().isoformat(),
+        "captured": captured,
         "fish": {str(fish_id): factors[fish_id] for fish_id in sorted(factors)},
     }
     FACTORS.write_text(json.dumps(factor_output, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    print(f"{len(fish)} fish and {len(factors)} rarity factors written")
+    bait_output = {
+        "format": 1,
+        "source": f"{WIKI}/wiki/fish",
+        "captured": captured,
+        "fish": {str(fish_id): baits[fish_id] for fish_id in sorted(baits)},
+    }
+    BAITS.write_text(json.dumps(bait_output, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    print(f"{len(fish)} fish, {len(factors)} rarity factors and {len(baits)} bait lists written")
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ from pathlib import Path
 
 META_PATH = Path(__file__).with_name("fish_meta.json")
 FACTORS_PATH = Path(__file__).with_name("fish_factors.json")
+BAITS_PATH = Path(__file__).with_name("fish_baits.json")
 SHINY_FACTOR = 3.0
 DEFAULT_CONFIG = {
     "global": 0.9,
@@ -129,4 +130,24 @@ def load_factors(path=FACTORS_PATH):
         if not isinstance(raw_id, str) or not raw_id.isdecimal():
             raise EstimateError("Invalid fish rarity factor.")
         result[int(raw_id)] = _factor(value)
+    return result
+
+
+def load_baits(path=BAITS_PATH):
+    """Load the bundled bait keys; fish without baits are omitted."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeError) as exc:
+        raise EstimateError("The fish baits could not be read.") from exc
+    if not isinstance(data, dict) or data.get("format") != 1 or not isinstance(data.get("fish"), dict):
+        raise EstimateError("Unsupported fish baits.")
+    result = {}
+    for raw_id, value in data["fish"].items():
+        if not isinstance(raw_id, str) or not raw_id.isdecimal():
+            raise EstimateError("Invalid fish bait.")
+        if not isinstance(value, list) or any(
+            not isinstance(item, str) or not item.strip() or len(item) > 40 for item in value
+        ):
+            raise EstimateError("Invalid fish bait.")
+        result[int(raw_id)] = tuple(value)
     return result

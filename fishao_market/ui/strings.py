@@ -21,6 +21,7 @@ EXTRA = {
     "rarity_category": ("V kategorii", "In its tier"),
     "rarity_common_note": ("Běžná v kategorii", "Common in its tier"),
     "rarity_extra_note": ("{multiplier}× vzácnější", "{multiplier}× rarer"),
+    "baits": ("Návnady", "Baits"),
     "detail_change": ("Proti typické (v %)", "Against typical (%)"),
     "wiki_wait": ("Wiki za {seconds} s", "Wiki in {seconds} s"),
     "tracker_wait": ("Tracker za {seconds} s", "Tracker in {seconds} s"),
@@ -44,17 +45,28 @@ EXTRA = {
     "custom_invalid": ("Vlastní odhad nelze uložit.", "The custom estimate could not be saved."),
     "sync": ("Synchronizace…", "Synchronize…"),
     "sync_title": ("Synchronizace", "Synchronization"),
-    "sync_note": ("Načte katalog jednou a přidá nové ryby. Historie zůstane zachována.",
-                  "Fetches the catalog once and adds new fish. History is preserved."),
+    "sync_note": ("Načte katalog z wiki jednou. Vyber, co se má aktualizovat. Historie zůstane zachována.",
+                  "Fetches the wiki catalog once. Choose what to update. History is preserved."),
     "sync_new_fish": ("Přidat nové ryby z wiki", "Add new fish from the wiki"),
+    "sync_update_fish": ("Aktualizovat stávající ryby", "Update existing fish"),
     "sync_start": ("Spustit synchronizaci", "Start synchronization"),
     "sync_busy": ("Synchronizuji katalog…", "Synchronizing the catalog…"),
     "sync_done": ("Přidáno {count} nových ryb.", "Added {count} new fish."),
+    "sync_updated": ("Aktualizováno {count} stávajících ryb.", "Updated {count} existing fish."),
     "sync_empty": ("Katalog je aktuální, žádné nové ryby.", "The catalog is up to date."),
+    "sync_none": ("Vyber alespoň jednu možnost synchronizace.", "Choose at least one synchronization option."),
     "sync_prices_done": ("Dnešní ceny doplněny.", "Today's prices were updated."),
     "sync_prices_failed": ("Dnešní ceny se nepodařilo doplnit; nové ryby budou dostupné od {day}.",
                            "Today's prices could not be fetched; new fish start on {day}."),
     "sync_failed": ("Synchronizace katalogu se nezdařila.", "Catalog synchronization failed."),
+    "tracker_open": ("Načíst data z Trackeru…", "Load data from Tracker…"),
+    "tracker_title": ("Načíst data z Trackeru", "Load data from Tracker"),
+    "tracker_note": ("Vyber, co se má z Trackeru načíst. Existující ceny se nepřepisují.",
+                     "Choose what to load from the Tracker. Existing prices are not overwritten."),
+    "tracker_history": ("Chybějící ceny z historie", "Missing history prices"),
+    "tracker_estimates": ("Odhady cen ryb", "Fish price estimates"),
+    "tracker_start": ("Načíst z Trackeru", "Load from Tracker"),
+    "tracker_none": ("Vyber alespoň jednu možnost načtení.", "Choose at least one option to load."),
     "wiki_catalog_changed": ("Katalog na wiki se změnil. Spusť Synchronizaci…",
                              "The wiki catalog has changed. Run Synchronization…"),
     "close": ("Zavřít detail", "Close details"),
@@ -93,6 +105,33 @@ EXTRA = {
 def strings(language):
     english = language == "en"
     return {key: pair[english] for key, pair in (TEXT | EXTRA).items()}
+
+
+BAIT_LABELS = {
+    "fish": ("Ryba", "Fish"),
+    "insects": ("Hmyz", "Insects"),
+    "dough": ("Těsto", "Dough"),
+    "meat": ("Maso", "Meat"),
+    "vegetal": ("Rostlinná", "Vegetal"),
+    "lures": ("Nástrahy", "Lures"),
+    "hook": ("Háček", "Hook"),
+    "barracuda": ("Lure na barakudu", "Barracuda Lure"),
+    "marlin": ("Lure na marlína", "Marlin Lure"),
+    "monkfish": ("Lure na ďasa", "Monkfish Lure"),
+    "monster": ("Návnada na monstra", "Monster Bait"),
+    "pelican": ("Lure na pelikána", "Pelican Lure"),
+    "prehistoric": ("Pravěká návnada", "Prehistoric Bait"),
+    "shark": ("Žraločí návnada", "Shark Bait"),
+    "star": ("Hvězdná návnada", "Star Lure"),
+    "tuna": ("Lure na tuňáka", "Tuna Lure"),
+}
+
+
+def bait_label(key, lang):
+    pair = BAIT_LABELS.get(key)
+    if pair is not None:
+        return pair[lang == "en"]
+    return key.replace("_", " ").title()
 
 
 def price(value, lang):
