@@ -1,10 +1,12 @@
 """Read only public wiki and Tracker data. Never execute downloaded scripts."""
 
 import csv
+import gzip
 import io
 import json
 import re
-from collections.abc import Collection
+import zlib
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from email.utils import parsedate_to_datetime
@@ -15,6 +17,7 @@ from urllib.request import Request, urlopen
 
 WIKI = "https://www.fishao.net"
 MARKET_URL = f"{WIKI}/wiki/market"
+CATALOG_URL = f"{WIKI}/wiki/fish?lang=cz"
 TRACKER_URL = "https://fishao-tracker.cz/"
 # The same public, read-only daily price archive used by the Tracker's chart.
 TRACKER_DAILY = (
@@ -32,6 +35,7 @@ BROWSER_HEADERS = {
     ),
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,application/json;q=0.8,*/*;q=0.1",
     "Accept-Language": "cs,en;q=0.9",
+    "Accept-Encoding": "gzip",
     "Cache-Control": "no-cache",
 }
 
@@ -81,6 +85,15 @@ class TrackerHistory:
     interruption: SourceError | None = None
 
 
+@dataclass(frozen=True)
+class CatalogAssetCache:
+    """Persistent store for immutable, versioned wiki catalog assets."""
+
+    load: Callable[[str], str | None]
+    save: Callable[[str, str], None]
+    prune: Callable[[Collection[str]], None]
+
+
 def utc_stamp(now: datetime) -> str:
     return now.astimezone(UTC).isoformat(timespec="seconds")
 
@@ -98,19 +111,32 @@ def _resource(base: str, path: str) -> str:
     return url
 
 
-def _get(url: str) -> tuple[str, str | None, int]:
-    request = Request(url, headers=BROWSER_HEADERS)
+def _get(url: str, *, immutable: bool = False) -> tuple[str, str | None, int]:
+    headers = dict(BROWSER_HEADERS)
+    if immutable:
+        # Versioned assets may be reused by the caller; a blanket no-cache
+        # header would only defeat the HTTP cache without making them fresher.
+        headers.pop("Cache-Control")
+    request = Request(url, headers=headers)
     try:
         with urlopen(request, timeout=15) as response:
             _resource(url, response.geturl())
             body = response.read(MAX_RESPONSE + 1)
             if len(body) > MAX_RESPONSE:
                 raise SourceError("Response exceeds the size limit.")
+            encoding = response.headers.get("Content-Encoding", "").strip().lower()
+            if encoding == "gzip":
+                with gzip.GzipFile(fileobj=io.BytesIO(body)) as stream:
+                    body = stream.read(MAX_RESPONSE + 1)
+                if len(body) > MAX_RESPONSE:
+                    raise SourceError("Response exceeds the size limit.")
+            elif encoding not in ("", "identity"):
+                raise SourceError("Unsupported response encoding.")
             age = max(0, int(response.headers.get("Age", "0")))
             return body.decode("utf-8"), response.headers.get("Date"), age
     except HTTPError as exc:
         raise SourceHttpError(exc.code, str(exc)) from exc
-    except (URLError, OSError, ValueError) as exc:
+    except (URLError, OSError, EOFError, ValueError, zlib.error) as exc:
         raise SourceError(str(exc)) from exc
 
 
@@ -332,38 +358,71 @@ def read_tracker_csv(path: Path, expected_ids: set[int]) -> TrackerHistory:
     return _tracker_snapshot(rows, expected_ids, now)
 
 
-def fetch_catalog_details():
+DATA_ASSET_PATTERNS = (
+    # Known import signatures of the catalog data chunk. Their minified names
+    # changed between wiki deployments, but the surrounding import shape did not.
+    r'\ba as \w+,o as \w+\}from"(\.\./chunks/[\w-]+\.js)"',
+    r'\bo as \w+,s as \w+\}from"(\.\./chunks/[\w-]+\.js)"',
+)
+
+
+def _preloaded_chunk(page: str) -> str | None:
+    """The last page chunk preloaded before the fish route node.
+
+    SvelteKit emits a route's dependencies before the route module itself.
+    This is only a candidate: its contents are verified before use.
+    """
+    links = []
+    for tag in re.findall(r"<link\b[^>]*>", page):
+        if not re.search(r'\brel="modulepreload"', tag):
+            continue
+        href = re.search(r'\bhref="([^"]+)"', tag)
+        if href:
+            links.append(href[1])
+    route = next((index for index in range(len(links) - 1, -1, -1)
+                  if "/nodes/" in links[index]), None)
+    if route is None:
+        return None
+    return next((href for href in reversed(links[:route]) if "/chunks/" in href), None)
+
+
+def _asset(url: str, cache: CatalogAssetCache | None) -> str:
+    if cache is not None:
+        try:
+            cached = cache.load(url)
+        except Exception:
+            cached = None
+        if cached is not None:
+            return cached
+    body = _get(url, immutable=True)[0]
+    if cache is not None:
+        try:
+            cache.save(url, body)
+        except Exception:
+            pass  # The cache is only an optimization; keep the downloaded data.
+    return body
+
+
+def fetch_catalog_details(cache: CatalogAssetCache | None = None):
     """Capture names, rarities, locations, rarity factors and baits from the wiki assets."""
-    page, _, _ = _get(f"{WIKI}/wiki/fish?lang=cz")
+    page, _, _ = _get(CATALOG_URL)
     core_asset = re.search(r'href="(/_app/immutable/nodes/2\.[\w-]+\.js)"', page)
     if core_asset is None:
         raise SourceError("The wiki catalog page could not be located.")
-    core, _, _ = _get(_resource(WIKI, core_asset[1]))
-    fish_asset = re.search(r'\ba as \w+,o as \w+\}from"(\.\./chunks/[\w-]+\.js)"', core)
+    core_url = _resource(WIKI, core_asset[1])
+    core = _asset(core_url, cache)
+    data_match = next((match for pattern in DATA_ASSET_PATTERNS
+                       if (match := re.search(pattern, core))), None)
+    data_path = data_match[1] if data_match else _preloaded_chunk(page)
     cs_asset = re.search(r'/langs/cz\.json":\(\)=>\w+\(\(\)=>import\(`(\.\./chunks/[\w-]+\.js)`', core)
+    if data_path is None:
+        raise SourceError("The wiki catalog data could not be located.")
     if cs_asset is None:
         raise SourceError("The wiki language data could not be located.")
-    if fish_asset is None:
-        # The fish chunk is imported right before the language map declaration.
-        lang_map = core.find('"/src/lib/wiki/langs/cz.json"')
-        imports = re.findall(r'from"(\.\./chunks/[\w.-]+\.js)"', core[:lang_map]) if lang_map > 0 else []
-        fish_path = imports[-1] if imports else None
-    else:
-        fish_path = fish_asset[1]
-    core_url = _resource(WIKI, core_asset[1])
-    if fish_path is not None:
-        fish = _get(_resource(core_url, fish_path))[0]
-    else:
-        # Minified import aliases change between deployments; find the data chunk.
-        fish = None
-        for chunk in sorted(set(re.findall(r'\.\./chunks/[\w.-]+\.js', core))):
-            candidate = _get(_resource(core_url, chunk))[0]
-            if "fish:[" in candidate and "locations:" in candidate:
-                fish = candidate
-                break
-        if fish is None:
-            raise SourceError("The wiki catalog data could not be located.")
-    cs = _get(_resource(core_url, cs_asset[1]))[0]
+    data_url = _resource(core_url if data_match else WIKI, data_path)
+    cs_url = _resource(core_url, cs_asset[1])
+    fish = _asset(data_url, cache)
+    cs = _asset(cs_url, cache)
     fish_block = re.search(r"\bfish:\[(.*?)\],locations:", fish, re.DOTALL)
     cs_block = re.search(r"JSON\.parse\(`(.*?)`\)", cs, re.DOTALL)
     if fish_block is None or cs_block is None:
@@ -419,6 +478,11 @@ def fetch_catalog_details():
             meta[fish_id] = (rating, min(location_levels) if location_levels else 0)
         if set(meta) != set(names):
             raise ValueError("Incomplete metadata")
+        if cache is not None:
+            try:
+                cache.prune((core_url, data_url, cs_url))
+            except Exception:
+                pass  # A cache cleanup failure must not discard valid catalog data.
         return names, meta, factors, baits
     except (ValueError, TypeError, AttributeError, IndexError) as exc:
         raise SourceError("The wiki catalog format has changed.") from exc

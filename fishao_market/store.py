@@ -6,6 +6,7 @@ import sqlite3
 import sys
 import unicodedata
 from collections import defaultdict
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -53,6 +54,8 @@ CREATE TABLE IF NOT EXISTS estimates(
     low INTEGER NOT NULL CHECK(low > 0), high INTEGER NOT NULL CHECK(high >= low));
 CREATE TABLE IF NOT EXISTS wiki_days(day TEXT PRIMARY KEY, recorded_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS source_assets(
+    url TEXT PRIMARY KEY, body TEXT NOT NULL, fetched_at TEXT NOT NULL);
 """ + OBSERVATIONS_SCHEMA
 
 
@@ -416,6 +419,43 @@ class Store:
 
     def _set(self, key: str, value: str) -> None:
         self.connection.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (key, value))
+
+    def source_asset(self, url: str) -> str | None:
+        """A locally cached, immutable wiki catalog asset, keyed by its exact URL."""
+        try:
+            row = self.connection.execute(
+                "SELECT body FROM source_assets WHERE url=?", (url,)
+            ).fetchone()
+        except sqlite3.OperationalError:
+            return None  # A read-only database created before the cache table existed.
+        return row[0] if row else None
+
+    def save_source_asset(self, url: str, body: str) -> None:
+        if (
+            not isinstance(url, str)
+            or not url.startswith("https://")
+            or not isinstance(body, str)
+            or not body
+            or len(body.encode("utf-8")) > 4 * 1024 * 1024
+        ):
+            raise StoreError("Invalid source asset.")
+        with self.connection:
+            self.connection.execute(
+                "INSERT OR REPLACE INTO source_assets VALUES (?,?,?)",
+                (url, body, utc_stamp(datetime.now(UTC))),
+            )
+
+    def keep_source_assets(self, urls: Collection[str]) -> None:
+        """Drop cached versions of wiki assets no longer referenced by the page."""
+        keep = tuple(dict.fromkeys(urls))
+        with self.connection:
+            if keep:
+                placeholders = ",".join("?" for _ in keep)
+                self.connection.execute(
+                    f"DELETE FROM source_assets WHERE url NOT IN ({placeholders})", keep
+                )
+            else:
+                self.connection.execute("DELETE FROM source_assets")
 
     def set_language(self, value: str) -> None:
         if value not in ("cs", "en"):
