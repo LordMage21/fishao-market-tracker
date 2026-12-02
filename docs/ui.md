@@ -85,7 +85,7 @@ Model `Catalog` je `QAbstractListModel`. Role:
 | `fishId`, `fishName`, `otherName` | Identita a oba názvy. |
 | `rarity` | Vzácnost 1–5 pro hvězdy a řazení; `0` znamená neznámou. |
 | `typicalText`, `observedText` | Typická cena a rozpětí. |
-| `estimateText` | Odhad Trackeru (u zářivé varianty násobený trojkou). |
+| `estimateText` | Výchozí odhad (u zářivé varianty násobený trojkou, u Monster Baitu násobený `monster_factor`). |
 | `customText` | Vlastní odhad (u zářivé varianty násobený `shiny_factor`, u vzácných ryb násobený vzácností v kategorii). |
 | `todayText` | Dnešní cena včetně šipky pohybu. |
 | `changeText` | Procentuální změna vs typická. |
@@ -107,7 +107,7 @@ Tabulka se zmenšuje podle šířky pane; jde o orientační prahy v
 | Dnešní ziskovost | vždy |
 | Dnešní cena | 560 px |
 | Změna vs typická | 660 px |
-| Odhad Trackeru | 820 px |
+| Výchozí odhad | 820 px |
 | Vlastní odhad | 920 px |
 | Počet záznamů | 1260 px |
 | Rozpětí | 1180 px |
@@ -131,7 +131,7 @@ Jméno je flexibilní. Vzácnost a typická cena zůstávají viditelné vždy.
   nejnovější konec. Graf nemá zoom.
 - Osa X používá `DD-MM` pro každý den, hover ukazuje celé `DD-MM-YYYY`.
 - Pravý pruh grafu je široký 190 px, aby se popisky a hover hodnota neořezávaly.
-- Fialový pás je odhad Trackeru, modrý vlastní odhad. Pásy nemají obrysy;
+- Fialový pás je výchozí odhad, modrý vlastní odhad. Pásy nemají obrysy;
   hover na jejich okraj ukáže horní nebo spodní hranici s hodnotou.
 - Hover vrací datum, cenu, zdroj a vodorovnou čáru.
 - Chybějící dny nejsou interpolované; čára se přeruší.

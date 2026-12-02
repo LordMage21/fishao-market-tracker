@@ -14,7 +14,9 @@ DEFAULT_CONFIG = {
     "level_step": 40,
     "range": 2.5,
     "shiny_factor": SHINY_FACTOR,
+    "monster_factor": 2.0,
 }
+MONSTER_BAIT = "monster"
 
 
 class EstimateError(ValueError):
@@ -51,6 +53,10 @@ def scale_price(value, factor):
     return floor(value / _factor(factor) + 0.5)
 
 
+def _round(value, multiplier=1.0):
+    return floor(value * multiplier + 0.5)
+
+
 def normalize_config(value):
     if not isinstance(value, dict):
         raise EstimateError("The estimate configuration must be an object.")
@@ -66,22 +72,32 @@ def normalize_config(value):
             value.get("shiny_factor", SHINY_FACTOR),
             "The shiny price multiplier",
         ),
+        "monster_factor": _number(
+            value.get("monster_factor", DEFAULT_CONFIG["monster_factor"]),
+            "The Monster Bait multiplier",
+        ),
     }
     if config["range"] < 1:
         raise EstimateError("The upper range multiplier must be at least 1.")
     if config["shiny_factor"] < 1:
         raise EstimateError("The shiny price multiplier must be at least 1.")
+    if config["monster_factor"] < 1:
+        raise EstimateError("The Monster Bait multiplier must be at least 1.")
     return config
 
 
-def estimate(rating, level, config=None, factor=1.0):
+def estimate(rating, level, config=None, factor=1.0, baits=()):
     if type(rating) is not int or not 1 <= rating <= 5:
         raise EstimateError("Rarity must be between 1 and 5.")
     if type(level) is not int or level < 0:
         raise EstimateError("The location level must be a non-negative integer.")
     config = DEFAULT_CONFIG if config is None else normalize_config(config)
     raw = config["global"] * config["base"][rating - 1] * (1 + level / config["level_step"])
-    return scale_price(floor(raw + 0.5), factor), scale_price(floor(raw * config["range"] + 0.5), factor)
+    low = scale_price(floor(raw + 0.5), factor)
+    high = scale_price(floor(raw * config["range"] + 0.5), factor)
+    if MONSTER_BAIT in baits:
+        low, high = _round(low, config["monster_factor"]), _round(high, config["monster_factor"])
+    return low, high
 
 
 def shiny_price(value, factor=SHINY_FACTOR):
@@ -89,10 +105,10 @@ def shiny_price(value, factor=SHINY_FACTOR):
     return floor(value * factor + 0.5)
 
 
-def shiny_estimate(rating, level, config=None, factor=1.0):
+def shiny_estimate(rating, level, config=None, factor=1.0, baits=()):
     """Custom estimate for the shiny variant, using the configured multiplier."""
     config = DEFAULT_CONFIG if config is None else normalize_config(config)
-    low, high = estimate(rating, level, config, factor)
+    low, high = estimate(rating, level, config, factor, baits)
     shiny_factor = config["shiny_factor"]
     return shiny_price(low, shiny_factor), shiny_price(high, shiny_factor)
 

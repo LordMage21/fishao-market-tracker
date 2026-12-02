@@ -102,8 +102,9 @@ QML nikdy nevolá SQLite ani síť přímo. Vidí pouze vlastnosti a sloty objek
   přednost a same-day update snímek nahradí.
 - Zářivá cena se při čtení odvozuje jako `round(3 × běžná cena)`, pokud pro
   daný den chybí přesný záznam. Přesná data mají přednost a derived hodnoty se
-  do databáze neukládají. Odhad Trackeru i vlastní odhad se pro zářivou
-  variantu násobí (`shiny_factor`, výchozí 3).
+  do databáze neukládají. Výchozí i vlastní odhad se pro zářivou variantu
+  násobí (`shiny_factor`, výchozí 3). Výchozí odhad navíc násobí ryby
+  s Monster Baitem (`monster_factor`, výchozí 2).
 - Katalog se nikdy nemaže; nové ryby se přidávají se datem `catalog_added`,
   aby zůstaly staré snímky validní.
 - Vzácnost v rámci hvězdičkové kategorie je uložená jako `factor` (běžná ryba
