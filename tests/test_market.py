@@ -1,3 +1,4 @@
+import gzip
 import json
 import os
 import sqlite3
@@ -10,9 +11,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from fishao_market.sources import (
-    CatalogChanged, Estimates, MarketClosed, MarketSnapshot, SourceError, SourceHttpError,
-    TrackerHistory, _check_market_date, fetch_catalog_details, fetch_estimates, fetch_market,
-    fetch_tracker_history, parse_estimates, parse_market, parse_tracker_month, read_tracker_csv,
+    CatalogAssetCache, CatalogChanged, Estimates, MarketClosed, MarketSnapshot, SourceError,
+    SourceHttpError, TrackerHistory, _check_market_date, _get, fetch_catalog_details,
+    fetch_estimates, fetch_market, fetch_tracker_history, parse_estimates, parse_market,
+    parse_tracker_month, read_tracker_csv,
 )
 from fishao_market.store import (
     SCHEMA, Store, StoreError, atomic_json, data_dir, market_day, normalize, read_backup,
@@ -92,7 +94,7 @@ class SourceTests(unittest.TestCase):
         )
         cs = 'JSON.parse(`{"0":{"name":"Piraňa"},"1":{"name":"Žralok"}}`)'
 
-        def fake_get(url):
+        def fake_get(url, immutable=False):
             if "/wiki/fish?lang=cz" in url:
                 return page, None, 0
             if "/nodes/2.abc.js" in url:
@@ -113,6 +115,132 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(get.call_count, 4)
         self.assertTrue(all("14" not in call.args[0] and "1000" not in call.args[0]
                             for call in get.call_args_list))
+        self.assertTrue(all(call.kwargs.get("immutable") for call in get.call_args_list[1:]))
+        self.assertEqual(get.call_args_list[0].kwargs, {})
+
+    def test_catalog_assets_are_reused_by_their_exact_urls(self):
+        page = '<a href="/_app/immutable/nodes/2.abc.js">'
+        core = (
+            'import{o as k,s as A}from"../chunks/fish.js";'
+            '"/src/lib/wiki/langs/cz.json":()=>t(()=>import(`../chunks/cz.js`),[],import.meta.url)'
+        )
+        fish = ('fish:[{id:14,name:`Piranha`,rating:4,locs:[2],baits:[]}],'
+                'locations:[{id:2,name:`Pond`,lock:null}]')
+        cs = 'JSON.parse(`{"0":{"name":"Piraňa"}}`)'
+        network = []
+
+        def fake_get(url, immutable=False):
+            network.append(url)
+            if "/wiki/fish?lang=cz" in url:
+                return page, None, 0
+            if "/nodes/2.abc.js" in url:
+                return core, None, 0
+            if url.endswith("/fish.js"):
+                return fish, None, 0
+            if url.endswith("/cz.js"):
+                return cs, None, 0
+            raise AssertionError(url)
+
+        class Cache:
+            def __init__(self):
+                self.rows = {}
+                self.pruned = None
+
+            def load(self, url):
+                return self.rows.get(url)
+
+            def save(self, url, body):
+                self.rows[url] = body
+
+            def prune(self, urls):
+                self.pruned = set(urls)
+
+        cache = Cache()
+        adapter = CatalogAssetCache(cache.load, cache.save, cache.prune)
+        with patch("fishao_market.sources._get", side_effect=fake_get):
+            first = fetch_catalog_details(adapter)
+            self.assertEqual(len(network), 4)
+            self.assertEqual(len(cache.rows), 3)
+            network.clear()
+            second = fetch_catalog_details(adapter)
+        self.assertEqual(first, second)
+        self.assertEqual(network, ["https://www.fishao.net/wiki/fish?lang=cz"])
+        self.assertNotIn("https://www.fishao.net/wiki/fish?lang=cz", cache.pruned)
+        self.assertEqual(len(cache.pruned), 3)
+
+    def test_catalog_finds_the_versioned_data_chunk_before_the_route_node(self):
+        page = (
+            '<link href="/_app/immutable/nodes/2.abc.js" rel="modulepreload">'
+            '<link href="/_app/immutable/chunks/shared.js" rel="modulepreload">'
+            '<link href="/_app/immutable/chunks/data.js" rel="modulepreload">'
+            '<link href="/_app/immutable/nodes/14.def.js" rel="modulepreload">'
+        )
+        core = ('import{x as y}from"../chunks/shared.js";'
+                '"/src/lib/wiki/langs/cz.json":()=>t(()=>import(`../chunks/cz.js`),[],import.meta.url)')
+        fish = ('fish:[{id:14,name:`Piranha`,rating:4,locs:[2],baits:[]}],'
+                'locations:[{id:2,name:`Pond`,lock:null}]')
+        cs = 'JSON.parse(`{"0":{"name":"Piraňa"}}`)'
+
+        def fake_get(url, immutable=False):
+            if "/wiki/fish?lang=cz" in url:
+                return page, None, 0
+            if "/nodes/2.abc.js" in url:
+                return core, None, 0
+            if "/chunks/data.js" in url:
+                return fish, None, 0
+            if "/chunks/cz.js" in url:
+                return cs, None, 0
+            raise AssertionError(url)
+
+        with patch("fishao_market.sources._get", side_effect=fake_get) as get:
+            names, _, _, _ = fetch_catalog_details()
+        self.assertEqual(names, {14: ("Piraňa", "Piranha")})
+        self.assertEqual(get.call_count, 4)
+
+    def test_catalog_stops_instead_of_scanning_unknown_chunks(self):
+        page = (
+            '<link href="/_app/immutable/nodes/2.abc.js" rel="modulepreload">'
+            '<link href="/_app/immutable/nodes/14.def.js" rel="modulepreload">'
+        )
+        core = (
+            'import{x as y}from"../chunks/one.js";'
+            'import{z as q}from"../chunks/two.js";'
+            '"/src/lib/wiki/langs/cz.json":()=>t(()=>import(`../chunks/cz.js`),[],import.meta.url)'
+        )
+        with patch("fishao_market.sources._get",
+                   side_effect=[(page, None, 0), (core, None, 0)]) as get:
+            with self.assertRaises(SourceError):
+                fetch_catalog_details()
+        self.assertEqual(get.call_count, 2)
+
+    def test_wiki_requests_ask_for_gzip_and_only_assets_allow_reuse(self):
+        class Response:
+            def __init__(self, body):
+                self.body = body
+                self.headers = {"Content-Encoding": "gzip", "Age": "0"}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def geturl(self):
+                return "https://www.fishao.net/wiki/market"
+
+            def read(self, size=-1):
+                return self.body
+
+        with patch("fishao_market.sources.urlopen", return_value=Response(gzip.compress(b"market"))) as open:
+            body, _, _ = _get("https://www.fishao.net/wiki/market")
+        self.assertEqual(body, "market")
+        request = open.call_args.args[0]
+        self.assertEqual(request.get_header("Accept-encoding"), "gzip")
+        self.assertEqual(request.get_header("Cache-control"), "no-cache")
+
+        with patch("fishao_market.sources.urlopen", return_value=Response(gzip.compress(b"asset"))) as open:
+            self.assertEqual(_get("https://www.fishao.net/_app/asset.js", immutable=True)[0], "asset")
+        self.assertIsNone(open.call_args.args[0].get_header("Cache-control"))
 
     def test_incomplete_or_closed_market_is_not_a_snapshot(self):
         row = '"14":{price:8,shiny:25,change:0}'
@@ -557,6 +685,21 @@ class StoreTests(unittest.TestCase):
         self.store.export(path)
         self.store.restore(path)
         self.assertEqual(self.store.tracker_archived_months(), {"2026-11"})
+
+    def test_wiki_asset_cache_is_versioned_and_pruned(self):
+        first = "https://www.fishao.net/_app/immutable/chunks/one.js"
+        second = "https://www.fishao.net/_app/immutable/chunks/two.js"
+        self.assertIsNone(self.store.source_asset(first))
+        self.store.save_source_asset(first, "first body")
+        self.store.save_source_asset(second, "second body")
+        self.assertEqual(self.store.source_asset(first), "first body")
+        self.store.keep_source_assets({first})
+        self.assertEqual(self.store.source_asset(first), "first body")
+        self.assertIsNone(self.store.source_asset(second))
+        with self.assertRaises(StoreError):
+            self.store.save_source_asset("http://example.com/a.js", "body")
+        with self.assertRaises(StoreError):
+            self.store.save_source_asset(first, "")
 
     def test_upgrade_existing_database_preserves_observations(self):
         path = self.folder / "legacy.sqlite3"

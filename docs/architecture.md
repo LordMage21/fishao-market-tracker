@@ -31,7 +31,7 @@ QML nikdy nevolá SQLite ani síť přímo. Vidí pouze vlastnosti a sloty objek
 
 | Modul | Odpovědnost |
 |---|---|
-| `fishao_market/store.py` | SQLite schéma, transakce, importy, export/restore záloh, výpočet statistik a sloupců tabulky. |
+| `fishao_market/store.py` | SQLite schéma, transakce, importy, export/restore záloh, výpočet statistik a sloupců tabulky, cache verzovaných wiki assetů. |
 | `fishao_market/sources.py` | Čtení wiki a Trackeru, parsování HTML/JS/CSV, limit velikosti odpovědi, chybové typy. Nikdy nespouští stažené skripty. |
 | `fishao_market/estimate.py` | Vzorec vlastního odhadu, vzácnost v kategorii, validace konfigurace a načtení `fish_meta.json` / `fish_factors.json` / `fish_baits.json`. |
 | `fishao_market/timeline.py` | Vzorkování historie pro vykreslení grafu (`sample_runs`, `nearest`). `Viewport` je testovaná pomocná utilita; aktuální UI zoom nenabízí, historii posouvá vodorovně. |

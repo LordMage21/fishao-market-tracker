@@ -185,7 +185,10 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   zachována. Pokud dnes existuje wiki snímek a přidávají se nové ryby,
   synchronizace rovnou doplní i dnešní ceny, aby snímek zůstal úplný. Ryby,
   které Tracker ještě nezná, dostanou vlastní odhad a neblokují aktualizaci
-  odhadů Trackeru.
+  odhadů Trackeru. Verzované soubory katalogu se ukládají podle přesné URL:
+  první synchronizace nebo změna verze wiki znamená čtyři požadavky, opakování
+  při stejné verzi jen jeden (vstupní stránka). Uložená verze nikdy nevynechá
+  zvolenou akci, jen se znovu nepřenáší její obsah.
 - **Data a zálohy → Exportovat zálohu** uloží celý katalog, odhady, jednotlivé denní
   ceny i nastavení do JSON. **Obnovit ze zálohy** nahradí data až po potvrzení
   a ověření zálohy. Databáze se jmenuje `fishao.sqlite3`; starší databázi
@@ -209,12 +212,14 @@ zůstávají dostupná, ale čtečku může být potřeba upravit.
 | Akce | Počet požadavků |
 |---|---:|
 | Aktualizovat ceny z wiki | **1** (celý trh) |
-| Synchronizace katalogu | **4** assety (+1 pro dnešní ceny, pokud dnes už snímek existuje), jen ručně |
+| Synchronizace katalogu | **4** assety, **1** při nezměněné verzi wiki (+1 pro dnešní ceny, pokud dnes už snímek existuje), jen ručně |
 | Tracker – odhady | **2** (stránka + jeden soubor) |
 | Tracker – historie | **1 na neuzavřený měsíc** |
 
-Aplikace nikdy nedotazuje jednotlivé ryby. Uzavřené měsíce Trackeru se dál
-nestahují a selhání se automaticky neopakuje.
+Aplikace nikdy nedotazuje jednotlivé ryby. Verzované assety katalogu se znovu
+nestahují, dokud se nezmění jejich přesná URL. Uzavřené měsíce Trackeru se dál
+nestahují a selhání se automaticky neopakuje. Wiki odpovědi se přenášejí
+komprimované (gzip); limit 4 MB platí i po rozbalení.
 
 ## Vývoj
 
