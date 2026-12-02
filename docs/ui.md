@@ -7,7 +7,7 @@ vykresluje a posílá uživatelské akce zpět.
 
 | Soubor | Role |
 |---|---|
-| `qml/main.qml` | Hlavní okno, hlavička, menu, dialogy (ruční cena, vlastní odhad, synchronizace, export/restore, CSV) a přepínání stránek. |
+| `qml/main.qml` | Hlavní okno, hlavička, menu, dialogy (ruční cena, vlastní odhad, synchronizace, Tracker, export/restore, CSV) a přepínání stránek. |
 | `qml/CatalogPane.qml` | Tabulka katalogu, hledání, řazení, tlačítka aktualizací a přepínač Běžné/Zářivé. |
 | `qml/DetailPane.qml` | Detail ryby s historií, statistikami a grafem. |
 | `qml/HistoryChart.qml` | Vykreslení grafu na `Canvas`, hover a tooltip. |
@@ -37,6 +37,7 @@ importovat Python moduly ani přímo otevírat databázi.
 | `detailRating` | Vzácnost otevřené ryby (1–5, `0` = neznámá). |
 | `detailFactor` | Faktor vzácnosti v kategorii (`1` = běžná, `0,01` = 100× vzácnější). |
 | `detailRarityNote` | Lokalizovaný text do políčka „V kategorii“, např. `100× vzácnější`. |
+| `detailBaits` | Lokalizovaný seznam návnad otevřené ryby, např. `Ryba, Hmyz`; bez dat `—`. |
 | `customConfig`, `customDefaults`, `customModified` | Stav vlastního odhadu. |
 | `wikiCooldown`, `trackerCooldown` | Zbývající sekundy ochrany aktualizací. |
 | `status`, `sourceLine` | Textový stav a datum posledních zdrojů. |
@@ -47,8 +48,9 @@ importovat Python moduly ani přímo otevírat databázi.
 | Slot | Význam |
 |---|---|
 | `start()` | První načtení databáze. |
-| `updateFrom("wiki" / "tracker" / "bundle")` | Spustí příslušnou aktualizaci. |
-| `syncCatalog()` | Ruční synchronizace katalogu. |
+| `updateFrom("wiki" / "bundle")` | Spustí příslušnou aktualizaci. |
+| `loadTracker(history, estimates)` | Načte z Trackeru zvolené části: historii a/nebo odhady. |
+| `syncCatalog(addNew, updateExisting)` | Ruční synchronizace katalogu s volbou přidání a aktualizace. |
 | `setVariant(0/1)` | Přepne Běžné/Zářivé ryby. |
 | `selectFish(id)`, `openFish(id)`, `closeDetail()` | Práce s výběrem a detailem. |
 | `setDetailVariant(0/1)` | Přepne variantu v otevřeném detailu. |
@@ -62,8 +64,11 @@ importovat Python moduly ani přímo otevírat databázi.
 Pod titulkem je jeden ovládací řádek:
 
 ```text
-[Běžné | Zářivé]  [ hledat… ]  [Aktualizovat ceny z wiki] [Aktualizovat z Trackeru] [Vlastní odhad]
+[Běžné | Zářivé]  [ hledat… ]  [Aktualizovat ceny z wiki] [Vlastní odhad]
 ```
+
+- Načítání z Trackeru je v menu **Data a zálohy → Načíst data z Trackeru…**,
+  kde se volí historie a/nebo odhady cen.
 
 - Přepínač variant je vlevo.
 - Vyhledávání má šířku 140–200 px podle místa.
@@ -115,8 +120,9 @@ Jméno je flexibilní. Vzácnost a typická cena zůstávají viditelné vždy.
 - Detail je stránka v hlavním okně, ne samostatné okno.
 - Jedno kliknutí na řádek otevře detail; `×` nebo `Esc` zavře a ponechá výběr.
 - V řádku nad grafem je přepínač varianty, vzácnost v pěti hvězdách, políčko
-  **V kategorii** (např. `100× vzácnější`, u běžné ryby jen `Běžná v kategorii`)
-  a období. Vzácnost v kategorii se týká obou variant.
+  **V kategorii** (např. `100× vzácnější`, u běžné ryby jen `Běžná v kategorii`),
+  políčko **Návnady** (např. `Ryba, Hmyz`) a období. Vzácnost v kategorii
+  i návnady se týkají obou variant.
 - Pod tímto řádkem jsou čtyři karty s názvem a hodnotou pod ním: Dnešní cena,
   Proti typické, Typická cena a Počet záznamů. Graf se kvůli nim automaticky
   zmenší.
@@ -136,10 +142,10 @@ Geometrii a data grafu připravuje `ui/history.py` (`frame`, `pick`), kreslení
 ## Cooldown aktualizací
 
 - Po odeslání wiki/Tracker požadavku běží 60 s ochrana.
-- Wiki aktualizace a Synchronizace sdílejí `wikiCooldown`.
-- Tracker má `trackerCooldown`.
-- Tlačítka jsou během ochrany disabled a zobrazují např. `Wiki za 42 s`.
-- Dialog Synchronizace zobrazí `syncCooldown` a nepovolí start.
+- Wiki tlačítko a Synchronizace sdílejí `wikiCooldown`.
+- Načítání z Trackeru má vlastní `trackerCooldown`.
+- Wiki tlačítko je během ochrany disabled a zobrazuje např. `Wiki za 42 s`.
+- Dialogy Synchronizace a Tracker zobrazí odpočet a nepovolí start.
 - Controller kontroluje limit i při přímém volání slotu, takže jej nelze obejít
   jen z QML.
 - Timer je pouze v paměti a po restartu se resetuje.

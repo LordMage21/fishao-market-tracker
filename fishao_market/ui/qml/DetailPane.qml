@@ -139,6 +139,32 @@ Rectangle {
                     }
                 }
             }
+            Rectangle {
+                objectName: "detailBaitsChip"
+                Layout.alignment: Qt.AlignVCenter
+                Layout.maximumWidth: 300
+                implicitWidth: Math.min(baitRow.implicitWidth + 16, 300)
+                implicitHeight: 28
+                radius: 6; color: Theme.mint; border.color: Theme.line
+                Accessible.name: detail.w.baits + " " + detail.market.detailBaits
+                RowLayout {
+                    id: baitRow
+                    anchors.centerIn: parent
+                    spacing: 6
+                    Label {
+                        text: detail.w.baits; color: Theme.muted
+                        font.pixelSize: 11; font.bold: true
+                    }
+                    Label {
+                        objectName: "detailBaits"
+                        text: detail.market.detailBaits
+                        color: Theme.ink
+                        font.pixelSize: 11
+                        elide: Text.ElideRight
+                        Layout.maximumWidth: 230
+                    }
+                }
+            }
             Label {
                 Layout.fillWidth: true
                 text: detail.market.history.period

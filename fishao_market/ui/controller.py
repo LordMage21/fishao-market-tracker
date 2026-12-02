@@ -5,13 +5,15 @@ from time import monotonic
 
 from PySide6.QtCore import QObject, Property, QTimer, Qt, QUrl, Signal, Slot
 
-from ..estimate import default_config, estimate, load_factors, load_meta, normalize_config, shiny_estimate
+from ..estimate import (
+    default_config, estimate, load_baits, load_factors, load_meta, normalize_config, shiny_estimate,
+)
 from ..shop.service import ShopHudService
 from ..store import MAX_PRICE, FishHistory, market_day
 from . import jobs
 from .catalog import Catalog
 from .history import History
-from .strings import percent, price, strings
+from .strings import bait_label, percent, price, strings
 
 
 class Market(QObject):
@@ -37,6 +39,10 @@ class Market(QObject):
             self._factors = load_factors()
         except Exception:
             self._factors = {}
+        try:
+            self._baits = load_baits()
+        except Exception:
+            self._baits = {}
         self._list.set_meta(self._meta)
         self._list.set_factors(self._factors)
         self._custom = default_config()
@@ -77,6 +83,7 @@ class Market(QObject):
     detailRating = Property(int, lambda self: self._detail_rating(), notify=detailChanged)
     detailFactor = Property(float, lambda self: self._detail_factor(), notify=detailChanged)
     detailRarityNote = Property(str, lambda self: self._detail_rarity_note(), notify=detailChanged)
+    detailBaits = Property(str, lambda self: self._detail_baits(), notify=detailChanged)
     detailStats = Property("QVariantMap", lambda self: self._detail_stats(), notify=detailChanged)
     customConfig = Property("QVariantMap", lambda self: self._custom, notify=customChanged)
     customDefaults = Property("QVariantMap", lambda self: default_config(), constant=True)
@@ -108,6 +115,12 @@ class Market(QObject):
         if self._lang == "cs":
             number = number.replace(".", ",")
         return self._words["rarity_extra_note"].format(multiplier=number)
+
+    def _detail_baits(self):
+        baits = self._baits.get(self._detail, ())
+        if not baits:
+            return "—"
+        return ", ".join(bait_label(key, self._lang) for key in baits)
 
     @staticmethod
     def _tone(value, reference):
@@ -185,12 +198,23 @@ class Market(QObject):
             return shiny_estimate(meta[0], meta[1], self._custom, factor)
         return estimate(meta[0], meta[1], self._custom, factor)
 
-    @Slot()
-    def syncCatalog(self):
+    @Slot(bool, bool)
+    def syncCatalog(self, add_new, update_existing):
+        if not add_new and not update_existing:
+            return
         if self._remaining("wiki") > 0:
             return
-        if self._job("sync_catalog"):
+        if self._job("sync_catalog", bool(add_new), bool(update_existing)):
             self._start_cooldown("wiki")
+
+    @Slot(bool, bool)
+    def loadTracker(self, history, estimates):
+        if not history and not estimates:
+            return
+        if self._remaining("tracker") > 0:
+            return
+        if self._job("tracker", bool(history), bool(estimates)):
+            self._start_cooldown("tracker")
 
     @Slot(float, float, float, float, float, float, float, float, float, result=bool)
     def saveCustomEstimate(self, global_factor, base1, base2, base3, base4, base5,
@@ -302,7 +326,7 @@ class Market(QObject):
 
     @Slot(str)
     def updateFrom(self, action):
-        if action in ("wiki", "tracker"):
+        if action == "wiki":
             if self._remaining(action) > 0:
                 return
             if self._job(action):
@@ -377,6 +401,8 @@ class Market(QObject):
         if result.factors is not None:
             self._factors = result.factors
             self._list.set_factors(self._factors)
+        if result.baits is not None:
+            self._baits = result.baits
         if result.custom_config is not None:
             try:
                 self._apply_custom(result.custom_config)

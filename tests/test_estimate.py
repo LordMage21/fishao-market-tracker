@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from fishao_market.estimate import (
-    DEFAULT_CONFIG, EstimateError, default_config, estimate, load_factors, load_meta,
+    DEFAULT_CONFIG, EstimateError, default_config, estimate, load_baits, load_factors, load_meta,
     normalize_config, rarity_multiplier, shiny_estimate, shiny_price,
 )
 from fishao_market.store import SEED_PATH
@@ -77,6 +77,13 @@ class EstimateTests(unittest.TestCase):
         for invalid in (0, 1.01, True):
             with self.assertRaises(EstimateError):
                 estimate(2, 0, factor=invalid)
+
+    def test_bundled_baits_cover_the_catalog(self):
+        baits = load_baits()
+        self.assertEqual(len(baits), 614)
+        self.assertEqual(baits[606], ("fish", "insects"))
+        self.assertNotIn(1000, baits)
+        self.assertTrue(Path(SEED_PATH).with_name("fish_baits.json").is_file())
 
 
 if __name__ == "__main__":

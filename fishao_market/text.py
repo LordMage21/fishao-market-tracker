@@ -4,7 +4,7 @@ TEXT = {
     "subtitle": ("Offline přehled výkupních cen ryb", "Offline fish market price journal"),
     "local": ("LOKÁLNÍ DATA  /  FB", "LOCAL DATA  /  FB"),
     "wiki": ("Aktualizovat ceny z wiki", "Update wiki prices"),
-    "tracker": ("Aktualizovat z Trackeru", "Update from Tracker"),
+    "tracker": ("Načíst data z Trackeru…", "Load data from Tracker…"),
     "tracker_csv": ("Importovat historii z CSV…", "Import history from CSV…"),
     "tracker_csv_type": ("CSV s denními cenami (.csv)", "CSV with daily prices (.csv)"),
     "data_menu": ("Data a zálohy", "Data & backups"),

@@ -84,7 +84,7 @@ class SourceTests(unittest.TestCase):
         )
         fish = (
             'fish:[{id:14,name:`Piranha`,rating:4,factor:1,hue:-42,min:11,avg:20,max:40,'
-            'locs:[2,10],baits:[],places:[],times:[],dates:[],collections:[],fruitCombos:[]},'
+            'locs:[2,10],baits:[`fish`,`insects`],places:[],times:[],dates:[],collections:[],fruitCombos:[]},'
             '{id:1000,name:`Greenland Shark`,rating:5,factor:.01,hue:0,min:1,avg:2,max:3,'
             'locs:[7],baits:[],places:[],times:[],dates:[],collections:[],fruitCombos:[]}],'
             'locations:[{id:2,name:`Pond`,lock:null},{id:7,name:`Sea`,lock:null},'
@@ -104,11 +104,12 @@ class SourceTests(unittest.TestCase):
             raise AssertionError(url)
 
         with patch("fishao_market.sources._get", side_effect=fake_get) as get:
-            names, meta, factors = fetch_catalog_details()
+            names, meta, factors, baits = fetch_catalog_details()
         self.assertEqual(names[14], ("Piraňa", "Piranha"))
         self.assertEqual(names[1000], ("Žralok", "Greenland Shark"))
         self.assertEqual(meta, {14: (4, 0), 1000: (5, 0)})
         self.assertEqual(factors, {1000: 0.01})
+        self.assertEqual(baits, {14: ("fish", "insects")})
         self.assertEqual(get.call_count, 4)
         self.assertTrue(all("14" not in call.args[0] and "1000" not in call.args[0]
                             for call in get.call_args_list))
@@ -243,8 +244,35 @@ class StoreTests(unittest.TestCase):
                 self.assertIsNone(row.observed)
                 price = store.fish_history(413, 0).observations[0].price
                 self.assertEqual(row.typical, price)
+                self.assertEqual(store.fish_baits()[606], ("fish", "insects"))
             finally:
                 store.close()
+
+    def test_existing_fish_update_keeps_history_and_refreshes_metadata(self):
+        self.store.add_manual(14, "2026-01-05", 0, 80)
+        names = {14: ("Nová piraňa", "New piranha"), 999: ("Nová", "New")}
+        meta = {14: (3, 10), 999: (5, 0)}
+        factors = {14: 0.2, 999: 0.5}
+        baits = {14: ("dough",), 999: ("fish", "lures")}
+        self.assertEqual(self.store.update_catalog_fish(names, meta, factors, baits, {14}), 1)
+        self.assertEqual(self.store.fish_meta()[14], (3, 10))
+        self.assertEqual(self.store.fish_factors()[14], 0.2)
+        self.assertEqual(self.store.fish_baits()[14], ("dough",))
+        self.assertEqual(self.store.observation(14, "2026-01-05", 0), (80, "manual"))
+        self.assertEqual(self.store.summaries(0)[0].name_cs, "Nová piraňa")
+        backup = self.folder / "updated.json"
+        self.store.export(backup)
+        restored = Store(self.folder / "updated-restored.sqlite3", self.folder / "seed.json")
+        try:
+            restored.restore(backup)
+            self.assertEqual(restored.fish_meta()[14], (3, 10))
+            self.assertEqual(restored.fish_factors()[14], 0.2)
+            self.assertEqual(restored.fish_baits()[14], ("dough",))
+            self.assertEqual(restored.observation(14, "2026-01-05", 0), (80, "manual"))
+        finally:
+            restored.close()
+        with self.assertRaises(StoreError):
+            self.store.update_catalog_fish(names, meta, factors, baits, {14, 999})
 
     def test_rarity_prices_are_rewritten_once_for_older_days(self):
         path = self.folder / "rarity.sqlite3"
@@ -420,9 +448,11 @@ class StoreTests(unittest.TestCase):
 
     def test_new_fish_rarity_factor_is_kept_and_refreshed(self):
         self.store.add_catalog_fish(
-            [(999, "Nová ryba", "New fish")], {999: (4, 0)}, "2026-01-06", factors={999: 0.01},
+            [(999, "Nová ryba", "New fish")], {999: (4, 0)}, "2026-01-06",
+            factors={999: 0.01}, baits={999: ("fish", "lures")},
         )
         self.assertEqual(self.store.fish_factors()[999], 0.01)
+        self.assertEqual(self.store.fish_baits()[999], ("fish", "lures"))
         self.store.set_fish_factors({999: 0.2})
         self.assertEqual(self.store.fish_factors()[999], 0.2)
         self.store.add_tracker_history(TrackerHistory("2026-12-01T12:00:00+00:00", {
