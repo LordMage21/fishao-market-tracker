@@ -541,25 +541,25 @@ ApplicationWindow {
             info = market.exceptionFor(id)
             exForm.visible = true
             exNameLabel.text = info.name + "  #" + id
-            exRatingDefault.text = words.exception_default.replace("{value}", fmt(info.ratingDefault) + "★")
+            exRatingDefault.text = info.ratingMode === "default" ? words.exception_default.replace("{value}", fmt(info.ratingDefault) + "★") : "Custom"
             exRatingDefault.checked = info.ratingMode === "default"
             exRatingBox.currentIndex = Math.max(0, info.rating - 1)
-            exBaseDefault.text = words.exception_default.replace("{value}", fmt(info.baseDefault))
+            exBaseDefault.text = info.baseMode === "default" ? words.exception_default.replace("{value}", fmt(info.baseDefault)) : "Custom"
             exBaseDefault.checked = info.baseMode === "default"
             exBaseField.text = fmt(info.base)
-            exFactorDefault.text = words.exception_default.replace("{value}", fmt(info.factorDefault) + "×")
+            exFactorDefault.text = info.factorMode === "default" ? words.exception_default.replace("{value}", fmt(info.factorDefault) + "×") : "Custom"
             exFactorDefault.checked = info.factorMode === "default"
             exFactorField.text = fmt(info.factor)
-            exLevelDefault.text = words.exception_default.replace("{value}", fmt(info.levelDefault))
+            exLevelDefault.text = info.levelMode === "default" ? words.exception_default.replace("{value}", fmt(info.levelDefault)) : "Custom"
             exLevelDefault.checked = info.levelMode === "default"
             exLevelField.text = fmt(info.level)
-            exBaitsDefault.text = words.exception_default.replace("{value}", info.baitsDefault.length ? info.baitsDefault : words.exception_none)
+            exBaitsDefault.text = info.baitsMode === "default" ? words.exception_default.replace("{value}", info.baitsDefault.length ? info.baitsDefault : words.exception_none) : "Custom"
             exBaitsDefault.checked = info.baitsMode === "default"
             exBaitsField.text = info.baits
-            exRangeDefault.text = words.exception_default.replace("{value}", fmt(info.rangeDefault) + "×")
+            exRangeDefault.text = info.rangeMode === "default" ? words.exception_default.replace("{value}", fmt(info.rangeDefault) + "×") : "Custom"
             exRangeDefault.checked = info.rangeMode === "default"
             exRangeField.text = fmt(info.range)
-            exShinyDefault.text = words.exception_default.replace("{value}", fmt(info.shinyDefault) + "×")
+            exShinyDefault.text = info.shinyMode === "default" ? words.exception_default.replace("{value}", fmt(info.shinyDefault) + "×") : "Custom"
             exShinyDefault.checked = info.shinyMode === "default"
             exShinyField.text = fmt(info.shiny)
             exDescriptionField.text = info.description
@@ -649,7 +649,7 @@ ApplicationWindow {
                     Label { text: market.words.exception_rating; Layout.preferredWidth: 150 }
                     CheckBox {
                         id: exRatingDefault
-                        onToggled: exceptionEditor.changed()
+                        onToggled: { text = checked ? words.exception_default.replace("{value}", fmt(info.ratingDefault) + "?") : "Custom"; exceptionEditor.changed() }
                     }
                     ComboBox {
                         id: exRatingBox
@@ -664,7 +664,7 @@ ApplicationWindow {
                     Label { text: market.words.exception_base_field; Layout.preferredWidth: 150 }
                     CheckBox {
                         id: exBaseDefault
-                        onToggled: exceptionEditor.changed()
+                        onToggled: { text = checked ? words.exception_default.replace("{value}", fmt(info.baseDefault)) : "Custom"; exceptionEditor.changed() }
                     }
                     TextField {
                         id: exBaseField
@@ -679,7 +679,7 @@ ApplicationWindow {
                     Label { text: market.words.exception_factor; Layout.preferredWidth: 150 }
                     CheckBox {
                         id: exFactorDefault
-                        onToggled: exceptionEditor.changed()
+                        onToggled: { text = checked ? words.exception_default.replace("{value}", fmt(info.factorDefault) + "?") : "Custom"; exceptionEditor.changed() }
                     }
                     TextField {
                         id: exFactorField
@@ -694,7 +694,7 @@ ApplicationWindow {
                     Label { text: market.words.exception_level_field; Layout.preferredWidth: 150 }
                     CheckBox {
                         id: exLevelDefault
-                        onToggled: exceptionEditor.changed()
+                        onToggled: { text = checked ? words.exception_default.replace("{value}", fmt(info.levelDefault)) : "Custom"; exceptionEditor.changed() }
                     }
                     TextField {
                         id: exLevelField
@@ -709,7 +709,7 @@ ApplicationWindow {
                     Label { text: market.words.exception_baits; Layout.preferredWidth: 150 }
                     CheckBox {
                         id: exBaitsDefault
-                        onToggled: exceptionEditor.changed()
+                        onToggled: { text = checked ? words.exception_default.replace("{value}", info.baitsDefault.length ? info.baitsDefault : words.exception_none) : "Custom"; exceptionEditor.changed() }
                     }
                     TextField {
                         id: exBaitsField
@@ -724,7 +724,7 @@ ApplicationWindow {
                     Label { text: market.words.exception_range_field; Layout.preferredWidth: 150 }
                     CheckBox {
                         id: exRangeDefault
-                        onToggled: exceptionEditor.changed()
+                        onToggled: { text = checked ? words.exception_default.replace("{value}", fmt(info.rangeDefault) + "?") : "Custom"; exceptionEditor.changed() }
                     }
                     TextField {
                         id: exRangeField
@@ -739,7 +739,7 @@ ApplicationWindow {
                     Label { text: market.words.exception_shiny_field; Layout.preferredWidth: 150 }
                     CheckBox {
                         id: exShinyDefault
-                        onToggled: exceptionEditor.changed()
+                        onToggled: { text = checked ? words.exception_default.replace("{value}", fmt(info.shinyDefault) + "?") : "Custom"; exceptionEditor.changed() }
                     }
                     TextField {
                         id: exShinyField
