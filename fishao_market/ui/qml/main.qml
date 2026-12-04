@@ -353,6 +353,11 @@ ApplicationWindow {
                         resetNote.visible = true
                     }
                 }
+                ActionButton {
+                    objectName: "exceptionsManage"
+                    text: market.words.exception_manage
+                    onClicked: exceptionsDialog.open()
+                }
                 Item { Layout.fillWidth: true }
                 ActionButton {
                     text: market.words.cancel
@@ -374,6 +379,418 @@ ApplicationWindow {
                                 customDialog.number(monsterField))) {
                             customDialog.close()
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    Dialog {
+        id: exceptionsDialog
+        objectName: "exceptionsDialog"
+        title: market.words.exception_title
+        modal: true
+        width: 720
+        height: 520
+        anchors.centerIn: Overlay.overlay
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 10
+            Label {
+                Layout.fillWidth: true
+                text: market.words.exception_note
+                color: Theme.muted
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                color: "#f2f7f5"
+                radius: 6
+                ListView {
+                    id: exceptionList
+                    anchors.fill: parent
+                    anchors.margins: 6
+                    clip: true
+                    model: market.estimateExceptions
+                    delegate: RowLayout {
+                        width: ListView.view.width
+                        spacing: 8
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 0
+                            Label {
+                                text: modelData.name + "  #" + modelData.fishId
+                                color: Theme.ink
+                                font.weight: Font.DemiBold
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                text: modelData.summary
+                                color: Theme.muted
+                                font.pixelSize: 12
+                                elide: Text.ElideRight
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                visible: text.length > 0
+                                text: modelData.description
+                                color: Theme.muted
+                                font.pixelSize: 12
+                                wrapMode: Text.Wrap
+                            }
+                        }
+                        Label {
+                            text: modelData.builtin ? market.words.exception_system : market.words.exception_custom
+                            color: modelData.builtin ? Theme.violet : Theme.blue
+                            font.pixelSize: 11
+                            font.weight: Font.DemiBold
+                        }
+                        ActionButton {
+                            text: market.words.exception_edit
+                            onClicked: exceptionEditor.openFor(modelData.fishId)
+                        }
+                        ActionButton {
+                            text: market.words.exception_delete
+                            visible: modelData.custom
+                            onClicked: market.deleteEstimateException(modelData.fishId)
+                        }
+                    }
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: exceptionList.count === 0
+                text: market.words.exception_empty
+                color: Theme.muted
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                ActionButton {
+                    objectName: "exceptionAdd"
+                    text: market.words.exception_add
+                    primary: true
+                    onClicked: exceptionEditor.openFor(-1)
+                }
+                Item { Layout.fillWidth: true }
+                ActionButton {
+                    text: market.words.close
+                    onClicked: exceptionsDialog.close()
+                }
+            }
+        }
+    }
+
+    Dialog {
+        id: exceptionEditor
+        objectName: "exceptionEditor"
+        title: market.words.exception_title
+        modal: true
+        width: 570
+        height: 700
+        anchors.centerIn: Overlay.overlay
+        property int fishId: -1
+        property var info: ({})
+        property var words: market.words
+        property bool loading: false
+
+        function number(field) {
+            return Number(field.text.replace(",", "."))
+        }
+        function fmt(value) {
+            return Number(value).toString().replace(".", ",")
+        }
+        function norm(text) {
+            return text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+        }
+        function draft() {
+            var d = {}
+            d.description = exDescriptionField.text
+            if (!exRatingDefault.checked) d.rating = exRatingBox.currentIndex + 1
+            if (!exBaseDefault.checked) d.base = number(exBaseField)
+            if (!exFactorDefault.checked) d.factor = number(exFactorField)
+            if (!exLevelDefault.checked) d.level = parseInt(exLevelField.text)
+            if (!exBaitsDefault.checked) d.baits = exBaitsField.text
+            if (!exRangeDefault.checked) d.range = number(exRangeField)
+            if (!exShinyDefault.checked) d.shiny = number(exShinyField)
+            return d
+        }
+        function changed() {
+            if (loading || fishId < 0) return
+            var preview = market.exceptionPreview(fishId, draft())
+            if (!preview.after) { exPreviewText.text = ""; return }
+            exPreviewText.text = words.exception_preview
+                .replace("{default}", preview.default)
+                .replace("{before}", preview.before)
+                .replace("{after}", preview.after)
+                + "\n" + words.exception_preview_shiny
+                .replace("{before}", preview.shinyBefore)
+                .replace("{after}", preview.shinyAfter)
+        }
+        function loadFish(id) {
+            loading = true
+            fishId = id
+            if (id < 0) {
+                info = ({})
+                exNameLabel.text = ""
+                exForm.visible = false
+                loading = false
+                return
+            }
+            info = market.exceptionFor(id)
+            exForm.visible = true
+            exNameLabel.text = info.name + "  #" + id
+            exRatingDefault.text = words.exception_default.replace("{value}", fmt(info.ratingDefault) + "★")
+            exRatingDefault.checked = info.ratingMode === "default"
+            exRatingBox.currentIndex = Math.max(0, info.rating - 1)
+            exBaseDefault.text = words.exception_default.replace("{value}", fmt(info.baseDefault))
+            exBaseDefault.checked = info.baseMode === "default"
+            exBaseField.text = fmt(info.base)
+            exFactorDefault.text = words.exception_default.replace("{value}", fmt(info.factorDefault) + "×")
+            exFactorDefault.checked = info.factorMode === "default"
+            exFactorField.text = fmt(info.factor)
+            exLevelDefault.text = words.exception_default.replace("{value}", fmt(info.levelDefault))
+            exLevelDefault.checked = info.levelMode === "default"
+            exLevelField.text = fmt(info.level)
+            exBaitsDefault.text = words.exception_default.replace("{value}", info.baitsDefault.length ? info.baitsDefault : words.exception_none)
+            exBaitsDefault.checked = info.baitsMode === "default"
+            exBaitsField.text = info.baits
+            exRangeDefault.text = words.exception_default.replace("{value}", fmt(info.rangeDefault) + "×")
+            exRangeDefault.checked = info.rangeMode === "default"
+            exRangeField.text = fmt(info.range)
+            exShinyDefault.text = words.exception_default.replace("{value}", fmt(info.shinyDefault) + "×")
+            exShinyDefault.checked = info.shinyMode === "default"
+            exShinyField.text = fmt(info.shiny)
+            exDescriptionField.text = info.description
+            exBuiltinNote.text = info.builtinDescription
+            exBuiltinNote.visible = info.builtinDescription.length > 0
+            exDeleteUser.visible = info.hasUser
+            loading = false
+            changed()
+        }
+        function openFor(id) {
+            loadFish(id)
+            exSearchField.text = ""
+            open()
+        }
+        onOpened: {
+            if (fishId < 0) {
+                exSearchField.forceActiveFocus()
+                exForm.visible = false
+            }
+        }
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 8
+            Label {
+                id: exNameLabel
+                Layout.fillWidth: true
+                color: Theme.ink
+                font.weight: Font.DemiBold
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                visible: exceptionEditor.fishId < 0
+                TextField {
+                    id: exSearchField
+                    objectName: "exceptionSearch"
+                    Layout.fillWidth: true
+                    placeholderText: market.words.exception_search
+                    onTextChanged: exceptionEditor.changed()
+                }
+            }
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 150
+                visible: exceptionEditor.fishId < 0
+                color: "#f2f7f5"
+                radius: 6
+                ListView {
+                    id: fishOptions
+                    anchors.fill: parent
+                    anchors.margins: 4
+                    clip: true
+                    model: market.exceptionFishOptions
+                    delegate: Item {
+                        width: ListView.view.width
+                        height: visible ? 34 : 0
+                        visible: exSearchField.text.length === 0 ||
+                                 modelData.search.indexOf(exceptionEditor.norm(exSearchField.text).replace("#", "")) >= 0
+                        Label {
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: modelData.name + "  #" + modelData.fishId
+                            color: Theme.ink
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: exceptionEditor.loadFish(modelData.fishId)
+                        }
+                    }
+                }
+            }
+            Label {
+                id: exBuiltinNote
+                Layout.fillWidth: true
+                visible: false
+                color: Theme.violet
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+            ColumnLayout {
+                id: exForm
+                Layout.fillWidth: true
+                visible: false
+                spacing: 6
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label { text: market.words.exception_rating; Layout.preferredWidth: 150 }
+                    CheckBox {
+                        id: exRatingDefault
+                        onToggled: exceptionEditor.changed()
+                    }
+                    ComboBox {
+                        id: exRatingBox
+                        Layout.fillWidth: true
+                        enabled: !exRatingDefault.checked
+                        model: ["1★", "2★", "3★", "4★", "5★"]
+                        onActivated: exceptionEditor.changed()
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label { text: market.words.exception_base_field; Layout.preferredWidth: 150 }
+                    CheckBox {
+                        id: exBaseDefault
+                        onToggled: exceptionEditor.changed()
+                    }
+                    TextField {
+                        id: exBaseField
+                        Layout.fillWidth: true
+                        enabled: !exBaseDefault.checked
+                        validator: DoubleValidator { bottom: 0.0001; top: 1000000000 }
+                        onTextChanged: exceptionEditor.changed()
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label { text: market.words.exception_factor; Layout.preferredWidth: 150 }
+                    CheckBox {
+                        id: exFactorDefault
+                        onToggled: exceptionEditor.changed()
+                    }
+                    TextField {
+                        id: exFactorField
+                        Layout.fillWidth: true
+                        enabled: !exFactorDefault.checked
+                        validator: DoubleValidator { bottom: 1; top: 1000000000 }
+                        onTextChanged: exceptionEditor.changed()
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label { text: market.words.exception_level_field; Layout.preferredWidth: 150 }
+                    CheckBox {
+                        id: exLevelDefault
+                        onToggled: exceptionEditor.changed()
+                    }
+                    TextField {
+                        id: exLevelField
+                        Layout.fillWidth: true
+                        enabled: !exLevelDefault.checked
+                        validator: IntValidator { bottom: 0; top: 100000 }
+                        onTextChanged: exceptionEditor.changed()
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label { text: market.words.exception_baits; Layout.preferredWidth: 150 }
+                    CheckBox {
+                        id: exBaitsDefault
+                        onToggled: exceptionEditor.changed()
+                    }
+                    TextField {
+                        id: exBaitsField
+                        Layout.fillWidth: true
+                        enabled: !exBaitsDefault.checked
+                        placeholderText: "fish, insects, monster"
+                        onTextChanged: exceptionEditor.changed()
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label { text: market.words.exception_range_field; Layout.preferredWidth: 150 }
+                    CheckBox {
+                        id: exRangeDefault
+                        onToggled: exceptionEditor.changed()
+                    }
+                    TextField {
+                        id: exRangeField
+                        Layout.fillWidth: true
+                        enabled: !exRangeDefault.checked
+                        validator: DoubleValidator { bottom: 1; top: 1000 }
+                        onTextChanged: exceptionEditor.changed()
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label { text: market.words.exception_shiny_field; Layout.preferredWidth: 150 }
+                    CheckBox {
+                        id: exShinyDefault
+                        onToggled: exceptionEditor.changed()
+                    }
+                    TextField {
+                        id: exShinyField
+                        Layout.fillWidth: true
+                        enabled: !exShinyDefault.checked
+                        validator: DoubleValidator { bottom: 1; top: 1000 }
+                        onTextChanged: exceptionEditor.changed()
+                    }
+                }
+                Label { text: market.words.exception_description; color: Theme.muted; font.pixelSize: 12 }
+                TextArea {
+                    id: exDescriptionField
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 56
+                    placeholderText: market.words.exception_description_hint
+                    wrapMode: TextArea.Wrap
+                    onTextChanged: exceptionEditor.changed()
+                }
+                Label {
+                    id: exPreviewText
+                    Layout.fillWidth: true
+                    color: Theme.teal
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                ActionButton {
+                    id: exDeleteUser
+                    objectName: "exceptionDelete"
+                    text: market.words.exception_delete
+                    visible: false
+                    onClicked: {
+                        market.deleteEstimateException(exceptionEditor.fishId)
+                        exceptionEditor.close()
+                    }
+                }
+                Item { Layout.fillWidth: true }
+                ActionButton {
+                    text: market.words.cancel
+                    onClicked: exceptionEditor.close()
+                }
+                ActionButton {
+                    objectName: "exceptionSave"
+                    text: market.words.save
+                    primary: true
+                    enabled: exceptionEditor.fishId >= 0
+                    onClicked: {
+                        if (market.saveEstimateException(exceptionEditor.fishId, exceptionEditor.draft()))
+                            exceptionEditor.close()
                     }
                 }
             }

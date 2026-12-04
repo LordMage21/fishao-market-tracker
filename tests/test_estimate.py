@@ -3,8 +3,9 @@ import unittest
 from pathlib import Path
 
 from fishao_market.estimate import (
-    DEFAULT_CONFIG, EstimateError, default_config, estimate, load_baits, load_factors, load_meta,
-    normalize_config, rarity_multiplier, shiny_estimate, shiny_price,
+    BUILTIN_EXCEPTIONS, DEFAULT_CONFIG, EstimateError, default_config, effective_exception,
+    estimate, load_baits, load_factors, load_meta, normalize_config, normalize_exception,
+    rarity_multiplier, shiny_estimate, shiny_price,
 )
 from fishao_market.store import SEED_PATH
 
@@ -93,6 +94,33 @@ class EstimateTests(unittest.TestCase):
         self.assertEqual(estimate(5, 0, custom, baits=baits[1000]), (540, 1350))
         self.assertEqual(shiny_estimate(5, 0, baits=baits[1000]), (1296, 3240))
         self.assertEqual(estimate(5, 0, baits=("fish",)), (216, 540))
+
+    def test_builtin_flying_fish_exception_ignores_location_level(self):
+        self.assertEqual(estimate(2, 60), (20, 51))
+        exception = effective_exception(184)
+        self.assertEqual(estimate(2, 60, exception=exception), (8, 20))
+        self.assertEqual(shiny_estimate(2, 60, exception=exception), (24, 60))
+        self.assertIn("Flying Fish", BUILTIN_EXCEPTIONS[184]["description"])
+
+    def test_exception_keeps_inherited_and_fixed_values_distinct(self):
+        inherited = effective_exception(184, {184: {"level": 60}})
+        self.assertEqual(estimate(2, 60, exception=inherited), (20, 51))
+        self.assertEqual(effective_exception(184)["level"], 0)
+        custom = {
+            "rating": 3,
+            "range": 2,
+            "shiny": 4,
+            "baits": "monster",
+            "description": "test",
+        }
+        exception = normalize_exception(custom)
+        self.assertEqual(estimate(2, 60, exception=exception), (108, 216))
+        self.assertEqual(shiny_estimate(2, 60, exception=exception), (432, 864))
+        self.assertEqual(estimate(2, 60, exception=normalize_exception({"factor": 0.5})), (40, 102))
+        with self.assertRaises(EstimateError):
+            normalize_exception({"rating": 6})
+        with self.assertRaises(EstimateError):
+            normalize_exception({"level": -1})
 
     def test_bundled_baits_cover_the_catalog(self):
         baits = load_baits()

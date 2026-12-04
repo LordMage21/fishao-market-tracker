@@ -14,7 +14,10 @@ from statistics import median
 from tempfile import NamedTemporaryFile
 from typing import Sequence
 
-from .estimate import default_config, load_baits, load_factors, load_meta, normalize_config, scale_price, shiny_price
+from .estimate import (
+    default_config, load_baits, load_factors, load_meta, normalize_config, normalize_exception,
+    scale_price, shiny_price,
+)
 from .sources import Estimates, MarketSnapshot, TrackerHistory, utc_stamp
 
 SEED_PATH = Path(__file__).with_name("seed.json")
@@ -27,6 +30,7 @@ CATALOG_ADDED_KEY = "catalog_added"
 FISH_META_EXTRA_KEY = "fish_meta_extra"
 FISH_FACTOR_EXTRA_KEY = "fish_factor_extra"
 FISH_BAIT_EXTRA_KEY = "fish_bait_extra"
+ESTIMATE_EXCEPTIONS_KEY = "estimate_exceptions"
 RARITY_PRICE_START = "2026-12-01"  # First market day with within-rarity pricing.
 RARITY_PRICE_KEY = "rarity_prices_v1"
 
@@ -330,6 +334,19 @@ def validate_backup(data: dict) -> None:
         except (ValueError, TypeError, json.JSONDecodeError) as exc:
             raise StoreError("Invalid custom fish baits.") from exc
 
+    if settings.get(ESTIMATE_EXCEPTIONS_KEY):
+        try:
+            raw_exceptions = json.loads(settings[ESTIMATE_EXCEPTIONS_KEY])
+            if not isinstance(raw_exceptions, dict):
+                raise ValueError
+            for raw_id, value in raw_exceptions.items():
+                fish_id = int(raw_id)
+                if fish_id not in ids:
+                    raise ValueError
+                normalize_exception(value)
+        except (ValueError, TypeError, json.JSONDecodeError) as exc:
+            raise StoreError("Invalid estimate exceptions.") from exc
+
     seen = set()
     for fish_id, low, high in data["estimates"]:
         _integer(fish_id)
@@ -483,6 +500,55 @@ class Store:
         with self.connection:
             self.connection.execute("DELETE FROM settings WHERE key=?", (CUSTOM_ESTIMATE_KEY,))
         return default_config()
+
+    def estimate_exceptions(self):
+        raw = self.setting(ESTIMATE_EXCEPTIONS_KEY)
+        if not raw:
+            return {}
+        try:
+            data = json.loads(raw)
+            if not isinstance(data, dict):
+                return {}
+            result = {}
+            for fish_id, value in data.items():
+                if int(fish_id) in self.ids():
+                    result[int(fish_id)] = normalize_exception(value)
+            return result
+        except (ValueError, TypeError):
+            return {}
+
+    def set_estimate_exception(self, fish_id, value):
+        fish_id = int(fish_id)
+        if fish_id not in self.ids():
+            raise StoreError("Unknown fish for an estimate exception.")
+        exception = normalize_exception(value)
+        current = self.estimate_exceptions()
+        if exception:
+            current[fish_id] = exception
+        else:
+            current.pop(fish_id, None)
+        with self.connection:
+            if current:
+                self._set(ESTIMATE_EXCEPTIONS_KEY, json.dumps(
+                    {str(key): item for key, item in sorted(current.items())},
+                    separators=(",", ":"), sort_keys=True,
+                ))
+            else:
+                self.connection.execute("DELETE FROM settings WHERE key=?", (ESTIMATE_EXCEPTIONS_KEY,))
+        return current
+
+    def delete_estimate_exception(self, fish_id):
+        current = self.estimate_exceptions()
+        current.pop(int(fish_id), None)
+        with self.connection:
+            if current:
+                self._set(ESTIMATE_EXCEPTIONS_KEY, json.dumps(
+                    {str(key): item for key, item in sorted(current.items())},
+                    separators=(",", ":"), sort_keys=True,
+                ))
+            else:
+                self.connection.execute("DELETE FROM settings WHERE key=?", (ESTIMATE_EXCEPTIONS_KEY,))
+        return current
 
     def fish_meta(self):
         meta = load_meta()

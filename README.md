@@ -107,6 +107,14 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   ceny (výchozí `3`) a násobek Monster Baitu (výchozí `2`). **Obnovit výchozí**
   vrátí konstanty aplikace a nechá dialog otevřený s vyplněnými hodnotami.
   Nastavení se ukládá i do JSON zálohy.
+- **Vlastní odhad → Spravovat výjimky…** umožní pro jednu rybu změnit jen
+  vybrané složky výpočtu: hvězdičky a základ, vzácnost v kategorii, nejnižší
+  level, návnady, horní násobek a násobek zářivé ceny. U každé položky lze
+  zvolit **Výchozí (aktuální hodnota)**, která se mění s Vlastním odhadem, nebo
+  pevnou hodnotu. Pevná hodnota se uloží i tehdy, když se právě rovná výchozí.
+  Vestavěná výjimka `#184 Flying Fish` vynechává příplatek za level lokace podle
+  pravidla z 3. 12. 2026; platí pro Výchozí i Vlastní odhad a uživatelská
+  výjimka ji může přepsat. Výjimky mění jen výpočet, ne katalog ani historii.
 - **Herní HUD (Fishmarket):** tlačítko **Herní HUD** v horní liště HUD připraví,
   ale obrazovku ještě nesnímá. Snímání spustíš a zastavíš globální zkratkou
   **`Ctrl+Alt+H`**: přijdeš k Johnovi, stiskneš zkratku a jakmile otevřeš obchod

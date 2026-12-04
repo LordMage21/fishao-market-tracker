@@ -24,6 +24,7 @@ class Result:
     meta: dict | None = None
     factors: dict | None = None
     baits: dict | None = None
+    exceptions: dict | None = None
 
     def note(self, key, **values):
         self.messages.append((key, values))
@@ -62,6 +63,7 @@ def refresh(store, result, *, language=False):
     result.meta = store.fish_meta()
     result.factors = store.fish_factors()
     result.baits = store.fish_baits()
+    result.exceptions = store.estimate_exceptions()
     if language:
         result.language = store.setting("language", "cs")
     return result
@@ -176,6 +178,14 @@ def run_job(path: Path, action: str, args: tuple) -> Result:
                 result.custom_config = store.reset_custom_estimate()
                 result.note("custom_reset")
             return result
+        if action == "exception_save":
+            result.exceptions = store.set_estimate_exception(args[0], args[1])
+            result.note("exception_saved")
+            return refresh(store, result)
+        if action == "exception_delete":
+            result.exceptions = store.delete_estimate_exception(args[0])
+            result.note("exception_deleted")
+            return refresh(store, result)
         if action == "sync_catalog":
             add_new, update_existing = args if args else (True, False)
             sync_catalog(store, result, add_new, update_existing)
