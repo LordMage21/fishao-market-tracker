@@ -33,6 +33,7 @@ při vytváření úplně první databáze a zůstává nedotčená.
 | `language` | `cs` nebo `en`. |
 | `estimates_at` | UTC čas posledního úspěšného načtení odhadů Trackeru. |
 | `custom_estimate` | JSON konfigurace vlastního odhadu. |
+| `estimate_exceptions` | JSON mapa `{fish_id: pravidlo}` pro výjimky výpočtu ceny. Chybějící klíč znamená „použít výchozí hodnotu“; uložená hodnota je pevná, i když se rovná výchozí. |
 | `catalog_added` | JSON mapa `{fish_id: "YYYY-MM-DD"}` pro ryby přidané synchronizací. |
 | `fish_meta_extra` | JSON mapa `{fish_id: [vzácnost, level]}` pro nové a aktualizované ryby. |
 | `fish_factor_extra` | JSON mapa `{fish_id: factor}` pro změny faktoru vůči přibalenému `fish_factors.json`. `1` znamená běžnou rybu. |
@@ -256,6 +257,20 @@ Při zobrazení se **Výchozí odhad** počítá vždy z výchozí konfigurace, 
 **Vlastní odhad** používá uloženou uživatelskou konfiguraci. Uložené odhady
 Trackeru zůstávají surové; Monster Bait se aplikuje až při výpočtu zobrazeného
 výchozího odhadu. Změna `monster_factor` se tak projeví bez přepisu databáze.
+
+## Výjimky odhadu
+
+**Vlastní odhad → Spravovat výjimky…** umožňuje pro jednu rybu změnit jen
+vybrané složky výpočtu: hvězdičky a základ, vzácnost v kategorii, nejnižší
+level, návnady, horní násobek a násobek zářivé ceny. U každé položky lze zvolit
+**Výchozí (aktuální hodnota)**, která se mění spolu s Vlastním odhadem, nebo
+pevnou hodnotu. Pevná hodnota se uloží i tehdy, když se právě rovná výchozí.
+
+Vestavěná výjimka `#184 Flying Fish` vynechává příplatek za level lokace
+(`level: 0`) podle pravidla z 3. 12. 2026. Platí pro Výchozí i Vlastní odhad.
+Uživatelská výjimka ji může přepsat nebo vypnout nastavením skutečného levelu.
+Výjimky mění pouze výpočet, nikoli katalog ani historii. Ukládají se do
+`estimate_exceptions` a jsou součástí JSON zálohy.
 
 Odhady Trackeru se ukládají už s aplikovaným faktorem, protože je Tracker sám
 započítává. Jednorázový přepočet historie se týká pouze uložených pozorování

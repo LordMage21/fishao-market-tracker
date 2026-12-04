@@ -7,10 +7,11 @@ from time import monotonic
 from PySide6.QtCore import QObject, Property, QTimer, Qt, QUrl, Signal, Slot
 
 from ..estimate import (
-    default_config, estimate, load_baits, load_factors, load_meta, normalize_config, shiny_estimate,
+    BUILTIN_EXCEPTIONS, default_config, effective_exception, estimate, load_baits,
+    load_factors, load_meta, normalize_config, normalize_exception, shiny_estimate,
 )
 from ..shop.service import ShopHudService
-from ..store import MAX_PRICE, FishHistory, market_day
+from ..store import MAX_PRICE, FishHistory, market_day, normalize
 from . import jobs
 from .catalog import Catalog
 from .history import History
@@ -24,6 +25,7 @@ class Market(QObject):
     detailChanged = Signal()
     detailClosed = Signal()
     customChanged = Signal()
+    exceptionsChanged = Signal()
     cooldownChanged = Signal()
     _delivered = Signal(object)
 
@@ -47,6 +49,8 @@ class Market(QObject):
         self._list.set_meta(self._meta)
         self._list.set_factors(self._factors)
         self._list.set_baits(self._baits)
+        self._exceptions = {}
+        self._list.set_exceptions(self._exceptions)
         self._custom = default_config()
         self._rows = [], []
         self._lang, self._words = "cs", strings("cs")
@@ -93,6 +97,10 @@ class Market(QObject):
         bool, lambda self: self._custom != normalize_config(default_config()),
         notify=customChanged,
     )
+    estimateExceptions = Property("QVariantList", lambda self: self._exception_rows(),
+                                  notify=exceptionsChanged)
+    exceptionFishOptions = Property("QVariantList", lambda self: self._fish_options(),
+                                     notify=exceptionsChanged)
     wikiCooldown = Property(int, lambda self: self._remaining("wiki"), notify=cooldownChanged)
     trackerCooldown = Property(int, lambda self: self._remaining("tracker"), notify=cooldownChanged)
 
@@ -123,6 +131,164 @@ class Market(QObject):
         if not baits:
             return "—"
         return ", ".join(bait_label(key, self._lang) for key in baits)
+
+    def _fish_name(self, fish_id):
+        row = self._list.rows.get(fish_id)
+        if row is None:
+            return f"#{fish_id}"
+        return row.name_en if self._lang == "en" else row.name_cs
+
+    def _fish_options(self):
+        return [
+            {"fishId": fish_id, "name": self._fish_name(fish_id),
+             "search": normalize(f"{row.name_cs} {row.name_en} #{fish_id}")}
+            for fish_id, row in sorted(self._list.rows.items())
+        ]
+
+    def _exception_summary(self, exception):
+        parts = []
+        if "rating" in exception:
+            parts.append(f"{exception['rating']}★")
+        if "base" in exception:
+            parts.append(f"{self._words['exception_base']} {exception['base']:g}")
+        if "factor" in exception:
+            parts.append(self._words["exception_factor_value"].format(
+                multiplier=f"{1 / exception['factor']:g}"))
+        if "level" in exception:
+            parts.append(f"{self._words['exception_level']} {exception['level']}")
+        if "baits" in exception:
+            parts.append(self._words["exception_baits_value"].format(
+                baits=", ".join(exception["baits"]) or self._words["exception_none"]))
+        if "range" in exception:
+            parts.append(f"{self._words['exception_range']} {exception['range']:g}×")
+        if "shiny" in exception:
+            parts.append(f"{self._words['exception_shiny']} {exception['shiny']:g}×")
+        return " · ".join(parts)
+
+    def _exception_rows(self):
+        ids = sorted(set(BUILTIN_EXCEPTIONS) | set(self._exceptions))
+        rows = []
+        for fish_id in ids:
+            if fish_id not in self._meta:
+                continue
+            user = self._exceptions.get(fish_id, {})
+            merged = effective_exception(fish_id, self._exceptions)
+            builtin = BUILTIN_EXCEPTIONS.get(fish_id, {})
+            rows.append({
+                "fishId": fish_id,
+                "name": self._fish_name(fish_id),
+                "description": user.get("description", builtin.get("description", "")),
+                "summary": self._exception_summary(merged),
+                "builtin": bool(builtin),
+                "custom": bool(user),
+            })
+        return rows
+
+    @Slot(int, result="QVariantMap")
+    def exceptionFor(self, fish_id):
+        meta = self._meta.get(int(fish_id))
+        if meta is None:
+            return {}
+        fish_id = int(fish_id)
+        user = self._exceptions.get(fish_id, {})
+        config = self._custom
+        builtin = BUILTIN_EXCEPTIONS.get(fish_id, {})
+        rating_default = builtin.get("rating", meta[0])
+        rating = user.get("rating", rating_default)
+        factor_default = builtin.get("factor", self._factors.get(fish_id, 1.0))
+        factor = user.get("factor", factor_default)
+        level_default = builtin.get("level", meta[1])
+        baits_default = ", ".join(builtin.get("baits", self._baits.get(fish_id, ())))
+        return {
+            "fishId": fish_id,
+            "name": self._fish_name(fish_id),
+            "rating": rating,
+            "ratingDefault": rating_default,
+            "ratingMode": "fixed" if "rating" in user else "default",
+            "base": user.get("base", config["base"][rating - 1]),
+            "baseDefault": config["base"][rating - 1],
+            "baseMode": "fixed" if "base" in user else "default",
+            "factor": 1 / factor,
+            "factorDefault": 1 / factor_default,
+            "factorMode": "fixed" if "factor" in user else "default",
+            "level": user.get("level", level_default),
+            "levelDefault": level_default,
+            "levelMode": "fixed" if "level" in user else "default",
+            "baits": ", ".join(user.get("baits", builtin.get("baits", self._baits.get(fish_id, ())))),
+            "baitsDefault": baits_default,
+            "baitsMode": "fixed" if "baits" in user else "default",
+            "range": user.get("range", config["range"]),
+            "rangeDefault": config["range"],
+            "rangeMode": "fixed" if "range" in user else "default",
+            "shiny": user.get("shiny", config["shiny_factor"]),
+            "shinyDefault": config["shiny_factor"],
+            "shinyMode": "fixed" if "shiny" in user else "default",
+            "description": user.get("description", ""),
+            "builtinDescription": builtin.get("description", ""),
+            "hasUser": bool(user),
+        }
+
+    def _draft_exception(self, draft):
+        data = {}
+        for key in ("rating", "base", "level", "range", "shiny"):
+            if key in draft and draft[key] is not None:
+                data[key] = draft[key]
+        if "factor" in draft and draft["factor"] is not None:
+            try:
+                multiplier = float(draft["factor"])
+            except (TypeError, ValueError) as exc:
+                raise ValueError("Invalid exception rarity multiplier.") from exc
+            if multiplier <= 0:
+                raise ValueError("Invalid exception rarity multiplier.")
+            data["factor"] = 1 / multiplier
+        if "baits" in draft and draft["baits"] is not None:
+            data["baits"] = draft["baits"]
+        if "description" in draft and draft["description"]:
+            data["description"] = draft["description"]
+        return normalize_exception(data)
+
+    @Slot(int, "QVariantMap", result="QVariantMap")
+    def exceptionPreview(self, fish_id, draft):
+        fish_id = int(fish_id)
+        if fish_id not in self._meta:
+            return {}
+        try:
+            user_draft = self._draft_exception(draft)
+        except ValueError:
+            return {}
+        before = effective_exception(fish_id, self._exceptions)
+        after = effective_exception(fish_id, {fish_id: user_draft})
+        default = self._estimate_for(fish_id, 0, default_config(), effective_exception(fish_id, None))
+        old = self._estimate_for(fish_id, 0, self._custom, before)
+        new = self._estimate_for(fish_id, 0, self._custom, after)
+        shiny_old = self._estimate_for(fish_id, 1, self._custom, before)
+        shiny_new = self._estimate_for(fish_id, 1, self._custom, after)
+        return {
+            "default": price(default, self._lang),
+            "before": price(old, self._lang),
+            "after": price(new, self._lang),
+            "shinyBefore": price(shiny_old, self._lang),
+            "shinyAfter": price(shiny_new, self._lang),
+        }
+
+    @Slot(int, "QVariantMap", result=bool)
+    def saveEstimateException(self, fish_id, draft):
+        if not self._ready or self._busy:
+            return False
+        try:
+            data = self._draft_exception(draft)
+        except ValueError as exc:
+            self._fail("exception_invalid", exc)
+            return False
+        if not data:
+            return self.deleteEstimateException(fish_id)
+        return self._job("exception_save", int(fish_id), data)
+
+    @Slot(int, result=bool)
+    def deleteEstimateException(self, fish_id):
+        if not self._ready or self._busy:
+            return False
+        return self._job("exception_delete", int(fish_id))
 
     @staticmethod
     def _tone(value, reference):
@@ -190,21 +356,23 @@ class Market(QObject):
                 self._factors, self._custom
             )
         self.customChanged.emit()
-
-    def _estimate_for(self, fish_id, variant, config):
+    def _estimate_for(self, fish_id, variant, config, exception=None):
         meta = self._meta.get(fish_id)
         if meta is None:
             return None
         factor = self._factors.get(fish_id, 1.0)
         baits = self._baits.get(fish_id, ())
         calculator = shiny_estimate if variant else estimate
-        return calculator(meta[0], meta[1], config, factor, baits)
+        return calculator(meta[0], meta[1], config, factor, baits, exception)
 
     def _default_for(self, fish_id, variant):
-        return self._estimate_for(fish_id, variant, default_config())
+        return self._estimate_for(fish_id, variant, default_config(), effective_exception(fish_id))
 
     def _custom_for(self, fish_id):
-        return self._estimate_for(fish_id, self._detail_variant, self._custom)
+        return self._estimate_for(
+            fish_id, self._detail_variant, self._custom,
+            effective_exception(fish_id, self._exceptions),
+        )
 
     def _with_default_estimates(self, rows, variant):
         result = []
@@ -421,6 +589,10 @@ class Market(QObject):
         if result.baits is not None:
             self._baits = result.baits
             self._list.set_baits(self._baits)
+        if result.exceptions is not None:
+            self._exceptions = result.exceptions
+            self._list.set_exceptions(self._exceptions)
+            self.exceptionsChanged.emit()
         if result.custom_config is not None:
             try:
                 self._apply_custom(result.custom_config)
@@ -434,6 +606,7 @@ class Market(QObject):
             if result.language and result.language != self._lang:
                 self._set_language(result.language)
             self._list.replace(self._rows[self._variant], self._lang, self._variant)
+            self.exceptionsChanged.emit()
             if self._selected not in self._list.rows:
                 self._selected = -1
                 self.selectionChanged.emit()

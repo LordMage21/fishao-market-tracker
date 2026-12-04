@@ -2,7 +2,9 @@
 
 from PySide6.QtCore import QAbstractListModel, QModelIndex, Property, Qt, Signal, Slot
 
-from ..estimate import default_config, estimate, shiny_estimate
+from ..estimate import (
+    BUILTIN_EXCEPTIONS, default_config, effective_exception, estimate, shiny_estimate,
+)
 from ..store import normalize
 from .strings import EXTRA, percent, price, sale_score_text, sale_score_tone
 
@@ -23,6 +25,7 @@ class Catalog(QAbstractListModel):
         super().__init__(parent)
         self.rows, self.keys, self.visible, self.positions = {}, {}, [], {}
         self.meta, self.factors, self.baits, self.custom_values = {}, {}, {}, {}
+        self.exceptions = {}
         self.custom_config = default_config()
         self.lang, self.query, self.key, self.desc = "cs", "", "name", False
         self.variant = 0
@@ -156,6 +159,12 @@ class Catalog(QAbstractListModel):
         if self.visible:
             self.dataChanged.emit(self.index(0), self.index(len(self.visible) - 1), [])
 
+    def set_exceptions(self, exceptions):
+        self.exceptions = dict(exceptions or {})
+        self._compute_custom()
+        if self.visible:
+            self.dataChanged.emit(self.index(0), self.index(len(self.visible) - 1), [])
+
     def _compute_custom(self):
         values = {}
         for fish_id in self.rows:
@@ -168,6 +177,19 @@ class Catalog(QAbstractListModel):
                 shiny_estimate(meta[0], meta[1], self.custom_config, factor, baits)
                 if self.variant
                 else estimate(meta[0], meta[1], self.custom_config, factor, baits)
+            )
+        # Exceptions are rare: apply them after the normal table is built.
+        for fish_id in set(self.exceptions) | set(BUILTIN_EXCEPTIONS):
+            meta = self.meta.get(fish_id)
+            if fish_id not in values or meta is None:
+                continue
+            factor = self.factors.get(fish_id, 1.0)
+            baits = self.baits.get(fish_id, ())
+            exception = effective_exception(fish_id, self.exceptions)
+            values[fish_id] = (
+                shiny_estimate(meta[0], meta[1], self.custom_config, factor, baits, exception)
+                if self.variant
+                else estimate(meta[0], meta[1], self.custom_config, factor, baits, exception)
             )
         self.custom_values = values
 
