@@ -50,6 +50,7 @@ EXTRA = {
     "exception_edit": ("Upravit", "Edit"),
     "exception_delete": ("Odstranit", "Delete"),
     "exception_system": ("Systémová", "Built-in"),
+    "exception_system_custom": ("Systémová · Vlastní", "Built-in · Custom"),
     "exception_custom": ("Vlastní", "Custom"),
     "exception_default": ("Výchozí ({value})", "Default ({value})"),
     "exception_base": ("základ", "base"),
