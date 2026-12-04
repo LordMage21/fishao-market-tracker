@@ -449,7 +449,10 @@ ApplicationWindow {
                         }
                         ActionButton {
                             text: market.words.exception_edit
-                            onClicked: exceptionEditor.openFor(modelData.fishId)
+                            onClicked: {
+                                exceptionsDialog.close()
+                                exceptionEditor.openFor(modelData.fishId)
+                            }
                         }
                         ActionButton {
                             text: market.words.exception_delete
@@ -471,7 +474,10 @@ ApplicationWindow {
                     objectName: "exceptionAdd"
                     text: market.words.exception_add
                     primary: true
-                    onClicked: exceptionEditor.openFor(-1)
+                    onClicked: {
+                        exceptionsDialog.close()
+                        exceptionEditor.openFor(-1)
+                    }
                 }
                 Item { Layout.fillWidth: true }
                 ActionButton {
@@ -495,8 +501,9 @@ ApplicationWindow {
         property var words: market.words
         property bool loading: false
         property bool choosing: false
-        property var ratingModel: []
         property string selectedLabel: ""
+        property int ratingValue: 0
+        property bool ratingInherited: true
 
         function number(field) {
             return Number(field.text.replace(",", "."))
@@ -513,7 +520,7 @@ ApplicationWindow {
         function draft() {
             var d = {}
             d.description = exDescriptionField.text
-            if (exRatingBox.currentIndex > 0) d.rating = exRatingBox.currentIndex
+            if (!ratingInherited) d.rating = ratingValue
             if (!exBaseField.inherited) d.base = exBaseField.number()
             if (!exFactorField.inherited) d.factor = exFactorField.number()
             if (!exLevelField.inherited) d.level = Math.round(exLevelField.number())
@@ -534,11 +541,21 @@ ApplicationWindow {
                 .replace("{before}", preview.shinyBefore)
                 .replace("{after}", preview.shinyAfter)
         }
-        function ratingChanged() {
-            if (loading || fishId < 0) return
-            var rating = exRatingBox.currentIndex === 0 ? info.ratingDefault : exRatingBox.currentIndex
-            var base = market.customConfig.base[rating - 1]
+        function setBaseDefault() {
+            var base = market.customConfig.base[ratingValue - 1]
             exBaseField.setDefault(fmt(base), defaultText(fmt(base)))
+        }
+        function chooseRating(value) {
+            ratingValue = value
+            ratingInherited = false
+            setBaseDefault()
+            exBaseField.resetToDefault()
+            changed()
+        }
+        function resetRating() {
+            ratingInherited = true
+            ratingValue = info.ratingDefault
+            setBaseDefault()
             changed()
         }
         function loadFish(id) {
@@ -549,7 +566,8 @@ ApplicationWindow {
                 info = ({})
                 selectedLabel = ""
                 exFishField.text = ""
-                ratingModel = []
+                ratingValue = 0
+                ratingInherited = true
                 exForm.visible = false
                 loading = false
                 return
@@ -558,21 +576,20 @@ ApplicationWindow {
             exForm.visible = true
             selectedLabel = info.name + "  #" + id
             exFishField.text = selectedLabel
-            ratingModel = [defaultText(fmt(info.ratingDefault), "?"),
-                           "1?", "2?", "3?", "4?", "5?"]
-            exRatingBox.currentIndex = info.ratingMode === "default" ? 0 : info.rating
+            ratingInherited = info.ratingMode === "default"
+            ratingValue = ratingInherited ? info.ratingDefault : info.rating
             exBaseField.setState(info.baseMode === "default", fmt(info.base),
                                  defaultText(fmt(info.baseDefault)))
             exFactorField.setState(info.factorMode === "default", fmt(info.factor),
-                                   defaultText(fmt(info.factorDefault), "?"))
+                                   defaultText(fmt(info.factorDefault), "\u00d7"))
             exLevelField.setState(info.levelMode === "default", fmt(info.level),
                                   defaultText(fmt(info.levelDefault)))
             exBaitsField.setState(info.baitsMode === "default", info.baits,
                                   defaultText(info.baitsDefault.length ? info.baitsDefault : words.exception_none))
             exRangeField.setState(info.rangeMode === "default", fmt(info.range),
-                                  defaultText(fmt(info.rangeDefault), "?"))
+                                  defaultText(fmt(info.rangeDefault), "\u00d7"))
             exShinyField.setState(info.shinyMode === "default", fmt(info.shiny),
-                                  defaultText(fmt(info.shinyDefault), "?"))
+                                  defaultText(fmt(info.shinyDefault), "\u00d7"))
             exDescriptionField.text = info.description
             exBuiltinNote.text = info.builtinDescription
             exBuiltinNote.visible = info.builtinDescription.length > 0
@@ -725,13 +742,33 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         spacing: 4
                         Label { text: market.words.exception_rating; color: Theme.muted; font.pixelSize: 13 }
-                        ComboBox {
-                            id: exRatingBox
-                            Layout.fillWidth: true
-                            implicitHeight: 36
-                            model: exceptionEditor.ratingModel
-                            onActivated: {
-                                exceptionEditor.ratingChanged()
+                        RowLayout {
+                            spacing: 6
+                            EditableStars {
+                                id: exRatingStars
+                                objectName: "exceptionRating"
+                                rating: exceptionEditor.ratingValue
+                                linked: exBaseField.inherited
+                                onChosen: exceptionEditor.chooseRating(rating)
+                            }
+                            ToolButton {
+                                objectName: "exceptionRatingReset"
+                                implicitWidth: 32
+                                implicitHeight: 32
+                                text: "\u21BA"
+                                font.pixelSize: 16
+                                enabled: !exceptionEditor.ratingInherited
+                                ToolTip.visible: hovered
+                                ToolTip.text: exceptionEditor.defaultText(
+                                    exceptionEditor.fmt(exceptionEditor.info.ratingDefault), "\u2605")
+                                onClicked: exceptionEditor.resetRating()
+                                background: Rectangle {
+                                    radius: width / 2
+                                    color: !parent.enabled ? "transparent"
+                                         : parent.hovered ? Theme.mint : Theme.paper
+                                    border.color: parent.enabled ? Theme.teal : Theme.line
+                                    border.width: 1
+                                }
                             }
                         }
                     }
@@ -746,6 +783,15 @@ ApplicationWindow {
                             onChanged: exceptionEditor.changed()
                         }
                     }
+                }
+                Label {
+                    id: exBaseLinkNote
+                    Layout.fillWidth: true
+                    visible: !exBaseField.inherited
+                    text: market.words.exception_unlinked
+                    color: Theme.blue
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
                 }
                 RowLayout {
                     Layout.fillWidth: true
