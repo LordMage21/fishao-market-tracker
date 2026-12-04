@@ -557,6 +557,18 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.store.custom_estimate_config()["global"], 1.0)
         self.assertEqual(self.store.custom_estimate_config()["monster_factor"], 1.5)
 
+    def test_estimate_exceptions_persist_in_backup_and_can_be_removed(self):
+        self.store.set_estimate_exception(14, {"level": 0, "description": "test"})
+        self.assertEqual(self.store.estimate_exceptions()[14]["level"], 0)
+        backup = self.folder / "exceptions.json"
+        self.store.export(backup)
+        self.store.delete_estimate_exception(14)
+        self.assertEqual(self.store.estimate_exceptions(), {})
+        self.store.restore(backup)
+        self.assertEqual(self.store.estimate_exceptions()[14]["description"], "test")
+        self.store.delete_estimate_exception(14)
+        self.assertEqual(self.store.estimate_exceptions(), {})
+
     def test_new_catalog_fish_keep_old_wiki_days_valid(self):
         self.store.add_market(snapshot("2026-01-05"))
         new_snapshot = MarketSnapshot(

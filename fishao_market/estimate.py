@@ -17,6 +17,14 @@ DEFAULT_CONFIG = {
     "monster_factor": 2.0,
 }
 MONSTER_BAIT = "monster"
+# The game sells the Flying Fish at the normal two-star price, ignoring its
+# high-level location. This is a game rule, not a user override.
+BUILTIN_EXCEPTIONS = {
+    184: {
+        "level": 0,
+        "description": "Flying Fish se od 3. 12. 2026 prodává za cenu běžné 2★ ryby.",
+    },
+}
 
 
 class EstimateError(ValueError):
@@ -86,15 +94,80 @@ def normalize_config(value):
     return config
 
 
-def estimate(rating, level, config=None, factor=1.0, baits=()):
+def normalize_exception(value):
+    """Validate the optional price-model overrides for one fish.
+
+    A missing key means "inherit the catalog/custom value". A stored number is
+    a fixed override, even when it happens to equal the inherited value.
+    """
+    if not isinstance(value, dict):
+        raise EstimateError("The estimate exception must be an object.")
+    result = {}
+    if "rating" in value:
+        rating = value["rating"]
+        if type(rating) is not int or not 1 <= rating <= 5:
+            raise EstimateError("Invalid exception rarity.")
+        result["rating"] = rating
+    for key, minimum in (("base", 0), ("range", 1), ("shiny", 1)):
+        if key in value:
+            number = _number(value[key], f"The exception {key}")
+            if number < minimum or (key == "base" and number <= 0):
+                raise EstimateError(f"Invalid exception {key}.")
+            result[key] = number
+    if "factor" in value:
+        result["factor"] = _factor(value["factor"])
+    if "level" in value:
+        level = value["level"]
+        if type(level) is not int or level < 0:
+            raise EstimateError("Invalid exception location level.")
+        result["level"] = level
+    if "baits" in value:
+        baits = value["baits"]
+        if isinstance(baits, str):
+            baits = [item.strip() for item in baits.split(",") if item.strip()]
+        if not isinstance(baits, (list, tuple)) or any(
+            not isinstance(item, str) or not item.strip() or len(item) > 40 for item in baits
+        ):
+            raise EstimateError("Invalid exception baits.")
+        result["baits"] = tuple(baits)
+    if "description" in value:
+        description = value["description"]
+        if not isinstance(description, str) or len(description) > 300:
+            raise EstimateError("Invalid exception description.")
+        if description.strip():
+            result["description"] = description.strip()
+    return result
+
+
+def effective_exception(fish_id, user_exceptions=None):
+    """Merge the built-in game rules with one user exception for a fish."""
+    merged = dict(BUILTIN_EXCEPTIONS.get(fish_id, {}))
+    if user_exceptions is None:
+        return merged or None
+    merged.update(user_exceptions.get(fish_id, {}))
+    return merged or None
+
+
+def estimate(rating, level, config=None, factor=1.0, baits=(), exception=None):
     if type(rating) is not int or not 1 <= rating <= 5:
         raise EstimateError("Rarity must be between 1 and 5.")
     if type(level) is not int or level < 0:
         raise EstimateError("The location level must be a non-negative integer.")
     config = DEFAULT_CONFIG if config is None else normalize_config(config)
-    raw = config["global"] * config["base"][rating - 1] * (1 + level / config["level_step"])
+    if exception:
+        exception = normalize_exception(exception)
+        rating = exception.get("rating", rating)
+        level = exception.get("level", level)
+        factor = exception.get("factor", factor)
+        baits = exception.get("baits", baits)
+        base = exception.get("base", config["base"][rating - 1])
+        upper = exception.get("range", config["range"])
+    else:
+        base = config["base"][rating - 1]
+        upper = config["range"]
+    raw = config["global"] * base * (1 + level / config["level_step"])
     low = scale_price(floor(raw + 0.5), factor)
-    high = scale_price(floor(raw * config["range"] + 0.5), factor)
+    high = scale_price(floor(raw * upper + 0.5), factor)
     if MONSTER_BAIT in baits:
         low, high = _round(low, config["monster_factor"]), _round(high, config["monster_factor"])
     return low, high
@@ -105,11 +178,14 @@ def shiny_price(value, factor=SHINY_FACTOR):
     return floor(value * factor + 0.5)
 
 
-def shiny_estimate(rating, level, config=None, factor=1.0, baits=()):
+def shiny_estimate(rating, level, config=None, factor=1.0, baits=(), exception=None):
     """Custom estimate for the shiny variant, using the configured multiplier."""
     config = DEFAULT_CONFIG if config is None else normalize_config(config)
-    low, high = estimate(rating, level, config, factor, baits)
+    low, high = estimate(rating, level, config, factor, baits, exception)
     shiny_factor = config["shiny_factor"]
+    if exception:
+        exception = normalize_exception(exception)
+        shiny_factor = exception.get("shiny", shiny_factor)
     return shiny_price(low, shiny_factor), shiny_price(high, shiny_factor)
 
 

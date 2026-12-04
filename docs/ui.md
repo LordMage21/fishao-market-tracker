@@ -51,6 +51,8 @@ importovat Python moduly ani přímo otevírat databázi.
 | `updateFrom("wiki")` | Spustí aktualizaci cen z wiki. |
 | `loadTracker(history, estimates)` | Načte z Trackeru zvolené části: historii a/nebo odhady. |
 | `syncCatalog(addNew, updateExisting)` | Ruční synchronizace katalogu s volbou přidání a aktualizace. |
+| `saveEstimateException(fishId, draft)`, `deleteEstimateException(fishId)` | Uloží nebo odstraní výjimku výpočtu. |
+| `exceptionFor(fishId)`, `exceptionPreview(fishId, draft)` | Načte hodnoty editoru a náhled před/po změně. |
 | `setVariant(0/1)` | Přepne Běžné/Zářivé ryby. |
 | `selectFish(id)`, `openFish(id)`, `closeDetail()` | Práce s výběrem a detailem. |
 | `setDetailVariant(0/1)` | Přepne variantu v otevřeném detailu. |
@@ -85,7 +87,7 @@ Model `Catalog` je `QAbstractListModel`. Role:
 | `fishId`, `fishName`, `otherName` | Identita a oba názvy. |
 | `rarity` | Vzácnost 1–5 pro hvězdy a řazení; `0` znamená neznámou. |
 | `typicalText`, `observedText` | Typická cena a rozpětí. |
-| `estimateText` | Výchozí odhad (u zářivé varianty násobený trojkou, u Monster Baitu násobený `monster_factor`). |
+| `estimateText` | Výchozí odhad (u zářivé varianty násobený trojkou, u Monster Baitu násobený `monster_factor`, včetně výjimek). |
 | `customText` | Vlastní odhad (u zářivé varianty násobený `shiny_factor`, u vzácných ryb násobený vzácností v kategorii). |
 | `todayText` | Dnešní cena včetně šipky pohybu. |
 | `changeText` | Procentuální změna vs typická. |

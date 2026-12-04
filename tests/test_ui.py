@@ -255,6 +255,31 @@ class UiTests(unittest.TestCase):
         self.assertEqual(monster.property("text"), "2")
         self.assertFalse(self.market.customModified)
 
+    def test_exception_manager_and_editor_open(self):
+        from PySide6.QtCore import QMetaObject
+
+        self.start()
+        engine = QQmlApplicationEngine()
+        engine.rootContext().setContextProperty("market", self.market)
+        qml = Path(__file__).parent.parent / "fishao_market" / "ui" / "qml" / "main.qml"
+        engine.load(QUrl.fromLocalFile(str(qml)))
+        root = engine.rootObjects()[0]
+        manager = root.findChild(QObject, "exceptionsDialog")
+        add = root.findChild(QObject, "exceptionAdd")
+        editor = root.findChild(QObject, "exceptionEditor")
+        self.assertIsNotNone(manager)
+        self.assertIsNotNone(add)
+        self.assertIsNotNone(editor)
+        QMetaObject.invokeMethod(manager, "open")
+        APP.processEvents()
+        self.assertTrue(manager.property("visible"))
+        QMetaObject.invokeMethod(add, "click")
+        APP.processEvents()
+        self.assertTrue(editor.property("visible"))
+        self.assertEqual(editor.property("fishId"), -1)
+        engine.deleteLater()
+        APP.processEvents()
+
     def test_language_combo_keeps_the_selected_language_first(self):
         self.start()
         engine = QQmlApplicationEngine()
@@ -465,6 +490,22 @@ class UiTests(unittest.TestCase):
         self.assertEqual(self.market.detailId, -1)
         self.assertEqual(self.market.selectedId, 17)
         self.assertGreaterEqual(self.market.catalog.indexOf(17), 0)
+
+    def test_estimate_exception_changes_custom_only(self):
+        self.start()
+        self.assertEqual(self.market.catalog.custom_values[184], (8, 20))
+        self.assertEqual(self.market.catalog.rows[184].estimate, (8, 20))
+        self.assertIn(184, [row["fishId"] for row in self.market.estimateExceptions])
+        preview = self.market.exceptionPreview(184, {"level": 60})
+        self.assertEqual((preview["before"], preview["after"]), ("8–20 FB", "20–51 FB"))
+        self.assertTrue(self.market.saveEstimateException(184, {"level": 60, "description": "test"}))
+        pump(lambda: not self.market.busy)
+        self.assertEqual(self.market.catalog.custom_values[184], (20, 51))
+        self.assertEqual(self.market.catalog.rows[184].estimate, (8, 20))
+        self.assertEqual(self.market.exceptionFor(184)["levelMode"], "fixed")
+        self.assertTrue(self.market.deleteEstimateException(184))
+        pump(lambda: not self.market.busy)
+        self.assertEqual(self.market.catalog.custom_values[184], (8, 20))
 
     def test_monster_bait_scales_default_estimate(self):
         self.start()
