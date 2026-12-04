@@ -272,6 +272,10 @@ Uživatelská výjimka ji může přepsat nebo vypnout nastavením skutečného 
 Výjimky mění pouze výpočet, nikoli katalog ani historii. Ukládají se do
 `estimate_exceptions` a jsou součástí JSON zálohy.
 
+Editor výjimky vybírá rybu přímo v horním poli; nabídka se otevírá přes
+formulář. Každá číselná položka má v nabídce `Výchozí (aktuální hodnota)`;
+ruční přepsání se automaticky uloží jako pevná hodnota `Vlastní`.
+
 Odhady Trackeru se ukládají už s aplikovaným faktorem, protože je Tracker sám
 započítává. Jednorázový přepočet historie se týká pouze uložených pozorování
 a starých odhadů z doby před 1. 12. 2026.

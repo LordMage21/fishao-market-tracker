@@ -141,7 +141,9 @@ class Market(QObject):
     def _fish_options(self):
         return [
             {"fishId": fish_id, "name": self._fish_name(fish_id),
-             "search": normalize(f"{row.name_cs} {row.name_en} #{fish_id}")}
+             "search": normalize(f"{row.name_cs} {row.name_en} #{fish_id}"),
+             "builtin": fish_id in BUILTIN_EXCEPTIONS,
+             "custom": fish_id in self._exceptions}
             for fish_id, row in sorted(self._list.rows.items())
         ]
 

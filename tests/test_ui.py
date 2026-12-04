@@ -257,6 +257,7 @@ class UiTests(unittest.TestCase):
 
     def test_exception_manager_and_editor_open(self):
         from PySide6.QtCore import QMetaObject
+        from PySide6.QtQml import QQmlExpression
 
         self.start()
         engine = QQmlApplicationEngine()
@@ -267,9 +268,11 @@ class UiTests(unittest.TestCase):
         manager = root.findChild(QObject, "exceptionsDialog")
         add = root.findChild(QObject, "exceptionAdd")
         editor = root.findChild(QObject, "exceptionEditor")
+        form = root.findChild(QObject, "exceptionForm")
         self.assertIsNotNone(manager)
         self.assertIsNotNone(add)
         self.assertIsNotNone(editor)
+        self.assertIsNotNone(form)
         QMetaObject.invokeMethod(manager, "open")
         APP.processEvents()
         self.assertTrue(manager.property("visible"))
@@ -277,6 +280,11 @@ class UiTests(unittest.TestCase):
         APP.processEvents()
         self.assertTrue(editor.property("visible"))
         self.assertEqual(editor.property("fishId"), -1)
+        self.assertFalse(form.property("visible"))
+        QQmlExpression(engine.rootContext(), editor, "loadFish(184)").evaluate()
+        APP.processEvents()
+        self.assertEqual(editor.property("fishId"), 184)
+        self.assertTrue(form.property("visible"))
         engine.deleteLater()
         APP.processEvents()
 
@@ -496,6 +504,10 @@ class UiTests(unittest.TestCase):
         self.assertEqual(self.market.catalog.custom_values[184], (8, 20))
         self.assertEqual(self.market.catalog.rows[184].estimate, (8, 20))
         self.assertIn(184, [row["fishId"] for row in self.market.estimateExceptions])
+        options = {row["fishId"]: row for row in self.market.exceptionFishOptions}
+        self.assertTrue(options[184]["builtin"])
+        self.assertFalse(options[184]["custom"])
+        self.assertEqual(self.market.exceptionFor(184)["levelDefault"], 0)
         preview = self.market.exceptionPreview(184, {"level": 60})
         self.assertEqual((preview["before"], preview["after"]), ("8–20 FB", "20–51 FB"))
         self.assertTrue(self.market.saveEstimateException(184, {"level": 60, "description": "test"}))
