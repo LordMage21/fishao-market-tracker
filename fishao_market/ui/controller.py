@@ -139,12 +139,19 @@ class Market(QObject):
         return row.name_en if self._lang == "en" else row.name_cs
 
     def _fish_options(self):
+        rows = sorted(
+            self._list.rows.items(),
+            key=lambda item: (
+                normalize(item[1].name_en if self._lang == "en" else item[1].name_cs),
+                item[0],
+            ),
+        )
         return [
             {"fishId": fish_id, "name": self._fish_name(fish_id),
              "search": normalize(f"{row.name_cs} {row.name_en} #{fish_id}"),
              "builtin": fish_id in BUILTIN_EXCEPTIONS,
              "custom": fish_id in self._exceptions}
-            for fish_id, row in sorted(self._list.rows.items())
+            for fish_id, row in rows
         ]
 
     def _exception_summary(self, exception):
@@ -346,6 +353,7 @@ class Market(QObject):
         self._history.language(lang)
         self._shop_hud.set_language(lang, self._words)
         self.languageChanged.emit()
+        self.exceptionsChanged.emit()
 
     def _apply_custom(self, config):
         self._custom = normalize_config(config)

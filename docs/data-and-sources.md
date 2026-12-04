@@ -273,8 +273,10 @@ Výjimky mění pouze výpočet, nikoli katalog ani historii. Ukládají se do
 `estimate_exceptions` a jsou součástí JSON zálohy.
 
 Editor výjimky vybírá rybu přímo v horním poli; nabídka se otevírá přes
-formulář. Každá číselná položka má v nabídce `Výchozí (aktuální hodnota)`;
-ruční přepsání se automaticky uloží jako pevná hodnota `Vlastní`.
+formulář. Každá číselná položka zobrazuje zděděnou hodnotu a tlačítko
+s kruhovou šipkou ji vrátí na výchozí. Ruční přepsání se automaticky uloží
+jako pevná hodnota `Vlastní`. Když je základ ceny vlastní, všechny hvězdičky
+zmodrají; kliknutím na hvězdičku se základ znovu naváže na zvolenou vzácnost.
 
 Odhady Trackeru se ukládají už s aplikovaným faktorem, protože je Tracker sám
 započítává. Jednorázový přepočet historie se týká pouze uložených pozorování

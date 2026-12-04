@@ -30,6 +30,14 @@ RowLayout {
         }
     }
 
+    function resetToDefault() {
+        inherited = true
+        value = defaultValue
+        field.text = defaultValue
+        field.color = Theme.muted
+        changed()
+    }
+
     function number() {
         return Number(field.text.replace(",", "."))
     }
@@ -52,23 +60,21 @@ RowLayout {
         }
     }
     ToolButton {
-        implicitWidth: 30
-        implicitHeight: 36
-        text: "▾"
-        onClicked: menu.popup()
-    }
-    Menu {
-        id: menu
-        y: field.height
-        MenuItem {
-            text: root.defaultLabel
-            onTriggered: {
-                root.inherited = true
-                root.value = root.defaultValue
-                field.text = root.defaultValue
-                field.color = Theme.muted
-                root.changed()
-            }
+        id: resetButton
+        implicitWidth: 32
+        implicitHeight: 32
+        text: "\u21BA"
+        font.pixelSize: 16
+        enabled: !root.inherited
+        ToolTip.visible: hovered
+        ToolTip.text: root.defaultLabel
+        onClicked: root.resetToDefault()
+        background: Rectangle {
+            radius: width / 2
+            color: !resetButton.enabled ? "transparent"
+                 : resetButton.hovered ? Theme.mint : Theme.paper
+            border.color: resetButton.enabled ? Theme.teal : Theme.line
+            border.width: 1
         }
     }
 }

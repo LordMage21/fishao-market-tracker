@@ -53,6 +53,8 @@ EXTRA = {
     "exception_system_custom": ("Systémová · Vlastní", "Built-in · Custom"),
     "exception_custom": ("Vlastní", "Custom"),
     "exception_default": ("Výchozí ({value})", "Default ({value})"),
+    "exception_unlinked": ("Vlastní základ ceny – hvězdičky teď cenu neovlivňují. Kliknutím na hvězdičku je znovu propojíš.",
+                           "Custom price base – stars no longer affect the price. Click a star to link them again."),
     "exception_base": ("základ", "base"),
     "exception_factor_value": ("{multiplier}× v kategorii", "{multiplier}× in tier"),
     "exception_level": ("level", "level"),
