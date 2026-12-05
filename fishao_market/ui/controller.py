@@ -234,6 +234,7 @@ class Market(QObject):
             "shinyMode": "fixed" if "shiny" in user else "default",
             "description": user.get("description", ""),
             "builtinDescription": builtin.get("description", ""),
+            "builtin": bool(builtin),
             "hasUser": bool(user),
         }
 
