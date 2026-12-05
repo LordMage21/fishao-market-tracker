@@ -240,9 +240,17 @@ class Market(QObject):
 
     def _draft_exception(self, draft):
         data = {}
-        for key in ("rating", "base", "level", "range", "shiny"):
+        for key in ("rating", "base", "range", "shiny"):
             if key in draft and draft[key] is not None:
                 data[key] = draft[key]
+        if "level" in draft and draft["level"] is not None:
+            try:
+                level = int(draft["level"])
+            except (TypeError, ValueError) as exc:
+                raise ValueError("Invalid exception location level.") from exc
+            if level != draft["level"]:
+                raise ValueError("Invalid exception location level.")
+            data["level"] = level
         if "factor" in draft and draft["factor"] is not None:
             try:
                 multiplier = float(draft["factor"])

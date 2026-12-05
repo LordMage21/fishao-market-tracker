@@ -396,12 +396,22 @@ ApplicationWindow {
         ColumnLayout {
             anchors.fill: parent
             spacing: 10
-            Label {
+            RowLayout {
                 Layout.fillWidth: true
-                text: market.words.exception_note
-                color: Theme.muted
-                font.pixelSize: 12
-                wrapMode: Text.Wrap
+                spacing: 10
+                Label {
+                    Layout.fillWidth: true
+                    text: market.words.exception_note
+                    color: Theme.muted
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
+                }
+                ActionButton {
+                    objectName: "exceptionAdd"
+                    text: market.words.exception_add
+                    primary: true
+                    onClicked: exceptionEditor.openFor(-1)
+                }
             }
             Rectangle {
                 Layout.fillWidth: true
@@ -450,10 +460,7 @@ ApplicationWindow {
                         }
                         ActionButton {
                             text: market.words.exception_edit
-                            onClicked: {
-                                exceptionsDialog.close()
-                                exceptionEditor.openFor(modelData.fishId)
-                            }
+                            onClicked: exceptionEditor.openFor(modelData.fishId)
                         }
                         ActionButton {
                             text: modelData.builtin ? market.words.exception_reset : market.words.exception_delete
@@ -471,15 +478,6 @@ ApplicationWindow {
             }
             RowLayout {
                 Layout.fillWidth: true
-                ActionButton {
-                    objectName: "exceptionAdd"
-                    text: market.words.exception_add
-                    primary: true
-                    onClicked: {
-                        exceptionsDialog.close()
-                        exceptionEditor.openFor(-1)
-                    }
-                }
                 Item { Layout.fillWidth: true }
                 ActionButton {
                     text: market.words.close
@@ -526,7 +524,7 @@ ApplicationWindow {
             if (!ratingInherited) d.rating = ratingValue
             if (!exBaseField.inherited) d.base = exBaseField.number()
             if (!exFactorField.inherited) d.factor = exFactorField.number()
-            if (!exLevelField.inherited) d.level = Math.round(exLevelField.number())
+            if (!exLevelField.inherited) d.level = parseInt(exLevelField.text())
             if (!exBaitsField.inherited) d.baits = exBaitsField.text()
             if (!exRangeField.inherited) d.range = exRangeField.number()
             if (!exShinyField.inherited) d.shiny = exShinyField.number()
@@ -738,6 +736,7 @@ ApplicationWindow {
             }
             Label {
                 id: exBuiltinNote
+                objectName: "exceptionBuiltinNote"
                 Layout.fillWidth: true
                 visible: false
                 color: Theme.violet
