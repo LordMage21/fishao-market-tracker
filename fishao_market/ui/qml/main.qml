@@ -442,8 +442,9 @@ ApplicationWindow {
                             }
                         }
                         Label {
-                            text: modelData.builtin ? market.words.exception_system : market.words.exception_custom
-                            color: modelData.builtin ? Theme.violet : Theme.blue
+                            text: modelData.custom ? market.words.exception_custom
+                                  : modelData.builtin ? market.words.exception_system : ""
+                            color: modelData.custom ? Theme.blue : Theme.violet
                             font.pixelSize: 11
                             font.weight: Font.DemiBold
                         }
@@ -455,7 +456,7 @@ ApplicationWindow {
                             }
                         }
                         ActionButton {
-                            text: market.words.exception_delete
+                            text: modelData.builtin ? market.words.exception_reset : market.words.exception_delete
                             visible: modelData.custom
                             onClicked: market.deleteEstimateException(modelData.fishId)
                         }
@@ -493,8 +494,10 @@ ApplicationWindow {
         objectName: "exceptionEditor"
         title: market.words.exception_title
         modal: true
-        width: 840
-        height: 640
+        width: exceptionEditor.fishId < 0 ? 620 : 840
+        height: exceptionEditor.fishId < 0 ? 240 : 640
+        Behavior on width { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+        Behavior on height { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
         anchors.centerIn: Overlay.overlay
         property int fishId: -1
         property var info: ({})
@@ -532,14 +535,17 @@ ApplicationWindow {
         function changed() {
             if (loading || fishId < 0) return
             var preview = market.exceptionPreview(fishId, draft())
-            if (!preview.after) { exPreviewText.text = ""; return }
-            exPreviewText.text = words.exception_preview
-                .replace("{default}", preview.default)
-                .replace("{before}", preview.before)
-                .replace("{after}", preview.after)
-                + "\n" + words.exception_preview_shiny
-                .replace("{before}", preview.shinyBefore)
-                .replace("{after}", preview.shinyAfter)
+            if (!preview.after) {
+                exPreviewBeforeRegular.text = ""
+                exPreviewBeforeShiny.text = ""
+                exPreviewAfterRegular.text = ""
+                exPreviewAfterShiny.text = ""
+                return
+            }
+            exPreviewBeforeRegular.text = words.regular + ": " + preview.before
+            exPreviewBeforeShiny.text = words.shiny + ": " + preview.shinyBefore
+            exPreviewAfterRegular.text = words.regular + ": " + preview.after
+            exPreviewAfterShiny.text = words.shiny + ": " + preview.shinyAfter
         }
         function setBaseDefault() {
             var base = market.customConfig.base[ratingValue - 1]
@@ -569,6 +575,15 @@ ApplicationWindow {
                 ratingValue = 0
                 ratingInherited = true
                 exForm.visible = false
+                exBuiltinNote.text = ""
+                exBuiltinNote.visible = false
+                exBadge.text = ""
+                exBadge.visible = false
+                exDeleteUser.visible = false
+                exPreviewBeforeRegular.text = ""
+                exPreviewBeforeShiny.text = ""
+                exPreviewAfterRegular.text = ""
+                exPreviewAfterShiny.text = ""
                 loading = false
                 return
             }
@@ -594,9 +609,9 @@ ApplicationWindow {
             exBuiltinNote.text = info.builtinDescription
             exBuiltinNote.visible = info.builtinDescription.length > 0
             exDeleteUser.visible = info.hasUser
-            exBadge.text = info.builtin
-                ? (info.hasUser ? words.exception_system_custom : words.exception_system)
-                : (info.hasUser ? words.exception_custom : "")
+            exDeleteUser.text = info.builtin ? words.exception_reset : words.exception_delete
+            exBadge.text = info.hasUser ? words.exception_custom
+                        : info.builtin ? words.exception_system : ""
             exBadge.visible = exBadge.text.length > 0
             loading = false
             changed()
@@ -662,6 +677,7 @@ ApplicationWindow {
             }
             Popup {
                 id: fishPopup
+                objectName: "exceptionFishPopup"
                 parent: exFishField
                 x: 0
                 y: exFishField.height + 4
@@ -870,12 +886,71 @@ ApplicationWindow {
                         onTextChanged: exceptionEditor.changed()
                     }
                 }
-                Label {
-                    id: exPreviewText
+                RowLayout {
                     Layout.fillWidth: true
-                    color: Theme.teal
-                    font.pixelSize: 13
-                    wrapMode: Text.Wrap
+                    spacing: 12
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 96
+                        radius: 8
+                        color: "#f7faf9"
+                        border.color: Theme.line
+                        border.width: 1
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 10
+                            spacing: 2
+                            Label {
+                                text: market.words.exception_preview_before
+                                color: Theme.muted
+                                font.pixelSize: 12
+                                font.weight: Font.DemiBold
+                            }
+                            Label {
+                                id: exPreviewBeforeRegular
+                                objectName: "exceptionPreviewBefore"
+                                color: Theme.ink
+                                font.pixelSize: 16
+                                font.weight: Font.DemiBold
+                            }
+                            Label {
+                                id: exPreviewBeforeShiny
+                                color: Theme.muted
+                                font.pixelSize: 13
+                            }
+                        }
+                    }
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 96
+                        radius: 8
+                        color: "#f2f7f5"
+                        border.color: Theme.teal
+                        border.width: 1
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 10
+                            spacing: 2
+                            Label {
+                                text: market.words.exception_preview_after
+                                color: Theme.teal
+                                font.pixelSize: 12
+                                font.weight: Font.DemiBold
+                            }
+                            Label {
+                                id: exPreviewAfterRegular
+                                objectName: "exceptionPreviewAfter"
+                                color: Theme.ink
+                                font.pixelSize: 16
+                                font.weight: Font.DemiBold
+                            }
+                            Label {
+                                id: exPreviewAfterShiny
+                                color: Theme.muted
+                                font.pixelSize: 13
+                            }
+                        }
+                    }
                 }
             }
             RowLayout {
