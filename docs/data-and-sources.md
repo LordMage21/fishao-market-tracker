@@ -269,8 +269,10 @@ pevnou hodnotu. Pevná hodnota se uloží i tehdy, když se právě rovná vých
 Vestavěná výjimka `#184 Flying Fish` vynechává příplatek za level lokace
 (`level: 0`) podle pravidla z 3. 12. 2026. Platí pro Výchozí i Vlastní odhad.
 Uživatelská výjimka ji může přepsat nebo vypnout nastavením skutečného levelu.
-Výjimky mění pouze výpočet, nikoli katalog ani historii. Ukládají se do
-`estimate_exceptions` a jsou součástí JSON zálohy.
+U systémové výjimky s uživatelskou úpravou se tlačítko `Obnovit` vrací
+k vestavěnému pravidlu; samotné pravidlo zůstává zachované. Výjimky mění pouze
+výpočet, nikoli katalog ani historii. Ukládají se do `estimate_exceptions`
+a jsou součástí JSON zálohy.
 
 Editor výjimky vybírá rybu přímo v horním poli; nabídka se otevírá přes
 formulář. Každá číselná položka zobrazuje zděděnou hodnotu a tlačítko
