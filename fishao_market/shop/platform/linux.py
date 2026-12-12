@@ -372,7 +372,7 @@ class LinuxCaptureBackend:
                 "videorate",
                 "drop-only=true",
                 "!",
-                "video/x-raw,framerate=2/1",
+                "video/x-raw,framerate=10/1",
                 "!",
                 "videoconvert",
                 "!",
