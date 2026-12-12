@@ -105,6 +105,24 @@ class RapidOcrEngine:
         boxes = self.read(rgb)
         return " ".join(b.text for b in boxes).strip()
 
+    def read_lines(self, images: list) -> list[str]:
+        """Batched recognition-only pass over multiple cropped text strips."""
+        if not images:
+            return []
+        engine = self._ensure_loaded()
+        recognizer = getattr(engine, "text_recognizer", None)
+        if recognizer is not None:
+            bgrs = [img[:, :, ::-1].copy() for img in images]
+            result, _ = recognizer(bgrs)
+            texts = [
+                str(item[0]).strip() if item and item[0] else ""
+                for item in (result or [])
+            ]
+            if len(texts) < len(images):
+                texts.extend([""] * (len(images) - len(texts)))
+            return texts[: len(images)]
+        return [self.read_line(img) for img in images]
+
 
 _COUNT_TAIL = re.compile(r"\s*[\(\[]\s*(\d{1,5})\s*[\)\]]\s*$")
 _SHINY_WORD = re.compile(r"(?:\bshiny\b|\bzariv\w*\b|\b★+\b)", re.IGNORECASE)
@@ -133,17 +151,21 @@ class FishMatcher:
 
     def __init__(self, catalog: Iterable[Fish]):
         self._exact: dict[str, int] = {}
-        self._entries: list[tuple[str, int]] = []
+        self._exact_compact: dict[str, int] = {}
+        self._entries: list[tuple[str, str, int]] = []
         seen: set[tuple[str, int]] = set()
         for fish in catalog:
             for raw in (fish.name_en, fish.name_cs):
                 key = normalize(raw)
                 if not key:
                     continue
+                compact = key.replace(" ", "")
                 self._exact.setdefault(key, fish.id)
+                if compact:
+                    self._exact_compact.setdefault(compact, fish.id)
                 if (key, fish.id) not in seen:
                     seen.add((key, fish.id))
-                    self._entries.append((key, fish.id))
+                    self._entries.append((key, compact, fish.id))
 
     def match(self, raw_name: str) -> int | None:
         key = normalize(raw_name)
@@ -153,15 +175,23 @@ class FishMatcher:
             return None
         if key in self._exact:
             return self._exact[key]
+        compact = key.replace(" ", "")
+        if len(compact) >= 3 and compact in self._exact_compact:
+            return self._exact_compact[compact]
 
         # Fuzzy match against all Czech and English names.
         best_id: int | None = None
         best_score = 0.0
         second_score = 0.0
-        for candidate, fish_id in self._entries:
-            if abs(len(candidate) - len(key)) > max(5, len(key) // 2):
+        for candidate, cand_compact, fish_id in self._entries:
+            if (
+                abs(len(candidate) - len(key)) > max(5, len(key) // 2)
+                and abs(len(cand_compact) - len(compact)) > max(5, len(compact) // 2)
+            ):
                 continue
             score = SequenceMatcher(None, key, candidate).ratio()
+            if cand_compact and compact:
+                score = max(score, SequenceMatcher(None, compact, cand_compact).ratio())
             if score > best_score:
                 if fish_id != best_id:
                     second_score = best_score
@@ -187,41 +217,48 @@ def _extract_price_from_text(text: str) -> int | None:
     return value if 1 <= value <= 1_000_000_000 else None
 
 
-def _ocr_isolated_price(rgb, geom: ShopGeometry, row: DetectedRow, ocr: OcrEngine) -> int | None:
-    """Fallback recognition-only OCR on just the orange Sell button digits.
-
-    DBNet text detection routinely skips 1-digit numbers (e.g. ``5`` or ``6``);
-    tightly cropping the white digits inside the inset orange button and running
-    ``read_line`` (CRNN recognizer directly) reads single digits reliably.
-    """
+def _upscale_for_ocr(crop, min_height: int = 44):
+    """Upscale small text crops so RapidOCR reads low-resolution text reliably."""
+    if crop is None or crop.size == 0 or crop.shape[0] <= 0 or crop.shape[1] <= 0:
+        return crop
+    h, w = crop.shape[:2]
+    if h >= min_height:
+        return crop
     import numpy as np
+    from PIL import Image
 
+    scale = max(2, (min_height + h - 1) // h)
+    pil = Image.fromarray(crop)
+    resized = pil.resize((w * scale, h * scale), Image.Resampling.LANCZOS)
+    return np.asarray(resized)
+
+
+def _crop_upscaled(rgb, y0: int, y1: int, x0: int, x1: int, min_height: int = 44):
+    """Safely slice a region from an RGB array and upscale it if shorter than min_height."""
+    img_h, img_w = rgb.shape[:2]
+    cy0 = max(0, min(img_h, y0))
+    cy1 = max(cy0, min(img_h, y1))
+    cx0 = max(0, min(img_w, x0))
+    cx1 = max(cx0, min(img_w, x1))
+    return _upscale_for_ocr(rgb[cy0:cy1, cx0:cx1, :3], min_height=min_height)
+
+
+def _ocr_isolated_price(rgb, geom: ShopGeometry, row: DetectedRow, ocr: OcrEngine) -> int | None:
+    """Fallback recognition-only OCR on just the brown-on-cream unit price digits."""
     if row.price_box is None:
         return None
     pb = row.price_box
     lb = geom.list_box
-    # Inset from button bevels and stop before the green banknote icon (~64% width).
-    inset_x = min(4, max(1, pb.width // 16))
-    inset_y = min(4, max(1, pb.height // 10))
-    x0 = lb.x + pb.x + inset_x
-    x1 = lb.x + pb.x + max(inset_x + 10, int(pb.width * 0.64))
-    y0 = lb.y + pb.y + inset_y
-    y1 = lb.y + pb.bottom - inset_y
-    crop = rgb[y0:y1, x0:x1, :3]
-    if crop.size == 0 or crop.shape[0] < 6 or crop.shape[1] < 6:
+    tight = _crop_upscaled(
+        rgb,
+        lb.y + pb.y,
+        lb.y + pb.bottom,
+        lb.x + pb.x,
+        lb.x + pb.right,
+        min_height=44,
+    )
+    if tight.size == 0 or tight.shape[0] < 4 or tight.shape[1] < 4:
         return None
-
-    # Tightly frame the bright white digits (keeping their dark drop-shadow intact).
-    white = (crop[:, :, 0] > 200) & (crop[:, :, 1] > 200) & (crop[:, :, 2] > 175)
-    ys, xs = np.where(white)
-    if len(ys) > 0:
-        wy0 = max(0, int(ys.min()) - 4)
-        wy1 = min(crop.shape[0], int(ys.max()) + 5)
-        wx0 = max(0, int(xs.min()) - 5)
-        wx1 = min(crop.shape[1], int(xs.max()) + 6)
-        tight = crop[wy0:wy1, wx0:wx1]
-    else:
-        tight = crop
 
     read_line = getattr(ocr, "read_line", None)
     if callable(read_line):
@@ -244,22 +281,91 @@ def extract_rows_with_ocr(
     ocr: OcrEngine,
     matcher: FishMatcher,
 ) -> list[RecognizedRow]:
-    """Run one OCR pass on the cream fish list and match each row to a fish + price."""
+    """Run OCR on the segmented shop rows and match each row to a fish + unit price."""
     if not rows:
         return []
     lb = geom.list_box
-    content_w = max(40, int(lb.width * 0.94))
-    list_crop = rgb[lb.y:lb.bottom, lb.x:lb.x + content_w, :3]
-    boxes = ocr.read(list_crop)
-
     recognized: list[RecognizedRow] = []
+    read_lines = getattr(ocr, "read_lines", None)
+
+    if callable(read_lines):
+        name_crops = []
+        price_crops = []
+        for row in rows:
+            rr = row.row_rect
+            name_crops.append(
+                _crop_upscaled(
+                    rgb,
+                    lb.y + rr.y + int(rr.height * 0.04),
+                    lb.y + rr.y + max(6, int(rr.height * 0.58)),
+                    lb.x + rr.x + int(rr.width * 0.235),
+                    lb.x + rr.x + int(rr.width * 0.595),
+                    min_height=44,
+                )
+            )
+            if row.price_box is not None:
+                pb = row.price_box
+                price_crops.append(
+                    _crop_upscaled(
+                        rgb,
+                        lb.y + pb.y,
+                        lb.y + pb.bottom,
+                        lb.x + pb.x,
+                        lb.x + pb.right,
+                        min_height=44,
+                    )
+                )
+            else:
+                price_crops.append(
+                    _crop_upscaled(
+                        rgb,
+                        lb.y + rr.y + int(rr.height * 0.52),
+                        lb.y + rr.y + int(rr.height * 0.94),
+                        lb.x + rr.x + int(rr.width * 0.41),
+                        lb.x + rr.x + int(rr.width * 0.59),
+                        min_height=44,
+                    )
+                )
+
+        texts = read_lines(name_crops + price_crops)
+        name_texts = texts[: len(rows)]
+        price_texts = texts[len(rows) :]
+
+        for row, name_crop, name_text, price_crop, price_text in zip(
+            rows, name_crops, name_texts, price_crops, price_texts
+        ):
+            raw_name, count, shiny = parse_name_and_count(name_text)
+            fish_id = matcher.match(raw_name)
+            if fish_id is None and name_crop.size > 0:
+                fb_boxes = sorted(ocr.read(name_crop), key=lambda b: b.x0)
+                fb_text = " ".join(b.text for b in fb_boxes).strip()
+                raw_name, count, shiny = parse_name_and_count(fb_text)
+                fish_id = matcher.match(raw_name)
+            if fish_id is None:
+                continue
+
+            live_price = _extract_price_from_text(price_text)
+            if live_price is None and price_crop.size > 0:
+                for box in ocr.read(price_crop):
+                    live_price = _extract_price_from_text(box.text)
+                    if live_price is not None:
+                        break
+            recognized.append(RecognizedRow(row, fish_id, raw_name, count, shiny, live_price))
+        return recognized
+
+    list_crop = rgb[lb.y:lb.bottom, lb.x:lb.right, :3]
+    boxes = ocr.read(list_crop)
     for row in rows:
         rr = row.row_rect
         row_boxes = [b for b in boxes if rr.y - 4 <= b.center_y <= rr.bottom + 4]
-        # Name header lives in the upper ~40% of the row.
-        header_limit = rr.y + rr.height * 0.44
+        header_limit = rr.y + rr.height * 0.56
         header_boxes = sorted(
-            (b for b in row_boxes if b.center_y <= header_limit),
+            (
+                b
+                for b in row_boxes
+                if rr.y <= b.center_y <= header_limit
+                and rr.width * 0.18 <= b.center_x <= rr.width * 0.62
+            ),
             key=lambda b: b.x0,
         )
         header_text = " ".join(b.text for b in header_boxes).strip()
@@ -268,25 +374,27 @@ def extract_rows_with_ocr(
         if fish_id is None:
             continue
 
-        # Price lives in the lower-right area (orange Sell button).
         live_price = None
-        price_candidates = [
-            b for b in row_boxes
-            if b.center_y > header_limit and b.center_x >= rr.width * 0.55
-        ]
-        # Prefer boxes that overlap the orange button, else rightmost numeric box.
         if row.price_box is not None:
             pb = row.price_box
-            in_btn = [
-                b for b in price_candidates
-                if pb.x - 10 <= b.center_x <= pb.right + 10 and pb.y - 8 <= b.center_y <= pb.bottom + 8
+            in_box = [
+                b
+                for b in row_boxes
+                if pb.x - 10 <= b.center_x <= pb.right + 10
+                and pb.y - 6 <= b.center_y <= pb.bottom + 6
             ]
-            for box in sorted(in_btn, key=lambda b: b.score, reverse=True):
+            for box in sorted(in_box, key=lambda b: b.score, reverse=True):
                 live_price = _extract_price_from_text(box.text)
                 if live_price is not None:
                     break
         if live_price is None:
-            for box in sorted(price_candidates, key=lambda b: b.x0, reverse=True):
+            unit_candidates = [
+                b
+                for b in row_boxes
+                if rr.width * 0.34 <= b.center_x <= rr.width * 0.60
+                and b.center_y > rr.y + rr.height * 0.45
+            ]
+            for box in sorted(unit_candidates, key=lambda b: b.x0, reverse=True):
                 live_price = _extract_price_from_text(box.text)
                 if live_price is not None:
                     break
