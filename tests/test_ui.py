@@ -1136,10 +1136,21 @@ class UiTests(unittest.TestCase):
         self.assertEqual(calls, [True])
 
         # A fresh Market restores opacity and arms (never starts scanning).
-        second = Market(self.database, self.classic)
-        self.addCleanup(second.shutdown)
-        second.start()
-        pump(lambda: second.ready)
+        class FakeHotkey:
+            text = "Ctrl+Alt+H"
+            error = ""
+
+            def register(self, callback, on_error=None):
+                return True
+
+            def unregister(self):
+                pass
+
+        with patch("fishao_market.shop.service.create_hotkey_backend", return_value=FakeHotkey()):
+            second = Market(self.database, self.classic)
+            self.addCleanup(second.shutdown)
+            second.start()
+            pump(lambda: second.ready)
         self.assertEqual(second.hudOpacity, 60)
         self.assertTrue(second.hudAutoArm)
         self.assertTrue(second.shopHud.property("enabled"))
