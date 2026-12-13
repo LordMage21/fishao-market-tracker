@@ -360,8 +360,9 @@ class WaylandLayerShellOverlay:
             os.ftruncate(fd, size)
             view = memoryview(argb_bytes)[:size]
             written = 0
+            pwrite = getattr(os, "pwrite", None)
             while written < size:
-                n = os.pwrite(fd, view[written:], written)
+                n = pwrite(fd, view[written:], written) if pwrite is not None else os.write(fd, view[written:])
                 if n <= 0:
                     break
                 written += n
