@@ -4,6 +4,7 @@ import io
 import os
 import tempfile
 import threading
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from ctypes import wintypes
@@ -21,16 +22,24 @@ from fishao_market.shop.detector import (
     frame_grid,
     geometry_still_valid,
     grids_similar,
+    edge_signatures_changed,
     is_shop_title,
     list_content_hash,
     list_grid,
+    list_signature,
+    list_value_edges,
     segment_shop_rows,
     title_grid,
 )
 from fishao_market.shop.layout import (
     HUD_FRAME_BORDER,
     HUD_HEADER_HEIGHT,
+    HUD_STYLE_CORNER_GAUGE,
+    HUD_STYLE_FLOATING_TABS,
+    HUD_STYLE_INLINE_PILLS,
+    HUD_STYLE_SIDE_PANEL,
     compute_hud_rect,
+    overlay_footprint_rects,
 )
 from fishao_market.shop.ocr import (
     FishMatcher,
@@ -45,6 +54,8 @@ from fishao_market.shop.platform.hotkey import (
     WindowsHotkeyBackend,
 )
 from fishao_market.shop.platform.linux import (
+    LinuxCaptureBackend,
+    _gst_pipeline_cmd,
     _x11_active_window_is_game,
     is_fishao_running,
     monitor_for_point,
@@ -323,6 +334,75 @@ class DetectorAndLayoutTests(unittest.TestCase):
         assert geom_3 is not None
         rows_3 = segment_shop_rows(frame_3, geom_3)
         self.assertEqual(len(rows_3), 3)
+
+    def test_overlay_footprint_rects_geometry_and_masking(self):
+        frame = _make_synthetic_shop_frame(1920, 1080)
+        geom = detect_shop_geometry(frame)
+        assert geom is not None
+        lb = geom.list_box
+        self.assertEqual(overlay_footprint_rects(HUD_STYLE_SIDE_PANEL, lb, 7), [])
+        self.assertEqual(overlay_footprint_rects(HUD_STYLE_FLOATING_TABS, lb, 7), [])
+        self.assertEqual(overlay_footprint_rects(HUD_STYLE_INLINE_PILLS, lb, 0), [])
+        pills = overlay_footprint_rects(HUD_STYLE_INLINE_PILLS, lb, 7)
+        self.assertEqual(len(pills), 7)
+        gauge = overlay_footprint_rects(HUD_STYLE_CORNER_GAUGE, lb, 7)
+        self.assertEqual(len(gauge), 21)
+        for rect in pills + gauge:
+            self.assertGreaterEqual(rect.x, 0)
+            self.assertGreaterEqual(rect.y, 0)
+            self.assertLessEqual(rect.right, lb.width)
+            self.assertLessEqual(rect.bottom, lb.height)
+            self.assertGreater(rect.width, 0)
+            self.assertGreater(rect.height, 0)
+
+        painted = frame.copy()
+        for rect in pills:
+            painted[lb.y + rect.y:lb.y + rect.bottom, lb.x + rect.x:lb.x + rect.right] = (1, 2, 3)
+        self.assertEqual(
+            list_signature(frame, geom, ignore_rects=pills),
+            list_signature(painted, geom, ignore_rects=pills),
+        )
+        self.assertNotEqual(list_signature(frame, geom), list_signature(painted, geom))
+        self.assertTrue(np.array_equal(
+            list_grid(frame, geom, ignore_rects=pills),
+            list_grid(painted, geom, ignore_rects=pills),
+        ))
+        self.assertEqual(
+            list_content_hash(frame, geom, ignore_rects=pills),
+            list_content_hash(painted, geom, ignore_rects=pills),
+        )
+
+    def test_list_value_edges_icon_zone_and_badge_masking(self):
+        frame = _make_synthetic_shop_frame(1920, 1080)
+        geom = detect_shop_geometry(frame)
+        assert geom is not None
+        lb = geom.list_box
+        rows = segment_shop_rows(frame, geom)
+        self.assertEqual(len(rows), 7)
+        base_edges = list_value_edges(frame, geom, rows)
+        self.assertEqual(len(base_edges), 3 * len(rows))
+
+        # Icon-only change (shiny toggle / new fish icon) must be caught.
+        icon_changed = frame.copy()
+        rr = rows[1].row_rect
+        icon_changed[
+            lb.y + rr.y + int(rr.height * 0.20):lb.y + rr.y + int(rr.height * 0.80),
+            lb.x + rr.x + int(rr.width * 0.05):lb.x + rr.x + int(rr.width * 0.18),
+        ] = (5, 5, 5)
+        self.assertTrue(edge_signatures_changed(
+            list_value_edges(icon_changed, geom, rows), base_edges
+        ))
+
+        # Corner-gauge badge pixels alone must not trigger when masked.
+        gauge = overlay_footprint_rects(HUD_STYLE_CORNER_GAUGE, lb, 7)
+        badge_changed = frame.copy()
+        badge = gauge[0]
+        badge_changed[
+            lb.y + badge.y:lb.y + badge.bottom, lb.x + badge.x:lb.x + badge.right
+        ] = (250, 0, 0)
+        masked_base = list_value_edges(frame, geom, rows, ignore_rects=gauge)
+        masked_changed = list_value_edges(badge_changed, geom, rows, ignore_rects=gauge)
+        self.assertFalse(edge_signatures_changed(masked_changed, masked_base))
 
     def test_cached_geometry_survives_hud_overlay_next_to_shop(self):
         for w, h in ((1920, 1080), (1280, 720)):
@@ -1059,6 +1139,160 @@ class PlatformAdapterTests(unittest.TestCase):
         backend = WindowsHotkeyBackend(user32=FailingUser32(), app=MagicMock())
         self.assertFalse(backend.register(lambda: None))
         self.assertIn("RegisterHotKey failed", backend.error)
+
+    def test_gst_pipeline_cmd_leaky_queues_and_fps_env(self):
+        cmd = _gst_pipeline_cmd(7, 42)
+        self.assertEqual(cmd[0], "gst-launch-1.0")
+        self.assertIn("keepalive-time=1000", cmd)
+        self.assertTrue(any("framerate=60/1" in part for part in cmd))
+        self.assertEqual(cmd.count("queue"), 2)
+        self.assertEqual(cmd.count("leaky=downstream"), 2)
+        q1 = cmd.index("queue")
+        vr = cmd.index("videorate")
+        q2 = cmd.index("queue", q1 + 1)
+        self.assertLess(q1, vr)
+        self.assertLess(vr, q2)
+        self.assertLess(q2, cmd.index("pnmenc"))
+
+        with patch.dict(os.environ, {"FISHAO_HUD_CAPTURE_FPS": "0"}):
+            uncapped = _gst_pipeline_cmd(7, 42)
+        self.assertNotIn("videorate", uncapped)
+        self.assertFalse(any("framerate" in part for part in uncapped))
+        self.assertEqual(uncapped.count("queue"), 2)
+
+        self.assertTrue(any("framerate=30/1" in part for part in _gst_pipeline_cmd(7, 42, max_fps=30)))
+        self.assertNotIn("videorate", _gst_pipeline_cmd(7, 42, max_fps=0))
+        with patch.dict(os.environ, {"FISHAO_HUD_CAPTURE_FPS": "bogus"}):
+            self.assertTrue(any("framerate=60/1" in part for part in _gst_pipeline_cmd(7, 42)))
+
+    def test_linux_read_stream_loop_assigns_seq_and_fires_callback(self):
+        backend = LinuxCaptureBackend()
+        payload = b"P6\n# c\n2 1\n255\n" + bytes([1, 2, 3, 4, 5, 6]) + b"P6\n1 1\n255\n" + bytes([9, 8, 7])
+        backend._stopping.clear()
+        fired = []
+        backend.set_frame_callback(lambda: fired.append(backend.latest_seq()))
+
+        class FakeProc:
+            stdout = io.BytesIO(payload)
+
+        backend._read_stream_loop(FakeProc(), 0, 0)
+        self.assertEqual(backend.latest_seq(), 2)
+        self.assertEqual(fired, [1, 2])
+        latest = backend._latest
+        self.assertIsNotNone(latest)
+        assert latest is not None
+        self.assertEqual(latest.frame_seq, 2)
+        self.assertGreater(latest.captured_at, 0.0)
+        self.assertTrue(latest.rgb.flags.writeable)
+        backend.stop()
+        self.assertEqual(backend.latest_seq(), 0)
+
+    def test_linux_ppm_parser_handles_partial_reads(self):
+        class SlowStream:
+            def __init__(self, data):
+                self._buf = io.BytesIO(data)
+
+            def read(self, n=-1):
+                return self._buf.read(min(n, 3) if n and n > 0 else 3)
+
+            def readline(self):
+                return self._buf.readline()
+
+        stream = SlowStream(b"P6\n# c\n2 1\n255\n" + bytes([1, 2, 3, 4, 5, 6]))
+        frame = read_next_ppm_frame(stream)
+        self.assertIsNotNone(frame)
+        assert frame is not None
+        self.assertEqual(tuple(frame[0, 1]), (4, 5, 6))
+
+    def test_linux_clear_saved_selection_removes_token(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            backend = LinuxCaptureBackend(Path(tmp))
+            self.assertTrue(backend.clear_saved_selection())
+            token = Path(tmp) / "screencast_token"
+            token.write_text("secret-token", encoding="utf-8")
+            self.assertTrue(backend.clear_saved_selection())
+            self.assertFalse(token.exists())
+        self.assertFalse(LinuxCaptureBackend(None).clear_saved_selection())
+
+    def test_windows_grab_frame_reuses_recent_game_state_and_caches_dpi(self):
+        fake_u32 = MagicMock()
+        fake_u32.FindWindowW.return_value = 4242
+        fake_u32.IsWindowVisible.return_value = 1
+        fake_u32.IsIconic.return_value = 0
+        fake_u32.GetForegroundWindow.return_value = 4242
+        self._mock_window_geometry(fake_u32, x=100, y=50, width=1920, height=1080)
+        fake_shot = MagicMock()
+        fake_shot.width, fake_shot.height = 4, 3
+        bgra = np.zeros((3, 4, 4), dtype=np.uint8)
+        bgra[:, :, 0], bgra[:, :, 1], bgra[:, :, 2], bgra[:, :, 3] = 10, 20, 30, 255
+        fake_shot.bgra = bgra.tobytes()
+        fake_sct = MagicMock()
+        fake_sct.grab.return_value = fake_shot
+
+        backend = WindowsCaptureBackend(user32=fake_u32, mss_factory=lambda: fake_sct)
+        backend.start()
+        try:
+            backend.game_state()
+            fake_u32.FindWindowW.reset_mock()
+            fake_u32.EnumWindows.reset_mock()
+            fake_u32.GetClientRect.reset_mock()
+            with patch(
+                "fishao_market.shop.platform.windows.window_dpi_scale", return_value=1.25
+            ) as dpi_spy:
+                first = backend.grab_frame()
+                second = backend.grab_frame()
+            self.assertIsNotNone(first)
+            assert first is not None and second is not None
+            fake_u32.FindWindowW.assert_not_called()
+            fake_u32.EnumWindows.assert_not_called()
+            self.assertGreaterEqual(fake_u32.GetClientRect.call_count, 2)
+            self.assertEqual((first.frame_seq, second.frame_seq), (1, 2))
+            self.assertGreater(first.captured_at, 0.0)
+            self.assertEqual(tuple(first.rgb[0, 0]), (30, 20, 10))
+            self.assertEqual(dpi_spy.call_count, 1)
+            self.assertEqual(first.dpr, 1.25)
+
+            def fake_get_monitor_info(_hmon, info_ptr):
+                mon = info_ptr._obj
+                mon.rcMonitor.left = 1920
+                mon.rcMonitor.top = 0
+                mon.szDevice = r"\\.\DISPLAY2"
+                return 1
+
+            fake_u32.GetMonitorInfoW.side_effect = fake_get_monitor_info
+            fake_u32.MonitorFromWindow.return_value = 888
+            with patch(
+                "fishao_market.shop.platform.windows.window_dpi_scale", return_value=1.5
+            ) as dpi_spy2:
+                third = backend.grab_frame()
+            self.assertIsNotNone(third)
+            assert third is not None
+            self.assertEqual(dpi_spy2.call_count, 1)
+            self.assertEqual(third.dpr, 1.5)
+            self.assertEqual(third.monitor_origin_x, 1920)
+        finally:
+            backend.stop()
+
+    def test_wayland_overlay_show_and_hide_pump_nonblocking(self):
+        from fishao_market.shop.platform.wayland_overlay import WaylandLayerShellOverlay
+
+        overlay = WaylandLayerShellOverlay()
+        overlay._sock = MagicMock()
+        overlay._available = True
+        overlay._configured = True
+        overlay._surface_id = 11
+        overlay._layer_surface_id = 12
+        overlay._buffer_id = 0
+        overlay._bound_output_id = 0
+        overlay._last_geom = (0, 0, 2, 2)
+        pumps = []
+        overlay._pump = lambda timeout=0.0: pumps.append(timeout) or []
+        self.assertTrue(overlay.show_argb(b"\x00" * 16, 0, 0, 2, 2))
+        self.assertTrue(pumps)
+        self.assertTrue(all(value == 0.0 for value in pumps))
+        pumps.clear()
+        overlay.hide()
+        self.assertEqual(pumps, [0.0])
 
     def test_x11_monitor_for_point(self):
         monitors = [
@@ -1914,7 +2148,492 @@ class ShopHudQtTests(unittest.TestCase):
         finally:
             svc.shutdown()
 
-    def test_wayland_overlay_rebaselines_then_clean_capture_repaints(self):
+    def test_push_detection_is_class_level_not_magicmock(self):
+        self.assertFalse(ShopHudService._supports_push(MagicMock()))
+        self.assertFalse(ShopHudService._supports_push(None))
+
+        class PullCapture:
+            def grab_frame(self):
+                return None
+
+        class PushCapture:
+            def set_frame_callback(self, callback):
+                pass
+
+            def latest_seq(self):
+                return 0
+
+        class InstanceAttrCapture:
+            pass
+
+        instance_fake = InstanceAttrCapture()
+        instance_fake.set_frame_callback = lambda callback: None
+        instance_fake.latest_seq = lambda: 0
+
+        self.assertFalse(ShopHudService._supports_push(PullCapture()))
+        self.assertTrue(ShopHudService._supports_push(PushCapture()))
+        self.assertFalse(ShopHudService._supports_push(instance_fake))
+
+    def test_frame_arrival_during_busy_tick_resubmits_immediately(self):
+        shop_frame, _geom, ocr, matcher = self._make_shop_fixture()
+        dark = np.full((1080, 1920, 3), (20, 20, 20), dtype=np.uint8)
+
+        class FakePushCapture:
+            def __init__(self):
+                self.callback = None
+                self.callback_at_start = "unset"
+                self.seq = 0
+
+            def set_frame_callback(self, callback):
+                self.callback = callback
+
+            def latest_seq(self):
+                return self.seq
+
+            def start(self, on_ready=None, on_error=None):
+                self.callback_at_start = self.callback
+
+            def stop(self):
+                pass
+
+            def is_ready(self):
+                return True
+
+            def game_state(self):
+                return GameWindowInfo(running=True, visible=True, focused=True)
+
+            def grab_frame(self):
+                self.seq += 1
+                return CapturedFrame(dark, frame_seq=self.seq)
+
+        capture = FakePushCapture()
+        svc = ShopHudService(
+            capture_backend=capture,
+            ocr_engine=ocr,
+            hotkey_backend=FakeHotkeyBackend(),
+        )
+        try:
+            svc.setEnabled(True)
+            svc.toggleScanning()
+            self.app.processEvents()
+            self.assertTrue(svc._push_capable)
+            self.assertIsNotNone(capture.callback_at_start)
+            self.assertIs(capture.callback_at_start, capture.callback)
+
+            # Two arrivals while busy coalesce into one pending resubmit.
+            svc._worker_busy = True
+            capture.seq = 1
+            capture.callback()
+            capture.seq = 2
+            capture.callback()
+            self.app.processEvents()
+            self.assertTrue(svc._wake_pending)
+            svc._worker_busy = True
+
+            epoch = svc._worker_epoch
+            with patch.object(svc, "_poll", wraps=svc._poll) as poll_spy:
+                svc._on_tick(_TickOutcome(shop_open=False, game_running=True, epoch=epoch))
+            poll_spy.assert_called_once()
+            self.assertFalse(svc._wake_pending)
+
+            # Without a pending wake, tick completion does not poll early.
+            with patch.object(svc, "_poll") as poll_spy:
+                svc._on_tick(_TickOutcome(shop_open=False, game_running=True, epoch=epoch))
+            poll_spy.assert_not_called()
+        finally:
+            svc.shutdown()
+            self.assertIsNone(capture.callback)
+
+    def test_adaptive_poll_rates_and_push_watchdog(self):
+        shop_frame, geom, ocr, matcher = self._make_shop_fixture()
+        svc = ShopHudService(ocr_engine=ocr, hotkey_backend=FakeHotkeyBackend())
+        try:
+            svc._enabled = True
+            svc._scanning = True
+            epoch = svc._worker_epoch
+            svc._shop_open = False
+            svc._last_change_at = 0.0
+
+            svc._on_tick(_TickOutcome(shop_open=False, game_running=True, epoch=epoch))
+            self.assertEqual(svc._timer.interval(), svc.POLL_MS)
+
+            svc._on_tick(_TickOutcome(
+                shop_open=True, unchanged=True, geometry=geom,
+                game_running=True, epoch=epoch,
+            ))
+            self.assertEqual(svc._timer.interval(), svc.ACTIVE_POLL_MS)
+
+            svc._on_tick(_TickOutcome(
+                shop_open=True, game_running=True, game_focused=False, epoch=epoch,
+            ))
+            self.assertEqual(svc._timer.interval(), svc.PAUSED_POLL_MS)
+
+            svc._push_capable = True
+            svc._on_tick(_TickOutcome(shop_open=False, game_running=True, epoch=epoch))
+            self.assertEqual(svc._timer.interval(), svc.PUSH_WATCHDOG_MS)
+            svc._push_capable = False
+
+            svc._shop_open = False
+            svc._last_change_at = time.monotonic()
+            svc._on_tick(_TickOutcome(shop_open=False, game_running=True, epoch=epoch))
+            self.assertEqual(svc._timer.interval(), svc.ACTIVE_POLL_MS)
+
+            svc._last_change_at = time.monotonic() - 3.0
+            svc._on_tick(_TickOutcome(shop_open=False, game_running=True, epoch=epoch))
+            self.assertEqual(svc._timer.interval(), svc.POLL_MS)
+        finally:
+            svc.shutdown()
+
+    def test_sequence_dedup_skips_and_preserves_close_debounce(self):
+        shop_frame, geom, ocr, matcher = self._make_shop_fixture()
+        dark = np.full((1080, 1920, 3), (20, 20, 20), dtype=np.uint8)
+        svc = ShopHudService(ocr_engine=ocr)
+        try:
+            r1 = svc.process_frame(CapturedFrame(shop_frame.copy(), frame_seq=5), matcher)
+            self.assertTrue(r1.shop_open)
+            self.assertEqual(ocr.calls, 2)
+
+            with patch("fishao_market.shop.service.geometry_still_valid", wraps=geometry_still_valid) as spy_valid:
+                r2 = svc.process_frame(CapturedFrame(shop_frame.copy(), frame_seq=5), matcher)
+                self.assertTrue(r2.unchanged)
+                self.assertTrue(r2.skipped_unchanged)
+                self.assertEqual(spy_valid.call_count, 0)
+            self.assertEqual(ocr.calls, 2)
+
+            first_dark = svc.process_frame(CapturedFrame(dark.copy(), frame_seq=7), matcher)
+            self.assertTrue(first_dark.shop_open)
+            self.assertEqual(svc._worker_miss_streak, 1)
+            # Same sequence must not skip while mid-close-debounce.
+            second_dark = svc.process_frame(CapturedFrame(dark.copy(), frame_seq=7), matcher)
+            self.assertFalse(second_dark.shop_open)
+        finally:
+            svc.shutdown()
+
+    def test_clean_capture_watermark_ignores_stale_seq(self):
+        shop_frame, geom, ocr, matcher = self._make_shop_fixture()
+        svc = ShopHudService(ocr_engine=ocr)
+        try:
+            opened = svc.process_frame(CapturedFrame(shop_frame.copy(), frame_seq=1), matcher)
+            self.assertTrue(opened.shop_open)
+            svc._clean_after_seq = 10
+            stale = svc.process_frame(CapturedFrame(shop_frame.copy(), frame_seq=10), matcher)
+            self.assertTrue(stale.shop_open)
+            self.assertTrue(stale.needs_clean_capture)
+            self.assertEqual(stale.frame_seq, 10)
+            self.assertEqual(ocr.calls, 2)
+            fresh = svc.process_frame(CapturedFrame(shop_frame.copy(), frame_seq=11), matcher)
+            self.assertFalse(fresh.needs_clean_capture)
+            self.assertTrue(fresh.skipped_unchanged)
+            self.assertEqual(ocr.calls, 2)
+        finally:
+            svc.shutdown()
+
+    def test_qml_clean_capture_suppresses_overlay_without_closing(self):
+        shop_frame, geom, ocr, matcher = self._make_shop_fixture()
+        rows = segment_shop_rows(shop_frame, geom)
+        rr0 = rows[0].row_rect
+        pb0 = rows[0].price_box
+        assert pb0 is not None
+        ocr._responses.append([
+            OcrBox(int(rr0.width * 0.25), rr0.y + 4, int(rr0.width * 0.55),
+                   rr0.y + max(10, int(rr0.height * 0.50)), "Barbel (3)", 0.92),
+            OcrBox(pb0.x + 2, pb0.y + 2, pb0.right - 10, pb0.bottom - 2, "23", 0.9),
+        ])
+        svc = ShopHudService(ocr_engine=ocr, hotkey_backend=FakeHotkeyBackend())
+        try:
+            svc.update_catalog_data(_sample_catalog(), [], "en", strings("en"))
+            svc.set_hud_style("inline_pills")
+            first = svc.process_frame(CapturedFrame(shop_frame), matcher)
+            svc._enabled = True
+            svc._scanning = True
+            svc._on_tick(first)
+            self.assertTrue(svc.shopOpen)
+            self.assertTrue(svc._use_qml_window())
+
+            svc._overlay_present_in_capture = True
+            lb = geom.list_box
+            rr2 = rows[2].row_rect
+            changed = shop_frame.copy()
+            changed[
+                lb.y + rr2.y + 4:lb.y + rr2.y + 30,
+                lb.x + int(rr2.width * 0.25):lb.x + int(rr2.width * 0.55),
+            ] = (10, 10, 10)
+            dirty = svc.process_frame(CapturedFrame(changed), matcher)
+            self.assertTrue(dirty.needs_clean_capture)
+
+            svc._on_tick(dirty)
+            self.assertTrue(svc._clean_capture_pending)
+            self.assertTrue(svc.overlaySuppressed)
+            self.assertTrue(svc.shopOpen)
+
+            outcome = svc.process_frame(CapturedFrame(changed.copy()), matcher)
+            self.assertTrue(outcome.shop_open)
+            self.assertFalse(outcome.needs_clean_capture)
+            svc._on_tick(outcome)
+            self.assertFalse(svc._clean_capture_pending)
+            self.assertFalse(svc.overlaySuppressed)
+            self.assertTrue(svc.shopOpen)
+        finally:
+            svc.shutdown()
+
+    def test_thumbnails_skipped_for_overlay_and_restored_on_side_panel(self):
+        shop_frame, geom, ocr, matcher = self._make_shop_fixture()
+        rows = segment_shop_rows(shop_frame, geom)
+        rr0 = rows[0].row_rect
+        pb0 = rows[0].price_box
+        assert pb0 is not None
+        ocr._responses.append([
+            OcrBox(int(rr0.width * 0.25), rr0.y + 4, int(rr0.width * 0.55),
+                   rr0.y + max(10, int(rr0.height * 0.50)), "Barbel (3)", 0.92),
+            OcrBox(pb0.x + 2, pb0.y + 2, pb0.right - 10, pb0.bottom - 2, "23", 0.9),
+        ])
+        svc = ShopHudService(ocr_engine=ocr, hotkey_backend=FakeHotkeyBackend())
+        try:
+            svc.set_hud_style("inline_pills")
+            first = svc.process_frame(CapturedFrame(shop_frame.copy()), matcher)
+            self.assertTrue(first.shop_open)
+            self.assertFalse(svc._worker_last_had_thumbnails)
+            self.assertTrue(all(row.row.fish_png == b"" for row in first.recognized))
+
+            svc._enabled = True
+            svc._scanning = True
+            svc._on_tick(first)
+            with patch.object(svc, "_poll") as poll_spy:
+                svc.set_hud_style("side_panel")
+            poll_spy.assert_called_once()
+
+            restored = svc.process_frame(CapturedFrame(shop_frame.copy()), matcher)
+            self.assertTrue(restored.shop_open)
+            self.assertFalse(restored.unchanged)
+            self.assertTrue(svc._worker_last_had_thumbnails)
+            self.assertTrue(any(len(row.row.fish_png) > 50 for row in restored.recognized))
+        finally:
+            svc.shutdown()
+
+    def test_windows_topmost_heartbeat_on_unchanged_ticks(self):
+        shop_frame, geom, ocr, matcher = self._make_shop_fixture()
+        svc = ShopHudService(ocr_engine=ocr, hotkey_backend=FakeHotkeyBackend())
+        try:
+            svc._enabled = True
+            svc._scanning = True
+            svc._shop_open = True
+            svc._last_topmost_at = 0.0
+            calls = []
+
+            def fake_reassert():
+                calls.append(1)
+                svc._last_topmost_at = time.monotonic()
+
+            svc._reassert_win_topmost = fake_reassert
+            outcome = _TickOutcome(
+                shop_open=True, unchanged=True, geometry=geom,
+                game_running=True, epoch=svc._worker_epoch,
+            )
+            svc._on_tick(outcome)
+            self.assertEqual(len(calls), 1)
+            svc._on_tick(outcome)
+            self.assertEqual(len(calls), 1)
+            svc._last_topmost_at = time.monotonic() - 1.0
+            svc._on_tick(outcome)
+            self.assertEqual(len(calls), 2)
+        finally:
+            svc.shutdown()
+
+    def test_clean_capture_settle_retry_blocks_immediate_poll(self):
+        svc = ShopHudService(
+            ocr_engine=FakeOcrEngine([]), hotkey_backend=FakeHotkeyBackend()
+        )
+        capture = MagicMock()
+        capture.is_ready.return_value = True
+        svc._capture = capture
+        svc._capture_custom = True
+        try:
+            svc._enabled = True
+            svc._scanning = True
+            svc._push_capable = True
+            svc._clean_capture_pending = True
+            svc._last_arrival_at = time.monotonic()
+            scheduled = []
+            with patch("fishao_market.shop.service.QTimer.singleShot", lambda ms, fn: scheduled.append((ms, fn))):
+                svc._poll()
+            self.assertEqual(len(scheduled), 1)
+            self.assertEqual(scheduled[0][0], 30)
+            self.assertFalse(svc._worker_busy)
+            self.assertTrue(svc._settle_scheduled)
+            # After the settle window passes the retry polls for real.
+            svc._last_arrival_at = time.monotonic() - 1.0
+            with patch.object(svc, "_poll") as poll_spy:
+                svc._retry_settled_poll()
+            poll_spy.assert_called_once()
+        finally:
+            svc.shutdown()
+
+    def test_wayland_redundant_present_is_skipped(self):
+        class FakeOverlay:
+            available = True
+
+            def __init__(self):
+                self.shown = 0
+
+            def show_argb(self, raw, x, y, w, h, monitor_x=None, monitor_y=None):
+                self.shown += 1
+                return True
+
+            def hide(self):
+                pass
+
+            def close(self):
+                pass
+
+        overlay = FakeOverlay()
+        svc = ShopHudService(ocr_engine=FakeOcrEngine([]), wayland_overlay=overlay)
+        try:
+            svc._shop_open = True
+            svc._present_wayland()
+            svc._present_wayland()
+            self.assertEqual(overlay.shown, 1)
+            svc.set_hud_opacity(90)
+            self.assertEqual(overlay.shown, 2)
+        finally:
+            svc.shutdown()
+
+    def test_hud_opacity_clamping_and_live_update(self):
+        svc = ShopHudService(ocr_engine=FakeOcrEngine([]), hotkey_backend=FakeHotkeyBackend())
+        try:
+            self.assertEqual(svc.hudOpacity, 100)
+            svc.set_hud_opacity(10)
+            self.assertEqual(svc.hudOpacity, 30)
+            svc.set_hud_opacity(150)
+            self.assertEqual(svc.hudOpacity, 100)
+            svc.setHudOpacity(55)
+            self.assertEqual(svc.hudOpacity, 55)
+            emissions = []
+            svc.hudOpacityChanged.connect(lambda: emissions.append(1))
+            svc.set_hud_opacity(55)
+            self.assertEqual(emissions, [])
+            svc.set_hud_opacity(70)
+            self.assertEqual(emissions, [1])
+        finally:
+            svc.shutdown()
+
+    def test_renderer_opacity_reduces_alpha_and_clamps(self):
+        from fishao_market.shop.analyzer import HudRow
+
+        row = HudRow(16, "Barbel", 1, False, 28, 10, 54, False, "10 FB", "95 %", "54 FB", b"",
+                     score_value=95.0, compact_range_text="10–54", overlay_tier="high")
+        headers = {"fish": "Ryba", "min": "Min", "score": "Výhodnost", "max": "Max"}
+        full = render_hud_image([row], 412, 200, headers, opacity=1.0)
+        half = render_hud_image([row], 412, 200, headers, opacity=0.5)
+        clamped = render_hud_image([row], 412, 200, headers, opacity=0.05)
+        self.assertEqual(full.pixelColor(2, 2).alpha(), 255)
+        self.assertLess(half.pixelColor(2, 2).alpha(), full.pixelColor(2, 2).alpha())
+        self.assertGreater(half.pixelColor(2, 2).alpha(), 100)
+        # Opacity is clamped to the 30% floor.
+        self.assertGreater(clamped.pixelColor(2, 2).alpha(), 0)
+        self.assertLess(clamped.pixelColor(2, 2).alpha(), half.pixelColor(2, 2).alpha())
+        # Overlay styles honour opacity too.
+        overlay_half = render_hud_image([row], 480, 120, headers,
+                                        style="inline_pills", opacity=0.5)
+        overlay_full = render_hud_image([row], 480, 120, headers,
+                                        style="inline_pills", opacity=1.0)
+        def max_alpha(img):
+            return max(img.pixelColor(x, y).alpha()
+                       for y in range(0, img.height(), 3) for x in range(0, img.width(), 3))
+        self.assertLess(max_alpha(overlay_half), max_alpha(overlay_full))
+
+    def test_overlay_tier_threshold_90_shiny_prefix_and_corner_badge_color(self):
+        from fishao_market.shop.analyzer import HudRow
+        from fishao_market.shop.renderer import _format_overlay_pct, _tier_for_score
+
+        self.assertEqual(_tier_for_score(87.0), "mid")
+        self.assertEqual(_tier_for_score(89.9), "mid")
+        self.assertEqual(_tier_for_score(90.0), "high")
+        self.assertEqual(_tier_for_score(65.0), "mid")
+        self.assertEqual(_tier_for_score(64.0), "low")
+
+        # Analyzer agrees: 89% is mid, above 90% is high (target price 28).
+        fish = Fish(16, "Parma obecná", "Barbel", (10, 20), (10, 28), 20, 4,
+                    "2026-01-04", today=20, previous=20)
+        dummy_row = DetectedRow(Rect(0, 0, 400, 50), b"", None)
+        for live_price, expected_tier in ((25, "mid"), (26, "high")):
+            recognized = [RecognizedRow(dummy_row, 16, "Barbel", 1, False, live_price)]
+            rows = build_hud_rows(recognized, {16: fish}, {}, "cs")
+            self.assertEqual(rows[0].overlay_tier, expected_tier, live_price)
+
+        shiny = HudRow(16, "Barbel", 1, True, 28, 10, 54, False, "10 FB", "95 %", "54 FB", b"",
+                       score_value=95.0, compact_range_text="10–54", overlay_tier="high")
+        plain = HudRow(16, "Barbel", 1, False, 28, 10, 54, False, "10 FB", "95 %", "54 FB", b"",
+                       score_value=95.0, compact_range_text="10–54", overlay_tier="high")
+        self.assertEqual(_format_overlay_pct(shiny), "★ 95%")
+        self.assertEqual(_format_overlay_pct(plain), "95%")
+        for style in ("inline_pills", "corner_gauge", "floating_tabs"):
+            img = render_hud_image([shiny], 480, 120,
+                                   {"fish": "Ryba", "min": "Min", "score": "Výhodnost", "max": "Max"},
+                                   style=style)
+            self.assertGreater(
+                sum(1 for y in range(0, img.height(), 3) for x in range(0, img.width(), 3)
+                    if img.pixelColor(x, y).alpha() > 0), 20, style)
+
+        # Corner-gauge badge uses the dark foreground colour, not bright bar.
+        mid = HudRow(16, "Barbel", 1, False, 20, 10, 54, False, "10 FB", "75 %", "54 FB", b"",
+                     score_value=75.0, compact_range_text="10–54", overlay_tier="mid")
+        gauge = render_hud_image([mid], 480, 343,
+                                 {"fish": "Ryba", "min": "Min", "score": "Výhodnost", "max": "Max"},
+                                 style="corner_gauge")
+        # Badge interior near its top-left corner (badge starts at x=6, y=21).
+        badge_color = gauge.pixelColor(9, 24)
+        self.assertEqual(badge_color.name(), "#92400e")
+        self.assertNotEqual(badge_color.name(), "#f59e0b")
+
+    def test_shop_hud_service_wires_row_ocr_cache(self):
+        from fishao_market.shop.ocr import RowOcrCache
+
+        svc = ShopHudService(ocr_engine=FakeOcrEngine([]), hotkey_backend=FakeHotkeyBackend())
+        try:
+            self.assertIsInstance(svc._worker_ocr_cache, RowOcrCache)
+            svc._worker_ocr_cache.put_price(b"digest", 123)
+            self.assertEqual(svc._worker_ocr_cache.get_price(b"digest"), 123)
+            svc._stop_scanning()
+            self.assertIsNone(svc._worker_ocr_cache.get_price(b"digest"))
+            self.assertEqual(len(svc._worker_ocr_cache), 0)
+        finally:
+            svc.shutdown()
+
+    def test_reset_capture_selection_and_diagnostics_text(self):
+        from fishao_market.shop.analyzer import HudRow
+
+        with tempfile.TemporaryDirectory() as tmp:
+            backend = LinuxCaptureBackend(Path(tmp))
+            token = Path(tmp) / "screencast_token"
+            token.write_text("tok", encoding="utf-8")
+            svc = ShopHudService(
+                capture_backend=backend,
+                ocr_engine=FakeOcrEngine([]),
+                hotkey_backend=FakeHotkeyBackend(),
+            )
+            try:
+                svc.set_language("en", strings("en"))
+                self.assertEqual(svc.diagnosticsText, "")
+                with patch.dict(os.environ, {"WAYLAND_DISPLAY": "wayland-1", "XDG_SESSION_TYPE": "wayland"}):
+                    self.assertTrue(svc.captureResetAvailable)
+                self.assertTrue(svc.resetCaptureSelection())
+                self.assertFalse(token.exists())
+                self.assertEqual(svc._status_key, "hud_capture_reset")
+
+                svc._enabled = True
+                svc._scanning = True
+                self.assertIn("QML", svc.diagnosticsText)
+                svc._shop_open = True
+                svc._visible_row_count = 7
+                svc._hud_rows = [
+                    HudRow(16, "Barbel", 3, False, 23, None, None, False, "—", "—", "—", b""),
+                    HudRow(0, "", None, False, None, None, None, False, "—", "—", "—", b""),
+                ]
+                self.assertIn("1/7", svc.diagnosticsText)
+            finally:
+                svc.shutdown()
+
+    def test_wayland_overlay_footprint_masking_then_clean_capture_repaints(self):
         shop_frame, geom, ocr, matcher = self._make_shop_fixture()
         rows = segment_shop_rows(shop_frame, geom)
         rr = rows[0].row_rect
@@ -1952,27 +2671,32 @@ class ShopHudQtTests(unittest.TestCase):
             first = svc.process_frame(CapturedFrame(shop_frame), matcher)
             self.assertTrue(first.shop_open)
             self.assertEqual(ocr.calls, 2)
+            svc._enabled = True
+            svc._scanning = True
+            svc._shop_open = True
 
-            # The Wayland overlay itself is composited into the capture.
+            # The Wayland overlay itself is composited into the capture, but
+            # only inside the pill footprint: masked grids must skip it on the
+            # very first contaminated frame (no wasted re-baseline tick).
             lb = geom.list_box
+            footprint = overlay_footprint_rects("inline_pills", lb, 7)
+            self.assertTrue(footprint)
             painted = shop_frame.copy()
-            painted[lb.y + 5:lb.y + 40, lb.x + 5:lb.x + 120] = (220, 252, 231)
-            svc._wayland_overlay_drawn = True
-            svc._wayland_just_painted = True
-            rebased = svc.process_frame(CapturedFrame(painted), matcher)
-            self.assertTrue(rebased.shop_open)
-            self.assertTrue(rebased.unchanged)
-            self.assertTrue(rebased.skipped_unchanged)
-            self.assertFalse(rebased.needs_clean_capture)
-            self.assertFalse(svc._wayland_just_painted)
-            self.assertEqual(ocr.calls, 2)
-
-            # Idle contaminated frames hit the fast path: no OCR re-loop.
-            idle = svc.process_frame(CapturedFrame(painted.copy()), matcher)
+            for rect in footprint:
+                painted[
+                    lb.y + rect.y:lb.y + rect.bottom,
+                    lb.x + rect.x:lb.x + rect.right,
+                ] = (220, 252, 231)
+            svc._overlay_present_in_capture = True
+            svc._wayland_overlay_present = True
+            idle = svc.process_frame(CapturedFrame(painted), matcher)
+            self.assertTrue(idle.shop_open)
+            self.assertTrue(idle.unchanged)
             self.assertTrue(idle.skipped_unchanged)
+            self.assertFalse(idle.needs_clean_capture)
             self.assertEqual(ocr.calls, 2)
 
-            # A real change under the overlay asks for a clean capture.
+            # A real change outside the footprint asks for a clean capture.
             changed = painted.copy()
             rr2 = rows[2].row_rect
             changed[
@@ -1985,9 +2709,6 @@ class ShopHudQtTests(unittest.TestCase):
             self.assertFalse(dirty.unchanged)
             self.assertEqual(ocr.calls, 2)
 
-            svc._enabled = True
-            svc._scanning = True
-            svc._shop_open = True
             svc._on_tick(dirty)
             self.assertTrue(svc._clean_capture_pending)
             self.assertGreaterEqual(overlay.hide_calls, 1)
@@ -1995,9 +2716,14 @@ class ShopHudQtTests(unittest.TestCase):
 
             # Same real change without the painted overlay: OCR reruns cleanly.
             clean = changed.copy()
-            clean[lb.y + 5:lb.y + 40, lb.x + 5:lb.x + 120] = shop_frame[
-                lb.y + 5:lb.y + 40, lb.x + 5:lb.x + 120
-            ]
+            for rect in footprint:
+                clean[
+                    lb.y + rect.y:lb.y + rect.bottom,
+                    lb.x + rect.x:lb.x + rect.right,
+                ] = shop_frame[
+                    lb.y + rect.y:lb.y + rect.bottom,
+                    lb.x + rect.x:lb.x + rect.right,
+                ]
             outcome = svc.process_frame(CapturedFrame(clean), matcher)
             self.assertTrue(outcome.shop_open)
             self.assertFalse(outcome.needs_clean_capture)
@@ -2007,7 +2733,6 @@ class ShopHudQtTests(unittest.TestCase):
             svc._on_tick(outcome)
             self.assertFalse(svc._clean_capture_pending)
             self.assertTrue(svc._wayland_overlay_drawn)
-            self.assertTrue(svc._wayland_just_painted)
             self.assertTrue(overlay.shown)
         finally:
             svc.shutdown()
@@ -2162,6 +2887,123 @@ class WaylandPortalAppIdTests(unittest.TestCase):
         self.assertEqual(calls, ["CreateSession", "BindShortcuts"])
         self.assertEqual(backend.text, "Ctrl+Shift+H")
         self.assertEqual(fired, [True])
+
+
+class ReviewRegressionTests(unittest.TestCase):
+    def test_clean_settle_max_deadline_prevents_60fps_starvation(self):
+        import time
+
+        from fishao_market.shop.service import ShopHudService
+
+        svc = ShopHudService(hotkey_backend=FakeHotkeyBackend())
+        try:
+            svc._push_capable = True
+            svc._clean_capture_pending = True
+            now = time.monotonic()
+            svc._last_arrival_at = now - 0.01  # 10 ms ago (< 60 ms settle)
+            svc._clean_pending_since = now - 0.05  # 50 ms pending (< 250 ms max)
+            self.assertTrue(svc._should_defer_clean_settle(now))
+
+            # Past CLEAN_MAX_SETTLE_MS: must stop deferring even at 60 fps.
+            svc._clean_pending_since = now - 0.30
+            self.assertFalse(svc._should_defer_clean_settle(now))
+        finally:
+            svc.shutdown()
+
+    def test_clean_watermark_timeout_recovers_overlay(self):
+        import time
+
+        from fishao_market.shop.detector import Rect, ShopGeometry
+        from fishao_market.shop.service import ShopHudService, _TickOutcome
+
+        svc = ShopHudService(hotkey_backend=FakeHotkeyBackend())
+        try:
+            svc._enabled = True
+            svc._scanning = True
+            svc._shop_open = True
+            svc._clean_capture_pending = True
+            svc._overlay_suppressed = True
+            svc._clean_pending_since = time.monotonic() - (svc.CLEAN_WATERMARK_TIMEOUT_S + 0.5)
+            geom = ShopGeometry(
+                Rect(10, 10, 500, 400), Rect(20, 80, 480, 300), Rect(10, 10, 500, 60), 1280, 720
+            )
+            outcome = _TickOutcome(
+                shop_open=True,
+                geometry=geom,
+                needs_clean_capture=True,
+                epoch=svc._worker_epoch,
+            )
+            svc._handle_tick(outcome)
+            self.assertFalse(svc._clean_capture_pending)
+            self.assertFalse(svc._overlay_suppressed)
+        finally:
+            svc.shutdown()
+
+    def test_x11_linux_backend_is_not_classified_as_push_streaming(self):
+        from fishao_market.shop.platform.linux import LinuxCaptureBackend
+        from fishao_market.shop.service import ShopHudService
+
+        backend = LinuxCaptureBackend()
+        backend._use_x11 = False
+        self.assertTrue(ShopHudService._supports_push(backend))
+        backend._use_x11 = True
+        self.assertFalse(ShopHudService._supports_push(backend))
+
+    def test_windows_wda_monitor_fallback_keeps_overlay_marked_captured(self):
+        from unittest import mock
+
+        from fishao_market.shop.platform import windows as win_platform
+        from fishao_market.shop.service import ShopHudService
+
+        fake_u32 = mock.MagicMock()
+        # WDA_EXCLUDEFROMCAPTURE fails, WDA_MONITOR succeeds -> "monitor"
+        fake_u32.SetWindowDisplayAffinity.side_effect = [0, 1]
+        self.assertEqual(win_platform.exclude_from_capture_mode(42, user32=fake_u32), "monitor")
+
+        svc = ShopHudService(hotkey_backend=FakeHotkeyBackend())
+        try:
+            svc._hud_style = "inline_pills"
+            svc._shop_open = True
+            svc._win_affinity_applied = True
+            svc._win_capture_excluded = False
+            with mock.patch("fishao_market.shop.service.sys.platform", "win32"):
+                svc._refresh_overlay_present()
+                self.assertTrue(svc._overlay_present_in_capture)
+                svc._win_capture_excluded = True
+                svc._refresh_overlay_present()
+                self.assertFalse(svc._overlay_present_in_capture)
+        finally:
+            svc.shutdown()
+
+    def test_reset_capture_selection_does_not_report_reset_when_clear_fails(self):
+        from fishao_market.shop.service import ShopHudService
+
+        class NoopCapture:
+            def start(self, on_ready=None, on_error=None):
+                pass
+
+            def stop(self):
+                pass
+
+            def is_ready(self):
+                return False
+
+            def game_state(self):
+                return None
+
+            def grab_frame(self):
+                return None
+
+            def clear_saved_selection(self):
+                return False
+
+        svc = ShopHudService(capture_backend=NoopCapture(), hotkey_backend=FakeHotkeyBackend())
+        try:
+            svc._status_key = "hud_ready"
+            self.assertFalse(svc.resetCaptureSelection())
+            self.assertEqual(svc._status_key, "hud_ready")
+        finally:
+            svc.shutdown()
 
 
 if __name__ == "__main__":

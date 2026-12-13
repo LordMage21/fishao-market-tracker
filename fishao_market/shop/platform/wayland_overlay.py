@@ -387,13 +387,13 @@ class WaylandLayerShellOverlay:
         self._send(self._surface_id, 1, struct.pack("=Iii", buf_id, 0, 0))  # attach
         self._send(self._surface_id, 2, struct.pack("=iiii", 0, 0, width, height))  # damage
         self._send(self._surface_id, 6)  # commit
-        self._pump(0.01)
+        self._pump(0.0)
         return self._sock is not None and not self._last_error
 
     def hide(self) -> None:
         """Immediately remove the overlay surface from the screen."""
         self._destroy_surface()
-        self._pump(0.01)
+        self._pump(0.0)
 
     def close(self) -> None:
         if self._sock is not None:
