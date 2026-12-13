@@ -17,6 +17,31 @@ ApplicationWindow {
            : "FISHAO Market"
     color: Theme.ground
 
+    Binding {
+        target: Theme
+        property: "mode"
+        value: window.ctrl && window.ctrl.themeName ? window.ctrl.themeName : "alpine_lake"
+    }
+
+    palette {
+        window: Theme.ground
+        windowText: Theme.ink
+        base: Theme.inputBg
+        alternateBase: Theme.surface
+        text: Theme.ink
+        button: Theme.surface
+        buttonText: Theme.ink
+        brightText: Theme.primaryText
+        highlight: Theme.teal
+        highlightedText: Theme.primaryText
+        placeholderText: Theme.muted
+        mid: Theme.line
+        dark: Theme.ground
+        light: Theme.paper
+        toolTipBase: Theme.paper
+        toolTipText: Theme.ink
+    }
+
     function focusSearch() {
         catalog.focusSearch()
     }
@@ -35,25 +60,34 @@ ApplicationWindow {
 
     header: Rectangle {
         implicitHeight: 74
-        color: Theme.ocean
+        color: Theme.headerBg
+        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.line }
         RowLayout {
             anchors.fill: parent
             anchors.leftMargin: 20; anchors.rightMargin: 14
             spacing: 10
+            Image {
+                source: "../assets/app-icon.png"
+                Layout.preferredWidth: 28; Layout.preferredHeight: 28
+                Layout.alignment: Qt.AlignVCenter
+                fillMode: Image.PreserveAspectFit
+                smooth: true
+                asynchronous: true
+            }
             ColumnLayout {
                 spacing: 0
                 Label {
                     text: "FISHAO Market"
-                    color: "white"; font.pixelSize: 21; font.weight: Font.DemiBold
+                    color: Theme.headerInk; font.pixelSize: 21; font.weight: Font.DemiBold
                 }
                 Label {
                     text: market.words.subtitle
-                    color: "#b8d2cd"; font.pixelSize: 12
+                    color: Theme.headerMuted; font.pixelSize: 12
                 }
             }
             Label {
                 text: market.words.local
-                color: "#9fe3d2"; font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
+                color: Theme.headerAccent; font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
             }
             Item { Layout.fillWidth: true }
             ActionButton {
@@ -61,7 +95,7 @@ ApplicationWindow {
                 objectName: "hudToggle"
                 text: market.shopHud.buttonText
                 hint: market.words.hud_button_hint.replace("{hotkey}", market.shopHud.hotkeyText)
-                onDark: !market.shopHud.enabled
+                onDark: Theme.headerOnDark && !market.shopHud.enabled
                 primary: market.shopHud.scanning
                 enabled: market.ready
                 onClicked: market.shopHud.toggle()
@@ -74,16 +108,16 @@ ApplicationWindow {
                 implicitHeight: 28
                 implicitWidth: hotkeyLabel.implicitWidth + 18
                 radius: 6
-                color: market.shopHud.scanning ? "#0b6e64" : (market.shopHud.enabled ? "#2b5960" : "#1d3d43")
+                color: market.shopHud.scanning ? Theme.teal : (market.shopHud.enabled ? Theme.headerBadgeActiveBg : Theme.headerBadgeBg)
                 border.width: 1
-                border.color: market.shopHud.enabled ? "#7fd8c2" : "#58747a"
+                border.color: market.shopHud.enabled ? Theme.headerBadgeBorder : Theme.headerButtonBorder
                 Accessible.role: Accessible.StaticText
                 Accessible.name: (market.words.hud_shortcut_hint || "").replace("{hotkey}", market.shopHud.hotkeyText)
                 Label {
                     id: hotkeyLabel
                     anchors.centerIn: parent
                     text: market.shopHud.hotkeyText
-                    color: "#e6f7f3"
+                    color: market.shopHud.scanning ? Theme.primaryText : Theme.headerBadgeText
                     font.pixelSize: 12
                     font.bold: true
                 }
@@ -94,7 +128,7 @@ ApplicationWindow {
             }
             ActionButton {
                 text: market.words.data_menu + "  ▾"
-                onDark: true
+                onDark: Theme.headerOnDark
                 enabled: market.ready && !market.busy
                 onClicked: dataMenu.popup()
             }
@@ -122,6 +156,57 @@ ApplicationWindow {
                     text: market.words.sync
                     enabled: market.ready && !market.busy
                     onTriggered: syncDialog.open()
+                }
+            }
+            ToolButton {
+                id: settingsButton
+                objectName: "settingsButton"
+                Layout.alignment: Qt.AlignVCenter
+                implicitWidth: 38
+                implicitHeight: 38
+                hoverEnabled: true
+                Accessible.name: window.ctrl && window.ctrl.words ? (window.ctrl.words.settings_title || "Settings") : "Settings"
+                ToolTip.delay: 400
+                ToolTip.visible: hovered
+                ToolTip.text: window.ctrl && window.ctrl.words ? (window.ctrl.words.settings_hint || "") : ""
+                onClicked: settingsDialog.open()
+                contentItem: Canvas {
+                    id: gearIcon
+                    width: 24
+                    height: 24
+                    anchors.centerIn: parent
+                    Component.onCompleted: requestPaint()
+                    Connections {
+                        target: Theme
+                        function onModeChanged() { gearIcon.requestPaint() }
+                    }
+                    onPaint: {
+                        const ctx = getContext("2d")
+                        ctx.clearRect(0, 0, width, height)
+                        const cx = width / 2, cy = height / 2
+                        ctx.fillStyle = Theme.headerInk
+                        for (let i = 0; i < 8; i++) {
+                            ctx.save()
+                            ctx.translate(cx, cy)
+                            ctx.rotate(i * Math.PI / 4)
+                            ctx.fillRect(-2.2, -11, 4.4, 6)
+                            ctx.restore()
+                        }
+                        ctx.beginPath()
+                        ctx.arc(cx, cy, 8, 0, Math.PI * 2)
+                        ctx.fill()
+                        ctx.globalCompositeOperation = "destination-out"
+                        ctx.beginPath()
+                        ctx.arc(cx, cy, 3.6, 0, Math.PI * 2)
+                        ctx.fill()
+                        ctx.globalCompositeOperation = "source-over"
+                    }
+                }
+                background: Rectangle {
+                    radius: 7
+                    color: settingsButton.hovered ? Theme.headerButtonHover : Theme.headerButtonBg
+                    border.color: Theme.headerButtonBorder
+                    border.width: 1
                 }
             }
             ComboBox {
@@ -166,7 +251,7 @@ ApplicationWindow {
 
     footer: Rectangle {
         implicitHeight: 34
-        color: "#e4edea"
+        color: Theme.footerBg
         RowLayout {
             anchors.fill: parent
             anchors.leftMargin: 16; anchors.rightMargin: 16
@@ -444,7 +529,7 @@ ApplicationWindow {
             Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                color: "#f2f7f5"
+                color: Theme.surface
                 radius: 6
                 ListView {
                     id: exceptionList
@@ -680,9 +765,9 @@ ApplicationWindow {
                     placeholderTextColor: Theme.muted
                     selectByMouse: true
                     background: Rectangle {
-                        color: "#f7faf9"
+                        color: Theme.inputBg
                         radius: 7
-                        border.color: exFishField.activeFocus ? Theme.teal : Theme.line
+                        border.color: exFishField.activeFocus ? Theme.accent : Theme.inputBorder
                         border.width: exFishField.activeFocus ? 2 : 1
                     }
                     onTextEdited: {
@@ -809,7 +894,7 @@ ApplicationWindow {
                                     radius: width / 2
                                     color: !parent.enabled ? "transparent"
                                          : parent.hovered ? Theme.mint : Theme.paper
-                                    border.color: parent.enabled ? Theme.teal : Theme.line
+                                    border.color: parent.enabled ? Theme.accent : Theme.line
                                     border.width: 1
                                 }
                             }
@@ -920,7 +1005,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 96
                         radius: 8
-                        color: "#f7faf9"
+                        color: Theme.surface
                         border.color: Theme.line
                         border.width: 1
                         ColumnLayout {
@@ -951,8 +1036,8 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 96
                         radius: 8
-                        color: "#f2f7f5"
-                        border.color: Theme.teal
+                        color: Theme.mint
+                        border.color: Theme.accent
                         border.width: 1
                         ColumnLayout {
                             anchors.fill: parent
@@ -1119,6 +1204,11 @@ ApplicationWindow {
                 }
             }
         }
+    }
+
+    SettingsDialog {
+        id: settingsDialog
+        ctrl: window.ctrl
     }
 
     ShopHudWindow {

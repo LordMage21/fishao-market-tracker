@@ -81,7 +81,7 @@ Rectangle {
         contentItem: Text {
             text: parent.text + (pane.market.catalog.sortKey === parent.field
                                 ? (pane.market.catalog.descending ? " ↓" : " ↑") : "")
-            color: parent.visualFocus || pane.market.catalog.sortKey === parent.field ? Theme.teal : Theme.muted
+            color: parent.visualFocus || pane.market.catalog.sortKey === parent.field ? Theme.accent : Theme.muted
             font: parent.font
             horizontalAlignment: parent.field === "name" || parent.field === "rarity" ? Text.AlignLeft : Text.AlignRight
             verticalAlignment: Text.AlignVCenter
@@ -109,7 +109,7 @@ Rectangle {
                 objectName: "titleBlock"
                 Layout.fillWidth: true
                 spacing: 1
-                Label { text: pane.w.eyebrow; color: Theme.teal; font.pixelSize: 10; font.bold: true; font.letterSpacing: 1.25 }
+                Label { text: pane.w.eyebrow; color: Theme.accent; font.pixelSize: 10; font.bold: true; font.letterSpacing: 1.25 }
                 Label { text: pane.w.catalog; color: Theme.ink; font.pixelSize: 24; font.weight: Font.DemiBold }
             }
             RowLayout {
@@ -137,8 +137,8 @@ Rectangle {
                     Accessible.name: pane.w.search
                     selectByMouse: true
                     background: Rectangle {
-                        color: "#f7faf9"; radius: 7
-                        border.color: search.activeFocus ? Theme.teal : Theme.line
+                        color: Theme.inputBg; radius: 7
+                        border.color: search.activeFocus ? Theme.accent : Theme.inputBorder
                         border.width: search.activeFocus ? 2 : 1
                     }
                     onTextChanged: {
@@ -203,7 +203,7 @@ Rectangle {
             }
         }
         Rectangle {
-            Layout.fillWidth: true; implicitHeight: 34; color: "#f2f7f5"
+            Layout.fillWidth: true; implicitHeight: 34; color: Theme.tableHeaderBg
             RowLayout {
                 anchors.fill: parent; anchors.leftMargin: 16; anchors.rightMargin: 22; spacing: 10
                 Heading { field: "name"; text: pane.w.name; Layout.fillWidth: true }
@@ -283,9 +283,9 @@ Rectangle {
                     // One click opens the fish detail; openFish selects the row too.
                     onClicked: pane.openFish(fishId)
                     background: Rectangle {
-                        color: row.picked ? Theme.mint : (row.hovered ? "#f1f7f5" : Theme.paper)
-                        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: "#edf2f0" }
-                        Rectangle { visible: row.picked; height: parent.height; width: 3; color: Theme.teal }
+                        color: row.picked ? Theme.mint : (row.hovered ? Theme.rowHover : Theme.paper)
+                        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.rowDivider }
+                        Rectangle { visible: row.picked; height: parent.height; width: 3; color: Theme.accent }
                     }
                     contentItem: RowLayout {
                         spacing: 10
