@@ -331,7 +331,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(box.property("currentText"), "Čeština")
 
         self.market.setLanguage("en")
-        APP.processEvents()
+        pump(lambda: box.property("currentText") == "English")
         self.assertEqual(box.property("currentIndex"), 0)
         self.assertEqual(box.property("currentText"), "English")
         engine.deleteLater()
