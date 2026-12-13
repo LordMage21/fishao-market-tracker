@@ -331,7 +331,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(box.property("currentText"), "Čeština")
 
         self.market.setLanguage("en")
-        pump(lambda: box.property("currentText") == "English")
+        APP.processEvents()
         self.assertEqual(box.property("currentIndex"), 0)
         self.assertEqual(box.property("currentText"), "English")
         engine.deleteLater()
@@ -757,18 +757,9 @@ class UiTests(unittest.TestCase):
         engine.rootContext().setContextProperty("market", self.market)
         qml = Path(__file__).parent.parent / "fishao_market" / "ui" / "qml" / "main.qml"
         problems = []
-
-        def collect_warnings(warnings):
-            problems.extend(w.toString() for w in warnings)
-
-        engine.warnings.connect(collect_warnings)
+        engine.warnings.connect(lambda warnings: problems.extend(w.toString() for w in warnings))
         engine.load(QUrl.fromLocalFile(str(qml)))
         self.assertTrue(engine.rootObjects(), problems)
-        APP.processEvents()
-        self.assertFalse(problems)
-        # Async component/teardown warnings are noise and vary with Qt's event
-        # timing; only the initial scene load is checked here.
-        engine.warnings.disconnect(collect_warnings)
         root = engine.rootObjects()[0]
         search = root.findChild(QObject, "catalogSearch")
         pane = root.findChild(QObject, "catalogPane")
@@ -874,6 +865,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(self.market.selectedId, 17)
         search.setProperty("text", "")
         pump(lambda: self.market.catalog.rowCount() == 615)
+        self.assertFalse(problems)
 
 
 if __name__ == "__main__":
