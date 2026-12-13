@@ -33,6 +33,10 @@ FISH_BAIT_EXTRA_KEY = "fish_bait_extra"
 ESTIMATE_EXCEPTIONS_KEY = "estimate_exceptions"
 RARITY_PRICE_START = "2026-12-01"  # First market day with within-rarity pricing.
 RARITY_PRICE_KEY = "rarity_prices_v1"
+THEMES = ("deep_ocean", "dark_wood", "alpine_lake")
+DEFAULT_THEME = "alpine_lake"
+HUD_STYLES = ("inline_pills", "corner_gauge", "floating_tabs", "side_panel")
+DEFAULT_HUD_STYLE = "side_panel"
 
 TABLES = {
     "catalog": ("id", "name_cs", "name_en"),
@@ -252,6 +256,10 @@ def validate_backup(data: dict) -> None:
     if not isinstance(settings, dict) or any(
         not isinstance(value, str) for value in settings.values()
     ) or settings.get("language", "cs") not in ("cs", "en"):
+        raise StoreError("Invalid settings.")
+    if settings.get("theme") and settings["theme"] not in THEMES:
+        raise StoreError("Invalid settings.")
+    if settings.get("hud_style") and settings["hud_style"] not in HUD_STYLES:
         raise StoreError("Invalid settings.")
     if settings.get("market_start"):
         iso_day(settings["market_start"])
@@ -479,6 +487,20 @@ class Store:
             raise StoreError("Unknown language.")
         with self.connection:
             self._set("language", value)
+
+    def set_theme(self, theme: str) -> str:
+        if theme not in THEMES:
+            raise StoreError(f"Unsupported theme: {theme}.")
+        with self.connection:
+            self._set("theme", theme)
+        return theme
+
+    def set_hud_style(self, style: str) -> str:
+        if style not in HUD_STYLES:
+            raise StoreError(f"Unsupported HUD style: {style}.")
+        with self.connection:
+            self._set("hud_style", style)
+        return style
 
     def custom_estimate_config(self):
         raw = self.setting(CUSTOM_ESTIMATE_KEY)
