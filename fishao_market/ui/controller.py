@@ -11,7 +11,10 @@ from ..estimate import (
     load_factors, load_meta, normalize_config, normalize_exception, shiny_estimate,
 )
 from ..shop.service import ShopHudService
-from ..store import MAX_PRICE, FishHistory, market_day, normalize
+from ..store import (
+    DEFAULT_HUD_STYLE, DEFAULT_THEME, HUD_STYLES, MAX_PRICE, THEMES, FishHistory, market_day,
+    normalize,
+)
 from . import jobs
 from .catalog import Catalog
 from .history import History
@@ -21,6 +24,8 @@ from .strings import bait_label, percent, price, strings
 class Market(QObject):
     stateChanged = Signal()
     languageChanged = Signal()
+    themeChanged = Signal()
+    hudStyleChanged = Signal()
     selectionChanged = Signal()
     detailChanged = Signal()
     detailClosed = Signal()
@@ -54,6 +59,8 @@ class Market(QObject):
         self._custom = default_config()
         self._rows = [], []
         self._lang, self._words = "cs", strings("cs")
+        self._theme = DEFAULT_THEME
+        self._hud_style = DEFAULT_HUD_STYLE
         self._busy, self._ready, self._error = "startup", False, False
         self._messages, self._dates = [], ("", "")
         self._selected = self._detail = -1
@@ -76,6 +83,8 @@ class Market(QObject):
     shopHud = Property(QObject, lambda self: self._shop_hud, constant=True)
     words = Property("QVariantMap", lambda self: self._words, notify=languageChanged)
     language = Property(str, lambda self: self._lang, notify=languageChanged)
+    themeName = Property(str, lambda self: self._theme, notify=themeChanged)
+    hudStyle = Property(str, lambda self: self._hud_style, notify=hudStyleChanged)
     ready = Property(bool, lambda self: self._ready, notify=stateChanged)
     busy = Property(bool, lambda self: bool(self._busy), notify=stateChanged)
     failed = Property(bool, lambda self: self._error, notify=stateChanged)
@@ -454,6 +463,25 @@ class Market(QObject):
         self.stateChanged.emit()
         self._submit(self._writer, ("setting",), jobs.run_job, self.path, "language", (lang,))
 
+    @Slot(str)
+    def setTheme(self, theme):
+        if theme not in THEMES or theme == self._theme:
+            return
+        self._theme = theme
+        self.themeChanged.emit()
+        self._submit(self._writer, ("setting",), jobs.run_job, self.path, "theme", (theme,))
+
+    @Slot(str)
+    def setHudStyle(self, style):
+        if style not in HUD_STYLES or style == self._hud_style:
+            return
+        self._hud_style = style
+        set_fn = getattr(self._shop_hud, "set_hud_style", None)
+        if callable(set_fn):
+            set_fn(style)
+        self.hudStyleChanged.emit()
+        self._submit(self._writer, ("setting",), jobs.run_job, self.path, "hud_style", (style,))
+
     @Slot(int)
     def setVariant(self, shiny):
         if shiny in (0, 1) and shiny != self._variant:
@@ -633,6 +661,18 @@ class Market(QObject):
                 self._read()
             elif self._detail >= 0:
                 self.closeDetail()
+        theme = getattr(result, "theme", "")
+        if theme and theme in THEMES and theme != self._theme:
+            self._theme = theme
+            self.themeChanged.emit()
+        hud_style = getattr(result, "hud_style", "")
+        if hud_style and hud_style in HUD_STYLES:
+            set_fn = getattr(self._shop_hud, "set_hud_style", None)
+            if callable(set_fn):
+                set_fn(hud_style)
+            if hud_style != self._hud_style:
+                self._hud_style = hud_style
+                self.hudStyleChanged.emit()
         if self._rows[0]:
             self._shop_hud.update_catalog_data(
                 self._rows[0], self._rows[1], self._lang, self._words, self._meta,
