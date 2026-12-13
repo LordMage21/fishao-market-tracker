@@ -1285,6 +1285,7 @@ class PlatformAdapterTests(unittest.TestCase):
         overlay._buffer_id = 0
         overlay._bound_output_id = 0
         overlay._last_geom = (0, 0, 2, 2)
+        overlay._send = MagicMock()
         pumps = []
         overlay._pump = lambda timeout=0.0: pumps.append(timeout) or []
         self.assertTrue(overlay.show_argb(b"\x00" * 16, 0, 0, 2, 2))
