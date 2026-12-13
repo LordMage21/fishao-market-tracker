@@ -17,12 +17,15 @@ from .detector import (
     Rect,
     ShopGeometry,
     detect_shop_geometry,
+    edge_signatures_changed,
     frame_grid,
     geometry_still_valid,
     grids_similar,
     is_shop_title,
     list_content_hash,
     list_grid,
+    list_signature,
+    list_value_edges,
     segment_shop_rows,
     title_grid,
 )
@@ -111,6 +114,7 @@ class _TickOutcome:
     hud_rect: Rect | None = None
     phys_hud_rect: Rect | None = None
     recognized: tuple[RecognizedRow, ...] = ()
+    row_count: int = 0
     monitor_x: int | None = None
     monitor_y: int | None = None
     monitor_phys_origin: tuple[int, int] | None = None
@@ -196,6 +200,7 @@ class ShopHudService(QObject):
         self._last_hud_dpr: float = 1.0
         self._monitor_xy: tuple[int | None, int | None] = (None, None)
         self._last_recognized: list[RecognizedRow] = []
+        self._visible_row_count: int = 0
         self._hud_rows: list[HudRow] = []
         self._qml_rows: list[dict] = []
         self._hud_window: QObject | None = None
@@ -214,9 +219,12 @@ class ShopHudService(QObject):
         self._worker_last_rgb: np.ndarray | None = None
         self._worker_last_origin: tuple[int, int, float] | None = None
         self._worker_last_recognized: tuple[RecognizedRow, ...] = ()
+        self._worker_last_row_count: int = 0
         self._worker_closed_grid: np.ndarray | None = None
         self._worker_open_list_grid: np.ndarray | None = None
         self._worker_open_title_grid: np.ndarray | None = None
+        self._worker_open_signature: bytes = b""
+        self._worker_open_edges: tuple[np.ndarray, ...] = ()
         self._debug_last_game_state: tuple[bool, bool, bool] | None = None
         self._worker_busy = False
         self._closed = False
@@ -582,9 +590,12 @@ class ShopHudService(QObject):
         self._worker_last_rgb = None
         self._worker_last_origin = None
         self._worker_last_recognized = ()
+        self._worker_last_row_count = 0
         self._worker_closed_grid = None
         self._worker_open_list_grid = None
         self._worker_open_title_grid = None
+        self._worker_open_signature = b""
+        self._worker_open_edges = ()
 
     def _cache_closed_frame(
         self,
@@ -594,6 +605,8 @@ class ShopHudService(QObject):
     ) -> None:
         self._worker_open_list_grid = None
         self._worker_open_title_grid = None
+        self._worker_open_signature = b""
+        self._worker_open_edges = ()
         self._worker_last_rgb = rgb
         self._worker_last_origin = origin
         if rgb is not None and getattr(rgb, "ndim", 0) >= 2:
@@ -609,6 +622,10 @@ class ShopHudService(QObject):
     ) -> None:
         self._worker_open_list_grid = list_grid(rgb, geom)
         self._worker_open_title_grid = title_grid(rgb, geom)
+        self._worker_open_signature = list_signature(rgb, geom)
+        self._worker_open_edges = list_value_edges(
+            rgb, geom, [item.row for item in self._worker_last_recognized]
+        )
         self._worker_closed_grid = None
         self._worker_last_rgb = rgb
         self._worker_last_origin = origin
@@ -617,6 +634,7 @@ class ShopHudService(QObject):
         was_open = self._shop_open
         self._shop_open = False
         self._last_recognized = []
+        self._visible_row_count = 0
         self._hud_rows = []
         self._qml_rows = []
         if self._wayland_overlay is not None:
@@ -787,10 +805,32 @@ class ShopHudService(QObject):
         ):
             lgrid = list_grid(rgb, cached_geom)
             tgrid = title_grid(rgb, cached_geom)
+            skip_unchanged = False
             if (
                 grids_similar(lgrid, self._worker_open_list_grid)
                 and grids_similar(tgrid, self._worker_open_title_grid)
             ):
+                signature = list_signature(rgb, cached_geom)
+                if signature == self._worker_open_signature:
+                    skip_unchanged = True
+                else:
+                    edges = list_value_edges(
+                        rgb, cached_geom, [item.row for item in self._worker_last_recognized]
+                    )
+                    fully_recognized = (
+                        len(self._worker_last_recognized) >= self._worker_last_row_count
+                    )
+                    if fully_recognized and not edge_signatures_changed(
+                        edges, self._worker_open_edges
+                    ):
+                        # Background/hover tint changed, but names and unit
+                        # prices are identical: keep the cached OCR result.
+                        # With a placeholder row we must not skip: an unknown
+                        # fish may have become matchable.
+                        self._worker_open_signature = signature
+                        self._worker_open_edges = edges
+                        skip_unchanged = True
+            if skip_unchanged:
                 self._worker_last_rgb = rgb
                 return _TickOutcome(
                     shop_open=True,
@@ -878,11 +918,12 @@ class ShopHudService(QObject):
                     dpr=dpr,
                     game_running=True,
                 )
+            row_count = self._worker_last_row_count or len(self._worker_last_recognized)
             phys_hud_rect = compute_hud_rect(
                 frame.origin_x,
                 frame.origin_y,
                 geom,
-                len(self._worker_last_recognized),
+                row_count,
                 dpr=frame.dpr,
             )
             hud_rect = physical_to_logical(phys_hud_rect, frame.dpr)
@@ -894,6 +935,7 @@ class ShopHudService(QObject):
                 hud_rect=hud_rect,
                 phys_hud_rect=phys_hud_rect,
                 recognized=self._worker_last_recognized,
+                row_count=row_count,
                 monitor_x=frame.monitor_x,
                 monitor_y=frame.monitor_y,
                 monitor_phys_origin=mon_phys_origin,
@@ -911,13 +953,14 @@ class ShopHudService(QObject):
         )
         self._worker_last_hash = digest
         self._worker_last_recognized = recognized
+        self._worker_last_row_count = len(rows)
         self._cache_open_frame(rgb, geom, origin)
         # Capture coordinates are physical pixels; QML windows use logical pixels.
         phys_hud_rect = compute_hud_rect(
             frame.origin_x,
             frame.origin_y,
             geom,
-            len(recognized),
+            len(rows),
             dpr=frame.dpr,
         )
         hud_rect = physical_to_logical(phys_hud_rect, frame.dpr)
@@ -931,6 +974,7 @@ class ShopHudService(QObject):
             hud_rect=hud_rect,
             phys_hud_rect=phys_hud_rect,
             recognized=recognized,
+            row_count=len(rows),
             monitor_x=frame.monitor_x,
             monitor_y=frame.monitor_y,
             monitor_phys_origin=mon_phys_origin,
@@ -1023,6 +1067,7 @@ class ShopHudService(QObject):
 
         self._shop_open = True
         self._last_recognized = list(outcome.recognized)
+        self._visible_row_count = outcome.row_count or len(outcome.recognized)
         self._monitor_xy = (outcome.monitor_x, outcome.monitor_y)
         dpr = max(1.0, float(getattr(outcome, "dpr", 1.0) or 1.0))
         dpr_changed = dpr != self._last_hud_dpr
@@ -1070,6 +1115,7 @@ class ShopHudService(QObject):
             self._meta,
             self._factors,
             self._custom_config,
+            row_count=self._visible_row_count or None,
         )
         qml_rows = [row.to_qml_dict() for row in hud_rows]
         # Mouse hover/compression noise changes the thumbnail bytes but not the

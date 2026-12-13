@@ -11,6 +11,8 @@ from .detector import (
     is_shop_title,
     list_content_hash,
     list_grid,
+    list_signature,
+    list_value_edges,
     segment_shop_rows,
     title_grid,
 )
@@ -36,6 +38,8 @@ __all__ = [
     "is_shop_title",
     "list_content_hash",
     "list_grid",
+    "list_signature",
+    "list_value_edges",
     "parse_name_and_count",
     "segment_shop_rows",
     "title_grid",
