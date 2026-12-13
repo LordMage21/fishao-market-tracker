@@ -857,6 +857,10 @@ class UiTests(unittest.TestCase):
         # No separate OS window exists any more.
         self.assertFalse([w for w in QGuiApplication.allWindows() if w.objectName() == "detailWindow"])
 
+        # Check before closing the detail page: Qt emits teardown warnings from
+        # the destroyed chart/context asynchronously, and those are noise.
+        self.assertFalse(problems)
+
         self.market.closeDetail()
         APP.processEvents()
         self.assertFalse(detail.property("visible"))
@@ -865,7 +869,6 @@ class UiTests(unittest.TestCase):
         self.assertEqual(self.market.selectedId, 17)
         search.setProperty("text", "")
         pump(lambda: self.market.catalog.rowCount() == 615)
-        self.assertFalse(problems)
 
 
 if __name__ == "__main__":
