@@ -32,7 +32,14 @@ from .detector import (
 
 if TYPE_CHECKING:
     import numpy as np
-from .layout import compute_hud_rect
+from .layout import (
+    HUD_STYLES,
+    HUD_STYLE_CORNER_GAUGE,
+    HUD_STYLE_FLOATING_TABS,
+    HUD_STYLE_INLINE_PILLS,
+    HUD_STYLE_SIDE_PANEL,
+    compute_hud_rect,
+)
 from .ocr import FishMatcher, OcrEngine, RapidOcrEngine, RecognizedRow, extract_rows_with_ocr
 from .platform import create_capture_backend
 from .platform.base import CaptureBackend, CapturedFrame
@@ -126,6 +133,10 @@ class _TickOutcome:
     error: str = ""
     skipped_unchanged: bool = False
     epoch: int = 0
+    hud_style: str = ""
+    needs_clean_capture: bool = False
+    frame_origin_x: int = 0
+    frame_origin_y: int = 0
 
 
 class ShopHudService(QObject):
@@ -143,6 +154,7 @@ class ShopHudService(QObject):
     stateChanged = Signal()
     rowsChanged = Signal()
     geometryChanged = Signal()
+    hudStyleChanged = Signal()
     _tickDelivered = Signal(object)
     _portalEvent = Signal(str, str)
     _hotkeyPressed = Signal()
@@ -197,6 +209,15 @@ class ShopHudService(QObject):
         self._status_key = "hud_off"
 
         self._hud_rect = Rect(0, 0, 380, 190)
+        self._hud_style: str = HUD_STYLE_SIDE_PANEL
+        self._worker_hud_style: str = HUD_STYLE_SIDE_PANEL
+        self._last_geom: ShopGeometry | None = None
+        self._last_frame_origin: tuple[int, int] | None = None
+        self._last_frame_meta: dict = {}
+        self._wayland_overlay_drawn: bool = False
+        self._wayland_overlay_present: bool = False
+        self._wayland_just_painted: bool = False
+        self._clean_capture_pending: bool = False
         self._last_hud_dpr: float = 1.0
         self._monitor_xy: tuple[int | None, int | None] = (None, None)
         self._last_recognized: list[RecognizedRow] = []
@@ -206,6 +227,7 @@ class ShopHudService(QObject):
         self._hud_window: QObject | None = None
         self._win_affinity_hwnd: int = 0
         self._win_affinity_applied: bool = False
+        self._win_click_through_applied: bool = False
         self._win_affinity_retries: int = 0
         self._win_affinity_warned_hwnd: int | None = None
 
@@ -254,9 +276,62 @@ class ShopHudService(QObject):
     hudHeight = Property(int, lambda self: self._hud_rect.height, notify=geometryChanged)
     rows = Property("QVariantList", lambda self: self._qml_rows, notify=rowsChanged)
     headers = Property("QVariantMap", lambda self: self._headers_map(), notify=stateChanged)
+    hudStyle = Property(
+        str,
+        lambda self: self._hud_style,
+        lambda self, value: self.set_hud_style(value),
+        notify=hudStyleChanged,
+    )
 
     def _use_qml_window(self) -> bool:
         return self._wayland_overlay is None or not getattr(self._wayland_overlay, "available", False)
+
+    @property
+    def hud_style(self) -> str:
+        return self._hud_style
+
+    def set_hud_style(self, style: str) -> None:
+        """Switch the HUD presentation style live, without restarting capture."""
+        if style not in HUD_STYLES:
+            raise ValueError(f"Unknown HUD style: {style!r}")
+        if style == self._hud_style:
+            return
+        self._hud_style = style
+        self._worker_hud_style = style
+        self.hudStyleChanged.emit()
+        if (
+            self._shop_open
+            and self._last_geom is not None
+            and self._last_frame_origin is not None
+        ):
+            origin_x, origin_y = self._last_frame_origin
+            dpr = self._last_hud_dpr
+            row_count = self._visible_row_count or len(self._hud_rows)
+            phys_rect = compute_hud_rect(
+                origin_x,
+                origin_y,
+                self._last_geom,
+                row_count,
+                dpr=dpr,
+                style=style,
+            )
+            logical_rect = physical_to_logical(
+                phys_rect,
+                dpr,
+                monitor_phys_origin=self._last_frame_meta.get("monitor_phys_origin"),
+                monitor_logical_origin=_resolve_monitor_logical_origin(
+                    self._last_frame_meta.get("monitor_name", "")
+                ),
+            )
+            if logical_rect != self._hud_rect:
+                self._hud_rect = logical_rect
+                self.geometryChanged.emit()
+        self._present_wayland()
+        self._reassert_win_topmost()
+
+    @Slot(str)
+    def setHudStyle(self, style: str) -> None:
+        self.set_hud_style(style)
 
     @staticmethod
     def _debug_enabled() -> bool:
@@ -452,6 +527,22 @@ class ShopHudService(QObject):
             return
         from .platform import windows as win_platform
 
+        if not self._win_click_through_applied:
+            click_fn = getattr(win_platform, "apply_click_through", None)
+            if callable(click_fn):
+                try:
+                    if click_fn(win_id):
+                        self._win_click_through_applied = True
+                except Exception:
+                    pass
+        if not self._win_affinity_applied:
+            exclude_fn = getattr(win_platform, "exclude_from_capture", None)
+            if callable(exclude_fn):
+                try:
+                    if exclude_fn(win_id):
+                        self._win_affinity_applied = True
+                except Exception:
+                    pass
         assert_fn = getattr(win_platform, "assert_topmost_no_activate", None)
         if callable(assert_fn):
             try:
@@ -488,9 +579,20 @@ class ShopHudService(QObject):
             self._win_affinity_hwnd = win_id
             self._win_affinity_applied = False
             self._win_affinity_retries = 0
+            self._win_click_through_applied = False
 
         from .platform import windows as win_platform
 
+        # In-shop overlays must never steal clicks from [-]/[+]/PRODAT and
+        # must stay invisible to the capture backend.
+        if not self._win_click_through_applied:
+            click_fn = getattr(win_platform, "apply_click_through", None)
+            if callable(click_fn):
+                try:
+                    if click_fn(win_id):
+                        self._win_click_through_applied = True
+                except Exception:
+                    pass
         assert_fn = getattr(win_platform, "assert_topmost_no_activate", None)
         if callable(assert_fn) and self._is_window_visible(window):
             try:
@@ -642,6 +744,10 @@ class ShopHudService(QObject):
                 self._wayland_overlay.hide()
             except Exception:
                 pass
+        self._wayland_overlay_drawn = False
+        self._wayland_overlay_present = False
+        self._wayland_just_painted = False
+        self._clean_capture_pending = False
         if was_open:
             self.rowsChanged.emit()
             self.stateChanged.emit()
@@ -731,7 +837,13 @@ class ShopHudService(QObject):
             self._debug("grab_frame -> None")
             return self._handle_missing_shop()
 
-        return self.process_frame(frame, matcher)
+        outcome = self.process_frame(frame, matcher)
+        return replace(
+            outcome,
+            frame_origin_x=int(frame.origin_x),
+            frame_origin_y=int(frame.origin_y),
+            hud_style=outcome.hud_style or self._worker_hud_style,
+        )
 
     @staticmethod
     def _frame_monitor_info(frame: CapturedFrame) -> tuple[tuple[int, int] | None, str]:
@@ -747,6 +859,9 @@ class ShopHudService(QObject):
 
     def process_frame(self, frame: CapturedFrame, matcher: FishMatcher | None) -> _TickOutcome:
         """Pure two-stage frame evaluator (directly callable in unit tests)."""
+        worker_style = self._worker_hud_style
+        if worker_style not in HUD_STYLES:
+            worker_style = HUD_STYLE_SIDE_PANEL
         rgb = frame.rgb
         dpr = max(1.0, float(frame.dpr or 1.0))
         origin = (frame.origin_x, frame.origin_y, float(frame.dpr))
@@ -845,6 +960,65 @@ class ShopHudService(QObject):
                     skipped_unchanged=True,
                 )
 
+        # If the shop closed right after painting, do not resurrect the overlay
+        # from a contaminated frame: fall straight into missing-shop handling.
+        if (
+            self._worker_open
+            and cached_geom is not None
+            and valid_rgb
+            and self._wayland_overlay_drawn
+            and worker_style in (HUD_STYLE_INLINE_PILLS, HUD_STYLE_CORNER_GAUGE)
+            and not geometry_still_valid(rgb, cached_geom)
+        ):
+            outcome = self._handle_missing_shop()
+            if not outcome.shop_open:
+                self._cache_closed_frame(rgb if valid_rgb else None, origin, fgrid)
+            return replace(outcome, hud_style=worker_style)
+
+        # Wayland in-shop overlays (inline_pills/corner_gauge) are composited
+        # into the PipeWire capture, so they contaminate list_box pixels.
+        # floating_tabs/side_panel sit outside list_box and never reach here.
+        if (
+            self._worker_open
+            and cached_geom is not None
+            and valid_rgb
+            and self._wayland_overlay_drawn
+            and worker_style in (HUD_STYLE_INLINE_PILLS, HUD_STYLE_CORNER_GAUGE)
+        ):
+            if self._wayland_just_painted:
+                # First contaminated frame after painting: refresh the visual
+                # caches once so idle frames hit the fast path again.
+                self._wayland_just_painted = False
+                self._cache_open_frame(rgb, cached_geom, origin)
+                return _TickOutcome(
+                    shop_open=True,
+                    unchanged=True,
+                    geometry=cached_geom,
+                    monitor_x=frame.monitor_x,
+                    monitor_y=frame.monitor_y,
+                    monitor_phys_origin=mon_phys_origin,
+                    monitor_name=mon_name,
+                    dpr=dpr,
+                    game_running=True,
+                    skipped_unchanged=True,
+                    hud_style=worker_style,
+                )
+            # Genuine change while the overlay covers list_box: ask the GUI
+            # thread to hide it and re-capture one clean frame for OCR.
+            return _TickOutcome(
+                shop_open=True,
+                unchanged=False,
+                geometry=cached_geom,
+                monitor_x=frame.monitor_x,
+                monitor_y=frame.monitor_y,
+                monitor_phys_origin=mon_phys_origin,
+                monitor_name=mon_name,
+                dpr=dpr,
+                game_running=True,
+                hud_style=worker_style,
+                needs_clean_capture=True,
+            )
+
         # Phase 1: fast (<2 ms) visual signature check, NO OCR.  While the shop
         # is already open, trust its cached geometry as long as the cream list
         # and title are intact: the HUD itself sits in the right margin and must
@@ -925,6 +1099,7 @@ class ShopHudService(QObject):
                 geom,
                 row_count,
                 dpr=frame.dpr,
+                style=worker_style,
             )
             hud_rect = physical_to_logical(phys_hud_rect, frame.dpr)
             self._cache_open_frame(rgb, geom, origin)
@@ -943,6 +1118,7 @@ class ShopHudService(QObject):
                 dpr=dpr,
                 game_running=True,
                 skipped_unchanged=False,
+                hud_style=worker_style,
             )
 
         rows = segment_shop_rows(rgb, geom)
@@ -962,6 +1138,7 @@ class ShopHudService(QObject):
             geom,
             len(rows),
             dpr=frame.dpr,
+            style=worker_style,
         )
         hud_rect = physical_to_logical(phys_hud_rect, frame.dpr)
         self._debug(
@@ -981,6 +1158,7 @@ class ShopHudService(QObject):
             monitor_name=mon_name,
             dpr=dpr,
             game_running=True,
+            hud_style=worker_style,
         )
 
     def _handle_missing_shop(self) -> _TickOutcome:
@@ -1058,20 +1236,70 @@ class ShopHudService(QObject):
             return
 
         self._status_key = "hud_open"
+        tick_dpr = max(1.0, float(getattr(outcome, "dpr", 1.0) or 1.0))
+        tick_dpr_changed = False
+        tick_dpr_from_geometry = False
+        if outcome.geometry is not None:
+            tick_dpr_changed = tick_dpr != self._last_hud_dpr
+            tick_dpr_from_geometry = True
+            self._last_hud_dpr = tick_dpr
+            self._last_geom = outcome.geometry
+            self._last_frame_origin = (
+                int(getattr(outcome, "frame_origin_x", 0) or 0),
+                int(getattr(outcome, "frame_origin_y", 0) or 0),
+            )
+            self._last_frame_meta = {
+                "monitor_phys_origin": getattr(outcome, "monitor_phys_origin", None),
+                "monitor_name": getattr(outcome, "monitor_name", ""),
+            }
+
+        if getattr(outcome, "needs_clean_capture", False):
+            # A genuine change happened under a Wayland in-shop overlay:
+            # hide it so the next tick OCRs a clean, unobstructed frame.
+            self._clean_capture_pending = True
+            self._wayland_overlay_drawn = False
+            self._wayland_overlay_present = False
+            self._wayland_just_painted = False
+            if self._wayland_overlay is not None:
+                try:
+                    self._wayland_overlay.hide()
+                except Exception:
+                    pass
+            return
+
         if outcome.unchanged:
+            if outcome.geometry is None:
+                # Never resurrect the Wayland overlay on a geometry-less tick.
+                if not self._shop_open:
+                    self._shop_open = True
+                    self._reassert_win_topmost()
+                    self.stateChanged.emit()
+                return
             if not self._shop_open:
                 self._shop_open = True
                 self._reassert_win_topmost()
                 self.stateChanged.emit()
+            elif self._clean_capture_pending:
+                self._clean_capture_pending = False
+                self._present_wayland()
+            elif (
+                self._wayland_overlay is not None
+                and getattr(self._wayland_overlay, "available", False)
+                and not self._wayland_overlay_present
+            ):
+                self._present_wayland()
             return
 
         self._shop_open = True
         self._last_recognized = list(outcome.recognized)
         self._visible_row_count = outcome.row_count or len(outcome.recognized)
         self._monitor_xy = (outcome.monitor_x, outcome.monitor_y)
-        dpr = max(1.0, float(getattr(outcome, "dpr", 1.0) or 1.0))
-        dpr_changed = dpr != self._last_hud_dpr
-        self._last_hud_dpr = dpr
+        dpr = tick_dpr
+        if tick_dpr_from_geometry:
+            dpr_changed = tick_dpr_changed
+        else:
+            dpr_changed = dpr != self._last_hud_dpr
+            self._last_hud_dpr = dpr
 
         phys_rect = getattr(outcome, "phys_hud_rect", None)
         if phys_rect is not None:
@@ -1085,11 +1313,21 @@ class ShopHudService(QObject):
         else:
             logical_rect = outcome.hud_rect
 
-        geom_changed = logical_rect is not None and logical_rect != self._hud_rect
+        outcome_style = getattr(outcome, "hud_style", "") or ""
+        stale_style = bool(outcome_style) and outcome_style != self._hud_style
+        geom_changed = (
+            not stale_style
+            and logical_rect is not None
+            and logical_rect != self._hud_rect
+        )
         if geom_changed:
             self._hud_rect = logical_rect
             self.geometryChanged.emit()
-        if not self._rebuild_rows() and (geom_changed or dpr_changed):
+        presented = self._rebuild_rows()
+        clean_capture_recovered = bool(self._clean_capture_pending)
+        if clean_capture_recovered:
+            self._clean_capture_pending = False
+        if not presented and (geom_changed or dpr_changed or clean_capture_recovered):
             self._present_wayland()
         self._reassert_win_topmost()
         self.stateChanged.emit()
@@ -1134,14 +1372,19 @@ class ShopHudService(QObject):
             return
         if not self._shop_open:
             self._wayland_overlay.hide()
+            self._wayland_overlay_drawn = False
+            self._wayland_overlay_present = False
+            self._wayland_just_painted = False
             return
+        # show_argb attaches the buffer at 1:1 logical pixels, so render at dpr=1.
         qimg = render_hud_image(
             self._hud_rows,
             self._hud_rect.width,
             self._hud_rect.height,
             self._headers_map(),
             empty_text=self._words.get("hud_empty", "—"),
-            dpr=self._last_hud_dpr,
+            dpr=1.0,
+            style=self._hud_style,
         )
         raw = bytes(qimg.constBits())[:qimg.sizeInBytes()]
         ok = self._wayland_overlay.show_argb(
@@ -1155,7 +1398,14 @@ class ShopHudService(QObject):
         )
         if ok:
             self._last_wayland_error = ""
+            self._wayland_overlay_present = True
+            in_shop = self._hud_style in (HUD_STYLE_INLINE_PILLS, HUD_STYLE_CORNER_GAUGE)
+            self._wayland_overlay_drawn = in_shop
+            self._wayland_just_painted = in_shop
         else:
+            self._wayland_overlay_present = False
+            self._wayland_overlay_drawn = False
+            self._wayland_just_painted = False
             err = getattr(self._wayland_overlay, "last_error", "") or "show_argb returned False"
             if err != self._last_wayland_error:
                 self._last_wayland_error = err

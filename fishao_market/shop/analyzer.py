@@ -28,6 +28,9 @@ class HudRow:
     max_text: str
     thumbnail_png: bytes
     score_tone: str = ""
+    score_value: float | None = None
+    compact_range_text: str = ""
+    overlay_tier: str = ""
 
     @property
     def display_name(self) -> str:
@@ -52,6 +55,10 @@ class HudRow:
             "minText": self.min_text,
             "scoreText": self.score_text,
             "scoreTone": self.score_tone,
+            "scoreValue": self.score_value,
+            "compactRangeText": self.compact_range_text,
+            "overlayTier": self.overlay_tier,
+            "isPlaceholder": self.fish_id == 0,
             "maxText": self.max_text,
             "rangeIsEstimate": self.range_is_estimate,
             "thumbnail": self.thumbnail_data_url,
@@ -80,6 +87,9 @@ def _placeholder_row() -> HudRow:
         score_text="—",
         max_text="—",
         thumbnail_png=b"",
+        score_value=None,
+        compact_range_text="",
+        overlay_tier="",
     )
 
 
@@ -166,6 +176,21 @@ def build_hud_rows(
         else:
             min_price, max_price = None, None
 
+        score_value = fish.sale_score(live_price) if fish else None
+        if score_value is None:
+            overlay_tier = ""
+        elif score_value >= 85.0:
+            overlay_tier = "high"
+        elif score_value >= 65.0:
+            overlay_tier = "mid"
+        else:
+            overlay_tier = "low"
+        if min_price is not None and max_price is not None:
+            prefix = "~" if range_is_estimate else ""
+            compact_range_text = f"{prefix}{min_price}–{max_price}"
+        else:
+            compact_range_text = ""
+
         result.append(
             HudRow(
                 fish_id=item.fish_id,
@@ -181,6 +206,9 @@ def build_hud_rows(
                 max_text=_short_price(max_price, lang, range_is_estimate),
                 thumbnail_png=item.row.fish_png,
                 score_tone=sale_score_tone(fish, live_price),
+                score_value=score_value,
+                compact_range_text=compact_range_text,
+                overlay_tier=overlay_tier,
             )
         )
     return result

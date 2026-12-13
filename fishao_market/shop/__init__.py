@@ -16,10 +16,22 @@ from .detector import (
     segment_shop_rows,
     title_grid,
 )
-from .layout import compute_hud_rect
+from .layout import (
+    HUD_STYLES,
+    HUD_STYLE_CORNER_GAUGE,
+    HUD_STYLE_FLOATING_TABS,
+    HUD_STYLE_INLINE_PILLS,
+    HUD_STYLE_SIDE_PANEL,
+    compute_hud_rect,
+)
 from .ocr import FishMatcher, OcrBox, OcrEngine, RapidOcrEngine, RecognizedRow, extract_rows_with_ocr, parse_name_and_count
 
 __all__ = [
+    "HUD_STYLES",
+    "HUD_STYLE_CORNER_GAUGE",
+    "HUD_STYLE_FLOATING_TABS",
+    "HUD_STYLE_INLINE_PILLS",
+    "HUD_STYLE_SIDE_PANEL",
     "DetectedRow",
     "FishMatcher",
     "HudRow",
