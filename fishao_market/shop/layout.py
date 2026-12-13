@@ -6,7 +6,6 @@ from .detector import Rect, ShopGeometry
 
 HUD_FRAME_BORDER = 6
 HUD_HEADER_HEIGHT = 28
-HUD_ROW_HEIGHT = 50
 HUD_MAX_VISIBLE_ROWS = 8
 HUD_VERTICAL_PADDING = 0
 
