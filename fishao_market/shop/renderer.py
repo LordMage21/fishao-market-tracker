@@ -8,10 +8,28 @@ brown typography.
 from __future__ import annotations
 
 from PySide6.QtCore import QByteArray, QRect, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QLinearGradient, QPainter, QPen
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontMetrics,
+    QImage,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+)
 
 from .analyzer import HudRow
-from .layout import HUD_FRAME_BORDER, HUD_HEADER_HEIGHT, HUD_VERTICAL_PADDING
+from .layout import (
+    HUD_FRAME_BORDER,
+    HUD_HEADER_HEIGHT,
+    HUD_STYLES,
+    HUD_STYLE_CORNER_GAUGE,
+    HUD_STYLE_FLOATING_TABS,
+    HUD_STYLE_INLINE_PILLS,
+    HUD_STYLE_SIDE_PANEL,
+    HUD_VERTICAL_PADDING,
+)
 
 # Warm wooden frame & skin/cream shop palette sampled directly from the shop dialog.
 _WOOD_OUTER = QColor(89, 41, 0)         # #592900 crisp dark outer outline
@@ -37,6 +55,261 @@ _COLOR_NEUTRAL = QColor(102, 76, 46)
 _PILL_NEUTRAL = QColor(234, 222, 192)
 _PILL_NEUTRAL_BORDER = QColor(204, 186, 142)
 
+# Overlay tier palette: tier -> (background, border, foreground, bar).
+_TIER_COLORS = {
+    "high": (QColor(220, 252, 231), QColor(22, 163, 74), QColor(6, 95, 70), QColor(16, 185, 129)),
+    "mid": (QColor(254, 243, 199), QColor(217, 119, 6), QColor(146, 64, 14), QColor(245, 158, 11)),
+    "low": (QColor(254, 226, 226), QColor(220, 38, 38), QColor(153, 27, 27), QColor(239, 68, 68)),
+}
+
+
+def _tier_for_score(score: float) -> str:
+    if score >= 85.0:
+        return "high"
+    if score >= 65.0:
+        return "mid"
+    return "low"
+
+
+def _row_score(row: HudRow) -> float | None:
+    if row.score_value is not None:
+        try:
+            return float(row.score_value)
+        except (TypeError, ValueError):
+            return None
+    text = (row.score_text or "").strip().replace(",", ".")
+    text = text.replace("▲", "").replace("▼", "").replace("~", "").replace("%", "").strip()
+    if not text or text == "—":
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def _row_tier(row: HudRow, score: float) -> str:
+    if row.overlay_tier in _TIER_COLORS:
+        return row.overlay_tier
+    return _tier_for_score(score)
+
+
+def _format_overlay_pct(row: HudRow) -> str:
+    """Compact integer percent for in-shop overlays (never raw decimal scores)."""
+    if row.score_value is not None:
+        try:
+            value = float(row.score_value)
+        except (TypeError, ValueError):
+            return row.score_text or ""
+        if value >= 100.0:
+            return "100%"
+        return f"{min(99, round(value))}%"
+    return row.score_text or ""
+
+
+def _format_score(score: float, tier: str, with_arrow: bool = True) -> str:
+    number = f"{score:g}"
+    arrow = ""
+    if with_arrow:
+        if tier == "high":
+            arrow = "▲ "
+        elif tier == "low":
+            arrow = "▼ "
+    return f"{arrow}{number} %"
+
+
+def _render_overlay_image(
+    rows: list[HudRow],
+    width: int,
+    height: int,
+    scale: float,
+    style: str,
+) -> QImage:
+    """Render a fully transparent in-shop overlay (pills, corner gauge or tabs)."""
+    image = QImage(width, height, QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+    painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+
+    n = len(rows)
+    if n:
+        cream_backing = QColor(253, 245, 224, 210)
+        track_color = QColor(120, 90, 50, 90)
+        for idx, row in enumerate(rows):
+            ry = round(idx * height / n)
+            ry_next = round((idx + 1) * height / n)
+            row_h = ry_next - ry
+            if row_h <= 0 or row.fish_id == 0:
+                continue
+            score = _row_score(row)
+            if score is None:
+                continue
+            tier = _row_tier(row, score)
+            bg, border, fg, bar = _TIER_COLORS[tier]
+            logical_row_h = row_h / scale
+
+            if style == HUD_STYLE_INLINE_PILLS:
+                x0 = round(width * 0.472)
+                x1 = round(width * 0.596)
+                y0 = ry + round(row_h * 0.43)
+                y1 = ry_next - max(2, round(row_h * 0.06))
+                rect = QRect(x0, y0, max(1, x1 - x0), max(1, y1 - y0))
+                if rect.width() < 8 or rect.height() < 8:
+                    continue
+                radius = max(1, min(round(9 * scale), rect.height() // 2))
+                painter.setPen(QPen(border, max(1.0, 1.0 * scale)))
+                painter.setBrush(bg)
+                painter.drawRoundedRect(rect, radius, radius)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+
+                show_range = bool(row.compact_range_text) and rect.height() >= round(26 * scale)
+                top_h = int(rect.height() * 0.58) if show_range else rect.height()
+                logical_top_px = max(10, min(15, round(8.5 + logical_row_h * 0.095)))
+                top_px = max(9, min(round(logical_top_px * scale), max(9, int(top_h * 0.95))))
+                top_px = min(top_px, max(9, int(row_h * 0.34)))
+                top_font = QFont()
+                top_font.setPixelSize(top_px)
+                top_font.setBold(True)
+                painter.setFont(top_font)
+                painter.setPen(fg)
+                painter.drawText(
+                    QRect(rect.x(), rect.y(), rect.width(), top_h),
+                    Qt.AlignmentFlag.AlignCenter,
+                    _format_overlay_pct(row),
+                )
+                if show_range:
+                    bot_px = max(8, min(round(10 * scale), max(8, int((rect.height() - top_h) * 0.95))))
+                    bot_font = QFont()
+                    bot_font.setPixelSize(bot_px)
+                    bot_font.setWeight(QFont.Weight.Medium)
+                    painter.setFont(bot_font)
+                    painter.setPen(_TEXT_MUTED)
+                    painter.drawText(
+                        QRect(rect.x(), rect.y() + top_h, rect.width(), rect.height() - top_h),
+                        Qt.AlignmentFlag.AlignCenter,
+                        row.compact_range_text,
+                    )
+
+            elif style == HUD_STYLE_CORNER_GAUGE:
+                # 1. Solid top-left corner % badge.
+                bx = round(width * 0.012)
+                by = ry + max(2, round(row_h * 0.06))
+                bw = max(round(32 * scale), round(width * 0.088))
+                bh = max(round(14 * scale), round(row_h * 0.34))
+                badge = QRect(bx, by, bw, bh)
+                bradius = max(1, min(round(4 * scale), bh // 2))
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(bar)
+                painter.drawRoundedRect(badge, bradius, bradius)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                logical_badge_px = max(9, min(13, round(7.5 + logical_row_h * 0.085)))
+                badge_px = max(8, min(round(logical_badge_px * scale), max(8, int(bh * 0.85))))
+                badge_font = QFont()
+                badge_font.setPixelSize(badge_px)
+                badge_font.setBold(True)
+                painter.setFont(badge_font)
+                painter.setPen(Qt.GlobalColor.white)
+                painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, _format_overlay_pct(row))
+
+                # 2. Muted range inside the lower pocket beside the unit price.
+                if row.compact_range_text:
+                    rx0 = round(width * 0.468)
+                    rx1 = round(width * 0.596)
+                    ry0 = ry + round(row_h * 0.48)
+                    ry1 = ry_next - max(4, round(row_h * 0.14))
+                    rect2 = QRect(rx0, ry0, max(1, rx1 - rx0), max(1, ry1 - ry0))
+                    if rect2.width() >= 12 and rect2.height() >= 8:
+                        rradius = max(1, min(round(4 * scale), rect2.height() // 2))
+                        painter.setPen(QPen(QColor(122, 91, 58, 90), 1))
+                        painter.setBrush(cream_backing)
+                        painter.drawRoundedRect(rect2, rradius, rradius)
+                        painter.setBrush(Qt.BrushStyle.NoBrush)
+                        logical_range_px = max(10, min(14, round(logical_row_h * 0.24)))
+                        range_px = max(10, min(round(logical_range_px * scale), max(10, int(rect2.height() * 0.9))))
+                        range_font = QFont()
+                        range_font.setPixelSize(range_px)
+                        range_font.setWeight(QFont.Weight.Medium)
+                        painter.setFont(range_font)
+                        painter.setPen(_TEXT_MUTED)
+                        painter.drawText(rect2, Qt.AlignmentFlag.AlignCenter, row.compact_range_text)
+
+                # 3. Sleek bottom horizontal price gauge bar.
+                gx0 = round(width * 0.235)
+                gx1 = round(width * 0.96)
+                track_w = max(1, gx1 - gx0)
+                gh = max(2, round(3 * scale))
+                gy = ry_next - max(2, round(2 * scale)) - gh
+                track = QRect(gx0, gy, track_w, gh)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(track_color)
+                painter.drawRoundedRect(track, gh / 2, gh / 2)
+                fill_w = max(1, int(track_w * max(0.06, min(1.0, score / 100.0))))
+                painter.setBrush(bar)
+                painter.drawRoundedRect(QRect(gx0, gy, fill_w, gh), gh / 2, gh / 2)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+
+            elif style == HUD_STYLE_FLOATING_TABS:
+                pad_v = max(2, round(row_h * 0.09))
+                y0 = ry + pad_v
+                y1 = ry_next - pad_v
+                tab_h = y1 - y0
+                if tab_h < 8 or width < 24:
+                    continue
+                r = max(1, min(round(10 * scale), tab_h // 2, width // 2))
+                gradient = QLinearGradient(0, y0, 0, y1)
+                gradient.setColorAt(0.0, QColor(253, 247, 232))
+                gradient.setColorAt(1.0, QColor(244, 232, 206))
+                path = QPainterPath()
+                path.moveTo(0, y0)
+                path.lineTo(width - r, y0)
+                path.quadTo(width, y0, width, y0 + r)
+                path.lineTo(width, y1 - r)
+                path.quadTo(width, y1, width - r, y1)
+                path.lineTo(0, y1)
+                path.closeSubpath()
+                painter.setPen(QPen(QColor(165, 84, 16), max(1.0, 1.5 * scale)))
+                painter.setBrush(gradient)
+                painter.drawPath(path)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+
+                pill_x = max(2, round(width * 0.03))
+                pill_w = max(16, round(width * 0.52) - pill_x)
+                pill_inset = max(2, round(tab_h * 0.16))
+                pill = QRect(pill_x, y0 + pill_inset, pill_w, max(1, tab_h - pill_inset * 2))
+                pradius = max(1, min(round(7 * scale), pill.height() // 2))
+                painter.setPen(QPen(border, max(1.0, 1.0 * scale)))
+                painter.setBrush(bg)
+                painter.drawRoundedRect(pill, pradius, pradius)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                logical_pill_px = max(10, min(15, round(8.5 + logical_row_h * 0.095)))
+                pill_px = max(9, min(round(logical_pill_px * scale), max(9, int(pill.height() * 0.95))))
+                pill_font = QFont()
+                pill_font.setPixelSize(pill_px)
+                pill_font.setBold(True)
+                painter.setFont(pill_font)
+                painter.setPen(fg)
+                painter.drawText(pill, Qt.AlignmentFlag.AlignCenter, _format_overlay_pct(row))
+
+                if row.compact_range_text:
+                    range_x = round(width * 0.56)
+                    range_w = max(8, width - range_x - max(2, round(width * 0.03)))
+                    logical_range_px = max(10, min(14, round(logical_row_h * 0.24)))
+                    range_px = max(10, min(round(logical_range_px * scale), max(10, int(tab_h * 0.55))))
+                    range_font = QFont()
+                    range_font.setPixelSize(range_px)
+                    range_font.setWeight(QFont.Weight.Medium)
+                    painter.setFont(range_font)
+                    painter.setPen(_TEXT_MUTED)
+                    painter.drawText(
+                        QRect(range_x, y0, range_w, tab_h),
+                        Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
+                        row.compact_range_text,
+                    )
+
+    painter.end()
+    return image
+
 
 def render_hud_image(
     rows: list[HudRow],
@@ -45,15 +318,25 @@ def render_hud_image(
     headers: dict[str, str],
     empty_text: str = "",
     dpr: float = 1.0,
+    style: str = HUD_STYLE_SIDE_PANEL,
 ) -> QImage:
     """Render the sharp-edged cream/wood HUD panel into an ARGB32 premultiplied QImage.
 
-    Column order strictly left-to-right:
-    Fish thumbnail -> Fish name -> Min price -> % vs typical -> Max price.
+    ``style="side_panel"`` keeps the wooden panel (columns left-to-right:
+    Fish thumbnail -> Fish name -> Min price -> % vs typical -> Max price);
+    the overlay styles render transparent pills, gauges or tabs instead.
     """
-    width = max(200, int(width))
-    height = max(80, int(height))
     scale = max(1.0, float(dpr or 1.0))
+    if style not in HUD_STYLES:
+        style = HUD_STYLE_SIDE_PANEL
+    if style == HUD_STYLE_SIDE_PANEL:
+        width = max(200, int(width))
+        height = max(80, int(height))
+    else:
+        min_w = 120
+        width = max(min_w, int(width))
+        height = max(24, int(height))
+        return _render_overlay_image(rows, width, height, scale, style)
     image = QImage(width, height, QImage.Format.Format_ARGB32_Premultiplied)
     image.fill(Qt.GlobalColor.transparent)
 
