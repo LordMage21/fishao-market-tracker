@@ -398,6 +398,61 @@ class DetectorAndLayoutTests(unittest.TestCase):
         self.assertLess(rect_1080.width, geom_1080.frame.width)
         self.assertLess(rect_1080.height, geom_1080.frame.height)
 
+    def test_hud_rect_overlay_styles_align_across_resolutions_and_dpi(self):
+        styles = ("inline_pills", "corner_gauge", "floating_tabs", "side_panel")
+        for w, h in ((1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)):
+            frame = _make_synthetic_shop_frame(w, h, row_count=7)
+            geom = detect_shop_geometry(frame)
+            self.assertIsNotNone(geom, f"Failed to detect shop at {w}x{h}")
+            assert geom is not None
+            for dpr in (1.0, 1.5, 2.0):
+                scale = max(1.0, float(dpr))
+                border_px = round(HUD_FRAME_BORDER * scale)
+                header_px = round(HUD_HEADER_HEIGHT * scale)
+                for origin_x, origin_y in ((0, 0), (-1920, 120)):
+                    for style in styles:
+                        for row_count in (7, 3):
+                            rect = compute_hud_rect(
+                                origin_x, origin_y, geom, row_count, dpr=dpr, style=style
+                            )
+                            ctx = f"{w}x{h} dpr={dpr} origin=({origin_x}, {origin_y}) style={style} rows={row_count}"
+                            body = (
+                                geom.list_box.height
+                                if row_count == 7
+                                else round(geom.list_box.height * row_count / 7.0)
+                            )
+                            if style in ("inline_pills", "corner_gauge"):
+                                self.assertEqual(rect.x, origin_x + geom.list_box.x, ctx)
+                                self.assertEqual(rect.y, origin_y + geom.list_box.y, ctx)
+                                self.assertEqual(rect.width, geom.list_box.width, ctx)
+                                self.assertEqual(rect.height, max(24, body), ctx)
+                            elif style == "floating_tabs":
+                                self.assertEqual(rect.x, origin_x + geom.frame.right, ctx)
+                                self.assertEqual(rect.y, origin_y + geom.list_box.y, ctx)
+                                self.assertEqual(rect.height, max(24, body), ctx)
+                                self.assertGreater(rect.width, 0, ctx)
+                                if int(geom.frame_width * 0.942) - geom.frame.right >= round(100 * scale):
+                                    self.assertLessEqual(
+                                        rect.right, origin_x + int(geom.frame_width * 0.942), ctx
+                                    )
+                            else:  # side_panel keeps its exact legacy geometry
+                                self.assertEqual(rect.x, origin_x + geom.frame.right, ctx)
+                                self.assertEqual(
+                                    rect.y + border_px + header_px,
+                                    origin_y + geom.list_box.y,
+                                    ctx,
+                                )
+                                self.assertEqual(rect.height, body + border_px * 2 + header_px, ctx)
+                                if int(geom.frame_width * 0.942) - geom.frame.right >= round(220 * scale):
+                                    self.assertLessEqual(
+                                        rect.right, origin_x + int(geom.frame_width * 0.942), ctx
+                                    )
+            # Unknown styles fall back to the side_panel geometry.
+            self.assertEqual(
+                compute_hud_rect(0, 0, geom, 7, style="bogus"),
+                compute_hud_rect(0, 0, geom, 7, style="side_panel"),
+            )
+
     def test_grid_frame_diff_helpers(self):
         shop_a = _make_synthetic_shop_frame(1920, 1080, shift_fish=0)
         shop_b = _make_synthetic_shop_frame(1920, 1080, shift_fish=25)
@@ -700,7 +755,8 @@ class PlatformAdapterTests(unittest.TestCase):
         self.assertEqual((info.x, info.y, info.width, info.height), (100, 50, 1920, 1080))
 
         self.assertTrue(apply_click_through(9999, user32=fake_u32))
-        expected_style = 0x100 | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST
+        expected_style = 0x100 | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
+        self.assertFalse(expected_style & WS_EX_LAYERED)
         fake_u32.SetWindowLongPtrW.assert_called_once_with(9999, GWL_EXSTYLE, expected_style)
         fake_u32.SetWindowPos.assert_called_once()
 
@@ -1681,6 +1737,280 @@ class ShopHudQtTests(unittest.TestCase):
                 self.app.sendPostedEvents(hud_window, QEvent.Type.DeferredDelete)
             engine.deleteLater()
             self.app.processEvents()
+
+
+    @staticmethod
+    def _make_overlay_rows():
+        normal = {f.id: f for f in _sample_catalog()}
+        dummy_row = DetectedRow(Rect(0, 0, 400, 50), b"", None)
+        recognized = [
+            RecognizedRow(dummy_row, 85, "Queen Angelfish", 2, False, 39),
+            RecognizedRow(dummy_row, 16, "Barbel", 5, False, 28),
+            RecognizedRow(dummy_row, 17, "Bitterling", 4, False, 19),
+            RecognizedRow(dummy_row, 64, "Bream", 1, False, 16),
+            RecognizedRow(dummy_row, 1116, "Blackfin Dartfish", 3, False, 14),
+            RecognizedRow(dummy_row, 70, "Blackfin Pearlfish", 6, False, 18),
+        ]
+        return build_hud_rows(recognized, normal, {}, "cs", row_count=7)
+
+    def test_overlay_renderer_styles_transparent_outside_badges(self):
+        rows = self._make_overlay_rows()
+        self.assertEqual(len(rows), 7)
+        self.assertEqual(rows[-1].fish_id, 0)  # placeholder keeps the 7-row rhythm
+        for row in rows[:-1]:
+            self.assertIsNotNone(row.score_value)
+            self.assertTrue(row.compact_range_text, row)
+            self.assertIn(row.overlay_tier, ("high", "mid", "low"))
+        headers = {"fish": "Ryba", "min": "Min", "score": "Výhodnost", "max": "Max"}
+
+        def painted_points(img):
+            return sum(
+                1
+                for y in range(0, img.height(), 4)
+                for x in range(0, img.width(), 4)
+                if img.pixelColor(x, y).alpha() > 0
+            )
+
+        cases = (
+            ("inline_pills", 480, 343, ((0, 0), (479, 0), (0, 342))),
+            ("corner_gauge", 480, 343, ((479, 0), (479, 342))),
+            ("floating_tabs", 180, 343, ((0, 0), (179, 0), (179, 342))),
+        )
+        for style, w, h, transparent in cases:
+            with self.subTest(style=style):
+                img = render_hud_image(rows, w, h, headers, style=style)
+                self.assertEqual((img.width(), img.height()), (w, h))
+                for x, y in transparent:
+                    self.assertEqual(img.pixelColor(x, y).alpha(), 0, f"{style} ({x},{y})")
+                self.assertGreater(painted_points(img), 50)
+
+        # Placeholder-only rows paint nothing at all.
+        placeholders = build_hud_rows([], {}, {}, "cs", row_count=7)
+        self.assertTrue(all(row.fish_id == 0 for row in placeholders))
+        for style, w, h, _points in cases:
+            img = render_hud_image(placeholders, w, h, headers, style=style)
+            self.assertEqual(painted_points(img), 0, style)
+
+        # HiDPI render keeps its size, transparency and painted badges.
+        img15 = render_hud_image(rows, 720, 515, headers, dpr=1.5, style="inline_pills")
+        self.assertEqual((img15.width(), img15.height()), (720, 515))
+        self.assertEqual(img15.pixelColor(0, 0).alpha(), 0)
+        self.assertGreater(painted_points(img15), 50)
+
+        # The wooden side panel stays fully opaque at its frame corner.
+        panel = render_hud_image(rows, 412, 388, headers, style="side_panel")
+        self.assertEqual(panel.pixelColor(0, 0).alpha(), 255)
+        self.assertGreater(painted_points(panel), 50)
+
+    def test_qml_hud_window_loads_all_styles_with_and_without_rows(self):
+        from PySide6.QtQml import QQmlComponent, QQmlEngine
+
+        rows7 = [row.to_qml_dict() for row in self._make_overlay_rows()]
+        self.assertEqual(len(rows7), 7)
+        self.assertTrue(rows7[-1]["isPlaceholder"])
+        sizes = {
+            "inline_pills": (480, 343),
+            "corner_gauge": (480, 343),
+            "floating_tabs": (180, 343),
+            "side_panel": (412, 388),
+        }
+        qml_path = Path(__file__).resolve().parents[1] / "fishao_market" / "ui" / "qml" / "ShopHudWindow.qml"
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        market = Market(Path(folder.name) / "fishao.sqlite3", Path(folder.name) / "market.sqlite3")
+        self.addCleanup(market.shutdown)
+        for style in ("inline_pills", "corner_gauge", "floating_tabs", "side_panel"):
+            for hud_rows in (rows7, []):
+                with self.subTest(style=style, rows=len(hud_rows)):
+                    w, h = sizes[style]
+
+                    engine = QQmlEngine()
+                    warnings = []
+                    engine.warnings.connect(
+                        lambda items: warnings.extend(str(item) for item in items)
+                    )
+                    component = QQmlComponent(engine, QUrl.fromLocalFile(str(qml_path)))
+                    svc = market.shopHud
+                    svc.set_hud_style(style)
+                    svc._qml_rows = hud_rows
+                    svc._hud_rect = Rect(0, 0, w, h)
+                    hud_window = component.createWithInitialProperties({"market": market})
+                    try:
+                        self.assertIsNotNone(hud_window, component.errors())
+                        self.app.processEvents()
+                        self.assertEqual(warnings, [])
+                        list_name = "shopHudList" if style == "side_panel" else "shopHudOverlayList"
+                        hud_list = hud_window.findChild(QObject, list_name)
+                        self.assertIsNotNone(hud_list, list_name)
+                        self.assertEqual(hud_list.property("count"), len(hud_rows))
+                    finally:
+                        if hud_window is not None:
+                            hud_window.deleteLater()
+                            self.app.sendPostedEvents(hud_window, QEvent.Type.DeferredDelete)
+                        engine.deleteLater()
+                        self.app.processEvents()
+
+
+    def test_set_hud_style_updates_live_geometry_and_rejects_invalid(self):
+        geom = detect_shop_geometry(_make_synthetic_shop_frame(1920, 1080))
+        assert geom is not None
+        svc = ShopHudService(ocr_engine=FakeOcrEngine([]))
+        try:
+            svc._shop_open = True
+            svc._last_geom = geom
+            svc._last_frame_origin = (0, 0)
+            svc._visible_row_count = 7
+            style_signals, geom_signals = [], []
+            svc.hudStyleChanged.connect(lambda: style_signals.append(svc.hudStyle))
+            svc.geometryChanged.connect(lambda: geom_signals.append(svc._hud_rect))
+            for style in ("inline_pills", "corner_gauge", "floating_tabs", "side_panel"):
+                before = svc._hud_rect
+                svc.set_hud_style(style)
+                self.assertEqual(svc.hudStyle, style)
+                self.assertEqual(svc.hud_style, style)
+                expected = physical_to_logical(
+                    compute_hud_rect(0, 0, geom, 7, dpr=1.0, style=style), 1.0
+                )
+                self.assertEqual(svc._hud_rect, expected, style)
+                if expected != before:
+                    self.assertTrue(geom_signals, style)
+            self.assertEqual(
+                style_signals,
+                ["inline_pills", "corner_gauge", "floating_tabs", "side_panel"],
+            )
+            # Switching to the current style is a no-op; unknown styles raise.
+            svc.set_hud_style("side_panel")
+            self.assertEqual(len(style_signals), 4)
+            with self.assertRaises(ValueError):
+                svc.set_hud_style("bogus")
+            self.assertEqual(svc.hudStyle, "side_panel")
+        finally:
+            svc.shutdown()
+
+    def test_attach_native_window_applies_windows_click_through_and_exclusion(self):
+        import sys
+
+        class FakeWindow:
+            def winId(self):
+                return 4242
+
+        svc = ShopHudService(ocr_engine=FakeOcrEngine([]))
+        try:
+            with (
+                patch.object(sys, "platform", "win32"),
+                patch("fishao_market.shop.platform.windows.apply_click_through",
+                      return_value=True) as click,
+                patch("fishao_market.shop.platform.windows.exclude_from_capture",
+                      return_value=True) as exclude,
+                patch("fishao_market.shop.platform.windows.assert_topmost_no_activate") as topmost,
+            ):
+                svc.attachNativeWindow(FakeWindow())
+                click.assert_called_once_with(4242)
+                exclude.assert_called_once_with(4242)
+                topmost.assert_called_once_with(4242)
+            self.assertEqual(svc._win_affinity_hwnd, 4242)
+            self.assertTrue(svc._win_click_through_applied)
+            self.assertTrue(svc._win_affinity_applied)
+        finally:
+            svc.shutdown()
+
+    def test_wayland_overlay_rebaselines_then_clean_capture_repaints(self):
+        shop_frame, geom, ocr, matcher = self._make_shop_fixture()
+        rows = segment_shop_rows(shop_frame, geom)
+        rr = rows[0].row_rect
+        pb = rows[0].price_box
+        assert pb is not None
+        list_boxes = [
+            OcrBox(int(rr.width * 0.25), rr.y + 4, int(rr.width * 0.55),
+                   rr.y + max(10, int(rr.height * 0.50)), "Barbel (3)", 0.92),
+            OcrBox(pb.x + 2, pb.y + 2, pb.right - 10, pb.bottom - 2, "23", 0.9),
+        ]
+        ocr._responses.append(list_boxes)  # clean re-OCR after the overlay hides
+
+        class FakeWaylandOverlay:
+            available = True
+
+            def __init__(self):
+                self.shown = []
+                self.hide_calls = 0
+
+            def show_argb(self, raw, x, y, w, h, monitor_x=None, monitor_y=None):
+                self.shown.append((bytes(raw), x, y, w, h))
+                return True
+
+            def hide(self):
+                self.hide_calls += 1
+
+            def close(self):
+                pass
+
+        overlay = FakeWaylandOverlay()
+        svc = ShopHudService(ocr_engine=ocr, wayland_overlay=overlay)
+        try:
+            svc.update_catalog_data(_sample_catalog(), [], "en", strings("en"))
+            svc.set_hud_style("inline_pills")
+            first = svc.process_frame(CapturedFrame(shop_frame), matcher)
+            self.assertTrue(first.shop_open)
+            self.assertEqual(ocr.calls, 2)
+
+            # The Wayland overlay itself is composited into the capture.
+            lb = geom.list_box
+            painted = shop_frame.copy()
+            painted[lb.y + 5:lb.y + 40, lb.x + 5:lb.x + 120] = (220, 252, 231)
+            svc._wayland_overlay_drawn = True
+            svc._wayland_just_painted = True
+            rebased = svc.process_frame(CapturedFrame(painted), matcher)
+            self.assertTrue(rebased.shop_open)
+            self.assertTrue(rebased.unchanged)
+            self.assertTrue(rebased.skipped_unchanged)
+            self.assertFalse(rebased.needs_clean_capture)
+            self.assertFalse(svc._wayland_just_painted)
+            self.assertEqual(ocr.calls, 2)
+
+            # Idle contaminated frames hit the fast path: no OCR re-loop.
+            idle = svc.process_frame(CapturedFrame(painted.copy()), matcher)
+            self.assertTrue(idle.skipped_unchanged)
+            self.assertEqual(ocr.calls, 2)
+
+            # A real change under the overlay asks for a clean capture.
+            changed = painted.copy()
+            rr2 = rows[2].row_rect
+            changed[
+                lb.y + rr2.y + 4:lb.y + rr2.y + 30,
+                lb.x + int(rr2.width * 0.25):lb.x + int(rr2.width * 0.55),
+            ] = (10, 10, 10)
+            dirty = svc.process_frame(CapturedFrame(changed), matcher)
+            self.assertTrue(dirty.shop_open)
+            self.assertTrue(dirty.needs_clean_capture)
+            self.assertFalse(dirty.unchanged)
+            self.assertEqual(ocr.calls, 2)
+
+            svc._enabled = True
+            svc._scanning = True
+            svc._shop_open = True
+            svc._on_tick(dirty)
+            self.assertTrue(svc._clean_capture_pending)
+            self.assertGreaterEqual(overlay.hide_calls, 1)
+            self.assertFalse(svc._wayland_overlay_drawn)
+
+            # Same real change without the painted overlay: OCR reruns cleanly.
+            clean = changed.copy()
+            clean[lb.y + 5:lb.y + 40, lb.x + 5:lb.x + 120] = shop_frame[
+                lb.y + 5:lb.y + 40, lb.x + 5:lb.x + 120
+            ]
+            outcome = svc.process_frame(CapturedFrame(clean), matcher)
+            self.assertTrue(outcome.shop_open)
+            self.assertFalse(outcome.needs_clean_capture)
+            self.assertFalse(outcome.unchanged)
+            self.assertEqual(ocr.calls, 3)
+
+            svc._on_tick(outcome)
+            self.assertFalse(svc._clean_capture_pending)
+            self.assertTrue(svc._wayland_overlay_drawn)
+            self.assertTrue(svc._wayland_just_painted)
+            self.assertTrue(overlay.shown)
+        finally:
+            svc.shutdown()
 
 
 class WaylandPortalAppIdTests(unittest.TestCase):
