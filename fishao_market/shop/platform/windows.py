@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import sys
 import threading
+import time
 from ctypes import wintypes
 
 from .base import CapturedFrame, GameWindowInfo
@@ -255,7 +256,15 @@ def find_game_window(user32=None, title_hint: str = GAME_TITLE_SUBSTRING) -> tup
     if not found_hwnd:
         return None, GameWindowInfo(running=False)
 
-    hwnd = found_hwnd[0]
+    return _info_for_hwnd(found_hwnd[0], u32)
+
+
+def _info_for_hwnd(hwnd, user32=None) -> tuple[int | None, GameWindowInfo]:
+    """Build ``GameWindowInfo`` for a known ``hwnd`` (fresh client rect/monitor)."""
+    u32 = _get_user32(user32)
+    if u32 is None or not hwnd:
+        return None, GameWindowInfo(running=False)
+    hwnd = int(hwnd)
     visible = bool(u32.IsWindowVisible(hwnd)) and not bool(u32.IsIconic(hwnd))
     fg_hwnd = u32.GetForegroundWindow()
     foreground = (int(fg_hwnd) == hwnd) if fg_hwnd else False
@@ -339,6 +348,30 @@ def assert_topmost_no_activate(hwnd: int, user32=None) -> bool:
         return False
 
 
+def exclude_from_capture_mode(hwnd: int, user32=None) -> str | None:
+    """Apply capture-exclusion affinity and report the exact mode achieved.
+
+    Returns ``"excluded"`` when ``WDA_EXCLUDEFROMCAPTURE`` (Windows 10 2004+)
+    succeeded, ``"monitor"`` when only the older ``WDA_MONITOR`` fallback
+    succeeded (the window appears as a black rectangle in captures), or
+    ``None`` when neither call succeeded.
+    """
+    u32 = _get_user32(user32)
+    if u32 is None or not hwnd:
+        return None
+    try:
+        set_affinity = getattr(u32, "SetWindowDisplayAffinity", None)
+        if set_affinity is None:
+            return None
+        if bool(set_affinity(hwnd, WDA_EXCLUDEFROMCAPTURE)):
+            return "excluded"
+        if bool(set_affinity(hwnd, WDA_MONITOR)):
+            return "monitor"
+        return None
+    except Exception:
+        return None
+
+
 def exclude_from_capture(hwnd: int, user32=None) -> bool:
     """Hide the HUD window from ``mss``/BitBlt captures to prevent feedback loops.
 
@@ -346,18 +379,7 @@ def exclude_from_capture(hwnd: int, user32=None) -> bool:
     to ``WDA_MONITOR`` (the window shows up black in captures but is still visible
     on screen).
     """
-    u32 = _get_user32(user32)
-    if u32 is None or not hwnd:
-        return False
-    try:
-        set_affinity = getattr(u32, "SetWindowDisplayAffinity", None)
-        if set_affinity is None:
-            return False
-        if bool(set_affinity(hwnd, WDA_EXCLUDEFROMCAPTURE)):
-            return True
-        return bool(set_affinity(hwnd, WDA_MONITOR))
-    except Exception:
-        return False
+    return exclude_from_capture_mode(hwnd, user32=user32) is not None
 
 
 def window_dpi_scale(hwnd: int, user32=None, gdi32=None, shcore=None) -> float:
@@ -421,6 +443,10 @@ class WindowsCaptureBackend:
         self._sct_lock = threading.Lock()
         self._sct_thread_id: int | None = None
         self._close_pending = False
+        self._cached_hwnd: int | None = None
+        self._cached_at: float = 0.0
+        self._dpi_cache: dict = {}
+        self._seq: int = 0
 
     def start(self, on_ready=None, on_error=None) -> None:
         with self._sct_lock:
@@ -460,8 +486,20 @@ class WindowsCaptureBackend:
         return self._active
 
     def game_state(self) -> GameWindowInfo:
-        _, info = find_game_window(self._user32)
+        hwnd, info = find_game_window(self._user32)
+        if hwnd:
+            self._cached_hwnd = int(hwnd)
+            self._cached_at = time.monotonic()
+        else:
+            self._cached_hwnd = None
+            self._cached_at = 0.0
         return info
+
+    def _dpi_scale_cached(self, hwnd: int, info: GameWindowInfo) -> float:
+        key = (hwnd, info.monitor_name, info.monitor_origin_x, info.monitor_origin_y)
+        if key not in self._dpi_cache:
+            self._dpi_cache[key] = window_dpi_scale(hwnd, self._user32)
+        return self._dpi_cache[key]
 
     def _ensure_mss(self):
         current_tid = threading.get_ident()
@@ -490,7 +528,25 @@ class WindowsCaptureBackend:
     def grab_frame(self) -> CapturedFrame | None:
         if not self._active:
             return None
-        hwnd, info = find_game_window(self._user32)
+        hwnd = None
+        info = None
+        now = time.monotonic()
+        u32 = _get_user32(self._user32)
+        if self._cached_hwnd and (now - self._cached_at) < 0.1 and u32 is not None:
+            try:
+                visible = bool(u32.IsWindowVisible(self._cached_hwnd))
+            except Exception:
+                visible = False
+            if visible:
+                hwnd, info = _info_for_hwnd(self._cached_hwnd, u32)
+        if info is None:
+            hwnd, info = find_game_window(self._user32)
+            if hwnd:
+                self._cached_hwnd = int(hwnd)
+                self._cached_at = now
+            else:
+                self._cached_hwnd = None
+                self._cached_at = 0.0
         if not info.running or not info.visible or info.width < 200 or info.height < 200:
             return None
 
@@ -513,13 +569,22 @@ class WindowsCaptureBackend:
             bgra = np.asarray(shot)
         else:
             bgra = np.frombuffer(shot.bgra, dtype=np.uint8).reshape((shot.height, shot.width, 4))
-        rgb = bgra[:, :, 2::-1].copy()
+        try:
+            from ..ocr import _import_cv2
+
+            cv2 = _import_cv2()
+            rgb = cv2.cvtColor(bgra, cv2.COLOR_BGRA2RGB) if cv2 is not None else bgra[:, :, 2::-1].copy()
+        except Exception:
+            rgb = bgra[:, :, 2::-1].copy()
+        self._seq += 1
         return CapturedFrame(
             rgb=rgb,
             origin_x=info.x,
             origin_y=info.y,
-            dpr=window_dpi_scale(hwnd, self._user32),
+            dpr=self._dpi_scale_cached(hwnd, info),
             monitor_origin_x=info.monitor_origin_x,
             monitor_origin_y=info.monitor_origin_y,
             monitor_name=info.monitor_name,
+            frame_seq=self._seq,
+            captured_at=time.monotonic(),
         )
