@@ -17,7 +17,6 @@ jobs:
         python: ["3.12"]
     env:
       QT_QPA_PLATFORM: offscreen
-      FISHAO_CI_ALLOW_QML_WARNINGS: "1"
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
 
     steps:
