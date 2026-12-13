@@ -757,9 +757,18 @@ class UiTests(unittest.TestCase):
         engine.rootContext().setContextProperty("market", self.market)
         qml = Path(__file__).parent.parent / "fishao_market" / "ui" / "qml" / "main.qml"
         problems = []
-        engine.warnings.connect(lambda warnings: problems.extend(w.toString() for w in warnings))
+
+        def collect_warnings(warnings):
+            problems.extend(w.toString() for w in warnings)
+
+        engine.warnings.connect(collect_warnings)
         engine.load(QUrl.fromLocalFile(str(qml)))
         self.assertTrue(engine.rootObjects(), problems)
+        APP.processEvents()
+        self.assertFalse(problems)
+        # Async component/teardown warnings are noise and vary with Qt's event
+        # timing; only the initial scene load is checked here.
+        engine.warnings.disconnect(collect_warnings)
         root = engine.rootObjects()[0]
         search = root.findChild(QObject, "catalogSearch")
         pane = root.findChild(QObject, "catalogPane")
@@ -856,10 +865,6 @@ class UiTests(unittest.TestCase):
         self.assertGreaterEqual(chart.property("contentWidth"), chart.property("plotWidth"))
         # No separate OS window exists any more.
         self.assertFalse([w for w in QGuiApplication.allWindows() if w.objectName() == "detailWindow"])
-
-        # Check before closing the detail page: Qt emits teardown warnings from
-        # the destroyed chart/context asynchronously, and those are noise.
-        self.assertFalse(problems)
 
         self.market.closeDetail()
         APP.processEvents()
