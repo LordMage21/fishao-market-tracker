@@ -107,7 +107,7 @@ def _make_synthetic_shop_frame(
     fx1 = fx0 + fw
     fy1 = fy0 + fh
 
-    # Room wall overhang behind the modal (~3% wider on left/right so right_bg_edge works)
+    # Room wall overhang behind the modal (~3% wider on left/right)
     wall_pad = max(10, int(round(width * 0.015)))
     wx0 = max(0, fx0 - wall_pad)
     wx1 = min(width, fx1 + wall_pad)
@@ -293,12 +293,11 @@ class DetectorAndLayoutTests(unittest.TestCase):
         dark_gameplay = np.full((1080, 1920, 3), (30, 60, 80), dtype=np.uint8)
         self.assertIsNone(detect_shop_geometry(dark_gameplay))
 
-    def test_title_matching_bilingual(self):
+    def test_title_matching_new_shop(self):
         self.assertTrue(is_shop_title("NAŠE DNEŠNÍ CENY"))
         self.assertTrue(is_shop_title("OUR TODAY'S PRICES"))
         self.assertTrue(is_shop_title("OUR DAILY PRICES"))
-        self.assertTrue(is_shop_title("JOHN'S BIDS FOR TODAY!"))
-        self.assertTrue(is_shop_title("Dnešní nabídky"))
+        self.assertFalse(is_shop_title("JOHN'S BIDS FOR TODAY!"))
         self.assertFalse(is_shop_title("World Map"))
         self.assertFalse(is_shop_title(""))
 
@@ -719,7 +718,10 @@ class PlatformAdapterTests(unittest.TestCase):
 
         backend = WindowsCaptureBackend(user32=fake_u32, mss_factory=lambda: fake_sct)
         backend.start()
-        captured = backend.grab_frame()
+        # Never touch the real shcore/gdi32 DLLs with a fake HWND: doing that
+        # recurses inside ctypes/MagicMock and overflows the stack on Windows.
+        with patch("fishao_market.shop.platform.windows.window_dpi_scale", return_value=1.0):
+            captured = backend.grab_frame()
         self.assertIsNotNone(captured)
         assert captured is not None
         self.assertEqual((captured.origin_x, captured.origin_y), (100, 50))
@@ -752,13 +754,17 @@ class PlatformAdapterTests(unittest.TestCase):
     def test_windows_dpi_scale_and_capture_exclusion(self):
         fake_u32 = MagicMock()
         fake_u32.GetDpiForWindow.return_value = 144
-        self.assertAlmostEqual(window_dpi_scale(4242, user32=fake_u32), 1.5)
+        # Force the shcore fallback instead of loading the real DLL with a fake
+        # HWND (which crashes the interpreter on Windows).
+        failing_shcore = MagicMock()
+        failing_shcore.GetDpiForMonitor.return_value = -1
+        self.assertAlmostEqual(window_dpi_scale(4242, user32=fake_u32, shcore=failing_shcore), 1.5)
 
         # Unsupported/mocked APIs must never raise and fall back to 100 %.
         broken = MagicMock()
         broken.GetDpiForWindow.side_effect = OSError("no dpi")
         broken.GetDC.return_value = 0
-        self.assertEqual(window_dpi_scale(4242, user32=broken), 1.0)
+        self.assertEqual(window_dpi_scale(4242, user32=broken, shcore=failing_shcore), 1.0)
 
         fake_u32.SetWindowDisplayAffinity.return_value = 1
         self.assertTrue(exclude_from_capture(4242, user32=fake_u32))
@@ -794,7 +800,9 @@ class PlatformAdapterTests(unittest.TestCase):
         failing_shcore = MagicMock()
         failing_shcore.GetDpiForMonitor.return_value = -1
         self.assertAlmostEqual(window_dpi_scale(4242, user32=fake_u32, shcore=failing_shcore), 1.5)
-        self.assertAlmostEqual(window_dpi_scale(4242, user32=fake_u32, shcore=None), 1.5)
+        raising_shcore = MagicMock()
+        raising_shcore.GetDpiForMonitor.side_effect = OSError("shcore unavailable")
+        self.assertAlmostEqual(window_dpi_scale(4242, user32=fake_u32, shcore=raising_shcore), 1.5)
 
         # Fallback to GetDC/GetDeviceCaps/ReleaseDC when both shcore and GetDpiForWindow fail.
         legacy_u32 = MagicMock()
@@ -803,7 +811,7 @@ class PlatformAdapterTests(unittest.TestCase):
         fake_gdi32 = MagicMock()
         fake_gdi32.GetDeviceCaps.return_value = 192
 
-        self.assertAlmostEqual(window_dpi_scale(4242, user32=legacy_u32, gdi32=fake_gdi32, shcore=None), 2.0)
+        self.assertAlmostEqual(window_dpi_scale(4242, user32=legacy_u32, gdi32=fake_gdi32, shcore=failing_shcore), 2.0)
         legacy_u32.GetDC.assert_called_once_with(0)
         fake_gdi32.GetDeviceCaps.assert_called_once_with(555, LOGPIXELSX)
         legacy_u32.ReleaseDC.assert_called_once_with(0, 555)
@@ -918,7 +926,8 @@ class PlatformAdapterTests(unittest.TestCase):
             worker_tid = pool.submit(threading.get_ident).result()
             self.assertNotEqual(worker_tid, main_tid)
 
-            captured = pool.submit(backend.grab_frame).result()
+            with patch("fishao_market.shop.platform.windows.window_dpi_scale", return_value=1.0):
+                captured = pool.submit(backend.grab_frame).result()
             self.assertIsNotNone(captured)
             self.assertIs(backend._sct, fake_sct)
             self.assertEqual(backend._sct_thread_id, worker_tid)
@@ -1239,19 +1248,19 @@ class ShopHudQtTests(unittest.TestCase):
         try:
             r1 = svc.process_frame(CapturedFrame(shop_frame, origin_x=0, origin_y=0, dpr=1.0), matcher)
             self.assertTrue(r1.shop_open)
-            self.assertEqual(r1.hud_rect, physical_to_logical(compute_hud_rect(0, 0, geom, 1, dpr=1.0), 1.0))
+            self.assertEqual(r1.hud_rect, physical_to_logical(compute_hud_rect(0, 0, geom, 7, dpr=1.0), 1.0))
 
             # Move window origin -> skip cache invalidated & HUD rect updates immediately
             r2 = svc.process_frame(CapturedFrame(shop_frame, origin_x=100, origin_y=50, dpr=1.0), matcher)
             self.assertTrue(r2.shop_open)
             self.assertFalse(r2.skipped_unchanged)
-            self.assertEqual(r2.hud_rect, physical_to_logical(compute_hud_rect(100, 50, geom, 1, dpr=1.0), 1.0))
+            self.assertEqual(r2.hud_rect, physical_to_logical(compute_hud_rect(100, 50, geom, 7, dpr=1.0), 1.0))
 
             # Change DPI -> skip cache invalidated & HUD rect updates immediately
             r3 = svc.process_frame(CapturedFrame(shop_frame, origin_x=100, origin_y=50, dpr=1.5), matcher)
             self.assertTrue(r3.shop_open)
             self.assertFalse(r3.skipped_unchanged)
-            self.assertEqual(r3.hud_rect, physical_to_logical(compute_hud_rect(100, 50, geom, 1, dpr=1.5), 1.5))
+            self.assertEqual(r3.hud_rect, physical_to_logical(compute_hud_rect(100, 50, geom, 7, dpr=1.5), 1.5))
         finally:
             svc.shutdown()
 

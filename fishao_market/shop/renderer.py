@@ -1,6 +1,6 @@
 """Offscreen ARGB32 QImage renderer for the passive Fishmarket HUD panel.
 
-Styled to match John's FISHAO shop dialog: sharp 90-degree corners, warm wooden
+Styled to match the FISHAO Fishmarket shop dialog: sharp 90-degree corners, warm wooden
 bevel frame, cream/skin-tone parchment body (#F8F1E0) and high-contrast warm
 brown typography.
 """
@@ -13,7 +13,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QLinearGradient, 
 from .analyzer import HudRow
 from .layout import HUD_FRAME_BORDER, HUD_HEADER_HEIGHT, HUD_VERTICAL_PADDING
 
-# Warm wooden frame & skin/cream shop palette sampled directly from John's dialog.
+# Warm wooden frame & skin/cream shop palette sampled directly from the shop dialog.
 _WOOD_OUTER = QColor(89, 41, 0)         # #592900 crisp dark outer outline
 _WOOD_HIGHLIGHT = QColor(238, 186, 107) # #EEBA6B warm bevel highlight
 _WOOD_TOP = QColor(186, 98, 10)         # #BA620A rich warm wood top

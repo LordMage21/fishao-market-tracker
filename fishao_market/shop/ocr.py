@@ -39,6 +39,7 @@ class RecognizedRow:
     count: int | None
     shiny: bool
     live_price: int | None
+    row_index: int = 0
 
 
 class OcrEngine(Protocol):
@@ -331,8 +332,8 @@ def extract_rows_with_ocr(
         name_texts = texts[: len(rows)]
         price_texts = texts[len(rows) :]
 
-        for row, name_crop, name_text, price_crop, price_text in zip(
-            rows, name_crops, name_texts, price_crops, price_texts
+        for row_index, (row, name_crop, name_text, price_crop, price_text) in enumerate(
+            zip(rows, name_crops, name_texts, price_crops, price_texts)
         ):
             raw_name, count, shiny = parse_name_and_count(name_text)
             fish_id = matcher.match(raw_name)
@@ -350,12 +351,14 @@ def extract_rows_with_ocr(
                     live_price = _extract_price_from_text(box.text)
                     if live_price is not None:
                         break
-            recognized.append(RecognizedRow(row, fish_id, raw_name, count, shiny, live_price))
+            recognized.append(
+                RecognizedRow(row, fish_id, raw_name, count, shiny, live_price, row_index=row_index)
+            )
         return recognized
 
     list_crop = rgb[lb.y:lb.bottom, lb.x:lb.right, :3]
     boxes = ocr.read(list_crop)
-    for row in rows:
+    for row_index, row in enumerate(rows):
         rr = row.row_rect
         row_boxes = [b for b in boxes if rr.y - 4 <= b.center_y <= rr.bottom + 4]
         header_limit = rr.y + rr.height * 0.56
@@ -401,5 +404,7 @@ def extract_rows_with_ocr(
         if live_price is None and row.price_box is not None:
             live_price = _ocr_isolated_price(rgb, geom, row, ocr)
 
-        recognized.append(RecognizedRow(row, fish_id, raw_name, count, shiny, live_price))
+        recognized.append(
+            RecognizedRow(row, fish_id, raw_name, count, shiny, live_price, row_index=row_index)
+        )
     return recognized

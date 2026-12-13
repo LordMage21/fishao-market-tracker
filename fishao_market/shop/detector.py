@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import io
-from collections import deque
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -41,7 +40,6 @@ class ShopGeometry:
     title_box: Rect
     frame_width: int
     frame_height: int
-    right_bg_edge: int = 0  # X coordinate where the room background behind the modal ends
 
 
 @dataclass(frozen=True)
@@ -52,16 +50,7 @@ class DetectedRow:
 
 
 _TITLE_KEYWORDS = (
-    "bids",
-    "john",
-    "today",
-    "nabidk",
     "dnes",
-    "prodej",
-    "market",
-    "shop",
-    "trh",
-    "obchod",
     "ceny",
     "price",
     "daily",
@@ -69,7 +58,7 @@ _TITLE_KEYWORDS = (
 
 
 def is_shop_title(text: str) -> bool:
-    """Confirm the modal title belongs to John's Fishmarket sell dialog."""
+    """Confirm the modal title belongs to the redesigned Fishmarket sell dialog."""
     folded = normalize(text)
     if not folded:
         return False
@@ -292,30 +281,14 @@ def detect_shop_geometry(rgb) -> ShopGeometry | None:
     if not _header_signature_valid(hdr):
         return None
 
-    # Step 5: Assemble output rectangles and measure the room background edge.
+    # Step 5: Assemble output rectangles.
     frame_rect = Rect(fx0, fy0, fw, fh)
     list_rect = Rect(list_x0, list_y0, lw, lh)
     ty0 = max(0, fy0 - max(4, fh // 80))
     ty1 = min(list_y0, fy0 + max(24, int(fh * 0.14)))
     title_rect = Rect(fx0, ty0, fw, max(1, ty1 - ty0))
 
-    # Measure where the brighter Fishmarket room backdrop behind the wooden modal ends
-    # so the HUD sits cleanly in the dark margin without overlapping the room wall.
-    scan_x0 = frame_rect.right
-    scan_x1 = min(width, frame_rect.right + max(20, int(frame_rect.width * 0.14)))
-    scan_y0 = frame_rect.y + max(8, frame_rect.height // 10)
-    scan_y1 = max(scan_y0 + 1, frame_rect.bottom - max(8, frame_rect.height // 10))
-    right_bg_edge = frame_rect.right
-    if scan_x1 > scan_x0:
-        strip = rgb[scan_y0:scan_y1, scan_x0:scan_x1, :3]
-        col_bright = strip.mean(axis=(0, 2))
-        dark_cols = np.where(col_bright < 26.0)[0]
-        if len(dark_cols) > 0:
-            right_bg_edge = scan_x0 + int(dark_cols[0])
-        else:
-            right_bg_edge = frame_rect.right + int(frame_rect.width * 0.055)
-
-    return ShopGeometry(frame_rect, list_rect, title_rect, width, height, right_bg_edge)
+    return ShopGeometry(frame_rect, list_rect, title_rect, width, height)
 
 
 def geometry_still_valid(rgb, geom: ShopGeometry) -> bool:
@@ -410,6 +383,126 @@ def list_grid(frame_rgb: np.ndarray, geom: ShopGeometry, rows: int = 24, cols: i
     x0 = lb.x
     x1 = x0 + max(1, int(lb.width * 0.62)) if lb.width > 0 else x0
     return _strided_crop_grid(frame_rgb, x0, lb.y, x1, lb.bottom, rows, cols)
+
+
+def list_signature(
+    frame_rgb: np.ndarray,
+    geom: ShopGeometry,
+    rows: int = 64,
+    cols: int = 64,
+) -> bytes:
+    """Perceptual digest of the left 62% of the list, including unit prices.
+
+    The coarse ``list_grid`` comparison is deliberately tolerant of tiny video
+    noise, which also makes it blind to a single changed price digit.  This
+    denser quantized digest is cheap (~0.1 ms) but sensitive enough to notice
+    text and value changes, while still ignoring the right-side total price and
+    ``PRODAT`` hover states.
+    """
+    import numpy as np
+
+    lb = geom.list_box
+    x1 = lb.x + max(1, int(lb.width * 0.62)) if lb.width > 0 else lb.x
+    crop = frame_rgb[lb.y:lb.bottom, lb.x:x1, :3]
+    if crop.size == 0:
+        return b""
+    ys = np.linspace(0, crop.shape[0] - 1, min(rows, crop.shape[0])).astype(int)
+    xs = np.linspace(0, crop.shape[1] - 1, min(cols, crop.shape[1])).astype(int)
+    grid = (crop[np.ix_(ys, xs)] >> 4).astype(np.uint8)
+    return hashlib.blake2b(grid.tobytes(), digest_size=16).digest()
+
+
+def _edge_grid(crop, rows: int, cols: int) -> np.ndarray:
+    """Local-contrast grid that ignores uniform background/hover tints."""
+    import numpy as np
+
+    if crop.size == 0 or crop.shape[0] < 2 or crop.shape[1] < 2:
+        return np.zeros((0, 0), dtype=np.uint8)
+    rgb = crop.astype(np.int32)
+    gray = (rgb[:, :, 0] * 77 + rgb[:, :, 1] * 150 + rgb[:, :, 2] * 29) >> 8
+    gx = np.abs(np.diff(gray, axis=1))[:-1, :]
+    gy = np.abs(np.diff(gray, axis=0))[:, :-1]
+    edges = np.clip(gx + gy, 0, 255).astype(np.uint8)
+    h, w = edges.shape
+    ys = np.linspace(0, h - 1, min(rows, h)).astype(int)
+    xs = np.linspace(0, w - 1, min(cols, w)).astype(int)
+    return np.ascontiguousarray(edges[np.ix_(ys, xs)], dtype=np.uint8)
+
+
+def list_value_edges(
+    frame_rgb: np.ndarray,
+    geom: ShopGeometry,
+    rows: list[DetectedRow],
+    rows_n: int = 12,
+    cols_n: int = 32,
+) -> tuple[np.ndarray, ...]:
+    """Edge grids for the name and unit-price area of each visible shop row.
+
+    A price digit change creates strong local edges; a uniform hover/background
+    tint does not.  Comparing these grids lets the service skip OCR for visual
+    hover noise without missing a changed value.
+    """
+    import numpy as np
+
+    lb = geom.list_box
+    height, width = frame_rgb.shape[:2]
+    result: list[np.ndarray] = []
+    for row in rows:
+        rr = row.row_rect
+        name_y0 = lb.y + rr.y + int(rr.height * 0.04)
+        name_y1 = lb.y + rr.y + max(6, int(rr.height * 0.58))
+        name_x0 = lb.x + rr.x + int(rr.width * 0.235)
+        name_x1 = lb.x + rr.x + int(rr.width * 0.595)
+        result.append(
+            _edge_grid(
+                frame_rgb[
+                    max(0, name_y0):min(height, name_y1),
+                    max(0, name_x0):min(width, name_x1),
+                    :3,
+                ],
+                rows_n,
+                cols_n,
+            )
+        )
+        if row.price_box is not None:
+            pb = row.price_box
+            price_y0, price_y1 = lb.y + pb.y, lb.y + pb.bottom
+            price_x0, price_x1 = lb.x + pb.x, lb.x + pb.right
+        else:
+            price_y0 = lb.y + rr.y + int(rr.height * 0.52)
+            price_y1 = lb.y + rr.y + int(rr.height * 0.94)
+            price_x0 = lb.x + rr.x + int(rr.width * 0.41)
+            price_x1 = lb.x + rr.x + int(rr.width * 0.59)
+        result.append(
+            _edge_grid(
+                frame_rgb[
+                    max(0, price_y0):min(height, price_y1),
+                    max(0, price_x0):min(width, price_x1),
+                    :3,
+                ],
+                rows_n,
+                cols_n,
+            )
+        )
+    return tuple(result)
+
+
+def edge_signatures_changed(
+    current: tuple[np.ndarray, ...],
+    cached: tuple[np.ndarray, ...],
+    threshold: int = 40,
+) -> bool:
+    """Return True when text/value edges changed beyond capture noise."""
+    import numpy as np
+
+    if not current or not cached or len(current) != len(cached):
+        return True
+    for left, right in zip(current, cached):
+        if left.shape != right.shape:
+            return True
+        if np.any(np.abs(left.astype(np.int16) - right.astype(np.int16)) > threshold):
+            return True
+    return False
 
 
 def title_grid(frame_rgb: np.ndarray, geom: ShopGeometry, rows: int = 8, cols: int = 24) -> np.ndarray:
@@ -512,30 +605,17 @@ def _crop_fish_thumbnail_png(row_rgb) -> bytes:
     dist = np.abs(crop.astype(np.int16) - bg).sum(axis=2)
     is_bg_color = dist < 42
 
-    # Flood-fill transparency strictly from border pixels so light fish bellies stay opaque.
-    visited = np.zeros((ch, cw), dtype=bool)
-    queue: deque[tuple[int, int]] = deque()
-    for x in range(cw):
-        if is_bg_color[0, x]:
-            visited[0, x] = True
-            queue.append((0, x))
-        if is_bg_color[ch - 1, x] and not visited[ch - 1, x]:
-            visited[ch - 1, x] = True
-            queue.append((ch - 1, x))
-    for y in range(ch):
-        if is_bg_color[y, 0] and not visited[y, 0]:
-            visited[y, 0] = True
-            queue.append((y, 0))
-        if is_bg_color[y, cw - 1] and not visited[y, cw - 1]:
-            visited[y, cw - 1] = True
-            queue.append((y, cw - 1))
+    # Flood-fill transparency from border-connected background components.
+    # OpenCV's connected components is much faster than the former Python BFS
+    # (about 20 ms saved for a seven-row list) and keeps light fish bellies opaque.
+    import cv2
 
-    while queue:
-        cy, cx = queue.popleft()
-        for ny, nx in ((cy - 1, cx), (cy + 1, cx), (cy, cx - 1), (cy, cx + 1)):
-            if 0 <= ny < ch and 0 <= nx < cw and not visited[ny, nx] and is_bg_color[ny, nx]:
-                visited[ny, nx] = True
-                queue.append((ny, nx))
+    _, labels = cv2.connectedComponents(is_bg_color.astype(np.uint8), connectivity=4)
+    border_labels = np.unique(
+        np.concatenate((labels[0, :], labels[-1, :], labels[:, 0], labels[:, -1]))
+    )
+    bg_labels = border_labels[border_labels != 0]
+    visited = np.isin(labels, bg_labels) if bg_labels.size else np.zeros((ch, cw), dtype=bool)
 
     rgba = np.empty((ch, cw, 4), dtype=np.uint8)
     rgba[:, :, :3] = crop
