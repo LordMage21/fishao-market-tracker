@@ -7,13 +7,61 @@ ApplicationWindow {
     id: window
     // Context properties are not visible as bare names inside child object scopes.
     readonly property var ctrl: market
+    property var cachedWords: ({})
+    onCtrlChanged: { if (ctrl && ctrl.words) cachedWords = ctrl.words }
+    Component.onCompleted: { if (ctrl && ctrl.words) cachedWords = ctrl.words }
+    readonly property var w: ctrl ? ctrl.words : cachedWords
+    // Cached words keep every `w.*` binding evaluable during engine teardown,
+    // when the `market` context property has already been cleared to null.
+    QtObject {
+        id: fallbackHud
+        property bool enabled: false
+        property bool scanning: false
+        property bool shopOpen: false
+        property bool useQmlWindow: true
+        property bool overlaySuppressed: false
+        property int hudOpacity: 100
+        property int hudX: 0
+        property int hudY: 0
+        property int hudWidth: 400
+        property int hudHeight: 360
+        property string buttonText: ""
+        property string hotkeyText: ""
+        property string statusText: ""
+        property string diagnosticsText: ""
+        property string hudStyle: "side_panel"
+        property var rows: []
+        property var headers: ({})
+        function toggle() {}
+        function attachNativeWindow(w) {}
+    }
+    readonly property var hud: ctrl ? ctrl.shopHud : fallbackHud
+    readonly property var cat: ctrl ? ctrl.catalog : null
+    readonly property var stats: ctrl ? ctrl.detailStats : ({})
+    readonly property int marketDetailId: ctrl ? ctrl.detailId : -1
+    readonly property string marketFishName: ctrl ? ctrl.fishName : ""
+    readonly property string marketOtherName: ctrl ? ctrl.otherName : ""
+    readonly property bool marketReady: ctrl ? ctrl.ready : false
+    readonly property bool marketBusy: ctrl ? ctrl.busy : false
+    readonly property bool marketFailed: ctrl ? ctrl.failed : false
+    readonly property string marketStatus: ctrl ? ctrl.status : ""
+    readonly property string marketSourceLine: ctrl ? ctrl.sourceLine : ""
+    readonly property int marketSelectedId: ctrl ? ctrl.selectedId : -1
+    readonly property int marketVariant: ctrl ? ctrl.variant : 0
+    readonly property string marketLanguage: ctrl ? ctrl.language : "cs"
+    readonly property int marketWikiCooldown: ctrl ? ctrl.wikiCooldown : 0
+    readonly property int marketTrackerCooldown: ctrl ? ctrl.trackerCooldown : 0
+    readonly property var marketExceptions: ctrl ? ctrl.estimateExceptions : []
+    readonly property var marketExceptionOptions: ctrl ? ctrl.exceptionFishOptions : []
+    readonly property var marketCustomConfig: ctrl ? ctrl.customConfig : ({})
+    readonly property var marketCustomDefaults: ctrl ? ctrl.customDefaults : ({})
     width: Screen.desktopAvailableWidth > 0 ? Math.min(1180, Math.max(640, Screen.desktopAvailableWidth - 16)) : 1180
     height: Screen.desktopAvailableHeight > 0 ? Math.min(720, Math.max(420, Screen.desktopAvailableHeight - 16)) : 720
     minimumWidth: Screen.desktopAvailableWidth > 0 ? Math.min(900, Math.max(600, Screen.desktopAvailableWidth - 16)) : 900
     minimumHeight: Screen.desktopAvailableHeight > 0 ? Math.min(540, Math.max(380, Screen.desktopAvailableHeight - 16)) : 540
     visible: true
-    title: market.detailId >= 0
-           ? "#" + market.detailId + "  " + market.fishName + " — FISHAO Market"
+    title: window.marketDetailId >= 0
+           ? "#" + window.marketDetailId + "  " + window.marketFishName + " — FISHAO Market"
            : "FISHAO Market"
     color: Theme.ground
 
@@ -45,12 +93,40 @@ ApplicationWindow {
     function focusSearch() {
         catalog.focusSearch()
     }
+    function anyModalDialogOpen() {
+        return settingsDialog.visible || manualDialog.visible || customDialog.visible
+            || exceptionsDialog.visible || exceptionEditor.visible || syncDialog.visible
+            || trackerDialog.visible || confirmRestore.visible
+    }
+    function handleEscape() {
+        if (window.anyModalDialogOpen())
+            return
+        if (window.marketDetailId >= 0) {
+            if (window.ctrl) window.ctrl.closeDetail()
+        } else if (catalog.searchText && catalog.searchText.length > 0) {
+            catalog.clearSearch()
+        }
+    }
+    function handleSearchShortcut() {
+        if (window.marketDetailId >= 0 && window.ctrl) {
+            window.ctrl.closeDetail()
+            catalog.focusSearch()
+        } else {
+            catalog.focusSearch()
+        }
+    }
+    function handleSettingsShortcut() {
+        if (!window.anyModalDialogOpen())
+            settingsDialog.open()
+    }
 
-    Shortcut { sequence: "Esc"; context: Qt.ApplicationShortcut; onActivated: market.closeDetail() }
-    Shortcut { sequence: "Ctrl+F"; onActivated: window.focusSearch() }
+    Shortcut { objectName: "escapeShortcut"; sequence: "Esc"; context: Qt.ApplicationShortcut; onActivated: window.handleEscape() }
+    Shortcut { objectName: "searchShortcut"; sequence: "Ctrl+F"; onActivated: window.handleSearchShortcut() }
+    Shortcut { objectName: "settingsShortcut"; sequence: "Ctrl+,"; onActivated: window.handleSettingsShortcut() }
 
     Connections {
-        target: market
+        target: window.ctrl
+        function onLanguageChanged() { if (window.ctrl && window.ctrl.words) window.cachedWords = window.ctrl.words }
         function onDetailClosed() {
             catalog.restoreAnchor(catalog.returnAnchor)
             catalog.returnAnchor = null
@@ -81,80 +157,80 @@ ApplicationWindow {
                     color: Theme.headerInk; font.pixelSize: 21; font.weight: Font.DemiBold
                 }
                 Label {
-                    text: market.words.subtitle
+                    text: window.w.subtitle
                     color: Theme.headerMuted; font.pixelSize: 12
                 }
             }
             Label {
-                text: market.words.local
+                text: window.w.local
                 color: Theme.headerAccent; font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
             }
             Item { Layout.fillWidth: true }
             ActionButton {
                 id: hudToggle
                 objectName: "hudToggle"
-                text: market.shopHud.buttonText
-                hint: market.words.hud_button_hint.replace("{hotkey}", market.shopHud.hotkeyText)
-                onDark: Theme.headerOnDark && !market.shopHud.enabled
-                primary: market.shopHud.scanning
-                enabled: market.ready
-                onClicked: market.shopHud.toggle()
+                text: window.hud.buttonText
+                hint: (window.w.hud_button_hint || "").replace("{hotkey}", window.hud.hotkeyText)
+                onDark: Theme.headerOnDark && !window.hud.enabled
+                primary: window.hud.scanning
+                enabled: window.marketReady
+                onClicked: window.hud.toggle()
             }
             Rectangle {
                 id: hudHotkeyBadge
                 objectName: "hudHotkeyBadge"
-                visible: market.shopHud.hotkeyText.length > 0
+                visible: window.hud.hotkeyText.length > 0
                 Layout.alignment: Qt.AlignVCenter
                 implicitHeight: 28
                 implicitWidth: hotkeyLabel.implicitWidth + 18
                 radius: 6
-                color: market.shopHud.scanning ? Theme.teal : (market.shopHud.enabled ? Theme.headerBadgeActiveBg : Theme.headerBadgeBg)
+                color: window.hud.scanning ? Theme.teal : (window.hud.enabled ? Theme.headerBadgeActiveBg : Theme.headerBadgeBg)
                 border.width: 1
-                border.color: market.shopHud.enabled ? Theme.headerBadgeBorder : Theme.headerButtonBorder
+                border.color: window.hud.enabled ? Theme.headerBadgeBorder : Theme.headerButtonBorder
                 Accessible.role: Accessible.StaticText
-                Accessible.name: (market.words.hud_shortcut_hint || "").replace("{hotkey}", market.shopHud.hotkeyText)
+                Accessible.name: (window.w.hud_shortcut_hint || "").replace("{hotkey}", window.hud.hotkeyText)
                 Label {
                     id: hotkeyLabel
                     anchors.centerIn: parent
-                    text: market.shopHud.hotkeyText
-                    color: market.shopHud.scanning ? Theme.primaryText : Theme.headerBadgeText
+                    text: window.hud.hotkeyText
+                    color: window.hud.scanning ? Theme.primaryText : Theme.headerBadgeText
                     font.pixelSize: 12
                     font.bold: true
                 }
                 HoverHandler { id: hotkeyHover }
                 ToolTip.visible: hotkeyHover.hovered
                 ToolTip.delay: 400
-                ToolTip.text: (market.words.hud_shortcut_hint || "").replace("{hotkey}", market.shopHud.hotkeyText)
+                ToolTip.text: (window.w.hud_shortcut_hint || "").replace("{hotkey}", window.hud.hotkeyText)
             }
             ActionButton {
-                text: market.words.data_menu + "  ▾"
+                text: window.w.data_menu + "  ▾"
                 onDark: Theme.headerOnDark
-                enabled: market.ready && !market.busy
+                enabled: window.marketReady && !window.marketBusy
                 onClicked: dataMenu.popup()
             }
             Menu {
                 id: dataMenu
                 y: window.header.height
-                MenuItem { text: market.words.export; onTriggered: exportDialog.open() }
-                MenuItem { text: market.words.restore; onTriggered: restoreDialog.open() }
+                MenuItem { text: window.w.export; onTriggered: exportDialog.open() }
+                MenuItem { text: window.w.restore; onTriggered: restoreDialog.open() }
                 MenuSeparator {}
-                MenuItem { text: market.words.tracker_csv; onTriggered: csvDialog.open() }
+                MenuItem { text: window.w.tracker_csv; onTriggered: csvDialog.open() }
                 MenuItem {
                     objectName: "trackerOpen"
-                    text: market.words.tracker_open
-                    enabled: market.ready && !market.busy
+                    text: window.w.tracker_open
+                    enabled: window.marketReady && !window.marketBusy
                     onTriggered: trackerDialog.open()
                 }
                 MenuSeparator {}
                 MenuItem {
-                    text: market.words.manual_button
-                    enabled: market.selectedId >= 0
+                    text: window.w.manual_button
+                    enabled: window.marketSelectedId >= 0
                     onTriggered: manualDialog.open()
                 }
                 MenuSeparator {}
                 MenuItem {
-                    text: market.words.sync
-                    enabled: market.ready && !market.busy
+                    text: window.w.sync
+                    enabled: window.marketReady && !window.marketBusy
                     onTriggered: syncDialog.open()
                 }
             }
@@ -212,14 +288,15 @@ ApplicationWindow {
             ComboBox {
                 id: languageBox
                 objectName: "languageBox"
+                Accessible.name: window.w.language_label || "Language"
                 // Keep the currently selected language at the top of the popup.
-                model: market.language === "en" ? ["English", "Čeština"] : ["Čeština", "English"]
+                model: window.marketLanguage === "en" ? ["English", "Čeština"] : ["Čeština", "English"]
                 currentIndex: 0
                 implicitWidth: 118
                 onActivated: index => {
                     if (index === 0)
                         return
-                    market.setLanguage(market.language === "en" ? "cs" : "en")
+                    market.setLanguage(window.marketLanguage === "en" ? "cs" : "en")
                 }
             }
         }
@@ -235,7 +312,7 @@ ApplicationWindow {
             CatalogPane {
                 id: catalog
                 anchors.fill: parent
-                visible: market.detailId < 0
+                visible: window.marketDetailId < 0
                 market: window.ctrl
                 onCustomEstimateRequested: customDialog.open()
             }
@@ -243,7 +320,7 @@ ApplicationWindow {
             DetailPane {
                 id: detailPage
                 anchors.fill: parent
-                visible: market.detailId >= 0
+                visible: window.marketDetailId >= 0
                 market: window.ctrl
             }
         }
@@ -258,22 +335,27 @@ ApplicationWindow {
             spacing: 14
             Label {
                 Layout.fillWidth: true
-                text: market.status
-                color: market.failed ? Theme.danger : Theme.muted
+                text: window.marketStatus
+                color: window.marketFailed ? Theme.danger : Theme.muted
                 font.pixelSize: 12
                 elide: Text.ElideRight
             }
             Label {
                 objectName: "hudStatusLabel"
-                visible: market.shopHud.enabled || market.shopHud.statusText.indexOf(":") >= 0
-                text: market.shopHud.statusText
-                color: market.shopHud.shopOpen ? Theme.up
-                     : market.shopHud.scanning ? Theme.teal : Theme.muted
+                visible: window.hud.enabled || window.hud.scanning
+                text: {
+                    var status = window.hud.statusText || ""
+                    var diag = window.hud.diagnosticsText || ""
+                    return diag && diag !== status ? status + " · " + diag : status
+                }
+                color: window.hud.shopOpen ? Theme.up
+                     : window.hud.scanning ? Theme.teal : Theme.muted
+                Accessible.name: window.w.hud_status_label || "Game HUD status"
                 font.pixelSize: 12
                 font.weight: Font.Medium
             }
             Label {
-                text: market.sourceLine
+                text: window.marketSourceLine
                 color: Theme.muted
                 font.pixelSize: 12
             }
@@ -284,36 +366,37 @@ ApplicationWindow {
         id: exportDialog
         fileMode: FileDialog.SaveFile
         defaultSuffix: ".json"
-        nameFilters: [market.words.backups + " (*.json)"]
+        nameFilters: [window.w.backups + " (*.json)"]
         onAccepted: market.fileAction("export", selectedFile)
     }
     FileDialog {
         id: restoreDialog
         fileMode: FileDialog.OpenFile
-        nameFilters: [market.words.backups + " (*.json)"]
+        nameFilters: [window.w.backups + " (*.json)"]
         property url chosen: ""
         onAccepted: { chosen = selectedFile; confirmRestore.open() }
     }
     FileDialog {
         id: csvDialog
         fileMode: FileDialog.OpenFile
-        nameFilters: [market.words.tracker_csv_type + " (*.csv)"]
+        nameFilters: [window.w.tracker_csv_type + " (*.csv)"]
         onAccepted: market.fileAction("csv", selectedFile)
     }
 
     Dialog {
         id: confirmRestore
-        title: market.words.restore_title
+        title: window.w.restore_title
         modal: true
+        width: 400
         anchors.centerIn: Overlay.overlay
         standardButtons: Dialog.Yes | Dialog.No
         onAccepted: market.fileAction("restore", restoreDialog.chosen)
-        Label { text: market.words.restore_confirm; wrapMode: Text.Wrap; width: 360 }
+        Label { text: window.w.restore_confirm; wrapMode: Text.Wrap; width: 360 }
     }
 
     Dialog {
         id: manualDialog
-        title: market.words.manual_title
+        title: window.w.manual_title
         modal: true
         width: 400
         anchors.centerIn: Overlay.overlay
@@ -326,28 +409,28 @@ ApplicationWindow {
         ColumnLayout {
             anchors.fill: parent; spacing: 8
             Label {
-                text: "#" + market.selectedId + "  " + market.fishName
-                    + " · " + (market.variant === 0 ? market.words.regular : market.words.shiny)
+                text: "#" + window.marketSelectedId + "  " + window.marketFishName
+                    + " · " + (window.marketVariant === 0 ? window.w.regular : window.w.shiny)
                 font.weight: Font.DemiBold; color: Theme.ink
             }
-            Label { text: market.words.manual_day; color: Theme.muted; font.pixelSize: 12 }
+            Label { text: window.w.manual_day; color: Theme.muted; font.pixelSize: 12 }
             TextField { id: dayField; Layout.fillWidth: true; placeholderText: "2026-11-26" }
-            Label { text: market.words.manual_price; color: Theme.muted; font.pixelSize: 12 }
+            Label { text: window.w.manual_price; color: Theme.muted; font.pixelSize: 12 }
             TextField {
                 id: priceField; Layout.fillWidth: true
                 inputMethodHints: Qt.ImhDigitsOnly
                 validator: IntValidator { bottom: 1; top: 1000000000 }
             }
-            CheckBox { id: replaceBox; text: market.words.manual_allow; font.pixelSize: 12 }
+            CheckBox { id: replaceBox; text: window.w.manual_allow; font.pixelSize: 12 }
             RowLayout {
                 Layout.fillWidth: true
                 Item { Layout.fillWidth: true }
                 ActionButton {
-                    text: market.words.save; primary: true
+                    text: window.w.save; primary: true
                     onClicked: { market.manual(dayField.text, priceField.text, replaceBox.checked); manualDialog.close() }
                 }
                 ActionButton {
-                    text: market.words.cancel
+                    text: window.w.cancel
                     onClicked: manualDialog.close()
                 }
             }
@@ -356,7 +439,7 @@ ApplicationWindow {
     Dialog {
         id: customDialog
         objectName: "customDialog"
-        title: market.words.custom_estimate_title
+        title: window.w.custom_estimate_title
         modal: true
         width: 470
         anchors.centerIn: Overlay.overlay
@@ -376,63 +459,63 @@ ApplicationWindow {
             monsterField.text = config["monster_factor"].toString()
         }
         onOpened: {
-            load(market.customConfig)
+            load(window.marketCustomConfig)
             resetNote.visible = false
         }
         ColumnLayout {
             anchors.fill: parent; spacing: 8
             Label {
                 Layout.fillWidth: true
-                text: market.words.custom_note
+                text: window.w.custom_note
                 color: Theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap
             }
             Label {
                 id: resetNote
                 Layout.fillWidth: true
                 visible: false
-                text: market.words.custom_restored
+                text: window.w.custom_restored
                 color: Theme.teal; font.pixelSize: 12; font.weight: Font.DemiBold
             }
             GridLayout {
                 Layout.fillWidth: true
                 columns: 2; columnSpacing: 12; rowSpacing: 6
-                Label { text: market.words.custom_factor }
+                Label { text: window.w.custom_factor }
                 TextField {
                     id: factorField; objectName: "customFactor"
                     Layout.fillWidth: true
                     validator: DoubleValidator { bottom: 0.0001; top: 1000000000 }
                 }
-                Label { text: market.words.custom_base.replace("{stars}", "1") }
+                Label { text: (window.w.custom_base || "").replace("{stars}", "1") }
                 TextField {
                     id: base1Field; Layout.fillWidth: true
                     validator: DoubleValidator { bottom: 0.0001; top: 1000000000 }
                 }
-                Label { text: market.words.custom_base.replace("{stars}", "2") }
+                Label { text: (window.w.custom_base || "").replace("{stars}", "2") }
                 TextField {
                     id: base2Field; Layout.fillWidth: true
                     validator: DoubleValidator { bottom: 0.0001; top: 1000000000 }
                 }
-                Label { text: market.words.custom_base.replace("{stars}", "3") }
+                Label { text: (window.w.custom_base || "").replace("{stars}", "3") }
                 TextField {
                     id: base3Field; Layout.fillWidth: true
                     validator: DoubleValidator { bottom: 0.0001; top: 1000000000 }
                 }
-                Label { text: market.words.custom_base.replace("{stars}", "4") }
+                Label { text: (window.w.custom_base || "").replace("{stars}", "4") }
                 TextField {
                     id: base4Field; Layout.fillWidth: true
                     validator: DoubleValidator { bottom: 0.0001; top: 1000000000 }
                 }
-                Label { text: market.words.custom_base.replace("{stars}", "5") }
+                Label { text: (window.w.custom_base || "").replace("{stars}", "5") }
                 TextField {
                     id: base5Field; Layout.fillWidth: true
                     validator: DoubleValidator { bottom: 0.0001; top: 1000000000 }
                 }
-                Label { text: market.words.custom_level_step }
+                Label { text: window.w.custom_level_step }
                 TextField {
                     id: stepField; Layout.fillWidth: true
                     validator: DoubleValidator { bottom: 0.0001; top: 1000000000 }
                 }
-                Label { text: market.words.custom_range }
+                Label { text: window.w.custom_range }
                 TextField {
                     id: rangeField; Layout.fillWidth: true
                     validator: DoubleValidator { bottom: 1; top: 1000 }
@@ -442,13 +525,13 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 12
                 }
-                Label { text: market.words.custom_shiny_factor }
+                Label { text: window.w.custom_shiny_factor }
                 TextField {
                     id: shinyField; objectName: "customShinyFactor"
                     Layout.fillWidth: true
                     validator: DoubleValidator { bottom: 1; top: 1000 }
                 }
-                Label { text: market.words.custom_monster_factor }
+                Label { text: window.w.custom_monster_factor }
                 TextField {
                     id: monsterField; objectName: "customMonsterFactor"
                     Layout.fillWidth: true
@@ -459,25 +542,25 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 ActionButton {
                     objectName: "customReset"
-                    text: market.words.reset_default
+                    text: window.w.reset_default
                     onClicked: {
                         market.resetCustomEstimate()
-                        customDialog.load(market.customDefaults)
+                        customDialog.load(window.marketCustomDefaults)
                         resetNote.visible = true
                     }
                 }
                 ActionButton {
                     objectName: "exceptionsManage"
-                    text: market.words.exception_manage
+                    text: window.w.exception_manage
                     onClicked: exceptionsDialog.open()
                 }
                 Item { Layout.fillWidth: true }
                 ActionButton {
-                    text: market.words.cancel
+                    text: window.w.cancel
                     onClicked: customDialog.close()
                 }
                 ActionButton {
-                    text: market.words.save; primary: true
+                    text: window.w.save; primary: true
                     onClicked: {
                         if (market.saveCustomEstimate(
                                 customDialog.number(factorField),
@@ -501,7 +584,7 @@ ApplicationWindow {
     Dialog {
         id: exceptionsDialog
         objectName: "exceptionsDialog"
-        title: market.words.exception_title
+        title: window.w.exception_title
         modal: true
         width: 720
         height: 520
@@ -514,14 +597,14 @@ ApplicationWindow {
                 spacing: 10
                 Label {
                     Layout.fillWidth: true
-                    text: market.words.exception_note
+                    text: window.w.exception_note
                     color: Theme.muted
                     font.pixelSize: 12
                     wrapMode: Text.Wrap
                 }
                 ActionButton {
                     objectName: "exceptionAdd"
-                    text: market.words.exception_add
+                    text: window.w.exception_add
                     primary: true
                     onClicked: exceptionEditor.openFor(-1)
                 }
@@ -536,7 +619,7 @@ ApplicationWindow {
                     anchors.fill: parent
                     anchors.margins: 6
                     clip: true
-                    model: market.estimateExceptions
+                    model: window.marketExceptions
                     delegate: RowLayout {
                         width: ListView.view.width
                         spacing: 8
@@ -565,18 +648,18 @@ ApplicationWindow {
                             }
                         }
                         Label {
-                            text: modelData.custom ? market.words.exception_custom
-                                  : modelData.builtin ? market.words.exception_system : ""
+                            text: modelData.custom ? window.w.exception_custom
+                                  : modelData.builtin ? window.w.exception_system : ""
                             color: modelData.custom ? Theme.blue : Theme.violet
                             font.pixelSize: 11
                             font.weight: Font.DemiBold
                         }
                         ActionButton {
-                            text: market.words.exception_edit
+                            text: window.w.exception_edit
                             onClicked: exceptionEditor.openFor(modelData.fishId)
                         }
                         ActionButton {
-                            text: modelData.builtin ? market.words.exception_reset : market.words.exception_delete
+                            text: modelData.builtin ? window.w.exception_reset : window.w.exception_delete
                             visible: modelData.custom
                             onClicked: market.deleteEstimateException(modelData.fishId)
                         }
@@ -586,14 +669,14 @@ ApplicationWindow {
             Label {
                 Layout.fillWidth: true
                 visible: exceptionList.count === 0
-                text: market.words.exception_empty
+                text: window.w.exception_empty
                 color: Theme.muted
             }
             RowLayout {
                 Layout.fillWidth: true
                 Item { Layout.fillWidth: true }
                 ActionButton {
-                    text: market.words.close
+                    text: window.w.close
                     onClicked: exceptionsDialog.close()
                 }
             }
@@ -603,7 +686,7 @@ ApplicationWindow {
     Dialog {
         id: exceptionEditor
         objectName: "exceptionEditor"
-        title: market.words.exception_title
+        title: window.w.exception_title
         modal: true
         width: exceptionEditor.fishId < 0 ? 620 : 840
         height: exceptionEditor.fishId < 0 ? 240 : 640
@@ -612,7 +695,7 @@ ApplicationWindow {
         anchors.centerIn: Overlay.overlay
         property int fishId: -1
         property var info: ({})
-        property var words: market.words
+        property var words: window.w
         property bool loading: false
         property bool choosing: false
         property string selectedLabel: ""
@@ -659,7 +742,7 @@ ApplicationWindow {
             exPreviewAfterShiny.text = words.shiny + ": " + preview.shinyAfter
         }
         function setBaseDefault() {
-            var base = market.customConfig.base[ratingValue - 1]
+            var base = window.marketCustomConfig.base[ratingValue - 1]
             exBaseField.setDefault(fmt(base), defaultText(fmt(base)))
         }
         function chooseRating(value) {
@@ -761,7 +844,7 @@ ApplicationWindow {
                     font.pixelSize: 14
                     color: Theme.ink
                     readOnly: !exceptionEditor.choosing
-                    placeholderText: market.words.exception_search
+                    placeholderText: window.w.exception_search
                     placeholderTextColor: Theme.muted
                     selectByMouse: true
                     background: Rectangle {
@@ -811,7 +894,7 @@ ApplicationWindow {
                 contentItem: ListView {
                     id: fishList
                     clip: true
-                    model: market.exceptionFishOptions
+                    model: window.marketExceptionOptions
                     delegate: Item {
                         property bool match: exFishField.text.length === 0 ||
                             modelData.search.indexOf(exceptionEditor.norm(exFishField.text).replace("#", "")) >= 0
@@ -830,8 +913,8 @@ ApplicationWindow {
                                 elide: Text.ElideRight
                             }
                             Label {
-                                text: modelData.builtin ? market.words.exception_system
-                                      : modelData.custom ? market.words.exception_custom : ""
+                                text: modelData.builtin ? window.w.exception_system
+                                      : modelData.custom ? window.w.exception_custom : ""
                                 color: modelData.builtin ? Theme.violet : Theme.blue
                                 font.pixelSize: 11
                                 font.weight: Font.DemiBold
@@ -869,7 +952,7 @@ ApplicationWindow {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 4
-                        Label { text: market.words.exception_rating; color: Theme.muted; font.pixelSize: 13 }
+                        Label { text: window.w.exception_rating; color: Theme.muted; font.pixelSize: 13 }
                         RowLayout {
                             spacing: 6
                             EditableStars {
@@ -903,7 +986,7 @@ ApplicationWindow {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 4
-                        Label { text: market.words.exception_base_field; color: Theme.muted; font.pixelSize: 13 }
+                        Label { text: window.w.exception_base_field; color: Theme.muted; font.pixelSize: 13 }
                         EstimateValueField {
                             id: exBaseField
                             Layout.fillWidth: true
@@ -916,7 +999,7 @@ ApplicationWindow {
                     id: exBaseLinkNote
                     Layout.fillWidth: true
                     visible: !exBaseField.inherited
-                    text: market.words.exception_unlinked
+                    text: window.w.exception_unlinked
                     color: Theme.blue
                     font.pixelSize: 12
                     wrapMode: Text.Wrap
@@ -927,7 +1010,7 @@ ApplicationWindow {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 4
-                        Label { text: market.words.exception_factor; color: Theme.muted; font.pixelSize: 13 }
+                        Label { text: window.w.exception_factor; color: Theme.muted; font.pixelSize: 13 }
                         EstimateValueField {
                             id: exFactorField
                             Layout.fillWidth: true
@@ -938,7 +1021,7 @@ ApplicationWindow {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 4
-                        Label { text: market.words.exception_level_field; color: Theme.muted; font.pixelSize: 13 }
+                        Label { text: window.w.exception_level_field; color: Theme.muted; font.pixelSize: 13 }
                         EstimateValueField {
                             id: exLevelField
                             Layout.fillWidth: true
@@ -949,7 +1032,7 @@ ApplicationWindow {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 4
-                        Label { text: market.words.exception_baits; color: Theme.muted; font.pixelSize: 13 }
+                        Label { text: window.w.exception_baits; color: Theme.muted; font.pixelSize: 13 }
                         EstimateValueField {
                             id: exBaitsField
                             Layout.fillWidth: true
@@ -964,7 +1047,7 @@ ApplicationWindow {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 4
-                        Label { text: market.words.exception_range_field; color: Theme.muted; font.pixelSize: 13 }
+                        Label { text: window.w.exception_range_field; color: Theme.muted; font.pixelSize: 13 }
                         EstimateValueField {
                             id: exRangeField
                             Layout.fillWidth: true
@@ -975,7 +1058,7 @@ ApplicationWindow {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 4
-                        Label { text: market.words.exception_shiny_field; color: Theme.muted; font.pixelSize: 13 }
+                        Label { text: window.w.exception_shiny_field; color: Theme.muted; font.pixelSize: 13 }
                         EstimateValueField {
                             id: exShinyField
                             Layout.fillWidth: true
@@ -987,12 +1070,12 @@ ApplicationWindow {
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 4
-                    Label { text: market.words.exception_description; color: Theme.muted; font.pixelSize: 13 }
+                    Label { text: window.w.exception_description; color: Theme.muted; font.pixelSize: 13 }
                     TextArea {
                         id: exDescriptionField
                         Layout.fillWidth: true
                         Layout.preferredHeight: 54
-                        placeholderText: market.words.exception_description_hint
+                        placeholderText: window.w.exception_description_hint
                         wrapMode: TextArea.Wrap
                         font.pixelSize: 13
                         onTextChanged: exceptionEditor.changed()
@@ -1013,7 +1096,7 @@ ApplicationWindow {
                             anchors.margins: 10
                             spacing: 2
                             Label {
-                                text: market.words.exception_preview_before
+                                text: window.w.exception_preview_before
                                 color: Theme.muted
                                 font.pixelSize: 12
                                 font.weight: Font.DemiBold
@@ -1044,7 +1127,7 @@ ApplicationWindow {
                             anchors.margins: 10
                             spacing: 2
                             Label {
-                                text: market.words.exception_preview_after
+                                text: window.w.exception_preview_after
                                 color: Theme.teal
                                 font.pixelSize: 12
                                 font.weight: Font.DemiBold
@@ -1070,7 +1153,7 @@ ApplicationWindow {
                 ActionButton {
                     id: exDeleteUser
                     objectName: "exceptionDelete"
-                    text: market.words.exception_delete
+                    text: window.w.exception_delete
                     visible: false
                     onClicked: {
                         market.deleteEstimateException(exceptionEditor.fishId)
@@ -1079,12 +1162,12 @@ ApplicationWindow {
                 }
                 Item { Layout.fillWidth: true }
                 ActionButton {
-                    text: market.words.cancel
+                    text: window.w.cancel
                     onClicked: exceptionEditor.close()
                 }
                 ActionButton {
                     objectName: "exceptionSave"
-                    text: market.words.save
+                    text: window.w.save
                     primary: true
                     enabled: exceptionEditor.fishId >= 0
                     onClicked: {
@@ -1099,7 +1182,7 @@ ApplicationWindow {
     Dialog {
         id: syncDialog
         objectName: "syncDialog"
-        title: market.words.sync_title
+        title: window.w.sync_title
         modal: true
         width: 440
         anchors.centerIn: Overlay.overlay
@@ -1107,41 +1190,41 @@ ApplicationWindow {
             anchors.fill: parent; spacing: 8
             Label {
                 Layout.fillWidth: true
-                text: market.words.sync_note
+                text: window.w.sync_note
                 color: Theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap
             }
             CheckBox {
                 id: syncNewFish
                 objectName: "syncNewFish"
-                text: market.words.sync_new_fish
+                text: window.w.sync_new_fish
                 checked: true
             }
             CheckBox {
                 id: syncUpdateFish
                 objectName: "syncUpdateFish"
-                text: market.words.sync_update_fish
+                text: window.w.sync_update_fish
                 checked: false
             }
             Label {
                 objectName: "syncCooldown"
                 Layout.fillWidth: true
-                visible: market.wikiCooldown > 0
-                text: market.words.sync_wait.replace("{seconds}", market.wikiCooldown)
+                visible: window.marketWikiCooldown > 0
+                text: (window.w.sync_wait || "").replace("{seconds}", window.marketWikiCooldown)
                 color: Theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap
             }
             RowLayout {
                 Layout.fillWidth: true
                 Item { Layout.fillWidth: true }
                 ActionButton {
-                    text: market.words.cancel
+                    text: window.w.cancel
                     onClicked: syncDialog.close()
                 }
                 ActionButton {
                     objectName: "syncStart"
-                    text: market.words.sync_start
+                    text: window.w.sync_start
                     primary: true
-                    enabled: (syncNewFish.checked || syncUpdateFish.checked) && market.ready
-                             && !market.busy && market.wikiCooldown === 0
+                    enabled: (syncNewFish.checked || syncUpdateFish.checked) && window.marketReady
+                             && !window.marketBusy && window.marketWikiCooldown === 0
                     onClicked: {
                         market.syncCatalog(syncNewFish.checked, syncUpdateFish.checked)
                         syncDialog.close()
@@ -1154,7 +1237,7 @@ ApplicationWindow {
     Dialog {
         id: trackerDialog
         objectName: "trackerDialog"
-        title: market.words.tracker_title
+        title: window.w.tracker_title
         modal: true
         width: 440
         anchors.centerIn: Overlay.overlay
@@ -1162,41 +1245,41 @@ ApplicationWindow {
             anchors.fill: parent; spacing: 8
             Label {
                 Layout.fillWidth: true
-                text: market.words.tracker_note
+                text: window.w.tracker_note
                 color: Theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap
             }
             CheckBox {
                 id: trackerHistory
                 objectName: "trackerHistory"
-                text: market.words.tracker_history
+                text: window.w.tracker_history
                 checked: true
             }
             CheckBox {
                 id: trackerEstimates
                 objectName: "trackerEstimates"
-                text: market.words.tracker_estimates
+                text: window.w.tracker_estimates
                 checked: true
             }
             Label {
                 objectName: "trackerCooldown"
                 Layout.fillWidth: true
-                visible: market.trackerCooldown > 0
-                text: market.words.tracker_wait.replace("{seconds}", market.trackerCooldown)
+                visible: window.marketTrackerCooldown > 0
+                text: (window.w.tracker_wait || "").replace("{seconds}", window.marketTrackerCooldown)
                 color: Theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap
             }
             RowLayout {
                 Layout.fillWidth: true
                 Item { Layout.fillWidth: true }
                 ActionButton {
-                    text: market.words.cancel
+                    text: window.w.cancel
                     onClicked: trackerDialog.close()
                 }
                 ActionButton {
                     objectName: "trackerStart"
-                    text: market.words.tracker_start
+                    text: window.w.tracker_start
                     primary: true
-                    enabled: (trackerHistory.checked || trackerEstimates.checked) && market.ready
-                             && !market.busy && market.trackerCooldown === 0
+                    enabled: (trackerHistory.checked || trackerEstimates.checked) && window.marketReady
+                             && !window.marketBusy && window.marketTrackerCooldown === 0
                     onClicked: {
                         market.loadTracker(trackerHistory.checked, trackerEstimates.checked)
                         trackerDialog.close()
