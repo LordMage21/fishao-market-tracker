@@ -43,6 +43,9 @@ importovat Python moduly ani přímo otevírat databázi.
 | `status`, `sourceLine` | Textový stav a datum posledních zdrojů. |
 | `shopHud` | Stav HUDu: `enabled` (funkce zapnutá), `scanning` (snímání běží), `shopOpen`, `buttonText`, `hotkeyText` a `statusText`. |
 
+HUD zobrazuje 7 řádků 1:1 s novým obchodem; pokud OCR jednu rybu nerozpozná,
+zůstane na jejím místě prázdný slot, aby se ostatní řádky neposunuly.
+
 ### Akce
 
 | Slot | Význam |
