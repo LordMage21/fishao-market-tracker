@@ -7,7 +7,12 @@ Rectangle {
     objectName: "catalogPane"
     required property var market
     signal customEstimateRequested()
-    readonly property var w: market.words
+    property var cachedWords: ({})
+    readonly property var w: market ? market.words : cachedWords
+    onMarketChanged: { if (market && market.words) cachedWords = market.words }
+    Component.onCompleted: { if (market && market.words) cachedWords = market.words }
+    readonly property var cat: market ? market.catalog : null
+    property alias searchText: search.text
     readonly property bool rangeColumn: width >= 1180
     readonly property bool daysColumn: width >= 1260
     readonly property bool estimateColumn: width >= 820
@@ -22,22 +27,26 @@ Rectangle {
     Accessible.name: w.catalog
 
     function anchor() {
-        if (!list.count) return null
+        if (!market || !list.count) return null
         const top = Math.max(0, list.contentY - list.originY)
         const index = Math.min(list.count - 1, Math.floor(top / rowHeight))
         return { fish: market.catalog.idAt(index), offset: top - index * rowHeight }
     }
     function restoreAnchor(a) {
-        if (!a) return
+        if (!a || !market || !market.catalog) return
         const i = market.catalog.indexOf(a.fish)
         if (i < 0) return
         list.forceLayout()
         list.contentY = list.originY + Math.max(0, Math.min(i * rowHeight + a.offset, list.contentHeight - list.height))
     }
     function openFish(id) {
-        if (id < 0) return
+        if (id < 0 || !market) return
         if (market.detailId < 0) returnAnchor = anchor()
         market.openFish(id)
+    }
+    function clearSearch() {
+        search.clear()
+        search.forceActiveFocus()
     }
     function toneColor(tone) {
         return tone === "up" ? Theme.up : tone === "down" ? Theme.down : Theme.muted
@@ -60,6 +69,7 @@ Rectangle {
         search.selectAll()
     }
     function moveSelection(delta) {
+        if (!market || !market.catalog) return
         const current = market.catalog.indexOf(market.selectedId)
         const next = Math.max(0, Math.min(list.count - 1, current + delta))
         if (next < list.count) {
@@ -68,7 +78,11 @@ Rectangle {
         }
     }
     Connections {
-        target: pane.market.catalog
+        target: pane.market
+        function onLanguageChanged() { if (pane.market && pane.market.words) pane.cachedWords = pane.market.words }
+    }
+    Connections {
+        target: pane.cat
         function onReordering() { pane.savedAnchor = pane.anchor() }
         function onReordered() { pane.restoreAnchor(pane.savedAnchor); pane.savedAnchor = null }
     }
@@ -79,16 +93,16 @@ Rectangle {
         font.pixelSize: 12
         font.weight: Font.DemiBold
         contentItem: Text {
-            text: parent.text + (pane.market.catalog.sortKey === parent.field
-                                ? (pane.market.catalog.descending ? " ↓" : " ↑") : "")
-            color: parent.visualFocus || pane.market.catalog.sortKey === parent.field ? Theme.accent : Theme.muted
+            text: parent.text + (pane.cat && pane.cat.sortKey === parent.field
+                                ? (pane.cat.descending ? " ↓" : " ↑") : "")
+            color: parent.visualFocus || (pane.cat && pane.cat.sortKey === parent.field) ? Theme.accent : Theme.muted
             font: parent.font
             horizontalAlignment: parent.field === "name" || parent.field === "rarity" ? Text.AlignLeft : Text.AlignRight
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
         }
         onClicked: {
-            pane.market.catalog.sortBy(field)
+            if (pane.cat) pane.cat.sortBy(field)
             list.positionViewAtBeginning()
         }
     }
@@ -120,8 +134,8 @@ Rectangle {
                     Layout.alignment: Qt.AlignVCenter
                     Layout.preferredWidth: 168
                     Layout.fillWidth: false
-                    words: pane.w; variant: pane.market.variant
-                    onChosen: value => pane.market.setVariant(value)
+                    words: pane.w; variant: pane.market ? pane.market.variant : 0
+                    onChosen: value => { if (pane.market) pane.market.setVariant(value) }
                 }
                 TextField {
                     id: search; objectName: "catalogSearch"
@@ -142,16 +156,17 @@ Rectangle {
                         border.width: search.activeFocus ? 2 : 1
                     }
                     onTextChanged: {
-                        pane.market.catalog.filter(text)
+                        if (pane.cat) pane.cat.filter(text)
                         list.positionViewAtBeginning()
                     }
                     onAccepted: {
-                        const idx = pane.market.catalog.indexOf(pane.market.selectedId)
-                        pane.openFish(pane.market.catalog.idAt(idx < 0 ? 0 : idx))
+                        if (!pane.cat || !pane.market) return
+                        const idx = pane.cat.indexOf(pane.market.selectedId)
+                        pane.openFish(pane.cat.idAt(idx < 0 ? 0 : idx))
                     }
                     Keys.onDownPressed: { list.forceActiveFocus(); pane.moveSelection(1) }
                     Keys.onEscapePressed: event => {
-                        if (pane.market.detailId >= 0) pane.market.closeDetail()
+                        if (pane.market && pane.market.detailId >= 0) pane.market.closeDetail()
                         else search.clear()
                         event.accepted = true
                     }
@@ -170,28 +185,28 @@ Rectangle {
                     spacing: 8
                     ActionButton {
                         objectName: "wikiAction"
-                        text: pane.market.wikiCooldown > 0
-                              ? pane.w.wiki_wait.replace("{seconds}", pane.market.wikiCooldown)
-                              : pane.w.wiki
-                        hint: pane.market.wikiCooldown > 0
-                              ? pane.w.cooldown_hint.replace("{seconds}", pane.market.wikiCooldown)
+                        text: pane.market && pane.market.wikiCooldown > 0
+                              ? (pane.w.wiki_wait || "").replace("{seconds}", pane.market.wikiCooldown)
+                              : (pane.w.wiki || "")
+                        hint: pane.market && pane.market.wikiCooldown > 0
+                              ? (pane.w.cooldown_hint || "").replace("{seconds}", pane.market.wikiCooldown)
                               : ""
                         primary: true
                         font.pixelSize: 13
                         Layout.preferredWidth: 178
                         Layout.minimumWidth: 140
                         Layout.fillWidth: false
-                        enabled: pane.market.ready && !pane.market.busy && pane.market.wikiCooldown === 0
-                        onClicked: pane.market.updateFrom("wiki")
+                        enabled: pane.market ? (pane.market.ready && !pane.market.busy && pane.market.wikiCooldown === 0) : false
+                        onClicked: if (pane.market) pane.market.updateFrom("wiki")
                     }
                     ActionButton {
                         objectName: "customAction"
-                        text: pane.w.custom_estimate + (pane.market.customModified ? " •" : "")
+                        text: (pane.w.custom_estimate || "") + (pane.market && pane.market.customModified ? " •" : "")
                         font.pixelSize: 13
                         Layout.preferredWidth: 130
                         Layout.minimumWidth: 100
                         Layout.fillWidth: false
-                        enabled: pane.market.ready && !pane.market.busy
+                        enabled: pane.market ? (pane.market.ready && !pane.market.busy) : false
                         onClicked: pane.customEstimateRequested()
                     }
                 }
@@ -232,7 +247,7 @@ Rectangle {
                 Heading { field: "estimate"; text: pane.w.estimate; visible: pane.estimateColumn; Layout.preferredWidth: 113 }
                 Heading {
                     field: "custom"
-                    text: pane.w.custom_estimate + (pane.market.customModified ? " •" : "")
+                    text: (pane.w.custom_estimate || "") + (pane.market && pane.market.customModified ? " •" : "")
                     visible: pane.customColumn
                     Layout.preferredWidth: 113
                 }
@@ -245,14 +260,14 @@ Rectangle {
             ListView {
                 id: list; objectName: "catalogList"
                 anchors.fill: parent; clip: true
-                model: pane.market.catalog
+                model: pane.cat
                 reuseItems: true; currentIndex: -1
                 boundsBehavior: Flickable.StopAtBounds
                 keyNavigationEnabled: false; activeFocusOnTab: true
                 Keys.onDownPressed: pane.moveSelection(1)
                 Keys.onUpPressed: pane.moveSelection(-1)
-                Keys.onReturnPressed: pane.openFish(pane.market.selectedId)
-                Keys.onEnterPressed: pane.openFish(pane.market.selectedId)
+                Keys.onReturnPressed: if (pane.market) pane.openFish(pane.market.selectedId)
+                Keys.onEnterPressed: if (pane.market) pane.openFish(pane.market.selectedId)
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                 delegate: ItemDelegate {
                     id: row
@@ -274,7 +289,7 @@ Rectangle {
                     required property string changeTone
                     required property int days
                     required property string latest
-                    readonly property bool picked: pane.market.selectedId === fishId
+                    readonly property bool picked: pane.market ? pane.market.selectedId === fishId : false
                     width: ListView.view.width; height: pane.rowHeight
                     leftPadding: 16; rightPadding: 22; topPadding: 0; bottomPadding: 0
                     hoverEnabled: true
@@ -341,14 +356,14 @@ Rectangle {
             Label {
                 anchors.centerIn: parent
                 visible: list.count === 0
-                text: pane.market.ready ? pane.w.no_results : pane.w.startup
+                text: pane.market && pane.market.ready ? (pane.w.no_results || "") : (pane.w.startup || "")
                 color: Theme.muted
             }
         }
         Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.line }
         Label {
             Layout.fillWidth: true; Layout.margins: 12
-            text: pane.w.results.replace("{shown}", pane.market.catalog.count).replace("{total}", pane.market.catalog.total)
+            text: (pane.w.results || "").replace("{shown}", pane.cat ? pane.cat.count : 0).replace("{total}", pane.cat ? pane.cat.total : 0)
             color: Theme.muted; font.pixelSize: 13
             elide: Text.ElideRight
         }

@@ -6,13 +6,15 @@ Window {
     id: hudWindow
     objectName: "shopHudWindow"
     required property var market
+    readonly property var w: market ? market.words : ({})
     readonly property var hud: market ? market.shopHud : null
     readonly property int frameBorder: 6
     property int headerHeight: 28
     readonly property string hudStyle: (hud && hud.hudStyle) ? hud.hudStyle : "side_panel"
     readonly property bool isOverlayStyle: hudStyle === "inline_pills" || hudStyle === "corner_gauge" || hudStyle === "floating_tabs"
 
-    visible: hud ? (hud.enabled && hud.shopOpen && hud.useQmlWindow) : false
+    visible: hud ? (hud.enabled && hud.shopOpen && hud.useQmlWindow && !hud.overlaySuppressed) : false
+    opacity: hud ? Math.max(0.3, Math.min(1.0, hud.hudOpacity / 100.0)) : 1.0
     x: hud ? hud.hudX : 0
     y: hud ? hud.hudY : 0
     width: hud ? hud.hudWidth : 400
@@ -46,7 +48,7 @@ Window {
             GradientStop { position: 1.0; color: "#8b4500" }
         }
         Accessible.role: Accessible.Pane
-        Accessible.name: market ? market.words.hud_title : ""
+        Accessible.name: hudWindow.w.hud_title || ""
 
         // Top/left warm bevel highlight
         Rectangle {
@@ -107,7 +109,7 @@ Window {
 
                         Label {
                             Layout.fillWidth: true
-                            text: (hud && hud.headers.fish) || (market ? market.words.hud_col_fish : "")
+                            text: (hud && hud.headers.fish) || (hudWindow.w.hud_col_fish || "")
                             color: "#5e3610"
                             font.pixelSize: headerBar.headerFontSize
                             font.bold: true
@@ -116,7 +118,7 @@ Window {
                         Label {
                             Layout.preferredWidth: innerPanel.minColWidth
                             horizontalAlignment: Text.AlignRight
-                            text: (hud && hud.headers.min) || (market ? market.words.hud_col_min : "")
+                            text: (hud && hud.headers.min) || (hudWindow.w.hud_col_min || "")
                             color: "#5e3610"
                             font.pixelSize: headerBar.headerFontSize
                             font.bold: true
@@ -125,7 +127,7 @@ Window {
                         Label {
                             Layout.preferredWidth: innerPanel.scoreColWidth
                             horizontalAlignment: Text.AlignHCenter
-                            text: (hud && hud.headers.score) || (market ? market.words.hud_col_score : "")
+                            text: (hud && hud.headers.score) || (hudWindow.w.hud_col_score || "")
                             color: "#5e3610"
                             font.pixelSize: headerBar.headerFontSize
                             font.bold: true
@@ -134,7 +136,7 @@ Window {
                         Label {
                             Layout.preferredWidth: innerPanel.maxColWidth
                             horizontalAlignment: Text.AlignRight
-                            text: (hud && hud.headers.max) || (market ? market.words.hud_col_max : "")
+                            text: (hud && hud.headers.max) || (hudWindow.w.hud_col_max || "")
                             color: "#5e3610"
                             font.pixelSize: headerBar.headerFontSize
                             font.bold: true
@@ -272,7 +274,7 @@ Window {
         anchors.fill: parent
         visible: hudWindow.isOverlayStyle
 
-        function formatScore(value, tier, withArrow) {
+        function formatScore(value, tier) {
             if (value === null || value === undefined || isNaN(value)) return ""
             if (value >= 100) return "100%"
             return Math.min(99, Math.round(value)) + "%"
@@ -302,16 +304,17 @@ Window {
                     || (!hasNumericScore && modelData.scoreText && modelData.scoreText !== "—" && modelData.scoreText !== "")
                 readonly property bool hasNumericScore: rawScore !== null && rawScore !== undefined && !isNaN(rawScore) && rawScore >= 0
                 readonly property string tier: modelData.overlayTier ? modelData.overlayTier
-                    : (hasNumericScore ? (rawScore >= 85 ? "high" : (rawScore >= 65 ? "mid" : "low")) : (modelData.scoreTone === "up" ? "high" : "mid"))
+                    : (hasNumericScore ? (rawScore >= 90 ? "high" : (rawScore >= 65 ? "mid" : "low")) : (modelData.scoreTone === "up" ? "high" : "mid"))
                 readonly property string bgColor: tier === "high" ? "#dcfce7" : (tier === "low" ? "#fee2e2" : "#fef3c7")
                 readonly property string borderColor: tier === "high" ? "#16a34a" : (tier === "low" ? "#dc2626" : "#d97706")
                 readonly property string fgColor: tier === "high" ? "#065f46" : (tier === "low" ? "#991b1b" : "#92400e")
                 readonly property string barColor: tier === "high" ? "#10b981" : (tier === "low" ? "#ef4444" : "#f59e0b")
                 readonly property string rangeText: modelData.compactRangeText || ""
-                readonly property string scoreLabel: hasNumericScore ? overlayLayer.formatScore(rawScore, tier, true)
-                    : (modelData.scoreText ? modelData.scoreText : "")
-                readonly property string badgeLabel: hasNumericScore ? overlayLayer.formatScore(rawScore, tier, false)
-                    : (modelData.scoreText ? modelData.scoreText : "")
+                readonly property string shinyPrefix: modelData.shiny === true ? "★ " : ""
+                readonly property string scoreLabel: shinyPrefix + (hasNumericScore ? overlayLayer.formatScore(rawScore, tier)
+                    : (modelData.scoreText ? modelData.scoreText : ""))
+                readonly property string badgeLabel: shinyPrefix + (hasNumericScore ? overlayLayer.formatScore(rawScore, tier)
+                    : (modelData.scoreText ? modelData.scoreText : ""))
                 readonly property int topFontSize: Math.max(10, Math.min(15, Math.round(8.5 + height * 0.095)))
                 readonly property int badgeFontSize: Math.max(9, Math.min(13, Math.round(7.5 + height * 0.085)))
                 readonly property int rangeFontSize: Math.max(10, Math.min(14, Math.round(height * 0.24)))
@@ -371,7 +374,7 @@ Window {
                         width: Math.max(32, Math.round(parent.width * 0.088))
                         height: Math.max(14, Math.round(parent.height * 0.34))
                         radius: Math.max(1, Math.min(4, Math.round(height / 2)))
-                        color: overlayRow.barColor
+                        color: overlayRow.fgColor
                         Label {
                             anchors.fill: parent
                             horizontalAlignment: Text.AlignHCenter
