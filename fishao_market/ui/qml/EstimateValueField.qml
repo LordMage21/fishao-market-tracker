@@ -58,6 +58,12 @@ RowLayout {
             field.color = Theme.ink
             root.changed()
         }
+        background: Rectangle {
+            color: Theme.inputBg
+            radius: 7
+            border.color: field.activeFocus ? Theme.accent : Theme.inputBorder
+            border.width: field.activeFocus ? 2 : 1
+        }
     }
     ToolButton {
         id: resetButton
@@ -73,7 +79,7 @@ RowLayout {
             radius: width / 2
             color: !resetButton.enabled ? "transparent"
                  : resetButton.hovered ? Theme.mint : Theme.paper
-            border.color: resetButton.enabled ? Theme.teal : Theme.line
+            border.color: resetButton.enabled ? Theme.accent : Theme.line
             border.width: 1
         }
     }
