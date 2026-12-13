@@ -6,7 +6,7 @@ Row {
     property int maximum: 5
     property int starSize: 13
     property color filledColor: Theme.gold
-    property color emptyColor: Theme.line
+    property color emptyColor: Theme.starEmpty
     spacing: 1
     Accessible.role: Accessible.StaticText
     Accessible.name: rating + " / " + maximum

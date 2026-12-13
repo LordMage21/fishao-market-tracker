@@ -22,7 +22,7 @@ Rectangle {
         property color valueColor: Theme.ink
         implicitHeight: 62
         radius: 8
-        color: "#f7faf9"
+        color: Theme.surface
         border.color: Theme.line
         Accessible.name: metric.title + ": " + metric.value
         ColumnLayout {
@@ -58,7 +58,7 @@ Rectangle {
             ColumnLayout {
                 Layout.fillWidth: true; spacing: 1
                 Label {
-                    text: detail.w.detail_eyebrow; color: Theme.teal
+                    text: detail.w.detail_eyebrow; color: Theme.accent
                     font.pixelSize: 10; font.bold: true; font.letterSpacing: 1.25
                 }
                 Label {
@@ -118,7 +118,7 @@ Rectangle {
                 implicitWidth: categoryRow.implicitWidth + 16
                 implicitHeight: 28
                 radius: 6
-                color: detail.market.detailFactor < 1 ? "#eef2f8" : Theme.mint
+                color: detail.market.detailFactor < 1 ? Theme.badgeAltBg : Theme.mint
                 border.color: Theme.line
                 Accessible.name: detail.market.detailRarityNote
                 RowLayout {
@@ -221,7 +221,7 @@ Rectangle {
 
     Rectangle {
         visible: detail.market.historyLoading
-        anchors.fill: parent; radius: 12; color: "#d9ffffff"
+        anchors.fill: parent; radius: 12; color: Theme.overlayBackdrop
         BusyIndicator { anchors.centerIn: parent; running: parent.visible }
     }
 }
