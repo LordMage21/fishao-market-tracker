@@ -160,6 +160,49 @@ class RealShopServiceTests(unittest.TestCase):
         finally:
             service.shutdown()
 
+    def test_price_change_detected_across_resolutions(self) -> None:
+        by_id = {fish.id: fish for fish in self.catalog}
+        names = [by_id[fish_id].name_en for fish_id in EXPECTED_IDS]
+        prices = [str(price) for price in EXPECTED_PRICES]
+        image = Image.fromarray(self.rgb)
+        for width, height in ((1280, 720), (2560, 1440)):
+            with self.subTest(size=(width, height)):
+                frame_rgb = np.asarray(image.resize((width, height), Image.Resampling.LANCZOS))
+                geom = detect_shop_geometry(frame_rgb)
+                self.assertIsNotNone(geom)
+                assert geom is not None
+                rows = segment_shop_rows(frame_rgb, geom)
+                ocr = ScriptedShopOcr(names, prices)
+                service = self._service(ocr)
+                try:
+                    first = service.process_frame(
+                        CapturedFrame(frame_rgb, origin_x=0, origin_y=0), self.matcher
+                    )
+                    self.assertTrue(first.shop_open)
+                    self.assertEqual(ocr.line_calls, 1)
+
+                    changed = frame_rgb.copy()
+                    lb = geom.list_box
+                    source = rows[2].price_box
+                    target = rows[0].price_box
+                    assert source is not None and target is not None
+                    changed[
+                        lb.y + target.y:lb.y + target.bottom,
+                        lb.x + target.x:lb.x + target.right,
+                    ] = frame_rgb[
+                        lb.y + source.y:lb.y + source.bottom,
+                        lb.x + source.x:lb.x + source.right,
+                    ]
+
+                    second = service.process_frame(
+                        CapturedFrame(changed, origin_x=0, origin_y=0), self.matcher
+                    )
+                    self.assertTrue(second.shop_open)
+                    self.assertFalse(second.skipped_unchanged)
+                    self.assertEqual(ocr.line_calls, 2)
+                finally:
+                    service.shutdown()
+
     def test_right_side_total_change_still_skips_ocr(self) -> None:
         service = self._service(RapidOcrEngine())
         try:
