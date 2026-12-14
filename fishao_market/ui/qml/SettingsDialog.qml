@@ -186,51 +186,77 @@ Dialog {
                 color: Theme.surface
                 border.color: Theme.line
                 border.width: 1
-                Row {
+                Item {
                     visible: overlayCard.optionId === "inline_pills"
-                    anchors.centerIn: parent
-                    spacing: 3
-                    Rectangle { width: 16; height: 9; radius: 4; color: Theme.teal }
-                    Rectangle { width: 16; height: 9; radius: 4; color: Theme.mint; border.color: Theme.accent }
-                    Rectangle { width: 16; height: 9; radius: 4; color: Theme.gold }
+                    anchors.fill: parent
+                    Rectangle {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        y: 9; width: 36; height: 13; radius: 4
+                        color: "#dff6ea"; border.color: "#a2d8bc"; border.width: 1
+                    }
+                    Rectangle {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        y: 27; width: 22; height: 3; radius: 1.5
+                        color: "#73614c"
+                    }
                 }
                 Item {
                     visible: overlayCard.optionId === "corner_gauge"
                     anchors.fill: parent
                     Rectangle {
-                        x: 5; y: 5; width: 22; height: 12; radius: 4
-                        color: "#92400e"
+                        x: 5; y: 5; width: 22; height: 12; radius: 3
+                        color: "#4ba35f"
                         Rectangle {
                             anchors.centerIn: parent
                             width: 12; height: 3; radius: 1.5
                             color: "white"
                         }
                     }
+                    Label {
+                        x: 32; y: 15
+                        text: "(22–54)"
+                        color: "#73634b"; font.pixelSize: 7
+                    }
                     Rectangle {
                         anchors.left: parent.left; anchors.right: parent.right
                         anchors.bottom: parent.bottom
-                        anchors.leftMargin: 6; anchors.rightMargin: 6; anchors.bottomMargin: 6
+                        anchors.leftMargin: 6; anchors.rightMargin: 6; anchors.bottomMargin: 5
                         height: 3; radius: 1.5
-                        color: Theme.gold
+                        color: "#e2d7c3"
+                        Rectangle {
+                            anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom
+                            width: parent.width * 0.72; radius: 1.5
+                            color: "#5ba362"
+                        }
                     }
                 }
                 Rectangle {
                     visible: overlayCard.optionId === "floating_tabs"
                     anchors.left: parent.left; anchors.right: parent.right
-                    anchors.leftMargin: 4; anchors.rightMargin: 4
+                    anchors.leftMargin: 0; anchors.rightMargin: 5
                     anchors.verticalCenter: parent.verticalCenter
                     height: 18; radius: 5
-                    color: Theme.paper; border.color: Theme.accent; border.width: 1
+                    gradient: Gradient {
+                        GradientStop { position: 0.0; color: "#f5efdf" }
+                        GradientStop { position: 1.0; color: "#ebe0c7" }
+                    }
+                    border.color: "#a45817"; border.width: 1.5
                     Rectangle {
-                        x: 3; anchors.verticalCenter: parent.verticalCenter
-                        width: 30; height: 11; radius: 5
-                        color: Theme.mint; border.color: Theme.accent
+                        x: 0; y: 0; width: parent.radius; height: parent.height
+                        gradient: Gradient {
+                            GradientStop { position: 0.0; color: "#f5efdf" }
+                            GradientStop { position: 1.0; color: "#ebe0c7" }
+                        }
                     }
                     Rectangle {
-                        anchors.right: parent.right; anchors.rightMargin: 5
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 18; height: 4; radius: 2
-                        color: Theme.muted
+                        x: 4; anchors.verticalCenter: parent.verticalCenter
+                        width: 30; height: 11; radius: 4
+                        color: "#d6f5e8"; border.color: "#24a276"; border.width: 1
+                    }
+                    Rectangle {
+                        x: 37; anchors.verticalCenter: parent.verticalCenter
+                        width: 16; height: 3; radius: 1.5
+                        color: "#613e1f"
                     }
                 }
                 Rectangle {

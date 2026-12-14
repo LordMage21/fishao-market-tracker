@@ -68,10 +68,10 @@ def compute_hud_rect(
         right_safe = int(fw * 0.942)
         avail_right = max(0, right_safe - rel_x)
         preferred_w = max(
-            round(136 * scale),
-            min(round(210 * scale), int(frame.width * 0.34)),
+            round(108 * scale),
+            round(frame.width * 0.170),
         )
-        min_safe_w = round(100 * scale)
+        min_safe_w = round(92 * scale)
         if avail_right >= min_safe_w:
             hud_w = min(preferred_w, avail_right)
         else:
@@ -183,28 +183,33 @@ def overlay_footprint_rects(style: str, list_box: Rect, row_count: int) -> list[
         if style == HUD_STYLE_INLINE_PILLS:
             candidates.append(
                 (
-                    round(w * 0.472),
-                    ry + round(row_h * 0.43),
-                    round(w * 0.596),
-                    ry_next - max(2, round(row_h * 0.06)),
+                    round(w * 0.502),
+                    ry + round(row_h * 0.15),
+                    round(w * 0.588),
+                    ry + round(row_h * 0.87),
                 )
             )
         else:
-            bx = round(w * 0.012)
-            by = ry + max(2, round(row_h * 0.06))
-            bw = max(32, round(w * 0.088))
-            bh = max(14, round(row_h * 0.34))
+            bx = round(w * 0.008)
+            by = ry + max(2, round(row_h * 0.065))
+            bw = max(26, round(w * 0.072))
+            bh = max(13, round(row_h * 0.275))
             candidates.append((bx, by, bx + bw, by + bh))
             candidates.append(
                 (
-                    round(w * 0.468),
-                    ry + round(row_h * 0.48),
-                    round(w * 0.596),
-                    ry_next - max(4, round(row_h * 0.14)),
+                    round(w * 0.450),
+                    ry + round(row_h * 0.50),
+                    round(w * 0.584),
+                    ry + round(row_h * 0.79),
                 )
             )
             candidates.append(
-                (round(w * 0.235), ry_next - 8, round(w * 0.96), ry_next)
+                (
+                    round(w * 0.248),
+                    ry + round(row_h * 0.84),
+                    round(w * 0.984),
+                    ry + round(row_h * 0.93),
+                )
             )
         for x0, y0, x1, y1 in candidates:
             rect = _inflate_clamp(x0, y0, x1, y1)
