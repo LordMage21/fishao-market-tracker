@@ -279,6 +279,30 @@ Window {
             if (value >= 100) return "100%"
             return Math.min(99, Math.round(value)) + "%"
         }
+        function formatPill(value, tier, shiny, scoreText) {
+            var core
+            if (value !== null && value !== undefined && !isNaN(value) && value >= 0) {
+                core = overlayLayer.formatScore(value, tier)
+            } else {
+                core = String(scoreText || "").replace("▲", "").replace("▼", "").replace("★", "")
+                core = core.replace(/^\s+|\s+$/g, "").replace(/\s+/g, " ")
+            }
+            var arrow = tier === "high" ? "▲ " : (tier === "low" ? "▼ " : "")
+            return (shiny ? "★ " : "") + arrow + core
+        }
+        function pillDigitsText(value, scoreText) {
+            if (value !== null && value !== undefined && !isNaN(value) && value >= 0) {
+                return overlayLayer.formatScore(value, "")
+            }
+            var core = String(scoreText || "").replace("▲", "").replace("▼", "").replace("★", "")
+            return core.replace(/^\s+|\s+$/g, "").replace(/\s+/g, " ")
+        }
+        function pillEffPx(basePx, availW, digitW, starW, triW, gapCount) {
+            var gap = Math.max(2, Math.round(basePx * 0.26))
+            var total = digitW + starW + triW + gap * gapCount
+            if (total <= availW || total <= 0) return basePx
+            return Math.max(6, Math.floor(basePx * availW / total))
+        }
 
         ListView {
             id: overlayList
@@ -305,114 +329,180 @@ Window {
                 readonly property bool hasNumericScore: rawScore !== null && rawScore !== undefined && !isNaN(rawScore) && rawScore >= 0
                 readonly property string tier: modelData.overlayTier ? modelData.overlayTier
                     : (hasNumericScore ? (rawScore >= 90 ? "high" : (rawScore >= 65 ? "mid" : "low")) : (modelData.scoreTone === "up" ? "high" : "mid"))
-                readonly property string bgColor: tier === "high" ? "#dcfce7" : (tier === "low" ? "#fee2e2" : "#fef3c7")
-                readonly property string borderColor: tier === "high" ? "#16a34a" : (tier === "low" ? "#dc2626" : "#d97706")
-                readonly property string fgColor: tier === "high" ? "#065f46" : (tier === "low" ? "#991b1b" : "#92400e")
-                readonly property string barColor: tier === "high" ? "#10b981" : (tier === "low" ? "#ef4444" : "#f59e0b")
+                readonly property string inlineBg: tier === "high" ? "#dff6ea" : (tier === "low" ? "#fde2df" : "#fef1d1")
+                readonly property string inlineBorder: tier === "high" ? "#9cd5b7" : (tier === "low" ? "#e3b0aa" : "#e4cb8e")
+                readonly property string inlineFg: tier === "high" ? "#115e43" : (tier === "low" ? "#8c2b29" : "#6f4908")
+                readonly property string tabBg: tier === "high" ? "#d6f5e8" : (tier === "low" ? "#fbe2e2" : "#fdf0d0")
+                readonly property string tabBorderColor: tier === "high" ? "#24a276" : (tier === "low" ? "#cd5656" : "#c88922")
+                readonly property string tabFg: tier === "high" ? "#096644" : (tier === "low" ? "#a02828" : "#8d560c")
+                readonly property string badgeColor: tier === "high" ? "#4ba35f" : (tier === "low" ? "#df6557" : "#e89f28")
+                readonly property string barColor: tier === "high" ? "#5ba362" : (tier === "low" ? "#d57363" : "#e5b34c")
                 readonly property string rangeText: modelData.compactRangeText || ""
-                readonly property string shinyPrefix: modelData.shiny === true ? "★ " : ""
-                readonly property string scoreLabel: shinyPrefix + (hasNumericScore ? overlayLayer.formatScore(rawScore, tier)
-                    : (modelData.scoreText ? modelData.scoreText : ""))
+                readonly property bool isShiny: modelData.shiny === true
+                readonly property string shinyPrefix: isShiny ? "★ " : ""
+                readonly property string pillLabel: overlayLayer.formatPill(rawScore, tier, isShiny, modelData.scoreText)
+                readonly property string pillDigits: overlayLayer.pillDigitsText(rawScore, modelData.scoreText)
                 readonly property string badgeLabel: shinyPrefix + (hasNumericScore ? overlayLayer.formatScore(rawScore, tier)
                     : (modelData.scoreText ? modelData.scoreText : ""))
-                readonly property int topFontSize: Math.max(10, Math.min(15, Math.round(8.5 + height * 0.095)))
-                readonly property int badgeFontSize: Math.max(9, Math.min(13, Math.round(7.5 + height * 0.085)))
-                readonly property int rangeFontSize: Math.max(10, Math.min(14, Math.round(height * 0.24)))
-                readonly property int smallFontSize: Math.max(8, Math.min(10, Math.round(height * 0.22)))
+                readonly property string scoreLabel: pillLabel
+                readonly property int livePrice: (modelData.livePrice === null || modelData.livePrice === undefined) ? -1 : modelData.livePrice
+                readonly property real rangeX0Frac: livePrice < 0 ? 0.453 : (livePrice < 10 ? 0.443 : (livePrice < 100 ? 0.453 : (livePrice < 1000 ? 0.466 : 0.480)))
+                readonly property int floatingTabHeight: Math.max(8, height - Math.max(2, Math.round(height * 0.052)) - Math.max(2, Math.round(height * 0.072)))
+                readonly property int floatingRadius: Math.max(2, Math.min(11, Math.round(floatingTabHeight * 0.14), Math.max(2, Math.floor(width / 3))))
+                readonly property int tabPillX: Math.max(5, Math.round(width * 0.062))
+                readonly property int tabPillW: Math.min(Math.max(36, Math.round(width * 0.515)), Math.max(8, width - tabPillX - 2))
+                readonly property int tabRangeX: tabPillX + tabPillW + Math.max(4, Math.round(width * 0.048))
 
-                // inline_pills: rounded badge strictly inside the clear lower pocket.
+                // inline_pills: single-line pill on top, plain range text below (no box).
                 Item {
                     visible: hudWindow.hudStyle === "inline_pills" && !overlayRow.isPlaceholder && overlayRow.hasScore
                     anchors.fill: parent
                     Rectangle {
-                        x: Math.round(parent.width * 0.472)
-                        y: Math.round(parent.height * 0.43)
-                        width: Math.max(8, Math.round(parent.width * 0.596) - x)
-                        height: Math.max(8, parent.height - Math.round(parent.height * 0.43) - Math.max(2, Math.round(parent.height * 0.06)))
-                        radius: Math.max(1, Math.min(9, Math.round(height / 2)))
-                        color: overlayRow.bgColor
+                        id: inlinePillRect
+                        x: Math.round(parent.width * 0.507)
+                        y: Math.round(parent.height * 0.16)
+                        width: Math.max(8, Math.round(parent.width * 0.586) - x)
+                        height: Math.max(8, Math.round(parent.height * 0.53) - y)
+                        radius: Math.max(2, Math.min(8, Math.round(height * 0.34)))
+                        color: overlayRow.inlineBg
                         border.width: 1
-                        border.color: overlayRow.borderColor
+                        border.color: overlayRow.inlineBorder
                         Accessible.role: Accessible.StaticText
-                        Accessible.name: overlayRow.scoreLabel
-                        Column {
-                            anchors.fill: parent
-                            spacing: 0
+                        Accessible.name: overlayRow.pillLabel
+                        readonly property int basePx: Math.max(6, Math.round(height * 0.52))
+                        readonly property int effPx: overlayLayer.pillEffPx(basePx, Math.max(8, width - 6), inlineDigitMetrics.width, overlayRow.isShiny ? basePx : 0, overlayRow.tier !== "mid" ? Math.max(5, Math.round(basePx * 0.56)) : 0, (overlayRow.isShiny ? 1 : 0) + (overlayRow.tier !== "mid" ? 1 : 0))
+                        TextMetrics {
+                            id: inlineDigitMetrics
+                            text: overlayRow.pillDigits
+                            font.bold: true
+                            font.pixelSize: inlinePillRect.basePx
+                        }
+                        Row {
+                            anchors.centerIn: parent
+                            spacing: Math.max(2, Math.round(inlinePillRect.effPx * 0.26))
                             Label {
-                                width: parent.width
-                                height: overlayRow.rangeText !== "" && parent.parent.height >= 26 ? parent.height * 0.58 : parent.height
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
-                                text: overlayRow.scoreLabel
-                                color: overlayRow.fgColor
-                                font.pixelSize: overlayRow.topFontSize
+                                visible: overlayRow.isShiny
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "★"
+                                color: overlayRow.inlineFg
+                                font.pixelSize: inlinePillRect.effPx
                                 font.bold: true
-                                elide: Text.ElideRight
+                            }
+                            Canvas {
+                                visible: overlayRow.tier !== "mid"
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: Math.max(5, Math.round(inlinePillRect.effPx * 0.56))
+                                height: Math.max(4, Math.round(inlinePillRect.effPx * 0.48))
+                                property string tier: overlayRow.tier
+                                property string triColor: overlayRow.inlineFg
+                                onPaint: {
+                                    var ctx = getContext("2d")
+                                    ctx.clearRect(0, 0, width, height)
+                                    ctx.fillStyle = triColor
+                                    ctx.beginPath()
+                                    if (tier === "high") {
+                                        ctx.moveTo(width / 2, 0)
+                                        ctx.lineTo(width, height)
+                                        ctx.lineTo(0, height)
+                                    } else {
+                                        ctx.moveTo(0, 0)
+                                        ctx.lineTo(width, 0)
+                                        ctx.lineTo(width / 2, height)
+                                    }
+                                    ctx.closePath()
+                                    ctx.fill()
+                                }
+                                onTierChanged: requestPaint()
+                                onTriColorChanged: requestPaint()
+                                onWidthChanged: requestPaint()
+                                onHeightChanged: requestPaint()
                             }
                             Label {
-                                visible: overlayRow.rangeText !== "" && parent.parent.height >= 26
-                                width: parent.width
-                                height: parent.parent.height - parent.children[0].height
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
-                                text: overlayRow.rangeText
-                                color: "#7a5b3a"
-                                font.pixelSize: overlayRow.smallFontSize
-                                elide: Text.ElideRight
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: overlayRow.pillDigits
+                                color: overlayRow.inlineFg
+                                font.pixelSize: inlinePillRect.effPx
+                                font.bold: true
+                                elide: Text.ElideNone
                             }
                         }
                     }
+                    Label {
+                        visible: overlayRow.rangeText !== ""
+                        x: Math.round(parent.width * 0.507) - Math.round(parent.width * 0.004)
+                        y: Math.round(parent.height * 0.58)
+                        width: Math.max(8, Math.round(parent.width * 0.586) - Math.round(parent.width * 0.507) + Math.round(parent.width * 0.004) * 2)
+                        height: Math.max(6, Math.round(parent.height * 0.85) - y)
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        text: overlayRow.rangeText
+                        color: "#73614c"
+                        font.pixelSize: Math.max(6, Math.round(parent.height * 0.20))
+                        font.weight: Font.Medium
+                        fontSizeMode: Text.HorizontalFit
+                        minimumPixelSize: 6
+                        elide: Text.ElideNone
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: overlayRow.rangeText
+                    }
                 }
 
-                // corner_gauge: solid corner badge, range pocket and bottom gauge bar.
+                // corner_gauge: solid corner badge, parenthesized range by price, slim bottom bar.
                 Item {
                     visible: hudWindow.hudStyle === "corner_gauge" && !overlayRow.isPlaceholder && overlayRow.hasScore
                     anchors.fill: parent
                     Rectangle {
-                        x: Math.round(parent.width * 0.012)
-                        y: Math.max(2, Math.round(parent.height * 0.06))
-                        width: Math.max(32, Math.round(parent.width * 0.088))
-                        height: Math.max(14, Math.round(parent.height * 0.34))
-                        radius: Math.max(1, Math.min(4, Math.round(height / 2)))
-                        color: overlayRow.fgColor
+                        x: Math.round(parent.width * 0.008)
+                        y: Math.max(2, Math.round(parent.height * 0.065))
+                        width: Math.max(26, Math.round(parent.width * (overlayRow.isShiny ? 0.072 : 0.056)))
+                        height: Math.max(13, Math.round(parent.height * 0.275))
+                        radius: Math.max(2, Math.min(4, Math.round(height * 0.26)))
+                        color: overlayRow.badgeColor
+                        border.width: 0
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: overlayRow.badgeLabel
                         Label {
                             anchors.fill: parent
+                            anchors.leftMargin: 2
+                            anchors.rightMargin: 2
                             horizontalAlignment: Text.AlignHCenter
                             verticalAlignment: Text.AlignVCenter
                             text: overlayRow.badgeLabel
                             color: "white"
-                            font.pixelSize: overlayRow.badgeFontSize
+                            font.pixelSize: Math.max(6, Math.round(height * 0.60))
                             font.bold: true
-                            elide: Text.ElideRight
+                            fontSizeMode: Text.HorizontalFit
+                            minimumPixelSize: 6
+                            elide: Text.ElideNone
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: overlayRow.badgeLabel
                         }
                     }
-                    Rectangle {
+                    Label {
                         visible: overlayRow.rangeText !== ""
-                        x: Math.round(parent.width * 0.468)
-                        y: Math.round(parent.height * 0.48)
-                        width: Math.max(12, Math.round(parent.width * 0.596) - x)
-                        height: Math.max(8, parent.height - Math.round(parent.height * 0.48) - Math.max(4, Math.round(parent.height * 0.14)))
-                        radius: Math.max(1, Math.min(4, Math.round(height / 2)))
-                        color: "#d2fdf5e0"
-                        border.width: 1
-                        border.color: "#5a7a5b3a"
-                        Label {
-                            anchors.fill: parent
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                            text: overlayRow.rangeText
-                            color: "#7a5b3a"
-                            font.pixelSize: overlayRow.rangeFontSize
-                            elide: Text.ElideRight
-                        }
+                        x: Math.round(parent.width * overlayRow.rangeX0Frac)
+                        y: Math.round(parent.height * 0.50)
+                        width: Math.max(12, Math.round(parent.width * 0.584) - x)
+                        height: Math.max(6, Math.round(parent.height * 0.78) - y)
+                        horizontalAlignment: Text.AlignLeft
+                        verticalAlignment: Text.AlignVCenter
+                        text: "(" + overlayRow.rangeText + ")"
+                        color: "#73634b"
+                        font.pixelSize: Math.max(6, Math.round(parent.height * 0.205))
+                        font.weight: Font.Medium
+                        fontSizeMode: Text.HorizontalFit
+                        minimumPixelSize: 6
+                        elide: Text.ElideNone
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: "(" + overlayRow.rangeText + ")"
                     }
                     Rectangle {
-                        x: Math.round(parent.width * 0.235)
-                        width: Math.max(1, Math.round(parent.width * 0.96) - x)
-                        height: Math.max(2, 3)
-                        y: parent.height - Math.max(2, 2) - height
+                        x: Math.round(parent.width * 0.250)
+                        y: Math.round(parent.height * 0.858)
+                        width: Math.max(1, Math.round(parent.width * 0.980) - x)
+                        height: Math.max(2, Math.round(parent.height * 0.055))
                         radius: height / 2
-                        color: "#5a785a32"
+                        color: "#e2d7c3"
                         Rectangle {
                             width: parent.width * (overlayRow.hasNumericScore ? Math.max(0.06, Math.min(1.0, overlayRow.rawScore / 100)) : 0.06)
                             height: parent.height
@@ -422,64 +512,112 @@ Window {
                     }
                 }
 
-                // floating_tabs: bookmark tab docked flush on the left edge.
+                // floating_tabs: flush-left wood-bordered cream tab, pill + range beside it.
                 Item {
                     visible: hudWindow.hudStyle === "floating_tabs" && !overlayRow.isPlaceholder && overlayRow.hasScore
                     anchors.fill: parent
+                    clip: true
                     Rectangle {
-                        x: 0
-                        y: Math.max(2, Math.round(parent.height * 0.09))
-                        width: parent.width
-                        height: Math.max(8, parent.height - Math.max(2, Math.round(parent.height * 0.09)) * 2)
-                        radius: Math.max(1, Math.min(10, Math.round(height / 2)))
-                        color: "#f9f0d8"
+                        x: -overlayRow.floatingRadius
+                        y: Math.max(2, Math.round(parent.height * 0.052))
+                        width: parent.width + overlayRow.floatingRadius
+                        height: overlayRow.floatingTabHeight
+                        radius: overlayRow.floatingRadius
                         gradient: Gradient {
-                            GradientStop { position: 0.0; color: "#fdf7e8" }
-                            GradientStop { position: 1.0; color: "#f4e8ce" }
+                            GradientStop { position: 0.0; color: "#f5efdf" }
+                            GradientStop { position: 1.0; color: "#ebe0c7" }
                         }
-                        border.width: 1.5
-                        border.color: "#a55410"
+                        border.width: Math.max(1.5, Math.min(3.0, height * 0.032))
+                        border.color: "#a45817"
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: overlayRow.pillLabel
                         Rectangle {
-                            x: 0; y: 0; width: parent.radius; height: parent.height
-                            color: "#f9f0d8"
-                            Rectangle {
-                                anchors.fill: parent
-                                gradient: Gradient {
-                                    GradientStop { position: 0.0; color: "#fdf7e8" }
-                                    GradientStop { position: 1.0; color: "#f4e8ce" }
-                                }
-                            }
-                        }
-                        Rectangle {
-                            x: Math.max(2, Math.round(parent.parent.width * 0.03))
-                            y: Math.max(2, Math.round(parent.height * 0.16))
-                            width: Math.max(16, Math.round(parent.parent.width * 0.52) - x)
-                            height: Math.max(8, parent.height - Math.max(2, Math.round(parent.height * 0.16)) * 2)
-                            radius: Math.max(1, Math.min(7, Math.round(height / 2)))
-                            color: overlayRow.bgColor
-                            border.width: 1
-                            border.color: overlayRow.borderColor
-                            Label {
-                                anchors.fill: parent
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
-                                text: overlayRow.scoreLabel
-                                color: overlayRow.fgColor
-                                font.pixelSize: overlayRow.topFontSize
+                            id: floatingPillRect
+                            x: overlayRow.tabPillX + overlayRow.floatingRadius
+                            y: Math.max(0, Math.round((parent.height - height) / 2))
+                            width: overlayRow.tabPillW
+                            height: Math.min(parent.height, Math.max(14, Math.round(parent.height * 0.43)))
+                            radius: Math.max(3, Math.min(11, Math.round(height * 0.34)))
+                            color: overlayRow.tabBg
+                            border.width: Math.max(1.2, Math.min(2.2, overlayRow.floatingTabHeight * 0.025))
+                            border.color: overlayRow.tabBorderColor
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: overlayRow.pillLabel
+                            readonly property int basePx: Math.max(6, Math.round(height * 0.52))
+                            readonly property int effPx: overlayLayer.pillEffPx(basePx, Math.max(8, width - 6), floatingDigitMetrics.width, overlayRow.isShiny ? basePx : 0, overlayRow.tier !== "mid" ? Math.max(5, Math.round(basePx * 0.56)) : 0, (overlayRow.isShiny ? 1 : 0) + (overlayRow.tier !== "mid" ? 1 : 0))
+                            TextMetrics {
+                                id: floatingDigitMetrics
+                                text: overlayRow.pillDigits
                                 font.bold: true
-                                elide: Text.ElideRight
+                                font.pixelSize: floatingPillRect.basePx
+                            }
+                            Row {
+                                anchors.centerIn: parent
+                                spacing: Math.max(2, Math.round(floatingPillRect.effPx * 0.26))
+                                Label {
+                                    visible: overlayRow.isShiny
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "★"
+                                    color: overlayRow.tabFg
+                                    font.pixelSize: floatingPillRect.effPx
+                                    font.bold: true
+                                }
+                                Canvas {
+                                    visible: overlayRow.tier !== "mid"
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: Math.max(5, Math.round(floatingPillRect.effPx * 0.56))
+                                    height: Math.max(4, Math.round(floatingPillRect.effPx * 0.48))
+                                    property string tier: overlayRow.tier
+                                    property string triColor: overlayRow.tabFg
+                                    onPaint: {
+                                        var ctx = getContext("2d")
+                                        ctx.clearRect(0, 0, width, height)
+                                        ctx.fillStyle = triColor
+                                        ctx.beginPath()
+                                        if (tier === "high") {
+                                            ctx.moveTo(width / 2, 0)
+                                            ctx.lineTo(width, height)
+                                            ctx.lineTo(0, height)
+                                        } else {
+                                            ctx.moveTo(0, 0)
+                                            ctx.lineTo(width, 0)
+                                            ctx.lineTo(width / 2, height)
+                                        }
+                                        ctx.closePath()
+                                        ctx.fill()
+                                    }
+                                    onTierChanged: requestPaint()
+                                    onTriColorChanged: requestPaint()
+                                    onWidthChanged: requestPaint()
+                                    onHeightChanged: requestPaint()
+                                }
+                                Label {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: overlayRow.pillDigits
+                                    color: overlayRow.tabFg
+                                    font.pixelSize: floatingPillRect.effPx
+                                    font.bold: true
+                                    elide: Text.ElideNone
+                                }
                             }
                         }
                         Label {
                             visible: overlayRow.rangeText !== ""
-                            x: Math.round(parent.parent.width * 0.56)
-                            width: Math.max(8, parent.parent.width - x - Math.max(2, Math.round(parent.parent.width * 0.03)))
+                            x: overlayRow.tabRangeX + overlayRow.floatingRadius
+                            width: Math.max(12, overlayRow.width - overlayRow.tabRangeX - Math.max(4, Math.round(overlayRow.width * 0.04)))
                             anchors.verticalCenter: parent.verticalCenter
-                            horizontalAlignment: Text.AlignRight
+                            height: parent.height
+                            horizontalAlignment: Text.AlignLeft
+                            verticalAlignment: Text.AlignVCenter
                             text: overlayRow.rangeText
-                            color: "#7a5b3a"
-                            font.pixelSize: overlayRow.rangeFontSize
-                            elide: Text.ElideRight
+                            color: "#613e1f"
+                            font.pixelSize: Math.max(6, Math.round(parent.height * 0.235))
+                            font.weight: Font.DemiBold
+                            fontSizeMode: Text.HorizontalFit
+                            minimumPixelSize: 6
+                            elide: Text.ElideNone
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: overlayRow.rangeText
                         }
                     }
                 }
