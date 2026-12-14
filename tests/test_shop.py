@@ -1295,6 +1295,77 @@ class PlatformAdapterTests(unittest.TestCase):
         overlay.hide()
         self.assertEqual(pumps, [0.0])
 
+    def test_wayland_overlay_hide_keeps_surface_alive(self):
+        from fishao_market.shop.platform.wayland_overlay import WaylandLayerShellOverlay
+
+        overlay = WaylandLayerShellOverlay()
+        overlay._sock = MagicMock()
+        overlay._available = True
+        overlay._configured = True
+        overlay._surface_id = 11
+        overlay._layer_surface_id = 12
+        overlay._buffer_id = 0
+        overlay._bound_output_id = 0
+        overlay._last_geom = (0, 0, 2, 2)
+        overlay._send = MagicMock()
+        pumps = []
+        overlay._pump = lambda timeout=0.0: pumps.append(timeout) or []
+        self.assertTrue(overlay.show_argb(b"\x00" * 16, 0, 0, 2, 2))
+        sent_before_hide = list(overlay._send.call_args_list)
+        pumps.clear()
+        overlay._send.reset_mock()
+        overlay.hide()
+        # Transparent hide: surface stays alive, exactly one non-blocking pump.
+        self.assertEqual(pumps, [0.0])
+        self.assertEqual(overlay._surface_id, 11)
+        self.assertEqual(overlay._layer_surface_id, 12)
+        self.assertTrue(overlay._hidden)
+        hide_sends = [(c.args[0], c.args[1]) for c in overlay._send.call_args_list if len(c.args) >= 2]
+        self.assertNotIn((12, 7), hide_sends)  # no layer-surface destroy
+        self.assertNotIn((11, 0), hide_sends)  # no wl_surface destroy
+        self.assertIn((11, 6), hide_sends)  # transparent frame committed
+        self.assertTrue(sent_before_hide)
+        # Second hide is a no-op frame-wise: still exactly one pump.
+        pumps.clear()
+        overlay.hide()
+        self.assertEqual(pumps, [0.0])
+        self.assertEqual(overlay._surface_id, 11)
+        # close() destroys the surface for real.
+        overlay._send.reset_mock()
+        overlay.close()
+        close_sends = [(c.args[0], c.args[1]) for c in overlay._send.call_args_list if len(c.args) >= 2]
+        self.assertIn((12, 7), close_sends)
+        self.assertEqual(overlay._surface_id, 0)
+        self.assertEqual(overlay._layer_surface_id, 0)
+        self.assertFalse(overlay._hidden)
+        self.assertEqual(overlay.last_surface_created_at, 0.0)
+
+    def test_wayland_overlay_created_at_set_once_and_reused_after_hide(self):
+        from fishao_market.shop.platform.wayland_overlay import WaylandLayerShellOverlay
+
+        overlay = WaylandLayerShellOverlay()
+        overlay._sock = MagicMock()
+        overlay._available = True
+        overlay._send = MagicMock()
+
+        def fake_pump(timeout=0.0):
+            overlay._configured = True
+            return []
+
+        overlay._pump = fake_pump
+        self.assertEqual(overlay.last_surface_created_at, 0.0)
+        self.assertTrue(overlay.show_argb(b"\x00" * 16, 0, 0, 2, 2))
+        created = overlay.last_surface_created_at
+        self.assertGreater(created, 0.0)
+        overlay.hide()
+        self.assertTrue(overlay._hidden)
+        self.assertTrue(overlay.show_argb(b"\x00" * 16, 0, 0, 2, 2))
+        self.assertFalse(overlay._hidden)
+        self.assertEqual(overlay.last_surface_created_at, created)
+        overlay.destroy_surface()
+        self.assertEqual(overlay.last_surface_created_at, 0.0)
+        self.assertEqual(overlay._surface_id, 0)
+
     def test_x11_monitor_for_point(self):
         monitors = [
             {"left": 0, "top": 0, "width": 3840, "height": 1080},
@@ -2717,16 +2788,16 @@ class ShopHudQtTests(unittest.TestCase):
         # range mask right of prices and nudged up with the range text).
         lb = geom.list_box
         pills = overlay_footprint_rects("inline_pills", lb, 7)
-        self.assertEqual(pills[0].x, max(0, round(lb.width * 0.502) - 2))
-        self.assertEqual(pills[0].right, min(lb.width, round(lb.width * 0.588) + 2))
+        self.assertEqual(pills[0].x, max(0, round(lb.width * 0.501) - 3))
+        self.assertEqual(pills[0].right, min(lb.width, round(lb.width * 0.592) + 3))
         gauge = overlay_footprint_rects("corner_gauge", lb, 7)
         self.assertEqual(len(gauge), 21)
         range_rect = gauge[1]
-        self.assertEqual(range_rect.x, max(0, round(lb.width * 0.450) - 2))
-        self.assertLess(range_rect.right, round(lb.width * 0.590))
-        self.assertTrue(all(r.x >= round(lb.width * 0.502) - 2 for r in pills))
+        self.assertEqual(range_rect.x, max(0, round(lb.width * 0.444) - 2))
+        self.assertEqual(range_rect.right, min(lb.width, round(lb.width * 0.586) + 2))
+        self.assertTrue(all(r.x >= round(lb.width * 0.501) - 3 for r in pills))
         row_h_lb = round(lb.height / 7)
-        self.assertEqual(range_rect.y, max(0, round(row_h_lb * 0.50) - 2))
+        self.assertEqual(range_rect.y, max(0, round(row_h_lb * 0.49) - 2))
 
         # QML mirrors the Python pill formatting, palettes and Pass 2 geometry.
         qml = (Path(__file__).resolve().parents[1]
@@ -3089,6 +3160,98 @@ class ReviewRegressionTests(unittest.TestCase):
             svc._handle_tick(outcome)
             self.assertFalse(svc._clean_capture_pending)
             self.assertFalse(svc._overlay_suppressed)
+        finally:
+            svc.shutdown()
+
+    def test_clean_capture_watermark_hides_before_reading_latest_seq(self):
+        from fishao_market.shop.service import ShopHudService, _TickOutcome
+
+        order = []
+
+        class FakeOverlay:
+            available = False
+
+            def hide(self):
+                order.append("hide")
+
+            def close(self):
+                pass
+
+        class FakeCapture:
+            def latest_seq(self):
+                order.append("latest")
+                return 50
+
+        svc = ShopHudService(
+            ocr_engine=FakeOcrEngine([]),
+            wayland_overlay=FakeOverlay(),
+            hotkey_backend=FakeHotkeyBackend(),
+        )
+        try:
+            svc._capture = FakeCapture()
+            svc._enabled = True
+            svc._scanning = True
+            svc._shop_open = True
+            outcome = _TickOutcome(
+                shop_open=True,
+                needs_clean_capture=True,
+                frame_seq=10,
+                epoch=svc._worker_epoch,
+            )
+            svc._handle_tick(outcome)
+            self.assertEqual(order, ["hide", "latest"])
+            self.assertEqual(svc._clean_after_seq, 50)
+            self.assertEqual(svc._worker_clean_after_seq, 50)
+            self.assertTrue(svc._clean_capture_pending)
+        finally:
+            svc.shutdown()
+
+    def test_present_wayland_tracks_surface_creation_for_map_grace(self):
+        import time as _time
+
+        from fishao_market.shop.service import ShopHudService
+
+        class FakeOverlay:
+            available = True
+
+            def __init__(self):
+                self.created = _time.monotonic()
+                self.shown = 0
+
+            @property
+            def last_surface_created_at(self):
+                return self.created
+
+            def show_argb(self, raw, x, y, w, h, monitor_x=None, monitor_y=None):
+                self.shown += 1
+                return True
+
+            def hide(self):
+                pass
+
+            def close(self):
+                pass
+
+        overlay = FakeOverlay()
+        svc = ShopHudService(ocr_engine=FakeOcrEngine([]), wayland_overlay=overlay)
+        try:
+            svc._shop_open = True
+            svc._hud_style = "inline_pills"
+            svc._present_wayland()
+            self.assertEqual(svc._wayland_map_seen_at, overlay.created)
+            self.assertAlmostEqual(
+                svc._worker_map_grace_until,
+                overlay.created + svc.WAYLAND_MAP_ANIMATION_GRACE_S,
+                places=6,
+            )
+            # Same surface creation must not extend the grace window.
+            svc._last_wayland_present_key = None
+            svc._present_wayland()
+            self.assertAlmostEqual(
+                svc._worker_map_grace_until,
+                overlay.created + svc.WAYLAND_MAP_ANIMATION_GRACE_S,
+                places=6,
+            )
         finally:
             svc.shutdown()
 

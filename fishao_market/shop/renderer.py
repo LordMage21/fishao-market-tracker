@@ -385,7 +385,7 @@ def _render_overlay_image(
                     if live is None or live < 0:
                         frac = 0.453
                     elif live < 10:
-                        frac = 0.443
+                        frac = 0.445
                     elif live < 100:
                         frac = 0.453
                     elif live < 1000:

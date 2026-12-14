@@ -176,6 +176,7 @@ class ShopHudService(QObject):
     CLEAN_WATERMARK_TIMEOUT_S = 2.0
     TOPMOST_HEARTBEAT_S = 0.5
     CLOSE_DEBOUNCE = 2
+    WAYLAND_MAP_ANIMATION_GRACE_S = 0.40
     ERROR_BACKOFF_MS = 5000
     ERROR_BACKOFF_MAX_MS = 30000
 
@@ -281,6 +282,12 @@ class ShopHudService(QObject):
         self._worker_clean_after_seq: int = 0
         self._worker_last_had_thumbnails: bool = False
         self._worker_overlay_present: bool = False
+        self._worker_last_rows: tuple = ()
+        self._worker_open_style: str = ""
+        self._worker_last_rgb_had_overlay: bool = False
+        self._worker_last_clean_rgb: np.ndarray | None = None
+        self._wayland_map_seen_at: float = 0.0
+        self._worker_map_grace_until: float = 0.0
         self._debug_last_game_state: tuple[bool, bool, bool] | None = None
         self._worker_busy = False
         self._closed = False
@@ -781,6 +788,15 @@ class ShopHudService(QObject):
         self._awaiting_capture = False
         self._game_running = False
         self._hide_hud()
+        self._wayland_map_seen_at = 0.0
+        self._worker_map_grace_until = 0.0
+        if self._wayland_overlay is not None:
+            destroy_fn = getattr(self._wayland_overlay, "destroy_surface", None)
+            if callable(destroy_fn):
+                try:
+                    destroy_fn()
+                except Exception:
+                    pass
         self._worker_epoch += 1
         if self._capture is not None:
             try:
@@ -1015,6 +1031,10 @@ class ShopHudService(QObject):
         self._worker_clean_after_seq = 0
         self._worker_last_had_thumbnails = False
         self._worker_overlay_present = False
+        self._worker_last_rows = ()
+        self._worker_open_style = ""
+        self._worker_last_rgb_had_overlay = False
+        self._worker_last_clean_rgb = None
 
     def _cache_closed_frame(
         self,
@@ -1029,7 +1049,10 @@ class ShopHudService(QObject):
         self._worker_open_title_grid = None
         self._worker_open_signature = b""
         self._worker_open_edges = ()
+        self._worker_open_style = ""
         self._worker_last_rgb = rgb
+        self._worker_last_rgb_had_overlay = False
+        self._worker_last_clean_rgb = None
         self._worker_last_origin = origin
         if rgb is not None and getattr(rgb, "ndim", 0) >= 2:
             self._worker_closed_grid = fgrid if fgrid is not None else frame_grid(rgb)
@@ -1049,14 +1072,25 @@ class ShopHudService(QObject):
         self._worker_open_list_grid = list_grid(rgb, geom, ignore_rects=ignore_rects)
         self._worker_open_title_grid = title_grid(rgb, geom)
         self._worker_open_signature = list_signature(rgb, geom, ignore_rects=ignore_rects)
+        edge_rows = (
+            list(self._worker_last_rows)
+            if self._worker_last_rows
+            else [item.row for item in self._worker_last_recognized]
+        )
         self._worker_open_edges = list_value_edges(
             rgb,
             geom,
-            [item.row for item in self._worker_last_recognized],
+            edge_rows,
             ignore_rects=ignore_rects,
         )
+        self._worker_open_style = self._worker_hud_style
         self._worker_closed_grid = None
         self._worker_last_rgb = rgb
+        self._worker_last_rgb_had_overlay = bool(
+            getattr(self, "_worker_overlay_present", False)
+        )
+        if not self._worker_last_rgb_had_overlay:
+            self._worker_last_clean_rgb = rgb
         self._worker_last_origin = origin
 
     def _hide_hud(self) -> None:
@@ -1284,6 +1318,51 @@ class ShopHudService(QObject):
         # When an in-shop overlay covers list_box pixels, mask its footprint
         # out of every grid/signature so idle contaminated frames still skip.
         cached_geom = self._worker_last_geom
+        # Live style switch: recompute masked caches from the last CLEAN
+        # frame with the new style's footprint so the first contaminated
+        # frame under the new style skips instead of strobing.
+        switch_clean_rgb = self._worker_last_clean_rgb
+        if switch_clean_rgb is None and not getattr(
+            self, "_worker_last_rgb_had_overlay", False
+        ):
+            switch_clean_rgb = self._worker_last_rgb
+        if (
+            self._worker_open
+            and cached_geom is not None
+            and switch_clean_rgb is not None
+            and self._worker_open_style
+            and worker_style != self._worker_open_style
+            and self._worker_last_row_count > 0
+            and valid_rgb
+        ):
+            switch_ignore = None
+            if worker_style in (HUD_STYLE_INLINE_PILLS, HUD_STYLE_CORNER_GAUGE):
+                switch_ignore = (
+                    overlay_footprint_rects(
+                        worker_style,
+                        cached_geom.list_box,
+                        self._worker_last_row_count,
+                        dpr=dpr,
+                    )
+                    or None
+                )
+            clean_rgb = switch_clean_rgb
+            self._worker_open_list_grid = list_grid(
+                clean_rgb, cached_geom, ignore_rects=switch_ignore
+            )
+            self._worker_open_signature = list_signature(
+                clean_rgb, cached_geom, ignore_rects=switch_ignore
+            )
+            switch_rows = (
+                list(self._worker_last_rows)
+                if self._worker_last_rows
+                else [item.row for item in self._worker_last_recognized]
+            )
+            self._worker_open_edges = list_value_edges(
+                clean_rgb, cached_geom, switch_rows, ignore_rects=switch_ignore
+            )
+            self._worker_last_hash = self._worker_open_signature
+            self._worker_open_style = worker_style
         # Mask by style footprint (not only while present) so clean caches and
         # contaminated frames compare consistently and never strobe.
         ignore_rects = None
@@ -1293,7 +1372,10 @@ class ShopHudService(QObject):
         ):
             ignore_rects = (
                 overlay_footprint_rects(
-                    worker_style, cached_geom.list_box, self._worker_last_row_count
+                    worker_style,
+                    cached_geom.list_box,
+                    self._worker_last_row_count,
+                    dpr=dpr,
                 )
                 or None
             )
@@ -1318,16 +1400,25 @@ class ShopHudService(QObject):
                 if signature == self._worker_open_signature:
                     skip_unchanged = True
                 else:
+                    edge_rows = (
+                        list(self._worker_last_rows)
+                        if self._worker_last_rows
+                        else [item.row for item in self._worker_last_recognized]
+                    )
                     edges = list_value_edges(
                         rgb,
                         cached_geom,
-                        [item.row for item in self._worker_last_recognized],
+                        edge_rows,
                         ignore_rects=ignore_rects,
                     )
                     fully_recognized = (
                         len(self._worker_last_recognized) >= self._worker_last_row_count
                     )
-                    if fully_recognized and not edge_signatures_changed(
+                    covers_all_rows = (
+                        self._worker_last_row_count > 0
+                        and len(self._worker_last_rows) >= self._worker_last_row_count
+                    )
+                    if (covers_all_rows or fully_recognized) and not edge_signatures_changed(
                         edges, self._worker_open_edges
                     ):
                         # Background/hover tint changed, but names and unit
@@ -1339,6 +1430,7 @@ class ShopHudService(QObject):
                         skip_unchanged = True
             if skip_unchanged:
                 self._worker_last_rgb = rgb
+                self._worker_last_rgb_had_overlay = bool(self._worker_overlay_present)
                 if seq:
                     self._worker_last_seq = seq
                 return _TickOutcome(
@@ -1375,6 +1467,27 @@ class ShopHudService(QObject):
                         rgb if valid_rgb else None, origin, fgrid, seq=seq
                     )
                 return replace(outcome, hud_style=worker_style, frame_seq=seq)
+            if (
+                self._worker_map_grace_until > 0.0
+                and time.monotonic() < self._worker_map_grace_until
+            ):
+                # KWin Scale/Fade map animation still in progress: pixels
+                # outside the footprint are the animating overlay. Skip
+                # instead of starting a hide/reshow strobe.
+                return _TickOutcome(
+                    shop_open=True,
+                    unchanged=True,
+                    geometry=cached_geom,
+                    monitor_x=frame.monitor_x,
+                    monitor_y=frame.monitor_y,
+                    monitor_phys_origin=mon_phys_origin,
+                    monitor_name=mon_name,
+                    dpr=dpr,
+                    game_running=True,
+                    hud_style=worker_style,
+                    skipped_unchanged=True,
+                    frame_seq=seq,
+                )
             return _TickOutcome(
                 shop_open=True,
                 unchanged=False,
@@ -1453,7 +1566,7 @@ class ShopHudService(QObject):
         if worker_style in (HUD_STYLE_INLINE_PILLS, HUD_STYLE_CORNER_GAUGE):
             digest_ignore = (
                 overlay_footprint_rects(
-                    worker_style, geom.list_box, self._worker_last_row_count
+                    worker_style, geom.list_box, self._worker_last_row_count, dpr=dpr
                 )
                 or None
             )
@@ -1511,6 +1624,7 @@ class ShopHudService(QObject):
 
         include_thumbs = worker_style == HUD_STYLE_SIDE_PANEL
         rows = segment_shop_rows(rgb, geom, include_thumbnails=include_thumbs)
+        self._worker_last_rows = tuple(rows)
         recognized = tuple(
             extract_rows_with_ocr(rgb, geom, rows, self._ocr, matcher, cache=self._worker_ocr_cache)
             if matcher is not None
@@ -1520,7 +1634,10 @@ class ShopHudService(QObject):
             # Row count is only known now; recompute the masked digest/cache
             # footprint so later contaminated frames compare consistently.
             digest_ignore = (
-                overlay_footprint_rects(worker_style, geom.list_box, len(rows)) or None
+                overlay_footprint_rects(
+                    worker_style, geom.list_box, len(rows), dpr=dpr
+                )
+                or None
             )
             digest = list_signature(rgb, geom, ignore_rects=digest_ignore)
         self._worker_last_hash = digest
@@ -1688,10 +1805,31 @@ class ShopHudService(QObject):
             if not self._clean_capture_pending:
                 self._clean_pending_since = now
             self._clean_capture_pending = True
+            # Hide FIRST, then watermark at the live capture sequence: at
+            # 60 FPS newer dirty frames already arrived while the outcome
+            # was in flight and must not slip past the watermark.
+            if self._wayland_overlay is not None:
+                try:
+                    self._wayland_overlay.hide()
+                except Exception:
+                    pass
+            live_seq = 0
+            if self._capture is not None:
+                latest_fn = getattr(self._capture, "latest_seq", None)
+                if callable(latest_fn):
+                    try:
+                        live_seq = latest_fn()
+                    except Exception:
+                        live_seq = 0
             seq = getattr(outcome, "frame_seq", 0)
-            if isinstance(seq, int) and seq > 0:
-                self._clean_after_seq = max(self._clean_after_seq, seq)
-                self._worker_clean_after_seq = self._clean_after_seq
+            watermark = max(
+                self._clean_after_seq,
+                seq if isinstance(seq, int) and seq > 0 else 0,
+                live_seq if isinstance(live_seq, int) and live_seq > 0 else 0,
+            )
+            if watermark > 0:
+                self._clean_after_seq = watermark
+                self._worker_clean_after_seq = watermark
             self._overlay_present_in_capture = False
             self._wayland_overlay_present = False
             self._wayland_just_painted = False
@@ -1699,11 +1837,6 @@ class ShopHudService(QObject):
             if self._use_qml_window():
                 self._overlay_suppressed = True
                 self.stateChanged.emit()
-            if self._wayland_overlay is not None:
-                try:
-                    self._wayland_overlay.hide()
-                except Exception:
-                    pass
             return
 
         if outcome.unchanged:
@@ -1900,6 +2033,15 @@ class ShopHudService(QObject):
             self._wayland_overlay_present = True
             self._last_wayland_present_key = present_key
             in_shop = self._hud_style in (HUD_STYLE_INLINE_PILLS, HUD_STYLE_CORNER_GAUGE)
+            if in_shop:
+                created_at = float(
+                    getattr(self._wayland_overlay, "last_surface_created_at", 0.0) or 0.0
+                )
+                if created_at > self._wayland_map_seen_at:
+                    self._wayland_map_seen_at = created_at
+                    self._worker_map_grace_until = (
+                        created_at + self.WAYLAND_MAP_ANIMATION_GRACE_S
+                    )
             self._wayland_just_painted = in_shop
             self._refresh_overlay_present()
         else:

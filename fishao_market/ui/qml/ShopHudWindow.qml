@@ -346,7 +346,7 @@ Window {
                     : (modelData.scoreText ? modelData.scoreText : ""))
                 readonly property string scoreLabel: pillLabel
                 readonly property int livePrice: (modelData.livePrice === null || modelData.livePrice === undefined) ? -1 : modelData.livePrice
-                readonly property real rangeX0Frac: livePrice < 0 ? 0.453 : (livePrice < 10 ? 0.443 : (livePrice < 100 ? 0.453 : (livePrice < 1000 ? 0.466 : 0.480)))
+                readonly property real rangeX0Frac: livePrice < 0 ? 0.453 : (livePrice < 10 ? 0.445 : (livePrice < 100 ? 0.453 : (livePrice < 1000 ? 0.466 : 0.480)))
                 readonly property int floatingTabHeight: Math.max(8, height - Math.max(2, Math.round(height * 0.052)) - Math.max(2, Math.round(height * 0.072)))
                 readonly property int floatingRadius: Math.max(2, Math.min(11, Math.round(floatingTabHeight * 0.14), Math.max(2, Math.floor(width / 3))))
                 readonly property int tabPillX: Math.max(5, Math.round(width * 0.062))
