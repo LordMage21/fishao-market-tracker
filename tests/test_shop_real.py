@@ -483,6 +483,198 @@ class RealShopServiceTests(unittest.TestCase):
         finally:
             service.shutdown()
 
+    def _manual_hud_rows(self):
+        from fishao_market.shop.analyzer import HudRow
+
+        rows = []
+        for idx, price in enumerate((6, 39, 250, 1310, 9, 99, 1000)):
+            tier = ("high", "mid", "low")[idx % 3]
+            score = {"high": 95.0, "mid": 72.0, "low": 55.0}[tier]
+            rows.append(
+                HudRow(
+                    16 + idx, "Fish", 1, idx % 2 == 0, price, 1, 9999, False,
+                    "1 FB", "x", "9999 FB", b"", score_value=score,
+                    compact_range_text="1–9999", overlay_tier=tier,
+                )
+            )
+        return rows
+
+    def _composite_overlay(self, frame, style, rows=None, dpr=1.0):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtGui import QGuiApplication
+
+        from fishao_market.shop.renderer import render_hud_image
+
+        QGuiApplication.instance() or QGuiApplication([])
+        lb = self.geom.list_box
+        w, h = int(round(lb.width * dpr)), int(round(lb.height * dpr))
+        img = render_hud_image(
+            rows or self._manual_hud_rows(), w, h,
+            {"fish": "Fish", "min": "Min", "score": "Score", "max": "Max"},
+            dpr=dpr, style=style,
+        )
+        raw = np.frombuffer(bytes(img.constBits()), dtype=np.uint8).reshape(h, w, 4)
+        out = frame.copy()
+        hh = min(h, out.shape[0] - lb.y)
+        ww = min(w, out.shape[1] - lb.x)
+        region = out[lb.y:lb.y + hh, lb.x:lb.x + ww].astype(np.float32)
+        # QImage ARGB32 premultiplied bits are BGRA.
+        src = raw[:hh, :ww, [2, 1, 0]].astype(np.float32)
+        alpha = (raw[:hh, :ww, 3].astype(np.float32) / 255.0)[:, :, np.newaxis]
+        blended = src + region * (1.0 - alpha)
+        out[lb.y:lb.y + hh, lb.x:lb.x + ww] = np.clip(blended, 0, 255).astype(np.uint8)
+        return out, raw
+
+    def test_zero_leak_rendered_pixels_both_styles_and_dprs(self) -> None:
+        from fishao_market.shop.detector import Rect
+        from fishao_market.shop.layout import overlay_footprint_rects
+
+        lb = self.geom.list_box
+        rows = self._manual_hud_rows()
+        for dpr in (1.0, 1.5):
+            for style in ("inline_pills", "corner_gauge"):
+                with self.subTest(dpr=dpr, style=style):
+                    _, raw = self._composite_overlay(self.rgb, style, rows, dpr=dpr)
+                    h, w = raw.shape[:2]
+                    scaled_lb = Rect(0, 0, w, h)
+                    mask = np.zeros((h, w), dtype=bool)
+                    for rect in overlay_footprint_rects(style, scaled_lb, 7, dpr=dpr):
+                        mask[rect.y:rect.bottom, rect.x:rect.right] = True
+                    painted = raw[:, :, 3] > 0
+                    self.assertGreater(int(painted.sum()), 100)
+                    self.assertEqual(int((painted & ~mask).sum()), 0)
+
+    def test_composited_overlay_frames_skip_without_clean_capture(self) -> None:
+        by_id = {fish.id: fish for fish in self.catalog}
+        names = [by_id[fish_id].name_en for fish_id in EXPECTED_IDS]
+        for style in ("inline_pills", "corner_gauge"):
+            with self.subTest(style=style):
+                ocr = ScriptedShopOcr(names, [str(p) for p in EXPECTED_PRICES])
+                service = self._service(ocr)
+                try:
+                    service.set_hud_style(style)
+                    first = service.process_frame(
+                        CapturedFrame(self.rgb, origin_x=0, origin_y=0), self.matcher
+                    )
+                    self.assertTrue(first.shop_open)
+                    self.assertEqual(ocr.line_calls, 1)
+                    composited, _ = self._composite_overlay(self.rgb, style)
+                    service._overlay_present_in_capture = True
+                    for _ in range(3):
+                        outcome = service.process_frame(
+                            CapturedFrame(composited.copy(), origin_x=0, origin_y=0),
+                            self.matcher,
+                        )
+                        self.assertTrue(outcome.shop_open)
+                        self.assertTrue(outcome.unchanged)
+                        self.assertTrue(outcome.skipped_unchanged)
+                        self.assertFalse(outcome.needs_clean_capture)
+                    self.assertEqual(ocr.line_calls, 1)
+                finally:
+                    service.shutdown()
+
+    def test_map_grace_suppresses_animation_then_expires(self) -> None:
+        import time
+
+        by_id = {fish.id: fish for fish in self.catalog}
+        names = [by_id[fish_id].name_en for fish_id in EXPECTED_IDS]
+        ocr = ScriptedShopOcr(names, [str(p) for p in EXPECTED_PRICES])
+        service = self._service(ocr)
+        try:
+            service.set_hud_style("inline_pills")
+            first = service.process_frame(
+                CapturedFrame(self.rgb, origin_x=0, origin_y=0), self.matcher
+            )
+            self.assertTrue(first.shop_open)
+            service._overlay_present_in_capture = True
+            changed = self.rgb.copy()
+            lb = self.geom.list_box
+            rr = self.rows[2].row_rect
+            changed[
+                lb.y + rr.y + 4:lb.y + rr.y + 30,
+                lb.x + int(rr.width * 0.25):lb.x + int(rr.width * 0.55),
+            ] = (10, 10, 10)
+            service._worker_map_grace_until = time.monotonic() + 5.0
+            during = service.process_frame(
+                CapturedFrame(changed, origin_x=0, origin_y=0), self.matcher
+            )
+            self.assertTrue(during.shop_open)
+            self.assertTrue(during.unchanged)
+            self.assertFalse(during.needs_clean_capture)
+            self.assertEqual(ocr.line_calls, 1)
+            service._worker_map_grace_until = 0.0
+            after = service.process_frame(
+                CapturedFrame(changed.copy(), origin_x=0, origin_y=0), self.matcher
+            )
+            self.assertTrue(after.needs_clean_capture)
+            # Closing the shop during grace still closes (debounced twice).
+            service._worker_map_grace_until = time.monotonic() + 5.0
+            dark = np.full_like(self.rgb, (20, 20, 20))
+            service.process_frame(CapturedFrame(dark, origin_x=0, origin_y=0), self.matcher)
+            closed = service.process_frame(
+                CapturedFrame(dark.copy(), origin_x=0, origin_y=0), self.matcher
+            )
+            self.assertFalse(closed.shop_open)
+        finally:
+            service.shutdown()
+
+    def test_partial_recognition_idle_tint_does_not_strobe(self) -> None:
+        by_id = {fish.id: fish for fish in self.catalog}
+        names = [by_id[fish_id].name_en for fish_id in EXPECTED_IDS]
+        names[2] = "Unknown Fish"
+        ocr = ScriptedShopOcr(names, [str(p) for p in EXPECTED_PRICES])
+        service = self._service(ocr)
+        try:
+            first = service.process_frame(
+                CapturedFrame(self.rgb, origin_x=0, origin_y=0), self.matcher
+            )
+            self.assertTrue(first.shop_open)
+            self.assertEqual(len(first.recognized), 6)
+            self.assertEqual(ocr.line_calls, 1)
+            tinted = self.rgb.copy()
+            lb = self.geom.list_box
+            rr = self.rows[0].row_rect
+            y0, y1 = lb.y + rr.y, lb.y + rr.bottom
+            tinted[y0:y1, lb.x:lb.x + int(lb.width * 0.59)] = np.clip(
+                tinted[y0:y1, lb.x:lb.x + int(lb.width * 0.59)].astype(np.int16) + 12,
+                0, 255,
+            ).astype(np.uint8)
+            second = service.process_frame(
+                CapturedFrame(tinted, origin_x=0, origin_y=0), self.matcher
+            )
+            self.assertTrue(second.shop_open)
+            self.assertTrue(second.skipped_unchanged)
+            self.assertFalse(second.needs_clean_capture)
+            self.assertEqual(ocr.line_calls, 1)
+        finally:
+            service.shutdown()
+
+    def test_live_style_switch_no_spurious_clean_capture(self) -> None:
+        by_id = {fish.id: fish for fish in self.catalog}
+        names = [by_id[fish_id].name_en for fish_id in EXPECTED_IDS]
+        ocr = ScriptedShopOcr(names, [str(p) for p in EXPECTED_PRICES])
+        service = self._service(ocr)
+        try:
+            service.set_hud_style("floating_tabs")
+            first = service.process_frame(
+                CapturedFrame(self.rgb, origin_x=0, origin_y=0), self.matcher
+            )
+            self.assertTrue(first.shop_open)
+            self.assertEqual(ocr.line_calls, 1)
+            for style in ("inline_pills", "corner_gauge"):
+                service.set_hud_style(style)
+                composited, _ = self._composite_overlay(self.rgb, style)
+                service._overlay_present_in_capture = True
+                outcome = service.process_frame(
+                    CapturedFrame(composited, origin_x=0, origin_y=0), self.matcher
+                )
+                self.assertTrue(outcome.shop_open, style)
+                self.assertTrue(outcome.skipped_unchanged, style)
+                self.assertFalse(outcome.needs_clean_capture, style)
+                self.assertEqual(ocr.line_calls, 1, style)
+        finally:
+            service.shutdown()
+
     def test_small_window_shift_updates_geometry_not_skipped(self) -> None:
         by_id = {fish.id: fish for fish in self.catalog}
         names = [by_id[fish_id].name_en for fish_id in EXPECTED_IDS]
