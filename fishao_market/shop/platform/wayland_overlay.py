@@ -14,6 +14,7 @@ import select
 import socket
 import struct
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -84,10 +85,16 @@ class WaylandLayerShellOverlay:
         self._last_geom: tuple[int, int, int, int] | None = None
         self._available = False
         self._last_error = ""
+        self._hidden: bool = False
+        self._last_surface_created_at: float = 0.0
 
     @property
     def available(self) -> bool:
         return self._available
+
+    @property
+    def last_surface_created_at(self) -> float:
+        return self._last_surface_created_at
 
     @property
     def last_error(self) -> str:
@@ -257,7 +264,54 @@ class WaylandLayerShellOverlay:
                     return oid, info.x, info.y
         return 0, 0, 0
 
+    def _commit_buffer(self, argb_bytes: bytes, width: int, height: int) -> bool:
+        stride = width * 4
+        size = stride * height
+        fd = -1
+        try:
+            if hasattr(os, "memfd_create"):
+                fd = os.memfd_create("fishao-hud", getattr(os, "MFD_CLOEXEC", 0))
+            else:
+                tmp = tempfile.TemporaryFile()
+                fd = os.dup(tmp.fileno())
+                tmp.close()
+            os.ftruncate(fd, size)
+            view = memoryview(argb_bytes)[:size]
+            written = 0
+            pwrite = getattr(os, "pwrite", None)
+            while written < size:
+                n = pwrite(fd, view[written:], written) if pwrite is not None else os.write(fd, view[written:])
+                if n <= 0:
+                    break
+                written += n
+
+            pool_id = self._alloc_id()
+            self._send(self._shm_id, 0, struct.pack("=Ii", pool_id, size), fd=fd)  # create_pool
+        finally:
+            if fd >= 0:
+                os.close(fd)
+
+        buf_id = self._alloc_id()
+        self._send(
+            pool_id,
+            0,  # create_buffer
+            struct.pack("=IiiiiI", buf_id, 0, width, height, stride, _SHM_FORMAT_ARGB8888),
+        )
+        self._send(pool_id, 1)  # wl_shm_pool.destroy
+
+        if self._buffer_id:
+            self._old_buffers.add(self._buffer_id)
+        self._buffer_id = buf_id
+
+        self._send(self._surface_id, 1, struct.pack("=Iii", buf_id, 0, 0))  # attach
+        self._send(self._surface_id, 2, struct.pack("=iiii", 0, 0, width, height))  # damage
+        self._send(self._surface_id, 6)  # commit
+        self._pump(0.0)
+        return self._sock is not None and not self._last_error
+
     def _destroy_surface(self) -> None:
+        self._hidden = False
+        self._last_surface_created_at = 0.0
         if self._sock is None:
             self._surface_id = self._layer_surface_id = self._buffer_id = 0
             self._old_buffers.clear()
@@ -339,6 +393,8 @@ class WaylandLayerShellOverlay:
                     break
             if not self._configured:
                 return False
+            self._last_surface_created_at = time.monotonic()
+            self._hidden = False
         else:
             geom = (margin_left, margin_top, width, height)
             if geom != self._last_geom:
@@ -346,55 +402,41 @@ class WaylandLayerShellOverlay:
                 self._send(self._layer_surface_id, 3, struct.pack("=iiii", margin_top, 0, 0, margin_left))
                 self._last_geom = geom
 
-        # Allocate shared-memory buffer for this frame.
-        stride = width * 4
-        size = stride * height
-        fd = -1
-        try:
-            if hasattr(os, "memfd_create"):
-                fd = os.memfd_create("fishao-hud", getattr(os, "MFD_CLOEXEC", 0))
-            else:
-                tmp = tempfile.TemporaryFile()
-                fd = os.dup(tmp.fileno())
-                tmp.close()
-            os.ftruncate(fd, size)
-            view = memoryview(argb_bytes)[:size]
-            written = 0
-            pwrite = getattr(os, "pwrite", None)
-            while written < size:
-                n = pwrite(fd, view[written:], written) if pwrite is not None else os.write(fd, view[written:])
-                if n <= 0:
-                    break
-                written += n
+        ok = self._commit_buffer(argb_bytes, width, height)
+        if ok:
+            self._hidden = False
+        return ok
 
-            pool_id = self._alloc_id()
-            self._send(self._shm_id, 0, struct.pack("=Ii", pool_id, size), fd=fd)  # create_pool
-        finally:
-            if fd >= 0:
-                os.close(fd)
-
-        buf_id = self._alloc_id()
-        self._send(
-            pool_id,
-            0,  # create_buffer
-            struct.pack("=IiiiiI", buf_id, 0, width, height, stride, _SHM_FORMAT_ARGB8888),
-        )
-        self._send(pool_id, 1)  # wl_shm_pool.destroy
-
-        if self._buffer_id:
-            self._old_buffers.add(self._buffer_id)
-        self._buffer_id = buf_id
-
-        self._send(self._surface_id, 1, struct.pack("=Iii", buf_id, 0, 0))  # attach
-        self._send(self._surface_id, 2, struct.pack("=iiii", 0, 0, width, height))  # damage
-        self._send(self._surface_id, 6)  # commit
-        self._pump(0.0)
-        return self._sock is not None and not self._last_error
-
-    def hide(self) -> None:
-        """Immediately remove the overlay surface from the screen."""
+    def destroy_surface(self) -> None:
+        """Destroy the layer-shell surface (shutdown / stop scanning)."""
         self._destroy_surface()
         self._pump(0.0)
+
+    def hide(self) -> None:
+        """Hide by committing a transparent buffer, keeping the surface alive.
+
+        Destroying/recreating a ``zwlr_layer_surface_v1`` triggers KWin's
+        Scale/Fade map/unmap animation, which strobes into captures. A
+        fully transparent commit hides instantly with no animation.
+        """
+        if (
+            self._sock is not None
+            and self._surface_id != 0
+            and self._configured
+            and self._last_geom is not None
+        ):
+            if not self._hidden:
+                w, h = self._last_geom[2], self._last_geom[3]
+                if w > 0 and h > 0:
+                    self._commit_buffer(bytes(w * h * 4), w, h)
+                else:
+                    self._pump(0.0)
+                self._hidden = True
+            else:
+                self._pump(0.0)
+        else:
+            self._destroy_surface()
+            self._pump(0.0)
 
     def close(self) -> None:
         if self._sock is not None:

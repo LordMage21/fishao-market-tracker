@@ -146,13 +146,17 @@ def compute_hud_rect(
     return Rect(origin_x + rel_x, origin_y + rel_y, hud_w, hud_h)
 
 
-def overlay_footprint_rects(style: str, list_box: Rect, row_count: int) -> list[Rect]:
+def overlay_footprint_rects(
+    style: str, list_box: Rect, row_count: int, dpr: float = 1.0
+) -> list[Rect]:
     """List-box-relative rects covered by an in-shop overlay style.
 
-    Rects mirror the renderer geometry for ``inline_pills`` / ``corner_gauge``,
-    inflated by 2 px and clamped to ``(0, 0, list_box.width, list_box.height)``
-    so detection can mask overlay pixels out of list signatures. Styles that
-    never cover the list box (``floating_tabs``, ``side_panel``) return ``[]``.
+    Rects mirror the renderer geometry for ``inline_pills`` / ``corner_gauge``
+    (plus antialiasing/border fringe) and are clamped to
+    ``(0, 0, list_box.width, list_box.height)`` so detection can mask overlay
+    pixels out of list signatures. ``dpr`` scales the renderer's minimum
+    badge sizes in physical capture pixels. Styles that never cover the list
+    box (``floating_tabs``, ``side_panel``) return ``[]``.
     """
     if row_count <= 0 or style not in (HUD_STYLE_INLINE_PILLS, HUD_STYLE_CORNER_GAUGE):
         return []
@@ -160,14 +164,15 @@ def overlay_footprint_rects(style: str, list_box: Rect, row_count: int) -> list[
     h = list_box.height
     if w <= 0 or h <= 0:
         return []
+    scale = max(1.0, float(dpr or 1.0))
     body_h = _body_height(list_box, row_count)
     n = row_count
 
-    def _inflate_clamp(x0: int, y0: int, x1: int, y1: int) -> Rect | None:
-        cx0 = max(0, x0 - 2)
-        cy0 = max(0, y0 - 2)
-        cx1 = min(w, x1 + 2)
-        cy1 = min(h, y1 + 2)
+    def _inflate_clamp(x0: int, y0: int, x1: int, y1: int, pad: int = 3) -> Rect | None:
+        cx0 = max(0, x0 - pad)
+        cy0 = max(0, y0 - pad)
+        cx1 = min(w, x1 + pad)
+        cy1 = min(h, y1 + pad)
         if cx1 <= cx0 or cy1 <= cy0:
             return None
         return Rect(cx0, cy0, cx1 - cx0, cy1 - cy0)
@@ -179,28 +184,30 @@ def overlay_footprint_rects(style: str, list_box: Rect, row_count: int) -> list[
         row_h = ry_next - ry
         if row_h <= 0:
             continue
-        candidates: list[tuple[int, int, int, int]] = []
+        candidates: list[tuple[int, int, int, int, int]] = []
         if style == HUD_STYLE_INLINE_PILLS:
             candidates.append(
                 (
-                    round(w * 0.502),
-                    ry + round(row_h * 0.15),
-                    round(w * 0.588),
+                    round(w * 0.501),
+                    ry + round(row_h * 0.14),
+                    round(w * 0.592),
                     ry + round(row_h * 0.87),
+                    3,
                 )
             )
         else:
             bx = round(w * 0.008)
             by = ry + max(2, round(row_h * 0.065))
-            bw = max(26, round(w * 0.072))
-            bh = max(13, round(row_h * 0.275))
-            candidates.append((bx, by, bx + bw, by + bh))
+            bw = max(round(26 * scale), round(w * 0.072))
+            bh = max(round(13 * scale), round(row_h * 0.275))
+            candidates.append((bx, by, bx + bw, by + bh, 3))
             candidates.append(
                 (
-                    round(w * 0.450),
-                    ry + round(row_h * 0.50),
-                    round(w * 0.584),
+                    round(w * 0.444),
+                    ry + round(row_h * 0.49),
+                    round(w * 0.586),
                     ry + round(row_h * 0.79),
+                    2,
                 )
             )
             candidates.append(
@@ -209,10 +216,11 @@ def overlay_footprint_rects(style: str, list_box: Rect, row_count: int) -> list[
                     ry + round(row_h * 0.84),
                     round(w * 0.984),
                     ry + round(row_h * 0.93),
+                    3,
                 )
             )
-        for x0, y0, x1, y1 in candidates:
-            rect = _inflate_clamp(x0, y0, x1, y1)
+        for x0, y0, x1, y1, pad in candidates:
+            rect = _inflate_clamp(x0, y0, x1, y1, pad=pad)
             if rect is not None:
                 rects.append(rect)
     return rects
