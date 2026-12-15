@@ -260,15 +260,12 @@ def detect_shop_geometry(rgb) -> ShopGeometry | None:
     ot_wood = _wood_mask(ot_strip)
     ot_mid0 = int((fx1 - fx0) * 0.22)
     ot_mid1 = max(ot_mid0 + 1, (fx1 - fx0) - ot_mid0)
-    top_rows = [
-        y
-        for y in range(ot_strip.shape[0])
-        if float(ot_wood[y, :].mean()) > 0.28
-        or float(ot_wood[y, ot_mid0:ot_mid1].mean()) > 0.45
-    ]
-    if not top_rows:
+    top_rows = np.where(
+        (ot_wood.mean(axis=1) > 0.28) | (ot_wood[:, ot_mid0:ot_mid1].mean(axis=1) > 0.45)
+    )[0]
+    if len(top_rows) == 0:
         return None
-    fy0 = ot_y0 + top_rows[0]
+    fy0 = ot_y0 + int(top_rows[0])
 
     fw, fh = fx1 - fx0, fy1 - fy0
     if not (eff_w * 0.20 <= fw <= width * 0.80 and height * 0.26 <= fh <= height * 0.85):
@@ -325,7 +322,38 @@ def geometry_still_valid(rgb, geom: ShopGeometry) -> bool:
     return _header_signature_valid(title)
 
 
-def list_content_hash(rgb, geom: ShopGeometry) -> bytes:
+def _apply_ignore_mask(grid, sample_xs, sample_ys, origin_x: int, origin_y: int, ignore_rects) -> None:
+    """Zero grid cells whose list-box-relative sampled position is ignored.
+
+    ``sample_xs`` / ``sample_ys`` are the crop-relative sampled coordinates of
+    each grid column / row; ``origin_*`` is the crop origin relative to
+    ``list_box`` so absolute positions are ``origin + sample``.
+    """
+    import numpy as np
+
+    if not ignore_rects or grid is None or getattr(grid, "size", 0) == 0:
+        return
+    xs = np.asarray(sample_xs, dtype=np.int64)
+    ys = np.asarray(sample_ys, dtype=np.int64)
+    if xs.size == 0 or ys.size == 0:
+        return
+    lx = origin_x + xs[np.newaxis, :]
+    ly = origin_y + ys[:, np.newaxis]
+    rows = min(grid.shape[0], ly.shape[0])
+    cols = min(grid.shape[1], lx.shape[1])
+    if rows <= 0 or cols <= 0:
+        return
+    lx = lx[:, :cols]
+    ly = ly[:rows, :]
+    mask = np.zeros((rows, cols), dtype=bool)
+    for rect in ignore_rects:
+        mask |= (lx >= rect.x) & (lx < rect.right) & (ly >= rect.y) & (ly < rect.bottom)
+    if mask.any():
+        sub = grid[:rows, :cols]
+        sub[mask] = 0
+
+
+def list_content_hash(rgb, geom: ShopGeometry, ignore_rects=None) -> bytes:
     """Fast perceptual digest of the cream list box to skip OCR when unchanged."""
     import numpy as np
 
@@ -338,6 +366,7 @@ def list_content_hash(rgb, geom: ShopGeometry) -> bytes:
     ys = np.linspace(0, crop.shape[0] - 1, 48).astype(int)
     xs = np.linspace(0, crop.shape[1] - 1, 48).astype(int)
     grid = (crop[np.ix_(ys, xs)] >> 4).astype(np.uint8)
+    _apply_ignore_mask(grid, xs, ys, 0, 0, ignore_rects)
     return hashlib.blake2b(grid.tobytes(), digest_size=16).digest()
 
 
@@ -377,12 +406,30 @@ def frame_grid(frame_rgb: np.ndarray, rows: int = 36, cols: int = 64) -> np.ndar
     return np.ascontiguousarray(frame_rgb[::y_step, ::x_step], dtype=np.uint8)
 
 
-def list_grid(frame_rgb: np.ndarray, geom: ShopGeometry, rows: int = 24, cols: int = 32) -> np.ndarray:
+def list_grid(
+    frame_rgb: np.ndarray,
+    geom: ShopGeometry,
+    rows: int = 24,
+    cols: int = 32,
+    ignore_rects=None,
+) -> np.ndarray:
     """Sample the left 62% of ``geom.list_box`` (icons, names, stars, unit prices)."""
+    import numpy as np
+
     lb = geom.list_box
     x0 = lb.x
     x1 = x0 + max(1, int(lb.width * 0.62)) if lb.width > 0 else x0
-    return _strided_crop_grid(frame_rgb, x0, lb.y, x1, lb.bottom, rows, cols)
+    grid = _strided_crop_grid(frame_rgb, x0, lb.y, x1, lb.bottom, rows, cols)
+    if ignore_rects:
+        ch = max(0, lb.height)
+        cw = max(0, x1 - x0)
+        y_step = max(1, ch // max(1, rows)) if ch else 1
+        x_step = max(1, cw // max(1, cols)) if cw else 1
+        ys = np.arange(grid.shape[0]) * y_step
+        xs = np.arange(grid.shape[1]) * x_step
+        grid = grid.copy()
+        _apply_ignore_mask(grid, xs, ys, 0, 0, ignore_rects)
+    return grid
 
 
 def list_signature(
@@ -390,6 +437,7 @@ def list_signature(
     geom: ShopGeometry,
     rows: int = 64,
     cols: int = 64,
+    ignore_rects=None,
 ) -> bytes:
     """Perceptual digest of the left 62% of the list, including unit prices.
 
@@ -409,6 +457,7 @@ def list_signature(
     ys = np.linspace(0, crop.shape[0] - 1, min(rows, crop.shape[0])).astype(int)
     xs = np.linspace(0, crop.shape[1] - 1, min(cols, crop.shape[1])).astype(int)
     grid = (crop[np.ix_(ys, xs)] >> 4).astype(np.uint8)
+    _apply_ignore_mask(grid, xs, ys, 0, 0, ignore_rects)
     return hashlib.blake2b(grid.tobytes(), digest_size=16).digest()
 
 
@@ -435,35 +484,42 @@ def list_value_edges(
     rows: list[DetectedRow],
     rows_n: int = 12,
     cols_n: int = 32,
+    ignore_rects=None,
 ) -> tuple[np.ndarray, ...]:
-    """Edge grids for the name and unit-price area of each visible shop row.
+    """Edge grids for the name, unit-price and fish-icon area of each row.
 
     A price digit change creates strong local edges; a uniform hover/background
     tint does not.  Comparing these grids lets the service skip OCR for visual
-    hover noise without missing a changed value.
+    hover noise without missing a changed value.  The icon-zone grid ensures a
+    shiny-star toggle or fish icon change is never silently swallowed; cells
+    inside ``ignore_rects`` (e.g. the corner-gauge badge) are masked out.
     """
     import numpy as np
 
     lb = geom.list_box
     height, width = frame_rgb.shape[:2]
     result: list[np.ndarray] = []
+
+    def _masked_edge_grid(x0: int, y0: int, x1: int, y1: int) -> np.ndarray:
+        cx0, cx1 = max(0, x0), min(width, x1)
+        cy0, cy1 = max(0, y0), min(height, y1)
+        crop = frame_rgb[cy0:cy1, cx0:cx1, :3]
+        grid = _edge_grid(crop, rows_n, cols_n)
+        if ignore_rects and grid.size and crop.shape[0] >= 2 and crop.shape[1] >= 2:
+            eh, ew = crop.shape[0] - 1, crop.shape[1] - 1
+            ys = np.linspace(0, eh - 1, min(rows_n, eh)).astype(int)
+            xs = np.linspace(0, ew - 1, min(cols_n, ew)).astype(int)
+            grid = grid.copy()
+            _apply_ignore_mask(grid, xs, ys, cx0 - lb.x, cy0 - lb.y, ignore_rects)
+        return grid
+
     for row in rows:
         rr = row.row_rect
         name_y0 = lb.y + rr.y + int(rr.height * 0.04)
         name_y1 = lb.y + rr.y + max(6, int(rr.height * 0.58))
         name_x0 = lb.x + rr.x + int(rr.width * 0.235)
         name_x1 = lb.x + rr.x + int(rr.width * 0.595)
-        result.append(
-            _edge_grid(
-                frame_rgb[
-                    max(0, name_y0):min(height, name_y1),
-                    max(0, name_x0):min(width, name_x1),
-                    :3,
-                ],
-                rows_n,
-                cols_n,
-            )
-        )
+        result.append(_masked_edge_grid(name_x0, name_y0, name_x1, name_y1))
         if row.price_box is not None:
             pb = row.price_box
             price_y0, price_y1 = lb.y + pb.y, lb.y + pb.bottom
@@ -473,17 +529,12 @@ def list_value_edges(
             price_y1 = lb.y + rr.y + int(rr.height * 0.94)
             price_x0 = lb.x + rr.x + int(rr.width * 0.41)
             price_x1 = lb.x + rr.x + int(rr.width * 0.59)
-        result.append(
-            _edge_grid(
-                frame_rgb[
-                    max(0, price_y0):min(height, price_y1),
-                    max(0, price_x0):min(width, price_x1),
-                    :3,
-                ],
-                rows_n,
-                cols_n,
-            )
-        )
+        result.append(_masked_edge_grid(price_x0, price_y0, price_x1, price_y1))
+        icon_y0 = lb.y + rr.y + int(rr.height * 0.04)
+        icon_y1 = lb.y + rr.y + int(rr.height * 0.96)
+        icon_x0 = lb.x + rr.x + int(rr.width * 0.02)
+        icon_x1 = lb.x + rr.x + int(rr.width * 0.23)
+        result.append(_masked_edge_grid(icon_x0, icon_y0, icon_x1, icon_y1))
     return tuple(result)
 
 
@@ -635,11 +686,13 @@ def _crop_fish_thumbnail_png(row_rgb) -> bytes:
     # Downscale thumbnail nicely for crisp HUD rendering.
     pil.thumbnail((96, 40), Image.Resampling.LANCZOS)
     buf = io.BytesIO()
-    pil.save(buf, format="PNG", optimize=True)
+    pil.save(buf, format="PNG", compress_level=1)
     return buf.getvalue()
 
 
-def segment_shop_rows(rgb, geom: ShopGeometry) -> list[DetectedRow]:
+def segment_shop_rows(
+    rgb, geom: ShopGeometry, *, include_thumbnails: bool = True
+) -> list[DetectedRow]:
     """Phase 2 row splitter: divide the card list into complete visible fish rows."""
     import numpy as np
 
@@ -678,6 +731,6 @@ def segment_shop_rows(rgb, geom: ShopGeometry) -> list[DetectedRow]:
                 continue
         unit_box = _find_unit_price_box(row_rgb)
         price_box = Rect(unit_box.x, y0 + unit_box.y, unit_box.width, unit_box.height)
-        fish_png = _crop_fish_thumbnail_png(row_rgb)
+        fish_png = _crop_fish_thumbnail_png(row_rgb) if include_thumbnails else b""
         rows.append(DetectedRow(Rect(0, y0, content_w, slice_h), fish_png, price_box))
     return rows

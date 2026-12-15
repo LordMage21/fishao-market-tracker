@@ -32,6 +32,22 @@ Dialog {
         else
             Theme.mode = id
     }
+    function collectCards(item, out) {
+        if (!item || !item.children) return
+        for (var i = 0; i < item.children.length; i++) {
+            var child = item.children[i]
+            if (child && child.activeFocusOnTab) out.push(child)
+            collectCards(child, out)
+        }
+    }
+    function moveCardFocus(current, delta) {
+        var cards = []
+        collectCards(contentCol, cards)
+        var idx = cards.indexOf(current)
+        if (idx < 0) return
+        var nextIdx = Math.max(0, Math.min(cards.length - 1, idx + delta))
+        cards[nextIdx].forceActiveFocus()
+    }
     function applyOverlay(id) {
         overlayChoice = id
         if (ctrl && typeof ctrl.setHudStyle === "function")
@@ -59,6 +75,8 @@ Dialog {
         Accessible.role: Accessible.RadioButton
         Accessible.checked: themeCard.selected
         Accessible.name: settingsDialogRoot.w("theme_" + optionId + "_name", fallbackName)
+        Keys.onDownPressed: (event) => { settingsDialogRoot.moveCardFocus(themeCard, 1); event.accepted = true }
+        Keys.onUpPressed: (event) => { settingsDialogRoot.moveCardFocus(themeCard, -1); event.accepted = true }
         Keys.onSpacePressed: (event) => { settingsDialogRoot.applyTheme(themeCard.optionId); event.accepted = true }
         Keys.onReturnPressed: (event) => { settingsDialogRoot.applyTheme(themeCard.optionId); event.accepted = true }
         Keys.onEnterPressed: (event) => { settingsDialogRoot.applyTheme(themeCard.optionId); event.accepted = true }
@@ -146,6 +164,8 @@ Dialog {
         Accessible.role: Accessible.RadioButton
         Accessible.checked: overlayCard.selected
         Accessible.name: settingsDialogRoot.w("overlay_" + optionId + "_name", fallbackName)
+        Keys.onDownPressed: (event) => { settingsDialogRoot.moveCardFocus(overlayCard, 1); event.accepted = true }
+        Keys.onUpPressed: (event) => { settingsDialogRoot.moveCardFocus(overlayCard, -1); event.accepted = true }
         Keys.onSpacePressed: (event) => { settingsDialogRoot.applyOverlay(overlayCard.optionId); event.accepted = true }
         Keys.onReturnPressed: (event) => { settingsDialogRoot.applyOverlay(overlayCard.optionId); event.accepted = true }
         Keys.onEnterPressed: (event) => { settingsDialogRoot.applyOverlay(overlayCard.optionId); event.accepted = true }
@@ -174,20 +194,44 @@ Dialog {
                     Rectangle { width: 16; height: 9; radius: 4; color: Theme.mint; border.color: Theme.accent }
                     Rectangle { width: 16; height: 9; radius: 4; color: Theme.gold }
                 }
-                Rectangle {
+                Item {
                     visible: overlayCard.optionId === "corner_gauge"
-                    width: 24; height: 24; radius: 12
-                    anchors.right: parent.right; anchors.rightMargin: 5
-                    anchors.bottom: parent.bottom; anchors.bottomMargin: 5
-                    color: Theme.mint; border.color: Theme.accent; border.width: 2
+                    anchors.fill: parent
+                    Rectangle {
+                        x: 5; y: 5; width: 22; height: 12; radius: 4
+                        color: "#92400e"
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: 12; height: 3; radius: 1.5
+                            color: "white"
+                        }
+                    }
+                    Rectangle {
+                        anchors.left: parent.left; anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        anchors.leftMargin: 6; anchors.rightMargin: 6; anchors.bottomMargin: 6
+                        height: 3; radius: 1.5
+                        color: Theme.gold
+                    }
                 }
-                Row {
+                Rectangle {
                     visible: overlayCard.optionId === "floating_tabs"
-                    anchors.top: parent.top; anchors.topMargin: 5
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    spacing: 3
-                    Rectangle { width: 20; height: 9; radius: 3; color: Theme.teal }
-                    Rectangle { width: 20; height: 9; radius: 3; color: Theme.paper; border.color: Theme.accent }
+                    anchors.left: parent.left; anchors.right: parent.right
+                    anchors.leftMargin: 4; anchors.rightMargin: 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    height: 18; radius: 5
+                    color: Theme.paper; border.color: Theme.accent; border.width: 1
+                    Rectangle {
+                        x: 3; anchors.verticalCenter: parent.verticalCenter
+                        width: 30; height: 11; radius: 5
+                        color: Theme.mint; border.color: Theme.accent
+                    }
+                    Rectangle {
+                        anchors.right: parent.right; anchors.rightMargin: 5
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 18; height: 4; radius: 2
+                        color: Theme.muted
+                    }
                 }
                 Rectangle {
                     visible: overlayCard.optionId === "side_panel"
@@ -287,7 +331,7 @@ Dialog {
             }
             Label {
                 Layout.fillWidth: true
-                text: settingsDialogRoot.w("settings_theme_note", "Choose a colour theme. The whole app changes instantly.")
+                text: settingsDialogRoot.w("settings_theme_note", "Choose a light or dark app theme. Changes apply immediately.")
                 color: Theme.muted
                 font.pixelSize: 12
                 wrapMode: Text.Wrap
@@ -296,22 +340,22 @@ Dialog {
             ThemeCard {
                 objectName: "themeOption_deep_ocean"
                 optionId: "deep_ocean"; darkTag: true
-                fallbackName: "Deep Ocean"
-                fallbackDesc: "Midnight glassy blue-green. Calm, high contrast in the evening."
+                fallbackName: "Deep Ocean Glass"
+                fallbackDesc: "Midnight ocean slate with glass cards and bioluminescent teal accents."
                 sw1: "#0D1821"; sw2: "#14B8A6"; sw3: "#EAF4F6"
             }
             ThemeCard {
                 objectName: "themeOption_dark_wood"
                 optionId: "dark_wood"; darkTag: true
-                fallbackName: "Dark Wood"
-                fallbackDesc: "Warm dark wood and brass, like a cosy tackle tavern."
+                fallbackName: "Warm Dark Wood / Tavern"
+                fallbackDesc: "Dark walnut panels, brass trim, and warm cream text matching the shop."
                 sw1: "#1F150E"; sw2: "#E5A23C"; sw3: "#F6EAD7"
             }
             ThemeCard {
                 objectName: "themeOption_alpine_lake"
                 optionId: "alpine_lake"; darkTag: false
-                fallbackName: "Alpine Lake"
-                fallbackDesc: "Crisp light theme, clear as a mountain lake at noon."
+                fallbackName: "Crisp Alpine Lake"
+                fallbackDesc: "Clean modern daylight light theme with a soft frost-teal header."
                 sw1: "#F4F7FA"; sw2: "#0B7A75"; sw3: "#13202B"
             }
 
@@ -319,14 +363,14 @@ Dialog {
 
             Label {
                 Layout.fillWidth: true
-                text: settingsDialogRoot.w("settings_overlay_section", "In-shop overlay style")
+                text: settingsDialogRoot.w("settings_overlay_section", "In-game shop overlay (FISHAO)")
                 color: Theme.ink
                 font.pixelSize: 16
                 font.weight: Font.DemiBold
             }
             Label {
                 Layout.fillWidth: true
-                text: settingsDialogRoot.w("settings_overlay_note", "How prices are shown inside the in-game shop.")
+                text: settingsDialogRoot.w("settings_overlay_note", "Choose how sale value and price ranges are shown while the shop is open.")
                 color: Theme.muted
                 font.pixelSize: 12
                 wrapMode: Text.Wrap
@@ -335,26 +379,130 @@ Dialog {
             OverlayCard {
                 objectName: "overlayOption_inline_pills"
                 optionId: "inline_pills"
-                fallbackName: "Inline pills"
-                fallbackDesc: "Small price pills right on each fish card in the shop."
+                fallbackName: "Clean inline pills inside rows"
+                fallbackDesc: "Compact % value pill and min–max range inside each row's open pocket."
             }
             OverlayCard {
                 objectName: "overlayOption_corner_gauge"
                 optionId: "corner_gauge"
-                fallbackName: "Corner gauge"
-                fallbackDesc: "A compact gauge in the corner with the best deals first."
+                fallbackName: "Corner badge on fish icon + bottom price gauge"
+                fallbackDesc: "Corner % badge on the fish icon, range near price, and slim bottom gauge bar."
             }
             OverlayCard {
                 objectName: "overlayOption_floating_tabs"
                 optionId: "floating_tabs"
-                fallbackName: "Floating tabs"
-                fallbackDesc: "Floating tabs above the shop cards, easy to scan."
+                fallbackName: "Frameless floating row tabs"
+                fallbackDesc: "Individual slim bookmark tabs docked to the right of each row with no outer box."
             }
             OverlayCard {
                 objectName: "overlayOption_side_panel"
                 optionId: "side_panel"
-                fallbackName: "Side panel"
-                fallbackDesc: "A slim panel docked at the side of the shop window."
+                fallbackName: "Classic side panel"
+                fallbackDesc: "Full wooden side panel with all columns attached flush on the right."
+            }
+            Label {
+                objectName: "overlayLegend"
+                Layout.fillWidth: true
+                text: settingsDialogRoot.w("settings_overlay_legend", "~ = estimated price · ★ = shiny fish · green from 90%")
+                Accessible.name: text
+                color: Theme.muted
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+
+            Item { Layout.fillWidth: true; Layout.preferredHeight: 10 }
+
+            Label {
+                Layout.fillWidth: true
+                text: settingsDialogRoot.w("settings_hud_section", "HUD behavior and opacity")
+                color: Theme.ink
+                font.pixelSize: 16
+                font.weight: Font.DemiBold
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+                Label {
+                    text: settingsDialogRoot.w("settings_hud_opacity", "HUD opacity")
+                    color: Theme.ink
+                    font.pixelSize: 13
+                }
+                Slider {
+                    id: hudOpacitySlider
+                    objectName: "hudOpacitySlider"
+                    Layout.fillWidth: true
+                    from: 30
+                    to: 100
+                    stepSize: 5
+                    value: settingsDialogRoot.ctrl ? settingsDialogRoot.ctrl.hudOpacity : 100
+                    Accessible.name: settingsDialogRoot.w("settings_hud_opacity", "HUD opacity")
+                    onMoved: { if (settingsDialogRoot.ctrl) settingsDialogRoot.ctrl.previewHudOpacity(Math.round(value)) }
+                    onPressedChanged: { if (!pressed && settingsDialogRoot.ctrl) settingsDialogRoot.ctrl.setHudOpacity(Math.round(value)) }
+                    onActiveFocusChanged: { if (!activeFocus && settingsDialogRoot.ctrl) settingsDialogRoot.ctrl.setHudOpacity(Math.round(value)) }
+                }
+                Label {
+                    objectName: "hudOpacityValue"
+                    text: Math.round(hudOpacitySlider.value) + " %"
+                    color: Theme.ink
+                    font.pixelSize: 13
+                    font.weight: Font.DemiBold
+                    Layout.preferredWidth: 44
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                text: settingsDialogRoot.w("settings_hud_opacity_desc", "30% is more transparent, 100% is fully opaque. Changes apply immediately.")
+                color: Theme.muted
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+            CheckBox {
+                id: hudAutoArmBox
+                objectName: "hudAutoArmBox"
+                Layout.fillWidth: true
+                text: settingsDialogRoot.w("settings_hud_auto_arm", "Arm the HUD automatically at startup")
+                Accessible.name: settingsDialogRoot.w("settings_hud_auto_arm", "Arm the HUD automatically at startup")
+                checked: settingsDialogRoot.ctrl ? settingsDialogRoot.ctrl.hudAutoArm : false
+                onToggled: { if (settingsDialogRoot.ctrl) settingsDialogRoot.ctrl.setHudAutoArm(checked) }
+            }
+            Label {
+                Layout.fillWidth: true
+                text: settingsDialogRoot.w("settings_hud_auto_arm_desc", "After startup the HUD is only armed (its shortcut is registered). Capture never starts by itself; start it with the keyboard shortcut.")
+                color: Theme.muted
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: settingsDialogRoot.ctrl ? settingsDialogRoot.ctrl.captureResetAvailable : false
+                spacing: 4
+                ActionButton {
+                    id: resetCaptureButton
+                    objectName: "resetCaptureButton"
+                    Layout.alignment: Qt.AlignLeft
+                    text: settingsDialogRoot.w("settings_reset_capture", "Reset screen selection")
+                    hint: settingsDialogRoot.w("settings_reset_capture", "Reset screen selection")
+                    onClicked: {
+                        if (settingsDialogRoot.ctrl && settingsDialogRoot.ctrl.resetCaptureSelection())
+                            resetCaptureDone.visible = true
+                    }
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: settingsDialogRoot.w("settings_reset_capture_desc", "Stops active capture and clears the saved window or screen selection for the HUD.")
+                    color: Theme.muted
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
+                }
+                Label {
+                    id: resetCaptureDone
+                    objectName: "resetCaptureDone"
+                    visible: false
+                    text: settingsDialogRoot.w("settings_reset_capture_done", "Screen selection was reset.")
+                    color: Theme.teal
+                    font.pixelSize: 12
+                    font.weight: Font.DemiBold
+                }
             }
         }
     }

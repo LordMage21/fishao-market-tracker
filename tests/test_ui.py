@@ -868,10 +868,13 @@ class UiTests(unittest.TestCase):
         self.assertEqual(self.market.selectedId, 17)
         search.setProperty("text", "")
         pump(lambda: self.market.catalog.rowCount() == 615)
-        # Qt occasionally emits asynchronous QML teardown warnings on the Linux
-        # offscreen runner; keep the strict check for local runs only.
-        if os.environ.get("FISHAO_CI_ALLOW_QML_WARNINGS") != "1":
-            self.assertFalse(problems)
+        # Tear the engine down cleanly and require zero QML warnings even
+        # after teardown (the bindings are guarded against null context).
+        engine.deleteLater()
+        for _ in range(5):
+            APP.processEvents()
+            time.sleep(0.01)
+        self.assertEqual(problems, [])
 
 
     def test_store_theme_and_hud_style_persistence_and_rejection(self):
@@ -1020,7 +1023,248 @@ class UiTests(unittest.TestCase):
             self.assertEqual(problems, [])
         finally:
             engine.deleteLater()
+            for _ in range(5):
+                APP.processEvents()
+                time.sleep(0.01)
+            self.assertEqual(problems, [])
+
+    def test_store_hud_opacity_and_auto_arm_persistence_and_rejection(self):
+        jobs.prepare(self.database, self.classic)
+        with closing(Store(self.database)) as store:
+            self.assertEqual(store.hud_opacity(), 100)
+            self.assertFalse(store.hud_auto_arm())
+            for value in (30, 55, 100):
+                self.assertEqual(store.set_hud_opacity(value), value)
+                self.assertEqual(store.setting("hud_opacity"), str(value))
+                self.assertEqual(store.hud_opacity(), value)
+            for invalid in (29, 101, 0, -5, "80", 80.0, True, None):
+                with self.assertRaises(ValueError, msg=repr(invalid)):
+                    store.set_hud_opacity(invalid)
+            self.assertEqual(store.hud_opacity(), 100)
+            self.assertTrue(store.set_hud_auto_arm(True))
+            self.assertEqual(store.setting("hud_auto_arm"), "1")
+            self.assertTrue(store.hud_auto_arm())
+            self.assertFalse(store.set_hud_auto_arm(False))
+            self.assertEqual(store.setting("hud_auto_arm"), "0")
+            self.assertFalse(store.hud_auto_arm())
+            for invalid in (1, 0, "true", None):
+                with self.assertRaises(ValueError, msg=repr(invalid)):
+                    store.set_hud_auto_arm(invalid)
+            self.assertFalse(store.hud_auto_arm())
+
+    def test_validate_backup_hud_opacity_and_auto_arm(self):
+        def backup(settings):
+            return {
+                "format": 2,
+                "catalog": [[17, "Hořavka duhová", "Bitterling"]],
+                "estimates": [],
+                "wiki_days": [],
+                "observations": [],
+                "settings": dict(settings),
+            }
+
+        validate_backup(backup({}))
+        for value in ("30", "55", "100"):
+            validate_backup(backup({"hud_opacity": value}))
+        for value in ("0", "1"):
+            validate_backup(backup({"hud_auto_arm": value}))
+        validate_backup(backup({"hud_opacity": "80", "hud_auto_arm": "1"}))
+        for bad in ({"hud_opacity": "29"}, {"hud_opacity": "101"}, {"hud_opacity": "abc"},
+                    {"hud_opacity": "80.5"}, {"hud_opacity": ""}, {"hud_opacity": 80},
+                    {"hud_auto_arm": "2"}, {"hud_auto_arm": "true"}, {"hud_auto_arm": ""},
+                    {"hud_auto_arm": True}):
+            with self.assertRaises(StoreError, msg=repr(bad)):
+                validate_backup(backup(bad))
+
+    def test_market_hud_opacity_preview_persist_auto_arm_and_reset_delegation(self):
+        self.start()
+        market = self.market
+        self.assertEqual(market.hudOpacity, 100)
+        self.assertFalse(market.hudAutoArm)
+        self.assertEqual(market.shopHud.property("hudOpacity"), 100)
+
+        opacities, arms = [], []
+        market.hudOpacityChanged.connect(lambda: opacities.append(market.hudOpacity))
+        market.hudAutoArmChanged.connect(lambda: arms.append(market.hudAutoArm))
+
+        def wait_setting(key, value):
+            def done():
+                try:
+                    with closing(Store(self.database, read_only=True)) as store:
+                        return store.setting(key) == value
+                except Exception:
+                    return False
+            pump(done)
+
+        # Live preview updates the HUD without writing to SQLite.
+        market.previewHudOpacity(55)
+        APP.processEvents()
+        self.assertEqual(market.hudOpacity, 55)
+        self.assertEqual(market.shopHud.property("hudOpacity"), 55)
+        with closing(Store(self.database, read_only=True)) as store:
+            self.assertEqual(store.setting("hud_opacity"), "")
+        APP.processEvents()
+        time.sleep(0.05)
+        APP.processEvents()
+        with closing(Store(self.database, read_only=True)) as store:
+            self.assertEqual(store.setting("hud_opacity"), "")
+
+        # Clamped preview, then a persisting set.
+        market.previewHudOpacity(10)
+        self.assertEqual(market.hudOpacity, 30)
+        market.setHudOpacity(150)
+        APP.processEvents()
+        self.assertEqual(market.hudOpacity, 100)
+        self.assertEqual(market.shopHud.property("hudOpacity"), 100)
+        wait_setting("hud_opacity", "100")
+        market.setHudOpacity(60)
+        APP.processEvents()
+        self.assertEqual(market.hudOpacity, 60)
+        wait_setting("hud_opacity", "60")
+
+        market.setHudAutoArm(True)
+        APP.processEvents()
+        self.assertTrue(market.hudAutoArm)
+        self.assertEqual(arms, [True])
+        wait_setting("hud_auto_arm", "1")
+
+        # Reset delegates to the HUD service and reports its result.
+        calls = []
+        with patch.object(market._shop_hud, "resetCaptureSelection",
+                          lambda: calls.append(True) or True):
+            self.assertTrue(market.resetCaptureSelection())
+        self.assertEqual(calls, [True])
+
+        # A fresh Market restores opacity and arms (never starts scanning).
+        class FakeHotkey:
+            text = "Ctrl+Alt+H"
+            error = ""
+
+            def register(self, callback, on_error=None):
+                return True
+
+            def unregister(self):
+                pass
+
+        with patch("fishao_market.shop.service.create_hotkey_backend", return_value=FakeHotkey()):
+            second = Market(self.database, self.classic)
+            self.addCleanup(second.shutdown)
+            second.start()
+            pump(lambda: second.ready)
+        self.assertEqual(second.hudOpacity, 60)
+        self.assertTrue(second.hudAutoArm)
+        self.assertTrue(second.shopHud.property("enabled"))
+        self.assertFalse(second.shopHud.property("scanning"))
+
+    def test_detail_today_text_includes_trend_arrows(self):
+        self.start()
+        rising = Fish(2, "Rostoucí", "Rising", (8, 20), (10, 20), 15, 4, "2026-01-04",
+                      today=20, previous=10, change=33.3)
+        falling = Fish(1, "Klesající", "Falling", (8, 20), (10, 20), 15, 4, "2026-01-04",
+                       today=10, previous=20, change=-33.3)
+        self.market._rows = ([rising, falling], [])
+        self.market._detail = 2
+        self.assertEqual(self.market.detailStats["todayText"], "▲ 20 FB")
+        self.assertEqual(self.market.detailStats["todayTone"], "up")
+        self.market._detail = 1
+        self.assertEqual(self.market.detailStats["todayText"], "▼ 10 FB")
+        self.assertEqual(self.market.detailStats["todayTone"], "down")
+
+    def test_settings_dialog_hud_controls_and_main_shortcuts_qml_offscreen(self):
+        from PySide6.QtCore import QMetaObject, Qt
+        from PySide6.QtQml import QQmlExpression
+        from PySide6.QtTest import QTest
+
+        self.start()
+        engine = QQmlApplicationEngine()
+        problems = []
+        engine.warnings.connect(lambda warnings: problems.extend(w.toString() for w in warnings))
+        engine.rootContext().setContextProperty("market", self.market)
+        qml = Path(__file__).parent.parent / "fishao_market" / "ui" / "qml" / "main.qml"
+        engine.load(QUrl.fromLocalFile(str(qml)))
+        try:
+            self.assertTrue(engine.rootObjects(), problems)
+            root = engine.rootObjects()[0]
+            dialog = root.findChild(QObject, "settingsDialog")
+            slider = root.findChild(QObject, "hudOpacitySlider")
+            arm_box = root.findChild(QObject, "hudAutoArmBox")
+            reset_button = root.findChild(QObject, "resetCaptureButton")
+            legend = root.findChild(QObject, "overlayLegend")
+            for obj, name in ((slider, "hudOpacitySlider"), (arm_box, "hudAutoArmBox"),
+                              (reset_button, "resetCaptureButton"), (legend, "overlayLegend")):
+                self.assertIsNotNone(obj, name)
+            self.assertEqual(slider.property("from"), 30)
+            self.assertEqual(slider.property("to"), 100)
+            self.assertEqual(slider.property("stepSize"), 5)
+            self.assertEqual(slider.property("value"), self.market.hudOpacity)
+            self.assertEqual(arm_box.property("checked"), self.market.hudAutoArm)
+            QMetaObject.invokeMethod(dialog, "open")
             APP.processEvents()
+            self.assertEqual(bool(reset_button.property("visible")),
+                             bool(self.market.captureResetAvailable))
+            self.assertIn("★", legend.property("text"))
+            self.assertEqual(problems, [])
+
+            # Live preview moves both the controller and the slider binding.
+            self.market.previewHudOpacity(55)
+            APP.processEvents()
+            self.assertEqual(slider.property("value"), 55)
+
+            # Ctrl+, opens settings; Esc must not close a modal dialog.
+            QMetaObject.invokeMethod(dialog, "close")
+            APP.processEvents()
+            QTest.keyClick(root, Qt.Key_Comma, Qt.KeyboardModifier.ControlModifier)
+            APP.processEvents()
+            self.assertTrue(dialog.property("visible"), problems)
+            QQmlExpression(engine.rootContext(), root, "handleEscape()").evaluate()
+            APP.processEvents()
+            self.assertTrue(dialog.property("visible"))
+            QMetaObject.invokeMethod(dialog, "close")
+            APP.processEvents()
+            self.assertFalse(dialog.property("visible"))
+
+            # Arrow-key navigation moves focus between settings cards.
+            QMetaObject.invokeMethod(dialog, "open")
+            APP.processEvents()
+            from PySide6.QtQuick import QQuickItem
+            theme_card = root.findChild(QQuickItem, "themeOption_deep_ocean")
+            QQmlExpression(engine.rootContext(), theme_card, "forceActiveFocus()").evaluate()
+            APP.processEvents()
+            self.assertTrue(theme_card.property("activeFocus"))
+            QTest.keyClick(root, Qt.Key_Down)
+            APP.processEvents()
+            self.assertFalse(theme_card.property("activeFocus"))
+            QMetaObject.invokeMethod(dialog, "close")
+            APP.processEvents()
+
+            # Ctrl+F with detail open closes it and focuses search.
+            self.market.openFish(17)
+            pump(lambda: not self.market.historyLoading)
+            self.assertEqual(self.market.detailId, 17)
+            QTest.keyClick(root, Qt.Key_F, Qt.KeyboardModifier.ControlModifier)
+            APP.processEvents()
+            self.assertEqual(self.market.detailId, -1)
+            search = root.findChild(QObject, "catalogSearch")
+            self.assertTrue(search.property("activeFocus"))
+
+            # Esc closes detail first, then clears a non-empty search.
+            self.market.openFish(17)
+            pump(lambda: not self.market.historyLoading)
+            QQmlExpression(engine.rootContext(), root, "handleEscape()").evaluate()
+            APP.processEvents()
+            self.assertEqual(self.market.detailId, -1)
+            search.setProperty("text", "#17")
+            APP.processEvents()
+            QQmlExpression(engine.rootContext(), root, "handleEscape()").evaluate()
+            APP.processEvents()
+            self.assertEqual(search.property("text"), "")
+            self.assertEqual(problems, [])
+        finally:
+            engine.deleteLater()
+            for _ in range(5):
+                APP.processEvents()
+                time.sleep(0.01)
+            self.assertEqual(problems, [])
 
     def test_app_icon_assets(self):
         from PIL import Image
