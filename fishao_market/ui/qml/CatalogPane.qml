@@ -7,6 +7,7 @@ Rectangle {
     objectName: "catalogPane"
     required property var market
     signal customEstimateRequested()
+    signal exceptionsRequested()
     property var cachedWords: ({})
     readonly property var w: market ? market.words : cachedWords
     onMarketChanged: { if (market && market.words) cachedWords = market.words }
@@ -208,6 +209,16 @@ Rectangle {
                         Layout.fillWidth: false
                         enabled: pane.market ? (pane.market.ready && !pane.market.busy) : false
                         onClicked: pane.customEstimateRequested()
+                    }
+                    ActionButton {
+                        objectName: "exceptionsManage"
+                        text: pane.w.exception_manage
+                        font.pixelSize: 13
+                        Layout.preferredWidth: 160
+                        Layout.minimumWidth: 130
+                        Layout.fillWidth: false
+                        enabled: pane.market.ready && !pane.market.busy
+                        onClicked: pane.exceptionsRequested()
                     }
                 }
                 Item {

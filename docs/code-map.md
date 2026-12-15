@@ -1,0 +1,80 @@
+# Mapa kódu
+
+Rychlá orientace pro člověka i agenta. Odkazy míří na soubory; konkrétní
+funkci nebo třídu hledej podle názvu symbolu. Čísla řádků záměrně neuvádíme,
+protože rychle zastarají.
+
+## Tok aplikace
+
+```text
+main.py
+  └─ fishao_market/ui/app.py          start, cesty, QML engine, --check
+       ├─ ui/controller.py            Market: stav, fronty, cooldowny, API pro QML
+       │    ├─ ui/jobs.py             úlohy na pozadí
+       │    │    ├─ store.py          SQLite, zálohy, výpočty
+       │    │    └─ sources.py        HTTP klienti a parsery
+       │    ├─ ui/catalog.py          model tabulky
+       │    └─ ui/history.py          data a geometrie grafu
+       └─ ui/qml/                     deklarativní UI
+```
+
+## Kde co hledat
+
+| Oblast | Soubor | Klíčové symboly |
+|---|---|---|
+| Vstupní bod aplikace | [main.py](../main.py) | `main` |
+| Start, cesty, `--check`, logování | [ui/app.py](../fishao_market/ui/app.py) | `main`, `_paths`, `_engine`, `_check`, `_StartupLog` |
+| Stav UI a API pro QML | [ui/controller.py](../fishao_market/ui/controller.py) | `Market`, `_receive`, `_job`, `fileAction`, `importExceptions`, `resolveExceptionImport` |
+| Fronty, start a datové úlohy | [ui/jobs.py](../fishao_market/ui/jobs.py) | `prepare`, `refresh`, `run_job`, `tracker`, `sync_catalog`, `load_history` |
+| SQLite schéma a migrace | [store.py](../fishao_market/store.py) | `SCHEMA`, `TABLES`, `Store._upgrade`, `Store._replace` |
+| Zálohy a validace | [store.py](../fishao_market/store.py) | `read_backup`, `validate_backup`, `Store.export`, `Store.restore` |
+| Export/import výjimek | [store.py](../fishao_market/store.py), [ui/jobs.py](../fishao_market/ui/jobs.py) | `read_exception_export`, `Store.export_exceptions`, `Store.import_exceptions`, `run_job` |
+| Denní ceny a statistiky | [store.py](../fishao_market/store.py) | `Store.add_market`, `Store.add_manual`, `Store.add_tracker_history`, `Store.summaries`, `Store.fish_history` |
+| Katalog a synchronizace | [store.py](../fishao_market/store.py), [ui/jobs.py](../fishao_market/ui/jobs.py) | `Store.add_catalog_fish`, `Store.update_catalog_fish`, `sync_catalog` |
+| Wiki a Tracker klienti | [sources.py](../fishao_market/sources.py) | `fetch_market`, `fetch_estimates`, `fetch_tracker_history`, `fetch_catalog_details`, `read_tracker_csv` |
+| Parsery a chybové typy | [sources.py](../fishao_market/sources.py) | `parse_market`, `parse_estimates`, `parse_tracker_month`, `SourceError`, `MarketClosed`, `CatalogChanged` |
+| Vzorec odhadu a metadata | [estimate.py](../fishao_market/estimate.py) | `estimate`, `shiny_estimate`, `default_config`, `load_meta`, `load_factors`, `load_baits` |
+| Výjimky odhadu | [fish_exceptions.json](../fishao_market/fish_exceptions.json), [estimate.py](../fishao_market/estimate.py), [ui/controller.py](../fishao_market/ui/controller.py) | `load_exception_document`, `load_exception_file`, `load_builtin_exceptions`, `BUILTIN_EXCEPTIONS`, `normalize_exception`, `effective_exception`, `EXCEPTION_FIELDS`, `exceptionFor`, `exceptionPreview` |
+| Uložení výjimek | [store.py](../fishao_market/store.py) | `read_exception_export`, `Store.estimate_exceptions`, `Store.set_estimate_exception`, `Store.delete_estimate_exception` |
+| Model tabulky | [ui/catalog.py](../fishao_market/ui/catalog.py) | `Catalog`, `_compute_custom`, `replace`, `sortBy` |
+| Detail a graf | [ui/history.py](../fishao_market/ui/history.py), [timeline.py](../fishao_market/timeline.py) | `History`, `frame`, `pick`, `sample_runs`, `nearest` |
+| Překlady a formátování | [text.py](../fishao_market/text.py), [ui/strings.py](../fishao_market/ui/strings.py) | `TEXT`, `EXTRA`, `strings`, `number`, `price`, `percent` |
+| Hlavní okno a dialogy | [ui/qml/main.qml](../fishao_market/ui/qml/main.qml) | `exportChoice`, `importChoice`, `exceptionsExportDialog`, `exceptionsImportDialog`, `exceptionImportConflictDialog`, `customDialog`, `exceptionsDialog`, `exceptionEditor`, `baitPicker` |
+| Stav výjimky v UI | [ui/qml/StateBadge.qml](../fishao_market/ui/qml/StateBadge.qml), [ui/qml/EstimateValueField.qml](../fishao_market/ui/qml/EstimateValueField.qml), [ui/qml/BaitPickerField.qml](../fishao_market/ui/qml/BaitPickerField.qml), [ui/qml/BaitPickerDialog.qml](../fishao_market/ui/qml/BaitPickerDialog.qml) | `StateBadge`, `EstimateValueField`, `BaitPickerField`, `BaitPickerDialog`, `reset`, `resetToInherited` |
+| Tabulka katalogu | [ui/qml/CatalogPane.qml](../fishao_market/ui/qml/CatalogPane.qml) | `catalogList`, `catalogSearch` |
+| Detail a graf | [ui/qml/DetailPane.qml](../fishao_market/ui/qml/DetailPane.qml), [ui/qml/HistoryChart.qml](../fishao_market/ui/qml/HistoryChart.qml) | `detailPage`, `HistoryChart` |
+| Herní HUD | [shop/service.py](../fishao_market/shop/service.py), [shop/analyzer.py](../fishao_market/shop/analyzer.py) | `ShopHudService`, `build_hud_rows` |
+| Detekce obchodu a OCR | [shop/detector.py](../fishao_market/shop/detector.py), [shop/ocr.py](../fishao_market/shop/ocr.py) | `detect_shop_geometry`, `segment_shop_rows`, `RapidOcrEngine`, `FishMatcher` |
+| Platformní adaptéry | [shop/platform/](../fishao_market/shop/platform) | `create_capture_backend`, `create_hotkey_backend`, `WindowsCaptureBackend`, `LinuxCaptureBackend` |
+| Build | [build.cmd](../build.cmd), [build.sh](../build.sh), [scripts/FishaoMarket.spec](../scripts/FishaoMarket.spec) | PyInstaller spec |
+| Údržba přibalených dat | [scripts/capture_seed.py](../scripts/capture_seed.py), [scripts/capture_meta.py](../scripts/capture_meta.py), [scripts/validate_exceptions.py](../scripts/validate_exceptions.py) | `main`, `fetch`, `load_exception_file` |
+| Testy store a zdrojů | [tests/test_market.py](../tests/test_market.py) | `StoreTests`, `SourceTests` |
+| Testy odhadu | [tests/test_estimate.py](../tests/test_estimate.py) | `EstimateTests` |
+| Headless UI testy | [tests/test_ui.py](../tests/test_ui.py) | `UiTests` |
+| Testy HUDu | [tests/test_shop.py](../tests/test_shop.py) | testy detekce, OCR, layoutu a adaptérů |
+
+## Typické změny
+
+| Měním… | Začni v… | Nezapomeň |
+|---|---|---|
+| Nový zdroj nebo parser | [sources.py](../fishao_market/sources.py) | Testy v [test_market.py](../tests/test_market.py), rozpočet požadavků. |
+| Novou datovou operaci nebo sloupec | [store.py](../fishao_market/store.py) | `Fish`, `summaries`, role v [catalog.py](../fishao_market/ui/catalog.py), QML a zálohu. |
+| Novou obrazovku nebo ovládací prvek | [ui/qml/](../fishao_market/ui/qml) | Slot/property v [controller.py](../fishao_market/ui/controller.py), `objectName`, oba jazyky. |
+| Vzorec nebo výjimku | [fish_exceptions.json](../fishao_market/fish_exceptions.json), [estimate.py](../fishao_market/estimate.py) | Nová systémová pravidla jako JSON; [controller.py](../fishao_market/ui/controller.py), testy v [test_estimate.py](../tests/test_estimate.py) a [test_ui.py](../tests/test_ui.py). |
+| Nové pole výjimky | [ui/controller.py](../fishao_market/ui/controller.py) | `EXCEPTION_FIELDS`, validace v [estimate.py](../fishao_market/estimate.py), QML `EstimateValueField` nebo `BaitPickerField`, testy. |
+| Formát zálohy | [store.py](../fishao_market/store.py) | `FORMAT`, `validate_backup`, test exportu i obnovy. |
+| Chování HUDu | [shop/service.py](../fishao_market/shop/service.py) | Platformní adaptéry, [test_shop.py](../tests/test_shop.py), dokumentace omezení. |
+| Texty | [text.py](../fishao_market/text.py), [ui/strings.py](../fishao_market/ui/strings.py) | Česká i anglická varianta. |
+| Dokumentaci rozhodnutí | [decisions.md](decisions.md) | Aktualizuj i README, pokud je změna viditelná uživateli. |
+
+## Užitečné invarianty
+
+- QML nikdy nevolá SQLite ani síť přímo; mluví jen s `Market`.
+- Veškerý čas je v UTC, dny ve formátu `YYYY-MM-DD`.
+- Jeden záznam ceny je unikátní kombinace `(fish_id, day, shiny)`.
+- Wiki cena má přednost před ruční a Tracker cenou.
+- Katalog se nemaže; nové ryby mají `catalog_added`.
+- Odvozená zářivá cena se neukládá do databáze.
+- Výjimky mění jen výpočet, ne katalog ani historii.
+- Systémové výjimky jsou data v `fish_exceptions.json`; uživatelské se ukládají zvlášť a mají přednost.
+- Chyba zdroje nesmí změnit uložená data.

@@ -5,35 +5,67 @@ import QtQuick.Layouts
 RowLayout {
     id: root
     property bool inherited: true
-    property string defaultValue: ""
-    property string defaultLabel: ""
     property string value: ""
+    property string resetValue: ""
+    property string defaultValue: ""
+    property string suffix: ""
+    property var words: ({})
     signal changed()
+
+    readonly property bool canReset: !sameValue(value, defaultValue)
+    readonly property string defaultText: defaultValue.length
+        ? defaultValue : (words.exception_none || "žádné")
+    readonly property string resetLabel: (words.exception_default || "Výchozí {value}").replace(
+        "{value}", defaultText + suffix)
 
     spacing: 4
 
-    function setState(inherit, valueText, label) {
+    function sameValue(a, b) {
+        var left = String(a).trim()
+        var right = String(b).trim()
+        if (!left.length || !right.length)
+            return false
+        var leftNumber = Number(left.replace(",", "."))
+        var rightNumber = Number(right.replace(",", "."))
+        return !isNaN(leftNumber) && !isNaN(rightNumber) && leftNumber === rightNumber
+    }
+
+    function setState(inherit, valueText, resetText, defaultValueText) {
         inherited = inherit
         value = valueText
-        defaultValue = valueText
-        defaultLabel = label
+        resetValue = resetText
+        defaultValue = defaultValueText
         field.text = valueText
         field.color = inherit ? Theme.muted : Theme.ink
     }
 
-    function setDefault(valueText, label) {
-        defaultValue = valueText
-        defaultLabel = label
+    function setDefault(valueText, defaultValueText) {
+        resetValue = valueText
+        if (defaultValueText !== undefined)
+            defaultValue = defaultValueText
         if (inherited) {
             value = valueText
             field.text = valueText
         }
     }
 
-    function resetToDefault() {
-        inherited = true
+    function reset() {
         value = defaultValue
         field.text = defaultValue
+        if (sameValue(defaultValue, resetValue)) {
+            inherited = true
+            field.color = Theme.muted
+        } else {
+            inherited = false
+            field.color = Theme.ink
+        }
+        changed()
+    }
+
+    function resetToInherited() {
+        inherited = true
+        value = resetValue
+        field.text = resetValue
         field.color = Theme.muted
         changed()
     }
@@ -48,14 +80,15 @@ RowLayout {
 
     TextField {
         id: field
+        objectName: root.objectName.length ? root.objectName + "Input" : ""
         Layout.fillWidth: true
         implicitHeight: 36
         font.pixelSize: 14
         selectByMouse: true
         onTextEdited: {
-            root.inherited = false
+            root.inherited = root.sameValue(text, root.resetValue)
             root.value = text
-            field.color = Theme.ink
+            field.color = root.inherited ? Theme.muted : Theme.ink
             root.changed()
         }
         background: Rectangle {
@@ -71,10 +104,10 @@ RowLayout {
         implicitHeight: 32
         text: "\u21BA"
         font.pixelSize: 16
-        enabled: !root.inherited
+        enabled: root.canReset
         ToolTip.visible: hovered
-        ToolTip.text: root.defaultLabel
-        onClicked: root.resetToDefault()
+        ToolTip.text: root.resetLabel
+        onClicked: root.reset()
         background: Rectangle {
             radius: width / 2
             color: !resetButton.enabled ? "transparent"

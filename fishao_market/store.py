@@ -15,13 +15,15 @@ from tempfile import NamedTemporaryFile
 from typing import Sequence
 
 from .estimate import (
-    default_config, load_baits, load_factors, load_meta, normalize_config, normalize_exception,
+    EXCEPTIONS_FORMAT, EXCEPTIONS_KIND, EstimateError, default_config, load_baits,
+    load_exception_file, load_factors, load_meta, normalize_config, normalize_exception,
     scale_price, shiny_price,
 )
 from .sources import Estimates, MarketSnapshot, TrackerHistory, utc_stamp
 
 SEED_PATH = Path(__file__).with_name("seed.json")
 MAX_BACKUP = 128 * 1024 * 1024
+MAX_EXCEPTIONS = 4 * 1024 * 1024
 MAX_PRICE = 1_000_000_000
 FORMAT = 2
 TRACKER_MONTH_PREFIX = "tracker-month:"
@@ -131,6 +133,16 @@ class FishHistory:
 class TrackerImport:
     added: int
     conflicts: int
+
+
+@dataclass(frozen=True)
+class ExceptionImport:
+    added: int = 0
+    replaced: int = 0
+    kept: int = 0
+    unknown: int = 0
+    conflicts: tuple[int, ...] = ()
+    applied: bool = True
 
 
 def price_stats(prices: Sequence[int]) -> tuple[tuple[int, int] | None, int | float | None]:
@@ -408,6 +420,15 @@ def validate_backup(data: dict) -> None:
         if wiki_counts[day] != 2 * expected:
             raise StoreError("Incomplete wiki snapshot.")
 
+
+def read_exception_export(path: Path) -> dict[int, dict]:
+    """Read a standalone user-exception export without touching local data."""
+    try:
+        return load_exception_file(path, max_bytes=MAX_EXCEPTIONS)
+    except EstimateError as exc:
+        raise StoreError(str(exc)) from exc
+
+
 class Store:
     def __init__(self, path: Path, seed: Path = SEED_PATH, *, read_only: bool = False):
         self.path = path
@@ -579,6 +600,15 @@ class Store:
         except (ValueError, TypeError):
             return {}
 
+    def _save_exceptions(self, current):
+        if current:
+            self._set(ESTIMATE_EXCEPTIONS_KEY, json.dumps(
+                {str(key): item for key, item in sorted(current.items())},
+                separators=(",", ":"), sort_keys=True,
+            ))
+        else:
+            self.connection.execute("DELETE FROM settings WHERE key=?", (ESTIMATE_EXCEPTIONS_KEY,))
+
     def set_estimate_exception(self, fish_id, value):
         fish_id = int(fish_id)
         if fish_id not in self.ids():
@@ -590,27 +620,63 @@ class Store:
         else:
             current.pop(fish_id, None)
         with self.connection:
-            if current:
-                self._set(ESTIMATE_EXCEPTIONS_KEY, json.dumps(
-                    {str(key): item for key, item in sorted(current.items())},
-                    separators=(",", ":"), sort_keys=True,
-                ))
-            else:
-                self.connection.execute("DELETE FROM settings WHERE key=?", (ESTIMATE_EXCEPTIONS_KEY,))
+            self._save_exceptions(current)
         return current
 
     def delete_estimate_exception(self, fish_id):
         current = self.estimate_exceptions()
         current.pop(int(fish_id), None)
         with self.connection:
-            if current:
-                self._set(ESTIMATE_EXCEPTIONS_KEY, json.dumps(
-                    {str(key): item for key, item in sorted(current.items())},
-                    separators=(",", ":"), sort_keys=True,
-                ))
-            else:
-                self.connection.execute("DELETE FROM settings WHERE key=?", (ESTIMATE_EXCEPTIONS_KEY,))
+            self._save_exceptions(current)
         return current
+
+    def export_exceptions(self, path: Path) -> None:
+        if path.resolve() == self.path.resolve():
+            raise StoreError("An exceptions export cannot overwrite the active database.")
+        data = {
+            "format": EXCEPTIONS_FORMAT,
+            "kind": EXCEPTIONS_KIND,
+            "exported_at": utc_stamp(datetime.now(UTC)),
+            "exceptions": {
+                str(fish_id): exception
+                for fish_id, exception in sorted(self.estimate_exceptions().items())
+            },
+        }
+        atomic_json(path, data)
+
+    def import_exceptions(self, path: Path, overwrite_conflicts=None) -> ExceptionImport:
+        """Merge a standalone export; ask about conflicts when not resolved yet."""
+        incoming = read_exception_export(path)
+        known_ids = self.ids()
+        known = {
+            fish_id: exception
+            for fish_id, exception in incoming.items()
+            if fish_id in known_ids
+        }
+        unknown = len(incoming) - len(known)
+        current = self.estimate_exceptions()
+        conflicts = tuple(sorted(
+            fish_id for fish_id, exception in known.items()
+            if fish_id in current and current[fish_id] != exception
+        ))
+        if conflicts and overwrite_conflicts is None:
+            return ExceptionImport(unknown=unknown, conflicts=conflicts, applied=False)
+        updated = dict(current)
+        added = replaced = kept = 0
+        for fish_id, exception in known.items():
+            if fish_id in current:
+                if overwrite_conflicts:
+                    updated[fish_id] = exception
+                    replaced += 1
+                else:
+                    kept += 1
+            else:
+                updated[fish_id] = exception
+                added += 1
+        if updated != current:
+            with self.connection:
+                self._save_exceptions(updated)
+        return ExceptionImport(added, replaced, kept, unknown, conflicts)
 
     def fish_meta(self):
         meta = load_meta()

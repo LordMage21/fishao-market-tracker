@@ -52,7 +52,8 @@ EXTRA = {
     "exception_reset": ("Obnovit", "Reset"),
     "exception_system": ("Systémová", "Built-in"),
     "exception_custom": ("Vlastní", "Custom"),
-    "exception_default": ("Výchozí ({value})", "Default ({value})"),
+    "exception_system_custom": ("Systémová · Vlastní", "Built-in · Custom"),
+    "exception_default": ("Výchozí {value}", "Default {value}"),
     "exception_unlinked": ("Vlastní základ ceny – hvězdičky teď cenu neovlivňují. Kliknutím na hvězdičku je znovu propojíš.",
                            "Custom price base – stars no longer affect the price. Click a star to link them again."),
     "exception_base": ("základ", "base"),
@@ -68,17 +69,38 @@ EXTRA = {
     "exception_factor": ("Vzácnost v kategorii", "Within-tier rarity"),
     "exception_level_field": ("Nejnižší level lokace", "Lowest location level"),
     "exception_baits": ("Návnady", "Baits"),
+    "exception_baits_title": ("Vybrat návnady", "Select baits"),
+    "exception_baits_note": ("Zaškrtni všechny návnady, které má ryba v této výjimce.",
+                             "Check all baits the fish has in this exception."),
+    "exception_baits_select_all": ("Označit vše", "Select all"),
+    "exception_baits_clear_all": ("Odznačit vše", "Clear all"),
+    "exception_baits_apply": ("Použít", "Apply"),
+    "exception_baits_reset": ("Výchozí návnady", "Default baits"),
     "exception_range_field": ("Násobek horní hranice", "Upper range multiplier"),
     "exception_shiny_field": ("Násobek zářivé ceny", "Shiny price multiplier"),
     "exception_description": ("Popis", "Description"),
     "exception_description_hint": ("Nepovinná poznámka, např. důvod výjimky", "Optional note, e.g. why the exception exists"),
-    "exception_preview_before": ("Vlastní odhad před", "Custom estimate before"),
-    "exception_preview_after": ("Vlastní odhad po", "Custom estimate after"),
+    "exception_preview_none": ("Bez výjimky", "Without exception"),
+    "exception_preview_before": ("Aktuální odhad", "Current estimate"),
+    "exception_preview_after": ("Po úpravě", "After changes"),
     "exception_search": ("Hledat rybu…", "Find a fish…"),
     "exception_saved": ("Výjimka uložena.", "Exception saved."),
     "exception_deleted": ("Výjimka odstraněna.", "Exception deleted."),
     "exception_invalid": ("Výjimku nelze uložit.", "The exception could not be saved."),
     "exception_empty": ("Zatím žádná výjimka.", "No exceptions yet."),
+    "exception_backup": ("Výjimky odhadu", "Estimate exceptions"),
+    "exception_export_done": ("Výjimky uloženy: {name}", "Exceptions saved: {name}"),
+    "exception_export_failed": ("Export výjimek se nezdařil.", "The exceptions export failed."),
+    "exception_import_done": ("Import výjimek: {added} nových, {replaced} přepsaných, {kept} ponechaných, {unknown} neznámých přeskočeno.",
+                              "Exception import: {added} new, {replaced} replaced, {kept} kept, {unknown} unknown skipped."),
+    "exception_import_conflict": ("Některé výjimky už existují. Vyber, zda je přepsat.",
+                                  "Some exceptions already exist. Choose whether to overwrite them."),
+    "exception_import_conflict_title": ("Výjimky už existují", "Exceptions already exist"),
+    "exception_import_conflict_text": ("Import obsahuje {count} výjimek, které už máš. Přepsat je importovanými, nebo ponechat stávající?",
+                                       "The import contains {count} exceptions you already have. Overwrite them with the imported ones, or keep the existing ones?"),
+    "exception_import_overwrite": ("Přepsat importem", "Overwrite with import"),
+    "exception_import_keep": ("Ponechat stávající", "Keep existing"),
+    "exception_import_failed": ("Import výjimek se nezdařil.", "The exceptions import failed."),
     "sync": ("Synchronizace…", "Synchronize…"),
     "sync_title": ("Synchronizace", "Synchronization"),
     "sync_note": ("Načte katalog z wiki jednou. Vyber, co se má aktualizovat. Historie zůstane zachována.",
@@ -218,17 +240,21 @@ def bait_label(key, lang):
     return key.replace("_", " ").title()
 
 
+def number(value, lang):
+    """Format a number for the current UI language without a unit."""
+    if isinstance(value, int) or value == int(value):
+        text = str(int(value))
+    else:
+        text = f"{value:.1f}"
+    return text.replace(".", ",") if lang == "cs" else text
+
+
 def price(value, lang):
     if value is None:
         return "—"
     if isinstance(value, tuple):
         return f"{value[0]}–{value[1]} FB"
-    number = f"{value:g}"
-    if isinstance(value, int) or value == int(value):
-        number = str(int(value))
-    else:
-        number = f"{value:.1f}"
-    return (number.replace(".", ",") if lang == "cs" else number) + " FB"
+    return number(value, lang) + " FB"
 
 
 def percent(value, lang):
