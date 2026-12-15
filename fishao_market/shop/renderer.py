@@ -33,65 +33,65 @@ from .layout import (
 )
 
 # Warm wooden frame & skin/cream shop palette sampled directly from the shop dialog.
-_WOOD_OUTER = QColor(89, 41, 0)         # #592900 crisp dark outer outline
-_WOOD_HIGHLIGHT = QColor(238, 186, 107) # #EEBA6B warm bevel highlight
-_WOOD_TOP = QColor(186, 98, 10)         # #BA620A rich warm wood top
-_WOOD_BOTTOM = QColor(139, 69, 0)       # #8B4500 deep wood bottom
-_WOOD_INNER = QColor(112, 52, 8)        # #703408 inner trim line
+_WOOD_OUTER: QColor = QColor(89, 41, 0)         # #592900 crisp dark outer outline
+_WOOD_HIGHLIGHT: QColor = QColor(238, 186, 107) # #EEBA6B warm bevel highlight
+_WOOD_TOP: QColor = QColor(186, 98, 10)         # #BA620A rich warm wood top
+_WOOD_BOTTOM: QColor = QColor(139, 69, 0)       # #8B4500 deep wood bottom
+_WOOD_INNER: QColor = QColor(112, 52, 8)        # #703408 inner trim line
 
-_BG_CREAM = QColor(248, 241, 224)       # #F8F1E0 exact shop list cream/skin tone
-_BG_HEADER = QColor(239, 224, 182)      # #EFE0B6 warm parchment header
-_BG_ROW_ALT = QColor(242, 232, 204)     # #F2E8CC subtle alternating row
-_DIVIDER = QColor(224, 204, 148)        # #E0CC94 shop-style horizontal divider
+_BG_CREAM: QColor = QColor(248, 241, 224)       # #F8F1E0 exact shop list cream/skin tone
+_BG_HEADER: QColor = QColor(239, 224, 182)      # #EFE0B6 warm parchment header
+_BG_ROW_ALT: QColor = QColor(242, 232, 204)     # #F2E8CC subtle alternating row
+_DIVIDER: QColor = QColor(224, 204, 148)        # #E0CC94 shop-style horizontal divider
 
-_TEXT_HEADER = QColor(94, 54, 16)       # #5E3610 header brown
-_TEXT_MAIN = QColor(58, 32, 10)         # #3A200A crisp dark espresso
-_TEXT_MUTED = QColor(122, 91, 58)       # #7A5B3A muted brown for estimated ranges
+_TEXT_HEADER: QColor = QColor(94, 54, 16)       # #5E3610 header brown
+_TEXT_MAIN: QColor = QColor(58, 32, 10)         # #3A200A crisp dark espresso
+_TEXT_MUTED: QColor = QColor(122, 91, 58)       # #7A5B3A muted brown for estimated ranges
 
-_COLOR_UP = QColor(24, 110, 62)         # #186E3E high-contrast forest green (>=90%)
-_PILL_UP = QColor(218, 242, 224)        # #DAF2E0 soft warm green tint
-_PILL_UP_BORDER = QColor(148, 204, 166)
+_COLOR_UP: QColor = QColor(24, 110, 62)         # #186E3E high-contrast forest green (>=90%)
+_PILL_UP: QColor = QColor(218, 242, 224)        # #DAF2E0 soft warm green tint
+_PILL_UP_BORDER: QColor = QColor(148, 204, 166)
 
-_COLOR_NEUTRAL = QColor(102, 76, 46)
-_PILL_NEUTRAL = QColor(234, 222, 192)
-_PILL_NEUTRAL_BORDER = QColor(204, 186, 142)
+_COLOR_NEUTRAL: QColor = QColor(102, 76, 46)
+_PILL_NEUTRAL: QColor = QColor(234, 222, 192)
+_PILL_NEUTRAL_BORDER: QColor = QColor(204, 186, 142)
 
 # Overlay tier palettes sampled from the Nano Banana target mockups.
 # inline_pills: warm harmonized pastels with subtle borders.
 # floating_tabs: crisper saturated borders on a pale fill.
-_TIER_COLORS = {
+_TIER_COLORS: dict[str, tuple[QColor, QColor, QColor, QColor]] = {
     "high": (QColor(220, 252, 231), QColor(22, 163, 74), QColor(6, 95, 70), QColor(16, 185, 129)),
     "mid": (QColor(254, 243, 199), QColor(217, 119, 6), QColor(146, 64, 14), QColor(245, 158, 11)),
     "low": (QColor(254, 226, 226), QColor(220, 38, 38), QColor(153, 27, 27), QColor(239, 68, 68)),
 }
-_INLINE_PILL_COLORS = {
+_INLINE_PILL_COLORS: dict[str, tuple[QColor, QColor, QColor]] = {
     "high": (QColor("#dff6ea"), QColor("#9cd5b7"), QColor("#115e43")),
     "mid": (QColor("#fef1d1"), QColor("#e4cb8e"), QColor("#6f4908")),
     "low": (QColor("#fde2df"), QColor("#e3b0aa"), QColor("#8c2b29")),
 }
-_FLOATING_PILL_COLORS = {
+_FLOATING_PILL_COLORS: dict[str, tuple[QColor, QColor, QColor]] = {
     "high": (QColor("#d6f5e8"), QColor("#24a276"), QColor("#096644")),
     "mid": (QColor("#fdf0d0"), QColor("#c88922"), QColor("#8d560c")),
     "low": (QColor("#fbe2e2"), QColor("#cd5656"), QColor("#a02828")),
 }
 # corner_gauge: solid badge fill (white text) and bottom gauge fill.
-_BADGE_COLORS = {
+_BADGE_COLORS: dict[str, QColor] = {
     "high": QColor("#4ba35f"),
     "mid": QColor("#e89f28"),
     "low": QColor("#df6557"),
 }
-_BAR_COLORS = {
+_BAR_COLORS: dict[str, QColor] = {
     "high": QColor("#5ba362"),
     "mid": QColor("#e5b34c"),
     "low": QColor("#d57363"),
 }
-_BAR_TRACK = QColor("#e2d7c3")
-_RANGE_INLINE = QColor("#73614c")
-_RANGE_CORNER = QColor("#73634b")
-_RANGE_FLOATING = QColor("#613e1f")
-_TAB_BORDER = QColor("#a45817")
-_TAB_GRADIENT_TOP = QColor("#f5efdf")
-_TAB_GRADIENT_BOTTOM = QColor("#ebe0c7")
+_BAR_TRACK: QColor = QColor("#e2d7c3")
+_RANGE_INLINE: QColor = QColor("#73614c")
+_RANGE_CORNER: QColor = QColor("#73634b")
+_RANGE_FLOATING: QColor = QColor("#613e1f")
+_TAB_BORDER: QColor = QColor("#a45817")
+_TAB_GRADIENT_TOP: QColor = QColor("#f5efdf")
+_TAB_GRADIENT_BOTTOM: QColor = QColor("#ebe0c7")
 
 
 def _tier_for_score(score: float) -> str:
@@ -175,7 +175,10 @@ def _fit_pixel_size(
     return size
 
 
-def _make_font(pixel_size: int, bold: bool = False, weight=None) -> QFont:
+def _make_font(
+    pixel_size: int, bold: bool = False, weight: QFont.Weight | None = None
+) -> QFont:
+    """Build a font at ``pixel_size`` with an explicit bold flag or weight."""
     font = QFont()
     font.setPixelSize(max(1, int(pixel_size)))
     if weight is not None:
@@ -198,10 +201,10 @@ def _pill_digits_text(row: HudRow) -> str:
 
 def _draw_pill_badge_content(
     painter: QPainter,
-    rect,
+    rect: QRect,
     row: HudRow,
     tier: str,
-    color,
+    color: QColor,
     base_px: int,
     scale: float,
 ) -> None:
@@ -220,7 +223,9 @@ def _draw_pill_badge_content(
     avail_w = max(1.0, float(rect.width()) - pad * 2)
     px = max(6, int(base_px))
 
-    def _measure(size: int):
+    def _measure(
+        size: int,
+    ) -> tuple[QFont, float, float, float, float, float, float, float]:
         font = _make_font(size, bold=True)
         metrics = QFontMetrics(font)
         cap_h = float(metrics.capHeight()) if metrics.capHeight() > 0 else size * 0.72

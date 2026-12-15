@@ -1,5 +1,7 @@
 """Refresh bundled fish metadata (rarity, locations, rarity factors and baits)."""
 
+from __future__ import annotations
+
 import json
 import re
 from datetime import UTC, datetime
@@ -7,12 +9,12 @@ from pathlib import Path
 from urllib.parse import urljoin
 from urllib.request import Request, urlopen
 
-WIKI = "https://www.fishao.net"
-OUTPUT = Path(__file__).parent.parent / "fishao_market" / "fish_meta.json"
-FACTORS = Path(__file__).parent.parent / "fishao_market" / "fish_factors.json"
-BAITS = Path(__file__).parent.parent / "fishao_market" / "fish_baits.json"
-SEED = Path(__file__).parent.parent / "fishao_market" / "seed.json"
-HEADERS = {
+WIKI: str = "https://www.fishao.net"
+OUTPUT: Path = Path(__file__).parent.parent / "fishao_market" / "fish_meta.json"
+FACTORS: Path = Path(__file__).parent.parent / "fishao_market" / "fish_factors.json"
+BAITS: Path = Path(__file__).parent.parent / "fishao_market" / "fish_baits.json"
+SEED: Path = Path(__file__).parent.parent / "fishao_market" / "seed.json"
+HEADERS: dict[str, str] = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
         "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -21,12 +23,12 @@ HEADERS = {
 }
 
 
-def get(url):
+def get(url: str) -> str:
     with urlopen(Request(url, headers=HEADERS), timeout=20) as response:
         return response.read().decode("utf-8", "replace")
 
 
-def fetch():
+def fetch() -> tuple[dict[int, list[int]], dict[int, float], dict[int, list[str]]]:
     page = get(f"{WIKI}/wiki/fish?lang=cz")
     core_path = re.search(r'href="(/_app/immutable/nodes/2\.[\w-]+\.js)"', page)
     if core_path is None:
@@ -55,7 +57,10 @@ def fetch():
     for index, match in enumerate(positions):
         fish_id = int(match[1])
         segment = block[match.start():positions[index + 1].start() if index + 1 < len(positions) else len(block)]
-        rating = int(re.search(r"rating:(\d+)", segment)[1])
+        rating_match = re.search(r"rating:(\d+)", segment)
+        if rating_match is None:
+            raise RuntimeError(f"Missing rarity for fish {fish_id}.")
+        rating = int(rating_match[1])
         factor_match = re.search(r"\bfactor:([0-9]*\.?[0-9]+(?:[eE][+-]?[0-9]+)?)", segment)
         factor = float(factor_match[1]) if factor_match else 1.0
         if not 0 < factor <= 1:
@@ -84,7 +89,7 @@ def fetch():
     return result, factors, baits
 
 
-def main():
+def main() -> None:
     fish, factors, baits = fetch()
     captured = datetime.now(UTC).date().isoformat()
     output = {

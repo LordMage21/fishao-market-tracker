@@ -1,18 +1,21 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import FishaoMarket 1.0
 
 Rectangle {
     id: pane
     objectName: "catalogPane"
-    required property var market
+    required property Market market
     signal customEstimateRequested()
     signal exceptionsRequested()
+    // Qt boundary: QVariantMap of localized strings (Market.words), cached for teardown.
     property var cachedWords: ({})
+    // Qt boundary: QVariantMap of localized strings (Market.words).
     readonly property var w: market ? market.words : cachedWords
     onMarketChanged: { if (market && market.words) cachedWords = market.words }
     Component.onCompleted: { if (market && market.words) cachedWords = market.words }
-    readonly property var cat: market ? market.catalog : null
+    readonly property Catalog cat: market ? market.catalog : null
     property alias searchText: search.text
     readonly property bool rangeColumn: width >= 1180
     readonly property bool daysColumn: width >= 1260
@@ -22,7 +25,10 @@ Rectangle {
     readonly property bool changeColumn: width >= 660
     readonly property bool dateColumn: width >= 1390
     readonly property int rowHeight: 52
+    // Kept untyped because anchor()/restoreAnchor() pass the whole object around.
+    // Qt boundary: JavaScript anchor object {fish, offset} from anchor(), or null.
     property var savedAnchor: null
+    // Qt boundary: JavaScript anchor object {fish, offset} from anchor(), or null.
     property var returnAnchor: null
     color: Theme.paper; radius: 12; border.color: Theme.line
     Accessible.name: w.catalog

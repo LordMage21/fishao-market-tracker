@@ -4,16 +4,16 @@ from __future__ import annotations
 
 from .detector import Rect, ShopGeometry
 
-HUD_FRAME_BORDER = 6
-HUD_HEADER_HEIGHT = 28
-HUD_MAX_VISIBLE_ROWS = 8
-HUD_VERTICAL_PADDING = 0
+HUD_FRAME_BORDER: int = 6
+HUD_HEADER_HEIGHT: int = 28
+HUD_MAX_VISIBLE_ROWS: int = 8
+HUD_VERTICAL_PADDING: int = 0
 
-HUD_STYLE_INLINE_PILLS = "inline_pills"
-HUD_STYLE_CORNER_GAUGE = "corner_gauge"
-HUD_STYLE_FLOATING_TABS = "floating_tabs"
-HUD_STYLE_SIDE_PANEL = "side_panel"
-HUD_STYLES = (
+HUD_STYLE_INLINE_PILLS: str = "inline_pills"
+HUD_STYLE_CORNER_GAUGE: str = "corner_gauge"
+HUD_STYLE_FLOATING_TABS: str = "floating_tabs"
+HUD_STYLE_SIDE_PANEL: str = "side_panel"
+HUD_STYLES: tuple[str, ...] = (
     HUD_STYLE_INLINE_PILLS,
     HUD_STYLE_CORNER_GAUGE,
     HUD_STYLE_FLOATING_TABS,
@@ -22,6 +22,7 @@ HUD_STYLES = (
 
 
 def _body_height(list_box: Rect, row_count: int) -> int:
+    """Scale the row body height for the number of visible rows (max 8)."""
     count = max(1, min(row_count, HUD_MAX_VISIBLE_ROWS))
     if count == 7:
         return list_box.height

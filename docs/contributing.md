@@ -34,6 +34,11 @@ změn, které jdou snadno ověřit a nezhoršují chování při výpadku sítě
 ## Styl kódu
 
 - Drž se existujícího stylu: krátké funkce, datové třídy, explicitní názvy.
+- Každá funkce, metoda, modulová proměnná a datový kontrakt má úplné typové
+  anotace. Používej `TypedDict`, `Protocol` a konkrétní kolekce z
+  [types.py](../fishao_market/types.py); explicitní `Any` je zakázané.
+- QML vlastnosti typuj konkrétně (`property int`, `property list<string>`, …).
+  `property var` patří jen na Qt hranici a musí mít komentář `// Qt boundary:`.
 - Používej standardní knihovnu; novou závislost přidej jen po domluvě.
 - Čas ukládej v UTC, dny jako `YYYY-MM-DD`.
 - Uživatelské texty patří do [text.py](../fishao_market/text.py) nebo
@@ -87,6 +92,7 @@ Podrobnosti a příkazy jsou ve [vývoji](development.md).
 
 - [ ] Testy prošly na Windows i Linuxu (nebo alespoň na jednom a je to v PR).
 - [ ] `main.py --check` prošel.
+- [ ] `mypy` prošel a `tests.test_typing` je zelený.
 - [ ] Změna je pokrytá testem.
 - [ ] Oba jazyky jsou aktualizované.
 - [ ] Dokumentace odpovídá chování.

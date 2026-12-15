@@ -1,17 +1,23 @@
 """Fish price estimate formula and bundled wiki metadata."""
 
+from __future__ import annotations
+
 import json
+from collections.abc import Collection
 from math import floor, isfinite
 from pathlib import Path
+from typing import cast
 
-META_PATH = Path(__file__).with_name("fish_meta.json")
-FACTORS_PATH = Path(__file__).with_name("fish_factors.json")
-BAITS_PATH = Path(__file__).with_name("fish_baits.json")
-EXCEPTIONS_PATH = Path(__file__).with_name("fish_exceptions.json")
-EXCEPTIONS_FORMAT = 1
-EXCEPTIONS_KIND = "fishao-market-exceptions"
-SHINY_FACTOR = 3.0
-DEFAULT_CONFIG = {
+from .types import EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishFactors, FishMeta
+
+META_PATH: Path = Path(__file__).with_name("fish_meta.json")
+FACTORS_PATH: Path = Path(__file__).with_name("fish_factors.json")
+BAITS_PATH: Path = Path(__file__).with_name("fish_baits.json")
+EXCEPTIONS_PATH: Path = Path(__file__).with_name("fish_exceptions.json")
+EXCEPTIONS_FORMAT: int = 1
+EXCEPTIONS_KIND: str = "fishao-market-exceptions"
+SHINY_FACTOR: float = 3.0
+DEFAULT_CONFIG: EstimateConfig = {
     "global": 0.9,
     "base": [3, 9, 24, 72, 240],
     "level_step": 40,
@@ -19,18 +25,26 @@ DEFAULT_CONFIG = {
     "shiny_factor": SHINY_FACTOR,
     "monster_factor": 2.0,
 }
-MONSTER_BAIT = "monster"
+MONSTER_BAIT: str = "monster"
 
 
 class EstimateError(ValueError):
-    pass
+    """Invalid estimate configuration, exception or bundled metadata."""
 
 
-def default_config():
-    return {key: list(value) if isinstance(value, list) else value for key, value in DEFAULT_CONFIG.items()}
+def default_config() -> EstimateConfig:
+    """Return a fresh copy of the built-in estimate configuration."""
+    return {
+        "global": DEFAULT_CONFIG["global"],
+        "base": list(DEFAULT_CONFIG["base"]),
+        "level_step": DEFAULT_CONFIG["level_step"],
+        "range": DEFAULT_CONFIG["range"],
+        "shiny_factor": DEFAULT_CONFIG["shiny_factor"],
+        "monster_factor": DEFAULT_CONFIG["monster_factor"],
+    }
 
 
-def _number(value, name, *, positive=True):
+def _number(value: object, name: str, *, positive: bool = True) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value):
         raise EstimateError(f"{name} must be a number.")
     if positive and value <= 0:
@@ -38,7 +52,7 @@ def _number(value, name, *, positive=True):
     return float(value)
 
 
-def _factor(value):
+def _factor(value: object) -> float:
     """Validate the wiki's within-rarity spawn factor (1 = an ordinary fish)."""
     factor = _number(value, "The rarity factor")
     if factor > 1:
@@ -46,37 +60,38 @@ def _factor(value):
     return factor
 
 
-def rarity_multiplier(factor):
+def rarity_multiplier(factor: object) -> float:
     """How many times rarer the fish is than an ordinary fish of its rarity."""
     return 1 / _factor(factor)
 
 
-def scale_price(value, factor):
+def scale_price(value: float, factor: object) -> int:
     """Apply the within-rarity multiplier, rounding half up."""
     return floor(value / _factor(factor) + 0.5)
 
 
-def _round(value, multiplier=1.0):
+def _round(value: int | float, multiplier: float = 1.0) -> int:
     return floor(value * multiplier + 0.5)
 
 
-def normalize_config(value):
+def normalize_config(value: object) -> EstimateConfig:
     if not isinstance(value, dict):
         raise EstimateError("The estimate configuration must be an object.")
-    base = value.get("base")
+    raw = cast(dict[str, object], value)
+    base = raw.get("base")
     if not isinstance(base, (list, tuple)) or len(base) != 5:
         raise EstimateError("The estimate needs five rarity bases.")
-    config = {
-        "global": _number(value.get("global"), "The global coefficient"),
+    config: EstimateConfig = {
+        "global": _number(raw.get("global"), "The global coefficient"),
         "base": [_number(item, f"The rarity {index + 1} base") for index, item in enumerate(base)],
-        "level_step": _number(value.get("level_step"), "The level step"),
-        "range": _number(value.get("range"), "The upper range multiplier"),
+        "level_step": _number(raw.get("level_step"), "The level step"),
+        "range": _number(raw.get("range"), "The upper range multiplier"),
         "shiny_factor": _number(
-            value.get("shiny_factor", SHINY_FACTOR),
+            raw.get("shiny_factor", SHINY_FACTOR),
             "The shiny price multiplier",
         ),
         "monster_factor": _number(
-            value.get("monster_factor", DEFAULT_CONFIG["monster_factor"]),
+            raw.get("monster_factor", DEFAULT_CONFIG["monster_factor"]),
             "The Monster Bait multiplier",
         ),
     }
@@ -89,7 +104,7 @@ def normalize_config(value):
     return config
 
 
-def normalize_exception(value):
+def normalize_exception(value: object) -> ExceptionRule:
     """Validate the optional price-model overrides for one fish.
 
     A missing key means "inherit the catalog/custom value". A stored number is
@@ -98,36 +113,52 @@ def normalize_exception(value):
     """
     if not isinstance(value, dict):
         raise EstimateError("The estimate exception must be an object.")
-    result = {}
-    if "rating" in value:
-        rating = value["rating"]
-        if type(rating) is not int or not 1 <= rating <= 5:
+    raw = cast(dict[str, object], value)
+    result: ExceptionRule = {}
+    if "rating" in raw:
+        rating = raw["rating"]
+        if type(rating) is not int:
+            raise EstimateError("Invalid exception rarity.")
+        assert isinstance(rating, int)  # Narrow the type without changing the check.
+        if not 1 <= rating <= 5:
             raise EstimateError("Invalid exception rarity.")
         result["rating"] = rating
-    for key, minimum in (("base", 0), ("range", 1), ("shiny", 1)):
-        if key in value:
-            number = _number(value[key], f"The exception {key}")
-            if number < minimum or (key == "base" and number <= 0):
-                raise EstimateError(f"Invalid exception {key}.")
-            result[key] = number
-    if "factor" in value:
-        result["factor"] = _factor(value["factor"])
-    if "level" in value:
-        level = value["level"]
-        if type(level) is not int or level < 0:
+    if "base" in raw:
+        number = _number(raw["base"], "The exception base")
+        if number <= 0:
+            raise EstimateError("Invalid exception base.")
+        result["base"] = number
+    if "range" in raw:
+        number = _number(raw["range"], "The exception range")
+        if number < 1:
+            raise EstimateError("Invalid exception range.")
+        result["range"] = number
+    if "shiny" in raw:
+        number = _number(raw["shiny"], "The exception shiny")
+        if number < 1:
+            raise EstimateError("Invalid exception shiny.")
+        result["shiny"] = number
+    if "factor" in raw:
+        result["factor"] = _factor(raw["factor"])
+    if "level" in raw:
+        level = raw["level"]
+        if type(level) is not int:
+            raise EstimateError("Invalid exception location level.")
+        assert isinstance(level, int)  # Narrow the type without changing the check.
+        if level < 0:
             raise EstimateError("Invalid exception location level.")
         result["level"] = level
-    if "baits" in value:
-        baits = value["baits"]
+    if "baits" in raw:
+        baits = raw["baits"]
         if isinstance(baits, str):
             baits = [item.strip() for item in baits.split(",") if item.strip()]
         if not isinstance(baits, (list, tuple)) or any(
             not isinstance(item, str) or not item.strip() or len(item) > 40 for item in baits
         ):
             raise EstimateError("Invalid exception baits.")
-        result["baits"] = tuple(baits)
-    if "description" in value:
-        description = value["description"]
+        result["baits"] = cast(tuple[str, ...], tuple(baits))
+    if "description" in raw:
+        description = raw["description"]
         if not isinstance(description, str) or len(description) > 300:
             raise EstimateError("Invalid exception description.")
         if description.strip():
@@ -135,7 +166,7 @@ def normalize_exception(value):
     return result
 
 
-def load_exception_document(data):
+def load_exception_document(data: object) -> ExceptionMap:
     """Validate one versioned exceptions document and return its rules."""
     if (
         not isinstance(data, dict)
@@ -147,7 +178,7 @@ def load_exception_document(data):
     raw_exceptions = data.get("exceptions")
     if not isinstance(raw_exceptions, dict):
         raise EstimateError("The exceptions document has no exceptions.")
-    result = {}
+    result: ExceptionMap = {}
     for raw_id, value in raw_exceptions.items():
         if not isinstance(raw_id, str) or not raw_id.isdecimal():
             raise EstimateError("Invalid fish ID in the exceptions document.")
@@ -164,7 +195,7 @@ def load_exception_document(data):
     return result
 
 
-def load_exception_file(path, max_bytes=None):
+def load_exception_file(path: str | Path, max_bytes: int | None = None) -> ExceptionMap:
     """Read and validate a versioned exceptions document from disk."""
     try:
         with Path(path).open("rb") as handle:
@@ -179,69 +210,83 @@ def load_exception_file(path, max_bytes=None):
     return load_exception_document(data)
 
 
-def load_builtin_exceptions(path=EXCEPTIONS_PATH):
+def load_builtin_exceptions(path: str | Path = EXCEPTIONS_PATH) -> ExceptionMap:
     """Load the bundled game rules; defaults are never copied into them."""
     return load_exception_file(path)
 
 
-def effective_exception(fish_id, user_exceptions=None):
+def effective_exception(fish_id: int, user_exceptions: ExceptionMap | None = None) -> ExceptionRule | None:
     """Merge the built-in game rules with one user exception for a fish."""
-    merged = dict(BUILTIN_EXCEPTIONS.get(fish_id, {}))
+    merged = BUILTIN_EXCEPTIONS.get(fish_id, {}).copy()
     if user_exceptions is None:
         return merged or None
     merged.update(user_exceptions.get(fish_id, {}))
     return merged or None
 
 
-def estimate(rating, level, config=None, factor=1.0, baits=(), exception=None):
+def estimate(
+    rating: int,
+    level: int,
+    config: EstimateConfig | None = None,
+    factor: object = 1.0,
+    baits: Collection[str] = (),
+    exception: object = None,
+) -> tuple[int, int]:
+    """Default or custom price range for one fish at one location level."""
     if type(rating) is not int or not 1 <= rating <= 5:
         raise EstimateError("Rarity must be between 1 and 5.")
     if type(level) is not int or level < 0:
         raise EstimateError("The location level must be a non-negative integer.")
-    config = DEFAULT_CONFIG if config is None else normalize_config(config)
-    if exception:
-        exception = normalize_exception(exception)
-        rating = exception.get("rating", rating)
-        level = exception.get("level", level)
-        factor = exception.get("factor", factor)
-        baits = exception.get("baits", baits)
-        base = exception.get("base", config["base"][rating - 1])
-        upper = exception.get("range", config["range"])
+    settings: EstimateConfig = DEFAULT_CONFIG if config is None else normalize_config(config)
+    rule = normalize_exception(exception) if exception else None
+    if rule is not None:
+        rating = rule.get("rating", rating)
+        level = rule.get("level", level)
+        factor = rule.get("factor", factor)
+        baits = rule.get("baits", baits)
+        base = rule.get("base", settings["base"][rating - 1])
+        upper = rule.get("range", settings["range"])
     else:
-        base = config["base"][rating - 1]
-        upper = config["range"]
-    raw = config["global"] * base * (1 + level / config["level_step"])
+        base = settings["base"][rating - 1]
+        upper = settings["range"]
+    raw = settings["global"] * base * (1 + level / settings["level_step"])
     low = scale_price(floor(raw + 0.5), factor)
     high = scale_price(floor(raw * upper + 0.5), factor)
     if MONSTER_BAIT in baits:
-        low, high = _round(low, config["monster_factor"]), _round(high, config["monster_factor"])
+        low, high = _round(low, settings["monster_factor"]), _round(high, settings["monster_factor"])
     return low, high
 
 
-def shiny_price(value, factor=SHINY_FACTOR):
+def shiny_price(value: int | float, factor: float = SHINY_FACTOR) -> int:
     """Return the shiny price derived from a regular price."""
     return floor(value * factor + 0.5)
 
 
-def shiny_estimate(rating, level, config=None, factor=1.0, baits=(), exception=None):
+def shiny_estimate(
+    rating: int,
+    level: int,
+    config: EstimateConfig | None = None,
+    factor: object = 1.0,
+    baits: Collection[str] = (),
+    exception: object = None,
+) -> tuple[int, int]:
     """Custom estimate for the shiny variant, using the configured multiplier."""
-    config = DEFAULT_CONFIG if config is None else normalize_config(config)
-    low, high = estimate(rating, level, config, factor, baits, exception)
-    shiny_factor = config["shiny_factor"]
+    settings: EstimateConfig = DEFAULT_CONFIG if config is None else normalize_config(config)
+    low, high = estimate(rating, level, settings, factor, baits, exception)
+    shiny_factor = settings["shiny_factor"]
     if exception:
-        exception = normalize_exception(exception)
-        shiny_factor = exception.get("shiny", shiny_factor)
+        shiny_factor = normalize_exception(exception).get("shiny", shiny_factor)
     return shiny_price(low, shiny_factor), shiny_price(high, shiny_factor)
 
 
-def load_meta(path=META_PATH):
+def load_meta(path: str | Path = META_PATH) -> FishMeta:
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError, UnicodeError) as exc:
         raise EstimateError("The fish metadata could not be read.") from exc
     if not isinstance(data, dict) or data.get("format") != 1 or not isinstance(data.get("fish"), dict):
         raise EstimateError("Unsupported fish metadata.")
-    result = {}
+    result: FishMeta = {}
     for raw_id, value in data["fish"].items():
         if not isinstance(raw_id, str) or not raw_id.isdecimal() or not isinstance(value, list) or len(value) != 2:
             raise EstimateError("Invalid fish metadata.")
@@ -254,7 +299,7 @@ def load_meta(path=META_PATH):
     return result
 
 
-def load_factors(path=FACTORS_PATH):
+def load_factors(path: str | Path = FACTORS_PATH) -> FishFactors:
     """Load the bundled within-rarity factors; ordinary fish are omitted."""
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -262,7 +307,7 @@ def load_factors(path=FACTORS_PATH):
         raise EstimateError("The fish rarity factors could not be read.") from exc
     if not isinstance(data, dict) or data.get("format") != 1 or not isinstance(data.get("fish"), dict):
         raise EstimateError("Unsupported fish rarity factors.")
-    result = {}
+    result: FishFactors = {}
     for raw_id, value in data["fish"].items():
         if not isinstance(raw_id, str) or not raw_id.isdecimal():
             raise EstimateError("Invalid fish rarity factor.")
@@ -270,7 +315,7 @@ def load_factors(path=FACTORS_PATH):
     return result
 
 
-def load_baits(path=BAITS_PATH):
+def load_baits(path: str | Path = BAITS_PATH) -> FishBaits:
     """Load the bundled bait keys; fish without baits are omitted."""
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -278,7 +323,7 @@ def load_baits(path=BAITS_PATH):
         raise EstimateError("The fish baits could not be read.") from exc
     if not isinstance(data, dict) or data.get("format") != 1 or not isinstance(data.get("fish"), dict):
         raise EstimateError("Unsupported fish baits.")
-    result = {}
+    result: FishBaits = {}
     for raw_id, value in data["fish"].items():
         if not isinstance(raw_id, str) or not raw_id.isdecimal():
             raise EstimateError("Invalid fish bait.")
@@ -286,9 +331,9 @@ def load_baits(path=BAITS_PATH):
             not isinstance(item, str) or not item.strip() or len(item) > 40 for item in value
         ):
             raise EstimateError("Invalid fish bait.")
-        result[int(raw_id)] = tuple(value)
+        result[int(raw_id)] = cast(tuple[str, ...], tuple(value))
     return result
 
 
 # Bundled game rules are data, not code: edit fish_exceptions.json instead.
-BUILTIN_EXCEPTIONS = load_builtin_exceptions()
+BUILTIN_EXCEPTIONS: ExceptionMap = load_builtin_exceptions()

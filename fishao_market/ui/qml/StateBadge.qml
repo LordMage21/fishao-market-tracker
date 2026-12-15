@@ -4,6 +4,7 @@ import QtQuick.Controls
 Rectangle {
     id: root
     property string state: ""
+    // Qt boundary: QVariantMap of localized strings (Market.words).
     property var words: ({})
     readonly property string text: {
         if (state === "builtin")
