@@ -18,6 +18,7 @@ from fishao_market.sources import (
 )
 from fishao_market.store import (
     SCHEMA, Store, StoreError, atomic_json, data_dir, market_day, normalize, read_backup,
+    read_exception_export,
 )
 
 
@@ -568,6 +569,81 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.store.estimate_exceptions()[14]["description"], "test")
         self.store.delete_estimate_exception(14)
         self.assertEqual(self.store.estimate_exceptions(), {})
+
+    def test_exception_export_import_roundtrip_and_unknown_fish(self):
+        self.store.set_estimate_exception(14, {"level": 0, "description": "test"})
+        path = self.folder / "exception-export.json"
+        self.store.export_exceptions(path)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(data["format"], 1)
+        self.assertEqual(data["kind"], "fishao-market-exceptions")
+        self.assertEqual(data["exceptions"]["14"]["level"], 0)
+        self.assertEqual(read_exception_export(path)[14]["description"], "test")
+        self.store.delete_estimate_exception(14)
+        report = self.store.import_exceptions(path)
+        self.assertTrue(report.applied)
+        self.assertEqual((report.added, report.replaced, report.kept, report.unknown),
+                         (1, 0, 0, 0))
+        self.assertEqual(self.store.estimate_exceptions()[14]["description"], "test")
+        report = self.store.import_exceptions(path)
+        self.assertTrue(report.applied)
+        self.assertEqual((report.added, report.replaced, report.kept), (0, 0, 1))
+
+        data["exceptions"]["999"] = {"level": 5}
+        atomic_json(path, data)
+        self.store.delete_estimate_exception(14)
+        report = self.store.import_exceptions(path)
+        self.assertTrue(report.applied)
+        self.assertEqual(report.unknown, 1)
+        self.assertIn(14, self.store.estimate_exceptions())
+        self.assertNotIn(999, self.store.estimate_exceptions())
+
+    def test_exception_import_requires_a_conflict_decision(self):
+        self.store.set_estimate_exception(14, {"level": 10})
+        path = self.folder / "exception-conflict.json"
+        self.store.export_exceptions(path)
+        self.store.set_estimate_exception(14, {"level": 20})
+
+        report = self.store.import_exceptions(path)
+        self.assertFalse(report.applied)
+        self.assertEqual(report.conflicts, (14,))
+        self.assertEqual(self.store.estimate_exceptions()[14]["level"], 20)
+
+        report = self.store.import_exceptions(path, overwrite_conflicts=False)
+        self.assertTrue(report.applied)
+        self.assertEqual((report.added, report.replaced, report.kept), (0, 0, 1))
+        self.assertEqual(self.store.estimate_exceptions()[14]["level"], 20)
+
+        report = self.store.import_exceptions(path, overwrite_conflicts=True)
+        self.assertTrue(report.applied)
+        self.assertEqual((report.added, report.replaced, report.kept), (0, 1, 0))
+        self.assertEqual(self.store.estimate_exceptions()[14]["level"], 10)
+
+    def test_invalid_exception_export_leaves_existing_exceptions(self):
+        self.store.set_estimate_exception(14, {"level": 10})
+        path = self.folder / "bad-exceptions.json"
+        atomic_json(path, {"format": 1, "kind": "other", "exceptions": {}})
+        with self.assertRaises(StoreError):
+            self.store.import_exceptions(path)
+        self.assertEqual(self.store.estimate_exceptions()[14]["level"], 10)
+
+        atomic_json(path, {
+            "format": 1,
+            "kind": "fishao-market-exceptions",
+            "exceptions": {"14": {"level": -1}},
+        })
+        with self.assertRaises(StoreError):
+            self.store.import_exceptions(path)
+        self.assertEqual(self.store.estimate_exceptions()[14]["level"], 10)
+
+    def test_exception_export_contains_only_user_overrides(self):
+        path = self.folder / "all-exceptions.json"
+        with closing(Store(self.folder / "full.sqlite3")) as store:
+            store.export_exceptions(path)
+            self.assertEqual(read_exception_export(path), {})
+            store.set_estimate_exception(184, {"level": 60})
+            store.export_exceptions(path)
+            self.assertEqual(read_exception_export(path)[184]["level"], 60)
 
     def test_new_catalog_fish_keep_old_wiki_days_valid(self):
         self.store.add_market(snapshot("2026-01-05"))

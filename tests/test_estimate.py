@@ -3,11 +3,12 @@ import unittest
 from pathlib import Path
 
 from fishao_market.estimate import (
-    BUILTIN_EXCEPTIONS, DEFAULT_CONFIG, EstimateError, default_config, effective_exception,
-    estimate, load_baits, load_factors, load_meta, normalize_config, normalize_exception,
+    BUILTIN_EXCEPTIONS, DEFAULT_CONFIG, EXCEPTIONS_PATH, EstimateError, default_config,
+    effective_exception, estimate, load_baits, load_builtin_exceptions, load_exception_document,
+    load_exception_file, load_factors, load_meta, normalize_config, normalize_exception,
     rarity_multiplier, shiny_estimate, shiny_price,
 )
-from fishao_market.store import SEED_PATH
+from fishao_market.store import SEED_PATH, read_exception_export
 
 MONSTER_IDS = {1000, 1001, 1002}
 
@@ -101,6 +102,36 @@ class EstimateTests(unittest.TestCase):
         self.assertEqual(estimate(2, 60, exception=exception), (8, 20))
         self.assertEqual(shiny_estimate(2, 60, exception=exception), (24, 60))
         self.assertIn("Flying Fish", BUILTIN_EXCEPTIONS[184]["description"])
+
+    def test_builtin_exceptions_are_json_data(self):
+        self.assertEqual(load_builtin_exceptions(), BUILTIN_EXCEPTIONS)
+        self.assertEqual(load_exception_file(EXCEPTIONS_PATH)[184]["level"], 0)
+        self.assertEqual(read_exception_export(EXCEPTIONS_PATH)[184]["level"], 0)
+        self.assertEqual(json.loads(EXCEPTIONS_PATH.read_text(encoding="utf-8"))["format"], 1)
+
+    def test_exception_document_validation(self):
+        document = {
+            "format": 1,
+            "kind": "fishao-market-exceptions",
+            "exceptions": {"184": {"level": 0}},
+        }
+        self.assertEqual(load_exception_document(document)[184]["level"], 0)
+        with self.assertRaises(EstimateError):
+            load_exception_document({})
+        with self.assertRaises(EstimateError):
+            load_exception_document({"format": 1, "kind": "other", "exceptions": {}})
+        with self.assertRaises(EstimateError):
+            load_exception_document({
+                "format": 1, "kind": "fishao-market-exceptions",
+                "exceptions": {"x": {"level": 0}},
+            })
+        with self.assertRaises(EstimateError):
+            load_exception_document({
+                "format": 1, "kind": "fishao-market-exceptions",
+                "exceptions": {"184": {}},
+            })
+        with self.assertRaises(EstimateError):
+            load_exception_file(EXCEPTIONS_PATH.with_name("missing-exceptions.json"))
 
     def test_exception_keeps_inherited_and_fixed_values_distinct(self):
         inherited = effective_exception(184, {184: {"level": 60}})

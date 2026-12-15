@@ -8,11 +8,12 @@ Window {
     required property var market
     readonly property var hud: market ? market.shopHud : null
 
-    visible: hud ? (hud.enabled && hud.shopOpen && hud.useQmlWindow) : false
-    x: hud ? hud.hudX : 0
-    y: hud ? hud.hudY : 0
-    width: hud ? hud.hudWidth : 400
-    height: hud ? hud.hudHeight : 200
+    visible: hud && hud.enabled !== undefined
+             ? (hud.enabled && hud.shopOpen && hud.useQmlWindow) : false
+    x: hud && hud.hudX !== undefined ? hud.hudX : 0
+    y: hud && hud.hudY !== undefined ? hud.hudY : 0
+    width: hud && hud.hudWidth !== undefined ? hud.hudWidth : 400
+    height: hud && hud.hudHeight !== undefined ? hud.hudHeight : 200
     color: "transparent"
     flags: Qt.FramelessWindowHint
          | Qt.WindowStaysOnTopHint
@@ -80,7 +81,8 @@ Window {
 
                         Label {
                             Layout.fillWidth: true
-                            text: (hud && hud.headers.fish) || (market ? market.words.hud_col_fish : "")
+                            text: (hud && hud.headers && hud.headers.fish)
+                                  || (market ? market.words.hud_col_fish : "")
                             color: "#5e3610"
                             font.pixelSize: 11
                             font.bold: true
@@ -88,7 +90,8 @@ Window {
                         Label {
                             Layout.preferredWidth: 54
                             horizontalAlignment: Text.AlignRight
-                            text: (hud && hud.headers.min) || (market ? market.words.hud_col_min : "")
+                            text: (hud && hud.headers && hud.headers.min)
+                                  || (market ? market.words.hud_col_min : "")
                             color: "#5e3610"
                             font.pixelSize: 11
                             font.bold: true
@@ -96,7 +99,8 @@ Window {
                         Label {
                             Layout.preferredWidth: 84
                             horizontalAlignment: Text.AlignHCenter
-                            text: (hud && hud.headers.score) || (market ? market.words.hud_col_score : "")
+                            text: (hud && hud.headers && hud.headers.score)
+                                  || (market ? market.words.hud_col_score : "")
                             color: "#5e3610"
                             font.pixelSize: 11
                             font.bold: true
@@ -104,7 +108,8 @@ Window {
                         Label {
                             Layout.preferredWidth: 54
                             horizontalAlignment: Text.AlignRight
-                            text: (hud && hud.headers.max) || (market ? market.words.hud_col_max : "")
+                            text: (hud && hud.headers && hud.headers.max)
+                                  || (market ? market.words.hud_col_max : "")
                             color: "#5e3610"
                             font.pixelSize: 11
                             font.bold: true
