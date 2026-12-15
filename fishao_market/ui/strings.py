@@ -115,6 +115,8 @@ EXTRA = {
     "hud_button_scanning": ("● Herní HUD: snímám", "● Game HUD: scanning"),
     "hud_button_hint": ("HUD zapneš tlačítkem; snímání spustíš a zastavíš zkratkou {hotkey}.",
                         "Turn the HUD on here; press {hotkey} to start and stop capturing."),
+    "hud_shortcut_hint": ("Klávesová zkratka pro spuštění a zastavení snímání HUDu: {hotkey}",
+                          "Keyboard shortcut to start and stop HUD capture: {hotkey}"),
     "hud_off": ("Herní HUD vypnutý.", "Game HUD is off."),
     "hud_ready": ("HUD připraven – stiskni {hotkey} pro spuštění snímání.",
                   "HUD ready – press {hotkey} to start capturing."),
