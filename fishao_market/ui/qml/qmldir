@@ -1,4 +1,5 @@
 singleton Theme 1.0 Theme.qml
+StateBadge 1.0 StateBadge.qml
 ActionButton 1.0 ActionButton.qml
 VariantSwitch 1.0 VariantSwitch.qml
 RarityStars 1.0 RarityStars.qml

@@ -1,3 +1,4 @@
+from collections import namedtuple
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from math import ceil
@@ -15,7 +16,18 @@ from ..store import MAX_PRICE, FishHistory, market_day, normalize
 from . import jobs
 from .catalog import Catalog
 from .history import History
-from .strings import bait_label, percent, price, strings
+from .strings import bait_label, number, percent, price, strings
+
+ExceptionField = namedtuple("ExceptionField", "key summary_label suffix kind summary")
+EXCEPTION_FIELDS = (
+    ExceptionField("rating", None, "★", "number", "suffix"),
+    ExceptionField("base", "exception_base", "", "number", "label"),
+    ExceptionField("factor", None, "×", "factor", "factor"),
+    ExceptionField("level", "exception_level", "", "number", "label"),
+    ExceptionField("baits", None, "", "baits", "baits"),
+    ExceptionField("range", "exception_range", "×", "number", "label"),
+    ExceptionField("shiny", "exception_shiny", "×", "number", "label"),
+)
 
 
 class Market(QObject):
@@ -26,6 +38,7 @@ class Market(QObject):
     detailClosed = Signal()
     customChanged = Signal()
     exceptionsChanged = Signal()
+    exceptionImportReady = Signal(int)
     cooldownChanged = Signal()
     _delivered = Signal(object)
 
@@ -51,6 +64,7 @@ class Market(QObject):
         self._list.set_baits(self._baits)
         self._exceptions = {}
         self._list.set_exceptions(self._exceptions)
+        self._exception_import_path = None
         self._custom = default_config()
         self._rows = [], []
         self._lang, self._words = "cs", strings("cs")
@@ -150,28 +164,43 @@ class Market(QObject):
             {"fishId": fish_id, "name": self._fish_name(fish_id),
              "search": normalize(f"{row.name_cs} {row.name_en} #{fish_id}"),
              "builtin": fish_id in BUILTIN_EXCEPTIONS,
-             "custom": fish_id in self._exceptions}
+             "custom": fish_id in self._exceptions,
+             "state": self._exception_state(
+                 fish_id in BUILTIN_EXCEPTIONS, fish_id in self._exceptions)}
             for fish_id, row in rows
         ]
 
+    @staticmethod
+    def _exception_state(builtin, user):
+        if builtin and user:
+            return "builtin_fixed"
+        if user:
+            return "fixed"
+        return "builtin" if builtin else ""
+
+    def _format_exception_value(self, field, value):
+        if field.kind == "factor":
+            return number(1 / value, self._lang) + field.suffix
+        if field.kind == "baits":
+            return ", ".join(value) or self._words["exception_none"]
+        return number(value, self._lang) + field.suffix
+
     def _exception_summary(self, exception):
         parts = []
-        if "rating" in exception:
-            parts.append(f"{exception['rating']}★")
-        if "base" in exception:
-            parts.append(f"{self._words['exception_base']} {exception['base']:g}")
-        if "factor" in exception:
-            parts.append(self._words["exception_factor_value"].format(
-                multiplier=f"{1 / exception['factor']:g}"))
-        if "level" in exception:
-            parts.append(f"{self._words['exception_level']} {exception['level']}")
-        if "baits" in exception:
-            parts.append(self._words["exception_baits_value"].format(
-                baits=", ".join(exception["baits"]) or self._words["exception_none"]))
-        if "range" in exception:
-            parts.append(f"{self._words['exception_range']} {exception['range']:g}×")
-        if "shiny" in exception:
-            parts.append(f"{self._words['exception_shiny']} {exception['shiny']:g}×")
+        for field in EXCEPTION_FIELDS:
+            if field.key not in exception:
+                continue
+            if field.summary == "suffix":
+                parts.append(self._format_exception_value(field, exception[field.key]))
+            elif field.summary == "factor":
+                parts.append(self._words["exception_factor_value"].format(
+                    multiplier=number(1 / exception[field.key], self._lang)))
+            elif field.summary == "baits":
+                parts.append(self._words["exception_baits_value"].format(
+                    baits=", ".join(exception[field.key]) or self._words["exception_none"]))
+            else:
+                parts.append(f"{self._words[field.summary_label]} "
+                             f"{self._format_exception_value(field, exception[field.key])}")
         return " · ".join(parts)
 
     def _exception_rows(self):
@@ -190,8 +219,64 @@ class Market(QObject):
                 "summary": self._exception_summary(merged),
                 "builtin": bool(builtin),
                 "custom": bool(user),
+                "state": self._exception_state(bool(builtin), bool(user)),
             })
         return rows
+
+    @staticmethod
+    def _exception_field(user, builtin, key, default, reset):
+        """Return one field with the fish, built-in and user layers kept apart."""
+        system = key in builtin
+        value = user.get(key, reset)
+        fixed = key in user and value != reset
+        return {
+            key: value,
+            f"{key}Default": default,
+            f"{key}Reset": reset,
+            f"{key}Mode": "fixed" if fixed else "builtin" if system else "default",
+            f"{key}ResetMode": "builtin" if system else "default",
+        }
+
+    def _exception_resets(self, fish_id, user):
+        """Values inherited by a field when the user layer is removed."""
+        meta = self._meta.get(fish_id)
+        if meta is None:
+            return {}
+        fish_rating, fish_level = meta
+        builtin = BUILTIN_EXCEPTIONS.get(fish_id, {})
+        config = self._custom
+        rating = user.get("rating", builtin.get("rating", fish_rating))
+        return {
+            "rating": builtin.get("rating", fish_rating),
+            "base": builtin.get("base", config["base"][rating - 1]),
+            "factor": builtin.get("factor", self._factors.get(fish_id, 1.0)),
+            "level": builtin.get("level", fish_level),
+            "baits": builtin.get("baits", self._baits.get(fish_id, ())),
+            "range": builtin.get("range", config["range"]),
+            "shiny": builtin.get("shiny", config["shiny_factor"]),
+        }
+
+    def _prune_inherited(self, fish_id, data):
+        """Drop user values that only repeat the inherited value."""
+        clean = dict(data)
+        resets = self._exception_resets(fish_id, clean)
+        if not resets:
+            return clean
+        if clean.get("rating") == resets["rating"]:
+            clean.pop("rating", None)
+            resets = self._exception_resets(fish_id, clean)
+        for key in ("base", "factor", "level", "baits", "range", "shiny"):
+            if key in clean and clean[key] == resets[key]:
+                clean.pop(key)
+        return clean
+
+    def _clean_exceptions(self, exceptions):
+        cleaned = {}
+        for fish_id, exception in exceptions.items():
+            rule = self._prune_inherited(fish_id, exception)
+            if rule:
+                cleaned[fish_id] = rule
+        return cleaned
 
     @Slot(int, result="QVariantMap")
     def exceptionFor(self, fish_id):
@@ -200,43 +285,41 @@ class Market(QObject):
             return {}
         fish_id = int(fish_id)
         user = self._exceptions.get(fish_id, {})
-        config = self._custom
         builtin = BUILTIN_EXCEPTIONS.get(fish_id, {})
-        rating_default = builtin.get("rating", meta[0])
-        rating = user.get("rating", rating_default)
-        factor_default = builtin.get("factor", self._factors.get(fish_id, 1.0))
-        factor = user.get("factor", factor_default)
-        level_default = builtin.get("level", meta[1])
-        baits_default = ", ".join(builtin.get("baits", self._baits.get(fish_id, ())))
-        return {
+        config = self._custom
+        fish_rating, fish_level = meta
+        fish_factor = self._factors.get(fish_id, 1.0)
+        fish_baits = self._baits.get(fish_id, ())
+        rating = user.get("rating", builtin.get("rating", fish_rating))
+        defaults = {
+            "rating": fish_rating,
+            "base": config["base"][rating - 1],
+            "factor": fish_factor,
+            "level": fish_level,
+            "baits": fish_baits,
+            "range": config["range"],
+            "shiny": config["shiny_factor"],
+        }
+        resets = self._exception_resets(fish_id, user)
+        result = {
             "fishId": fish_id,
             "name": self._fish_name(fish_id),
-            "rating": rating,
-            "ratingDefault": rating_default,
-            "ratingMode": "fixed" if "rating" in user else "default",
-            "base": user.get("base", config["base"][rating - 1]),
-            "baseDefault": config["base"][rating - 1],
-            "baseMode": "fixed" if "base" in user else "default",
-            "factor": 1 / factor,
-            "factorDefault": 1 / factor_default,
-            "factorMode": "fixed" if "factor" in user else "default",
-            "level": user.get("level", level_default),
-            "levelDefault": level_default,
-            "levelMode": "fixed" if "level" in user else "default",
-            "baits": ", ".join(user.get("baits", builtin.get("baits", self._baits.get(fish_id, ())))),
-            "baitsDefault": baits_default,
-            "baitsMode": "fixed" if "baits" in user else "default",
-            "range": user.get("range", config["range"]),
-            "rangeDefault": config["range"],
-            "rangeMode": "fixed" if "range" in user else "default",
-            "shiny": user.get("shiny", config["shiny_factor"]),
-            "shinyDefault": config["shiny_factor"],
-            "shinyMode": "fixed" if "shiny" in user else "default",
+        }
+        for field in EXCEPTION_FIELDS:
+            result.update(self._exception_field(
+                user, builtin, field.key, defaults[field.key], resets[field.key]))
+        for key in ("factor", "factorDefault", "factorReset"):
+            result[key] = 1 / result[key]
+        for key in ("baits", "baitsDefault", "baitsReset"):
+            result[key] = ", ".join(result[key])
+        result.update({
             "description": user.get("description", ""),
             "builtinDescription": builtin.get("description", ""),
             "builtin": bool(builtin),
             "hasUser": bool(user),
-        }
+            "state": self._exception_state(bool(builtin), bool(user)),
+        })
+        return result
 
     def _draft_exception(self, draft):
         data = {}
@@ -276,17 +359,21 @@ class Market(QObject):
             return {}
         before = effective_exception(fish_id, self._exceptions)
         after = effective_exception(fish_id, {fish_id: user_draft})
-        default = self._estimate_for(fish_id, 0, default_config(), effective_exception(fish_id, None))
+        plain = self._estimate_for(fish_id, 0, self._custom, None)
         old = self._estimate_for(fish_id, 0, self._custom, before)
         new = self._estimate_for(fish_id, 0, self._custom, after)
+        shiny_plain = self._estimate_for(fish_id, 1, self._custom, None)
         shiny_old = self._estimate_for(fish_id, 1, self._custom, before)
         shiny_new = self._estimate_for(fish_id, 1, self._custom, after)
         return {
-            "default": price(default, self._lang),
+            "default": price(plain, self._lang),
             "before": price(old, self._lang),
             "after": price(new, self._lang),
+            "shinyDefault": price(shiny_plain, self._lang),
             "shinyBefore": price(shiny_old, self._lang),
             "shinyAfter": price(shiny_new, self._lang),
+            "state": self._exception_state(
+                bool(BUILTIN_EXCEPTIONS.get(fish_id, {})), bool(user_draft)),
         }
 
     @Slot(int, "QVariantMap", result=bool)
@@ -294,7 +381,7 @@ class Market(QObject):
         if not self._ready or self._busy:
             return False
         try:
-            data = self._draft_exception(draft)
+            data = self._prune_inherited(int(fish_id), self._draft_exception(draft))
         except ValueError as exc:
             self._fail("exception_invalid", exc)
             return False
@@ -537,13 +624,33 @@ class Market(QObject):
 
     @Slot(str, QUrl)
     def fileAction(self, action, url):
-        if action not in ("csv", "export", "restore") or not url.isLocalFile():
+        if action not in ("csv", "export", "export_exceptions", "restore") or not url.isLocalFile():
             return
         path = Path(url.toLocalFile())
-        if action == "export" and path.resolve() == self.classic.resolve():
+        if action in ("export", "export_exceptions") and path.resolve() == self.classic.resolve():
             self._fail("backup_failed")
             return
         self._job(action, path)
+
+    @Slot(QUrl)
+    def importExceptions(self, url):
+        if not url.isLocalFile() or not self._ready or self._busy:
+            return
+        path = Path(url.toLocalFile())
+        if self._job("import_exceptions", path, None):
+            self._exception_import_path = path
+
+    @Slot(bool)
+    def resolveExceptionImport(self, overwrite):
+        path = self._exception_import_path
+        if path is None:
+            return
+        if self._job("import_exceptions", path, bool(overwrite)):
+            self._exception_import_path = None
+
+    @Slot()
+    def cancelExceptionImport(self):
+        self._exception_import_path = None
 
     @Slot(result=str)
     def tradeDay(self):
@@ -593,11 +700,24 @@ class Market(QObject):
             return
         self._busy = ""
         if error:
+            if tag[0] == "job" and tag[1] == "import_exceptions":
+                self._exception_import_path = None
             key = "bad_day" if tag[1] == "manual" and isinstance(error, ValueError) else "operation_error"
             if tag[1] == "wiki" and getattr(error, "status", None) == 403:
                 key = "source_forbidden"
+            elif tag[1] == "import_exceptions":
+                key = "exception_import_failed"
+            elif tag[1] == "export_exceptions":
+                key = "exception_export_failed"
             self._fail(key, error)
             return
+        if tag[0] == "job" and tag[1] == "import_exceptions" and result.exception_conflicts is not None:
+            self._ready, self._error, self._messages = True, result.failed, result.messages
+            self.stateChanged.emit()
+            self.exceptionImportReady.emit(len(result.exception_conflicts))
+            return
+        if tag[0] == "job" and tag[1] == "import_exceptions":
+            self._exception_import_path = None
         self._ready, self._error, self._messages = True, result.failed, result.messages
         if result.meta is not None:
             self._meta = result.meta
@@ -608,16 +728,16 @@ class Market(QObject):
         if result.baits is not None:
             self._baits = result.baits
             self._list.set_baits(self._baits)
-        if result.exceptions is not None:
-            self._exceptions = result.exceptions
-            self._list.set_exceptions(self._exceptions)
-            self.exceptionsChanged.emit()
         if result.custom_config is not None:
             try:
                 self._apply_custom(result.custom_config)
             except ValueError as exc:
                 self._fail("custom_invalid", exc)
                 return
+        if result.exceptions is not None:
+            self._exceptions = self._clean_exceptions(result.exceptions)
+            self._list.set_exceptions(self._exceptions)
+            self.exceptionsChanged.emit()
         if result.rows is not None:
             self._rows = (self._with_default_estimates(result.rows[0], 0),
                           self._with_default_estimates(result.rows[1], 1))

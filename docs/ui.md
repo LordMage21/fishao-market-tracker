@@ -1,27 +1,35 @@
 # Uživatelské rozhraní
 
-UI je postavené na **Qt Quick/QML**. Python část drží stav a data, QML pouze
-vykresluje a posílá uživatelské akce zpět.
+UI je postavené na **Qt Quick/QML**. Python drží stav a data, QML pouze
+vykresluje a posílá uživatelské akce zpět. Rozhodnutí o hranici mezi QML a
+Pythonem je v [rozhodnutích](decisions.md); soubory a symboly v [mapě kódu](code-map.md).
 
 ## Komponenty
 
 | Soubor | Role |
 |---|---|
-| `qml/main.qml` | Hlavní okno, hlavička, menu, dialogy (ruční cena, vlastní odhad, synchronizace, Tracker, export/restore, CSV) a přepínání stránek. |
-| `qml/CatalogPane.qml` | Tabulka katalogu, hledání, řazení, tlačítka aktualizací a přepínač Běžné/Zářivé. |
-| `qml/DetailPane.qml` | Detail ryby s historií, statistikami a grafem. |
-| `qml/HistoryChart.qml` | Vykreslení grafu na `Canvas`, hover a tooltip. |
-| `qml/ActionButton.qml` | Společný styl tlačítek (primární/sekundární, hint, tmavá hlavička). |
-| `qml/VariantSwitch.qml` | Přepínač Běžné/Zářivé. |
-| `qml/RarityStars.qml` | Pět hvězd pro vzácnost, plné zlaté a prázdné šedé. |
-| `qml/Theme.qml` | Barevná paleta a základní vizuální konstanty. |
-| `qml/ShopHudWindow.qml` | Pasivní bezrámečkové click-through HUD okno v designu herního obchodu (Windows / X11). |
-| `qml/qmldir` | Registrace QML modulu. |
+| [qml/main.qml](../fishao_market/ui/qml/main.qml) | Hlavní okno, hlavička, menu, dialogy (ruční cena, vlastní odhad, výjimky, synchronizace, Tracker, export/import, CSV) a přepínání stránek. |
+| [qml/CatalogPane.qml](../fishao_market/ui/qml/CatalogPane.qml) | Tabulka katalogu, hledání, řazení, tlačítka aktualizací a přepínač Běžné/Zářivé. |
+| [qml/DetailPane.qml](../fishao_market/ui/qml/DetailPane.qml) | Detail ryby s historií, statistikami a grafem. |
+| [qml/HistoryChart.qml](../fishao_market/ui/qml/HistoryChart.qml) | Vykreslení grafu na `Canvas`, hover a tooltip. |
+| [qml/EstimateValueField.qml](../fishao_market/ui/qml/EstimateValueField.qml) | Číselné pole s výchozí hodnotou a tlačítkem pro návrat na ni; používá se v editoru výjimek. |
+| [qml/StateBadge.qml](../fishao_market/ui/qml/StateBadge.qml) | Jednotný štítek celkového stavu výjimky (`Systémová`, `Vlastní`, `Systémová · Vlastní`) s tooltipem. |
+| [qml/ActionButton.qml](../fishao_market/ui/qml/ActionButton.qml) | Společný styl tlačítek (primární/sekundární, hint, tmavá hlavička). |
+| [qml/VariantSwitch.qml](../fishao_market/ui/qml/VariantSwitch.qml) | Přepínač Běžné/Zářivé. |
+| [qml/RarityStars.qml](../fishao_market/ui/qml/RarityStars.qml) | Pět hvězd pro vzácnost, plné zlaté a prázdné šedé. |
+| [qml/Theme.qml](../fishao_market/ui/qml/Theme.qml) | Barevná paleta a základní vizuální konstanty. |
+| [qml/ShopHudWindow.qml](../fishao_market/ui/qml/ShopHudWindow.qml) | Pasivní bezrámečkové click-through HUD okno v designu herního obchodu (Windows / X11). |
+| [qml/qmldir](../fishao_market/ui/qml/qmldir) | Registrace QML modulu. |
 
 `Market` se do QML vkládá jako kontextová proměnná `market`. QML nesmí
-importovat Python moduly ani přímo otevírat databázi.
+importovat Python moduly ani přímo otevírat databázi. Vytvoření enginu a
+kontextu je v [ui/app.py](../fishao_market/ui/app.py) (`_engine`).
 
 ## Model `Market`
+
+`Market` z [ui/controller.py](../fishao_market/ui/controller.py) je jediné API
+pro QML. Drží stav, fronty úloh a cooldowny; samotnou práci předává do
+[ui/jobs.py](../fishao_market/ui/jobs.py).
 
 ### Vlastnosti
 
@@ -39,9 +47,10 @@ importovat Python moduly ani přímo otevírat databázi.
 | `detailRarityNote` | Lokalizovaný text do políčka „V kategorii“, např. `100× vzácnější`. |
 | `detailBaits` | Lokalizovaný seznam návnad otevřené ryby, např. `Ryba, Hmyz`; bez dat `—`. |
 | `customConfig`, `customDefaults`, `customModified` | Stav vlastního odhadu. |
+| `estimateExceptions`, `exceptionFishOptions` | Řádky správce výjimek a nabídka ryb. |
 | `wikiCooldown`, `trackerCooldown` | Zbývající sekundy ochrany aktualizací. |
 | `status`, `sourceLine` | Textový stav a datum posledních zdrojů. |
-| `shopHud` | Stav HUDu: `enabled` (funkce zapnutá), `scanning` (snímání běží), `shopOpen`, `buttonText`, `hotkeyText` a `statusText`. |
+| `shopHud` | Stav HUDu: `enabled`, `scanning`, `shopOpen`, `buttonText`, `hotkeyText`, `statusText`. |
 
 ### Akce
 
@@ -49,97 +58,98 @@ importovat Python moduly ani přímo otevírat databázi.
 |---|---|
 | `start()` | První načtení databáze. |
 | `updateFrom("wiki")` | Spustí aktualizaci cen z wiki. |
-| `loadTracker(history, estimates)` | Načte z Trackeru zvolené části: historii a/nebo odhady. |
-| `syncCatalog(addNew, updateExisting)` | Ruční synchronizace katalogu s volbou přidání a aktualizace. |
-| `saveEstimateException(fishId, draft)`, `deleteEstimateException(fishId)` | Uloží nebo odstraní výjimku výpočtu. |
-| `exceptionFor(fishId)`, `exceptionPreview(fishId, draft)` | Načte hodnoty editoru a náhled před/po změně. |
+| `loadTracker(history, estimates)` | Načte z Trackeru zvolené části. |
+| `syncCatalog(addNew, updateExisting)` | Ruční synchronizace katalogu. |
+| `saveEstimateException(fishId, draft)`, `deleteEstimateException(fishId)` | Uloží nebo odstraní uživatelskou výjimku. |
+| `exceptionFor(fishId)`, `exceptionPreview(fishId, draft)` | Načte hodnoty editoru a náhled bez výjimky, aktuální stav a stav po úpravě. |
 | `setVariant(0/1)` | Přepne Běžné/Zářivé ryby. |
 | `selectFish(id)`, `openFish(id)`, `closeDetail()` | Práce s výběrem a detailem. |
 | `setDetailVariant(0/1)` | Přepne variantu v otevřeném detailu. |
 | `manual(day, amount, replace)` | Ruční cena. |
 | `saveCustomEstimate(...)`, `resetCustomEstimate()` | Konfigurace vlastního odhadu. |
-| `fileAction("export" / "restore" / "csv", url)` | Práce se soubory. |
+| `fileAction("export" / "export_exceptions" / "restore" / "csv", url)` | Práce se soubory. |
+| `importExceptions(url)`, `resolveExceptionImport(overwrite)`, `cancelExceptionImport()` | Import uživatelských výjimek a volba u konfliktů. |
 | `tradeDay()` | Aktuální tržní den (`YYYY-MM-DD`, v neděli sobota). |
-
-## Hlavička katalogu
-
-Pod titulkem je jeden ovládací řádek:
-
-```text
-[Běžné | Zářivé]  [ hledat… ]  [Aktualizovat ceny z wiki] [Vlastní odhad]
-```
-
-- Načítání z Trackeru je v menu **Data a zálohy → Načíst data z Trackeru…**,
-  kde se volí historie a/nebo odhady cen.
-
-- Přepínač variant je vlevo.
-- Vyhledávání má šířku 140–200 px podle místa.
-- Tlačítka aktualizací jsou hned za vyhledáváním s mezerou a zbytek řádku
-  zabírá flexibilní prostor, takže skupina není nalepená na pravém okraji.
-- Při minimální šířce 900 px se řádek vejde; vyhledávání se zkrátí.
 
 ## Tabulka katalogu
 
-Model `Catalog` je `QAbstractListModel`. Role:
+Model `Catalog` z [ui/catalog.py](../fishao_market/ui/catalog.py) je
+`QAbstractListModel`. Role pokrývají identitu ryby, vzácnost, ceny, odhady,
+dnešní cenu, změnu, ziskovost, počet záznamů a poslední den. Řazení podporuje
+`name`, `rarity`, `typical`, `observed`, `estimate`, `custom`, `days`,
+`latest`, `today`, `sale` a `change`; chybějící hodnoty jsou vždy na konci.
 
-| Role | Význam |
-|---|---|
-| `fishId`, `fishName`, `otherName` | Identita a oba názvy. |
-| `rarity` | Vzácnost 1–5 pro hvězdy a řazení; `0` znamená neznámou. |
-| `typicalText`, `observedText` | Typická cena a rozpětí. |
-| `estimateText` | Výchozí odhad (u zářivé varianty násobený trojkou, u Monster Baitu násobený `monster_factor`, včetně výjimek). |
-| `customText` | Vlastní odhad (u zářivé varianty násobený `shiny_factor`, u vzácných ryb násobený vzácností v kategorii). |
-| `todayText` | Dnešní cena včetně šipky pohybu. |
-| `changeText` | Procentuální změna vs typická. |
-| `saleText`, `saleHint`, `saleTone` | Skóre nabídky vůči cílové ceně, podklady pro tooltip a zelené zvýraznění od 90 %. |
-| `todayTone`, `changeTone` | `up`, `down` nebo prázdné pro neutrální barvu. |
-| `days`, `latest` | Počet záznamů a poslední den. |
-
-Řazení podporuje `name`, `rarity`, `typical`, `observed`, `estimate`, `custom`,
-`days`, `latest`, `today`, `sale` a `change`. Chybějící hodnoty jsou vždy na konci.
-
-### Viditelnost sloupců
-
-Tabulka se zmenšuje podle šířky pane; jde o orientační prahy v
-`CatalogPane.qml`:
-
-| Sloupec | Zobrazí se od |
-|---|---:|
-| Vzácnost | vždy |
-| Dnešní ziskovost | vždy |
-| Dnešní cena | 560 px |
-| Změna vs typická | 660 px |
-| Výchozí odhad | 820 px |
-| Vlastní odhad | 920 px |
-| Počet záznamů | 1260 px |
-| Rozpětí | 1180 px |
-| Poslední záznam | 1390 px |
-
-Jméno je flexibilní. Vzácnost a typická cena zůstávají viditelné vždy.
+Viditelnost sloupců podle šířky pane je implementační detail v
+[CatalogPane.qml](../fishao_market/ui/qml/CatalogPane.qml). Při změně tabulky
+ověř minimum 900 px a výchozích 1180 px; testy hledají prvky přes `objectName`.
 
 ## Detail a graf
 
 - Detail je stránka v hlavním okně, ne samostatné okno.
 - Jedno kliknutí na řádek otevře detail; `×` nebo `Esc` zavře a ponechá výběr.
 - V řádku nad grafem je přepínač varianty, vzácnost v pěti hvězdách, políčko
-  **V kategorii** (např. `100× vzácnější`, u běžné ryby jen `Běžná v kategorii`),
-  políčko **Návnady** (např. `Ryba, Hmyz`) a období. Vzácnost v kategorii
-  i návnady se týkají obou variant.
-- Pod tímto řádkem jsou čtyři karty s názvem a hodnotou pod ním: Dnešní cena,
-  Proti typické, Typická cena a Počet záznamů. Graf se kvůli nim automaticky
-  zmenší.
-- Graf zobrazuje celou historii s pevným krokem 68 px na den; delší historii
-  posouváš vodorovně tažením nebo posuvníkem. Po otevření je zobrazený
-  nejnovější konec. Graf nemá zoom.
+  **V kategorii** (např. `100× vzácnější`), políčko **Návnady** a období.
+- Pod tímto řádkem jsou čtyři karty: Dnešní cena, Proti typické, Typická cena a
+  Počet záznamů.
+- Graf zobrazuje celou historii s pevným krokem na den; delší historii posouváš
+  vodorovně. Po otevření je zobrazený nejnovější konec. **Graf nemá zoom.**
 - Osa X používá `DD-MM` pro každý den, hover ukazuje celé `DD-MM-YYYY`.
-- Pravý pruh grafu je široký 190 px, aby se popisky a hover hodnota neořezávaly.
-- Fialový pás je výchozí odhad, modrý vlastní odhad. Pásy nemají obrysy;
-  hover na jejich okraj ukáže horní nebo spodní hranici s hodnotou.
-- Hover vrací datum, cenu, zdroj a vodorovnou čáru.
+- Fialový pás je výchozí odhad, modrý vlastní odhad. Hover na okraj pásu ukáže
+  horní nebo spodní hranici.
 - Chybějící dny nejsou interpolované; čára se přeruší.
 
-Geometrii a data grafu připravuje `ui/history.py` (`frame`, `pick`), kreslení
-`qml/HistoryChart.qml`. Vzorkování pro velké množství bodů je v `timeline.py`.
+Geometrii a data grafu připravuje [ui/history.py](../fishao_market/ui/history.py)
+(`frame`, `pick`), kreslení [HistoryChart.qml](../fishao_market/ui/qml/HistoryChart.qml).
+Vzorkování pro velké množství bodů je v [timeline.py](../fishao_market/timeline.py).
+
+## Editor výjimek
+
+Editor výjimek je součást [main.qml](../fishao_market/ui/qml/main.qml)
+(`exceptionsDialog`, `exceptionEditor`). Otevírá se tlačítkem
+**Spravovat výjimky…** na hlavní stránce vedle **Vlastní odhad**. Celkový stav
+výjimky se zobrazuje jako **Systémová**, **Vlastní**, nebo
+**Systémová · Vlastní**, když existují obě vrstvy. Jednotlivá pole nemají
+vlastní stavové popisky.
+
+Uživatel může u pole změnit hodnotu nebo ji vrátit tlačítkem pro reset na
+skutečnou výchozí hodnotu ryby. Hodnota, která se rovná zděděné, zůstane šedá
+a nepovažuje se za změnu. Po resetu se tlačítko vypne; nedochází k přepínání
+mezi systémovou a výchozí hodnotou. Celkové tlačítko **Obnovit** u výjimky
+odstraní uživatelskou úpravu a vrátí systémovou hodnotu. Náhled ukazuje odhad
+bez výjimky, aktuální stav a stav po úpravě. Konkrétní hodnoty dodává
+[ui/controller.py](../fishao_market/ui/controller.py) (`exceptionFor`,
+`exceptionPreview`), ukládání [store.py](../fishao_market/store.py)
+(`Store.set_estimate_exception`).
+
+## Export a import
+
+Menu **Data a zálohy → Exportovat…** otevře dialog s volbou:
+
+- **Ceny a nastavení** – stávající úplná JSON záloha,
+- **Výjimky odhadu** – jen uživatelské výjimky.
+
+Menu **Data a zálohy → Importovat…** otevře stejně koncipovaný dialog:
+
+- **Ceny a nastavení** – obnovení úplné zálohy s potvrzením,
+- **Výjimky odhadu** – import samostatného souboru s výjimkami.
+
+Popisek každé volby je v dialogu **nad příslušným tlačítkem**. U importu
+výjimek se dialog s volbou `Přepsat importem` / `Ponechat stávající` otevře jen
+tehdy, když import obsahuje výjimku pro rybu, která už má jinou uživatelskou
+výjimku. Neznámé ryby se přeskočí a nahlásí. Systémová pravidla se neexportují.
+Controller při konfliktu emituje `exceptionImportReady(count)` a QML podle něj
+otevře dialog.
+
+QML objekty pro testy: `exportChoice`, `exportPricesNote`,
+`exportPricesChoice`, `exportExceptionsNote`, `exportExceptionsChoice`,
+`importChoice`, `importPricesNote`, `importPricesChoice`, `importExceptionsNote`,
+`importExceptionsChoice`, `exceptionsExportDialog`, `exceptionsImportDialog`,
+`exceptionImportConflictDialog`, `exceptionImportOverwrite`, `exceptionImportKeep`.
+
+Kód: [main.qml](../fishao_market/ui/qml/main.qml),
+[ui/controller.py](../fishao_market/ui/controller.py) (`importExceptions`,
+`resolveExceptionImport`), [store.py](../fishao_market/store.py)
+(`Store.export_exceptions`, `Store.import_exceptions`).
 
 ## Cooldown aktualizací
 
@@ -152,9 +162,13 @@ Geometrii a data grafu připravuje `ui/history.py` (`frame`, `pick`), kreslení
   jen z QML.
 - Timer je pouze v paměti a po restartu se resetuje.
 
+Kód: [ui/controller.py](../fishao_market/ui/controller.py) (`_remaining`,
+`_start_cooldown`, `_tick_cooldowns`).
+
 ## Překlady a formátování
 
-- Všechny viditelné texty patří do `ui/strings.py` nebo `text.py`.
+- Všechny viditelné texty patří do [text.py](../fishao_market/text.py) nebo
+  [ui/strings.py](../fishao_market/ui/strings.py).
 - `strings(language)` vrací mapu `words`; QML k ní přistupuje přes `market.words`.
 - Jazykový `ComboBox` řadí aktuálně vybraný jazyk na první místo; přepnutí je
   proto vždy na indexu `1`.
@@ -177,7 +191,7 @@ Geometrii a data grafu připravuje `ui/history.py` (`frame`, `pick`), kreslení
 
 ## Úpravy vzhledu
 
-Paleta je v `Theme.qml` (`ocean`, `ink`, `teal`, `mint`, `blue`, `violet`,
-`up`, `down`, …). Pro nové prvky používej existující barvy, aby zůstal vzhled
-konzistentní. Větší změny je dobré ověřit při šířce 900 px (minimum) i 1180 px
-(výchozí).
+Paleta je v [Theme.qml](../fishao_market/ui/qml/Theme.qml) (`ocean`, `ink`,
+`teal`, `mint`, `blue`, `violet`, `up`, `down`, …). Pro nové prvky používej
+existující barvy, aby zůstal vzhled konzistentní. Větší změny je dobré ověřit
+při šířce 900 px (minimum) i 1180 px (výchozí).

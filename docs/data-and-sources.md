@@ -1,5 +1,9 @@
 # Data a zdroje
 
+Tento dokument popisuje datový model, zálohy a práci s veřejnými zdroji.
+Rozhodnutí a důvody jsou v [rozhodnutích](decisions.md); soubory a symboly
+v [mapě kódu](code-map.md).
+
 ## Datová složka
 
 | Platforma | Umístění |
@@ -11,6 +15,9 @@ Hlavní databáze je `fishao.sqlite3`. Starší `quick.sqlite3` se při prvním
 startu jednorázově převezme přes SQLite backup API a zůstane jako bezpečnostní
 kopie. Databáze z původní Tk verze (`market.sqlite3`) se použije jen jako zdroj
 při vytváření úplně první databáze a zůstává nedotčená.
+
+Kód: [ui/app.py](../fishao_market/ui/app.py) (`_paths`),
+[store.py](../fishao_market/store.py) (`data_dir`).
 
 ## SQLite schéma
 
@@ -26,6 +33,9 @@ při vytváření úplně první databáze a zůstává nedotčená.
 `shiny` je `0` pro běžnou a `1` pro zářivou variantu. `source` je `wiki`,
 `manual` nebo `tracker`. Cena musí být kladná a nejvýše `1_000_000_000`.
 
+Kód: [store.py](../fishao_market/store.py) (`SCHEMA`, `TABLES`,
+`Store._upgrade`).
+
 ### Význam settingů
 
 | Klíč | Hodnota |
@@ -33,7 +43,7 @@ při vytváření úplně první databáze a zůstává nedotčená.
 | `language` | `cs` nebo `en`. |
 | `estimates_at` | UTC čas posledního úspěšného načtení odhadů Trackeru. |
 | `custom_estimate` | JSON konfigurace vlastního odhadu. |
-| `estimate_exceptions` | JSON mapa `{fish_id: pravidlo}` pro výjimky výpočtu ceny. Chybějící klíč znamená „použít výchozí hodnotu“; uložená hodnota je pevná, i když se rovná výchozí. |
+| `estimate_exceptions` | JSON mapa `{fish_id: pravidlo}` pro uživatelské výjimky výpočtu ceny. Chybějící klíč znamená „použít systémovou nebo výchozí hodnotu“; hodnota rovná zděděné se neukládá jako pevná. |
 | `catalog_added` | JSON mapa `{fish_id: "YYYY-MM-DD"}` pro ryby přidané synchronizací. |
 | `fish_meta_extra` | JSON mapa `{fish_id: [vzácnost, level]}` pro nové a aktualizované ryby. |
 | `fish_factor_extra` | JSON mapa `{fish_id: factor}` pro změny faktoru vůči přibalenému `fish_factors.json`. `1` znamená běžnou rybu. |
@@ -41,6 +51,9 @@ při vytváření úplně první databáze a zůstává nedotčená.
 | `rarity_prices_v1` | `1` znamená, že historie už byla jednorázově přepočítána na model vzácnosti v kategorii. |
 | `tracker-month:YYYY-MM` | `1` znamená, že měsíc je uzavřený a znovu se nestahuje. |
 | `market_start` | Volitelný starší údaj o začátku trhu; validuje se, pokud existuje. |
+
+Kód: [store.py](../fishao_market/store.py) (`Store.setting`, `Store._set`,
+`ESTIMATE_EXCEPTIONS_KEY`).
 
 ## Pravidla zápisu cen
 
@@ -53,9 +66,12 @@ při vytváření úplně první databáze a zůstává nedotčená.
 - Neúplný nebo zastaralý wiki snímek se odmítne a historie zůstane beze změny.
 - V neděli je trh zavřený; „aktuální tržní den“ se bere jako sobota.
 
+Kód: [store.py](../fishao_market/store.py) (`Store.add_market`,
+`Store.add_manual`, `Store.add_tracker_history`, `market_day`).
+
 ### Přepočet historie na vzácnost v kategorii
 
-FishMarket od **1. 12. 2026** oceňuje ryby i podle toho, jak jsou vzácné vůči
+FISHAO Market od **1. 12. 2026** oceňuje ryby i podle toho, jak jsou vzácné vůči
 ostatním rybám stejné hvězdičkové kategorie. Aplikace proto při prvním otevření
 starší databáze jednorázově vynásobí všechny ceny a odhady 47 dotčených ryb
 přepočtem `round_half_up(cena / factor)`, ale jen pro dny **do 30. 11. 2026**
@@ -69,6 +85,10 @@ Surová přibalená data v `seed.json` zůstávají ve starém modelu a přepoč
 proběhne až v lokální databázi. Pozdější změna faktoru při synchronizaci už
 historii nepřepisuje; nový faktor se použije pro vlastní odhad a pro ceny
 zapsané od 1. 12. 2026 dál.
+
+Kód: [store.py](../fishao_market/store.py) (`RARITY_PRICE_START`,
+`Store._apply_rarity_prices`), [estimate.py](../fishao_market/estimate.py)
+(`scale_price`).
 
 ## Odvozené hodnoty v tabulce
 
@@ -90,6 +110,9 @@ existuje jen běžná cena, se dopočítají jako `round(3 × běžná cena)` a 
 dostanou zdroj `derived`; do databáze se neukládají. Výchozí odhad se pro
 zářivou variantu násobí třemi, vlastní odhad násobkem `shiny_factor`
 z konfigurace (výchozí `3`). Přesná zářivá cena má vždy přednost před derivací.
+
+Kód: [store.py](../fishao_market/store.py) (`price_stats`, `Fish`,
+`Store.summaries`, `Store.fish_history`).
 
 ## Zálohy
 
@@ -118,7 +141,34 @@ Záloha se před obnovením validuje:
 - odhady pouze pro existující ryby.
 
 Obnova nejdřív všechno ověří a potom v jedné transakci nahradí tabulky i
-nastavení. Maximální velikost zálohy je 128 MB.
+nastavení. Maximální velikost zálohy je 128 MB. Uživatelské výjimky jsou
+součástí `settings`, ale jdou přenášet i samostatně.
+
+Samostatný export výjimek vytváří malý JSON:
+
+```json
+{
+  "format": 1,
+  "kind": "fishao-market-exceptions",
+  "exported_at": "2026-12-13T12:00:00+00:00",
+  "exceptions": {
+    "14": {"base": 9, "description": "vlastní úprava"}
+  }
+}
+```
+
+Export obsahuje jen uživatelské výjimky; systémová pravidla zůstávají součástí
+aplikace. Import nejdřív soubor ověří, neznámé ryby přeskočí a nahlásí. Nové
+výjimky přidá; pokud se u stejné ryby liší od stávající uživatelské výjimky,
+zeptá se, zda konfliktní výjimky přepsat importem, nebo ponechat stávající.
+Neplatný soubor se odmítne ještě před zápisem.
+
+Kód: [store.py](../fishao_market/store.py) (`atomic_json`, `read_backup`,
+`validate_backup`, `Store.export`, `Store.restore`, `Store._replace`,
+`read_exception_export`, `Store.export_exceptions`, `Store.import_exceptions`),
+[ui/jobs.py](../fishao_market/ui/jobs.py) (`run_job`),
+[ui/controller.py](../fishao_market/ui/controller.py) (`fileAction`,
+`importExceptions`, `resolveExceptionImport`).
 
 Dlouhodobé datované zálohy jsou v [adresáři `data/`](../data/README.md). Leží
 v repozitáři, aby přežily výpadek Trackeru nebo ztrátu počítače; aplikace je
@@ -134,29 +184,22 @@ nezávislé volby:
 - **Aktualizovat stávající ryby** – u známých ID obnoví český/anglický název,
   vzácnost, nejnižší level, faktor vzácnosti a návnady. Historie se nemění.
 
-Obě volby se provedou z jednoho stažení:
-
-1. Vždy se čerstvě načte vstupní stránka `wiki/fish`. Verzované soubory
-   (hlavní JS, data ryb, české překlady) se stáhnou, jen pokud jejich přesná
-   URL ještě není v místní cache.
-2. Porovná ID s lokálním katalogem.
-3. Podle voleb přidá nové ryby a/nebo aktualizuje známé ryby. Nové ryby dostanou
-   `catalog_added`, metadata, faktor a návnady; u známých se změny ukládají jako
-   `fish_meta_extra`, `fish_factor_extra` a `fish_bait_extra`.
-4. Pokud se přidávají nové ryby a dnes už existuje wiki snímek, zkusí doplnit
-   i dnešní ceny; tím vznikne jeden požadavek navíc.
-5. Když se dnešní ceny nepodaří stáhnout, nové ryby se přidají až od dalšího
-   tržního dne, aby zůstal dnešní snímek úplný.
-
-Cache neskracuje samotnou akci: při stejné verzi wiki se znovu použije stažený
-obsah, ale zvolené přidání nebo aktualizace se provedou vždy. Po úspěšném
-zpracování se v cache ponechají jen soubory aktuální verze; staré verze se
-odstraní. Vstupní stránka se nikdy nekešuje, aby se zjistila právě platná verze.
-Aktualizace cen z wiki tuto cache vůbec nepoužívá a vždy žádá aktuální trh.
+Obě volby se provedou z jednoho stažení katalogu. Verzované soubory se stáhnou,
+jen pokud jejich přesná URL ještě není v místní cache; vstupní stránka se vždy
+načte čerstvá. Po úspěšném zpracování zůstanou v cache jen soubory aktuální
+verze. Cache neskracuje samotnou akci: při stejné verzi wiki se znovu použije
+stažený obsah, ale zvolené přidání nebo aktualizace se provedou vždy.
 
 Nové ryby nemusí mít odhad Trackeru. Tracker při aktualizaci dostane seznam
 „volitelných“ ID, takže chybějící nové ryby neblokují aktualizaci ostatních.
-Jejich cena se počítá z vlastního odhadu.
+Jejich cena se počítá z vlastního odhadu. Pokud se přidávají nové ryby a dnes
+už existuje wiki snímek, aplikace zkusí doplnit i dnešní ceny; když to selže,
+nové ryby začnou až dalším tržním dnem, aby zůstal dnešní snímek úplný.
+
+Kód: [ui/jobs.py](../fishao_market/ui/jobs.py) (`sync_catalog`),
+[sources.py](../fishao_market/sources.py) (`fetch_catalog_details`,
+`CatalogAssetCache`), [store.py](../fishao_market/store.py)
+(`Store.add_catalog_fish`, `Store.update_catalog_fish`).
 
 ## Veřejné zdroje a požadavky
 
@@ -181,36 +224,26 @@ Zásady:
   no-cache`; jejich opakované použití řídí místní cache podle přesné URL.
 - Stažený JavaScript se nikdy nespouští; pouze se z něj parsují data.
 
+Kód: [sources.py](../fishao_market/sources.py) (`_get`, `MAX_RESPONSE`,
+`BROWSER_HEADERS`, `fetch_*`, `parse_*`).
+
 ### Wiki trh
 
-`fetch_market()` načte `https://www.fishao.net/wiki/market` a ověří:
-
-- stav trhu (zavřeno/otevřeno),
-- stáří odpovědi a datum serveru,
-- úplnost vůči lokálnímu katalogu.
-
-Výsledkem je `MarketSnapshot` s cenou pro běžnou i zářivou variantu.
+`fetch_market()` načte `https://www.fishao.net/wiki/market` a ověří stav trhu,
+stáří odpovědi a datum serveru a úplnost vůči lokálnímu katalogu. Výsledkem je
+`MarketSnapshot` s cenou pro běžnou i zářivou variantu.
 
 ### Wiki katalog
 
-`fetch_catalog_details()` hledá data v assetech SvelteKit aplikace. Pořadí:
+`fetch_catalog_details()` hledá data v assetech SvelteKit aplikace. Vždy načte
+čerstvou stránku `wiki/fish`, z ní najde hlavní JS soubor, data ryb a české
+překlady; stažené soubory použije z místní cache, pokud už jejich přesná URL
+existuje. Data obsahují názvy, vzácnost, lokace, levely, faktor vzácnosti
+v kategorii a klíče návnad. Level 100 (Lucky Raft) se pro odhad bere jako
+level 0.
 
-1. vždy čerstvá stránka `wiki/fish`,
-2. hlavní JS soubor (z cache, pokud už je jeho URL známá),
-3. data ryb (z cache, pokud už je jejich URL známá),
-4. české překlady (z cache, pokud už je jejich URL známá).
-
-Odkaz na data ryb se hledá podle známých tvarů importu v hlavním JS souboru.
-Jako další vodítko slouží pořadí `modulepreload` odkazů: SvelteKit uvádí
-závislosti route před jejím modulem. Nalezený kandidát se vždy ověří podle
-obsahu (`fish:[` a `locations:`); bez ověření se nepoužije.
-
-Data ryb obsahují názvy, vzácnost, lokace, levely, faktor vzácnosti v kategorii
-(`factor`, výchozí `1`) a klíče návnad (`baits`). Level 100 (Lucky Raft) se pro
-odhad bere jako level 0. Pokud se změní minifikace nebo struktura stránky a
-čtečka odkazy jednoznačně neurčí, synchronizace skončí chybou po načtení
-stránky a hlavního JS souboru. Nespouští žádné postupné prohledávání ostatních
-chunků, takže počet požadavků zůstává omezený.
+Konkrétní tvary regexů a pořadí kandidátů jsou v kódu; při změně minifikace
+wiki se upraví `fetch_catalog_details()` a jeho testy, ne dokumentace.
 
 ### Tracker
 
@@ -219,6 +252,13 @@ chunků, takže počet požadavků zůstává omezený.
   měsíc. Data začínají resetem **10. 11. 2026**.
 - Obě části se stahují jen na základě voleb v dialogu **Načíst data
   z Trackeru…**; aplikace nic nedoplňuje z přibaleného archivu.
+- Při konfliktu více cen pro stejnou rybu a den se mezi nimi nehádá; záznam se
+  přeskočí a započítá jako konflikt.
+
+Kód: [sources.py](../fishao_market/sources.py) (`fetch_estimates`,
+`fetch_tracker_history`, `parse_tracker_month`, `read_tracker_csv`),
+[ui/jobs.py](../fishao_market/ui/jobs.py) (`tracker`),
+[store.py](../fishao_market/store.py) (`Store.add_tracker_history`).
 
 ## Vlastní odhad
 
@@ -248,7 +288,8 @@ shiny = round_half_up(shiny_factor × low/high)
 ```
 
 Metadata vzácnosti a nejnižšího levelu jsou v `fish_meta.json`; faktory
-vzácných ryb v `fish_factors.json` a návnady v `fish_baits.json`. Výchozí
+vzácných ryb v `fish_factors.json`, návnady v `fish_baits.json` a systémová
+pravidla výpočtu v `fish_exceptions.json`. Výchozí
 hodnoty reprodukují odhady Trackeru u všech ryb kromě tří s Monster Baitem,
 kde Tracker změnu z 1. 12. 2026 nezahrnuje. Uživatel může konfiguraci změnit;
 ukládá se do databáze i do zálohy a kdykoli ji může obnovit.
@@ -258,31 +299,67 @@ Při zobrazení se **Výchozí odhad** počítá vždy z výchozí konfigurace, 
 Trackeru zůstávají surové; Monster Bait se aplikuje až při výpočtu zobrazeného
 výchozího odhadu. Změna `monster_factor` se tak projeví bez přepisu databáze.
 
+Kód: [estimate.py](../fishao_market/estimate.py) (`DEFAULT_CONFIG`,
+`normalize_config`, `estimate`, `shiny_estimate`), [store.py](../fishao_market/store.py)
+(`Store.custom_estimate_config`, `Store.set_custom_estimate`).
+
 ## Výjimky odhadu
 
-**Vlastní odhad → Spravovat výjimky…** umožňuje pro jednu rybu změnit jen
-vybrané složky výpočtu: hvězdičky a základ, vzácnost v kategorii, nejnižší
-level, návnady, horní násobek a násobek zářivé ceny. U každé položky lze zvolit
-**Výchozí (aktuální hodnota)**, která se mění spolu s Vlastním odhadem, nebo
-pevnou hodnotu. Pevná hodnota se uloží i tehdy, když se právě rovná výchozí.
+**Spravovat výjimky…** na hlavní stránce vedle **Vlastní odhad** umožňuje pro
+jednu rybu změnit jen vybrané složky výpočtu: hvězdičky a základ, vzácnost
+v kategorii, nejnižší level, návnady, horní násobek a násobek zářivé ceny.
+U každé položky lze ponechat zděděnou hodnotu, nebo zadat pevnou hodnotu.
+Hodnota, která se rovná zděděné, se nepovažuje za změnu a neukládá se.
 
-Vestavěná výjimka `#184 Flying Fish` vynechává příplatek za level lokace
-(`level: 0`) podle pravidla z 3. 12. 2026. Platí pro Výchozí i Vlastní odhad.
-Uživatelská výjimka ji může přepsat nebo vypnout nastavením skutečného levelu.
-U systémové výjimky s uživatelskou úpravou se tlačítko `Obnovit` vrací
-k vestavěnému pravidlu; samotné pravidlo zůstává zachované. Výjimky mění pouze
-výpočet, nikoli katalog ani historii. Ukládají se do `estimate_exceptions`
-a jsou součástí JSON zálohy.
+Platí tři vrstvy:
+
+1. **Default ryby** – katalog a konfigurace. U Flying Fish je to level `60`.
+2. **Systémová výjimka** – pravidlo hry v
+   [fish_exceptions.json](../fishao_market/fish_exceptions.json). U Flying Fish
+   `level: 0`.
+3. **Uživatelská výjimka** – volitelná pevná hodnota, která má přednost.
+
+Systémová pravidla jsou data, ne kód. `fish_exceptions.json` používá stejný
+verzovaný formát jako export uživatelských výjimek (`format`, `kind`,
+`exceptions`). Při startu ho načítá `load_builtin_exceptions()`; stejný
+validátor `load_exception_document()` používá i import uživatelských výjimek.
+Novou herní výjimku tedy stačí přidat do JSON, ne do Pythonu nebo QML. Soubor
+vytvořený správcem lze použít jako systémová pravidla i importovat jako
+uživatelské výjimky.
+
+Vestavěná výjimka `#184 Flying Fish` vynechává příplatek za level lokace podle
+pravidla z 3. 12. 2026. Platí pro Výchozí i Vlastní odhad. Uživatelská výjimka
+ji může přepsat nebo vypnout nastavením skutečného levelu. Samotná systémová
+výjimka zůstává uložená jako `level: 0`. Reset u pole vrátí skutečnou výchozí
+hodnotu (u Flying Fish `60`) a potom se vypne; nedochází k přepínání mezi
+systémovou a výchozí hodnotou. Celkové tlačítko **Obnovit** u výjimky odstraní
+uživatelskou vrstvu a vrátí systémovou hodnotu `0`. Systémové pravidlo se přitom
+nemaže. Výjimky mění pouze výpočet, nikoli katalog ani historii. Uživatelské
+výjimky se ukládají do `estimate_exceptions` a jsou součástí JSON zálohy.
 
 Editor výjimky vybírá rybu přímo v horním poli; nabídka se otevírá přes
-formulář. Každá číselná položka zobrazuje zděděnou hodnotu a tlačítko
-s kruhovou šipkou ji vrátí na výchozí. Ruční přepsání se automaticky uloží
-jako pevná hodnota `Vlastní`. Když je základ ceny vlastní, všechny hvězdičky
-zmodrají; kliknutím na hvězdičku se základ znovu naváže na zvolenou vzácnost.
+formulář. Celkový stav výjimky se zobrazuje jako **Systémová**, **Vlastní**,
+nebo **Systémová · Vlastní**; jednotlivá pole mají jen název, hodnotu a reset.
+Ruční přepsání na odlišnou hodnotu se automaticky uloží jako pevná hodnota
+`Vlastní`. Když je základ ceny vlastní, všechny hvězdičky zmodrají; kliknutím na
+hvězdičku se základ znovu naváže na zvolenou vzácnost.
+
+Samostatný export/import uživatelských výjimek je popsaný výše. Systémová
+pravidla se neexportují. Import se u konfliktů ptá, zda přepsat stávající
+výjimky importovanými, nebo je ponechat; neznámé ryby přeskočí.
 
 Odhady Trackeru se ukládají už s aplikovaným faktorem, protože je Tracker sám
 započítává. Jednorázový přepočet historie se týká pouze uložených pozorování
 a starých odhadů z doby před 1. 12. 2026.
+
+Kód: [fishao_market/fish_exceptions.json](../fishao_market/fish_exceptions.json),
+[estimate.py](../fishao_market/estimate.py) (`load_exception_document`,
+`load_exception_file`, `load_builtin_exceptions`, `normalize_exception`,
+`effective_exception`), [ui/controller.py](../fishao_market/ui/controller.py)
+(`EXCEPTION_FIELDS`, `exceptionFor`, `exceptionPreview`),
+[store.py](../fishao_market/store.py) (`read_exception_export`,
+`Store.estimate_exceptions`), [ui/qml/main.qml](../fishao_market/ui/qml/main.qml),
+[ui/qml/StateBadge.qml](../fishao_market/ui/qml/StateBadge.qml).
 
 ## Údržbové skripty
 
@@ -293,3 +370,6 @@ py -3 -m scripts.capture_meta   # obnoví fish_meta.json, fish_factors.json a fi
 
 Skripty mění pouze přibalené soubory v repozitáři, ne uživatelskou databázi.
 Před commitem je zkontroluj a spusť testy.
+
+Kód: [scripts/capture_seed.py](../scripts/capture_seed.py),
+[scripts/capture_meta.py](../scripts/capture_meta.py).

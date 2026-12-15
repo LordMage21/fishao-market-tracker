@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "kind": "fishao-market-exceptions",
+  "exceptions": {
+    "184": {
+      "level": 0,
+      "description": "Flying Fish se od 3. 12. 2026 prodává za cenu běžné 2★ ryby."
+    }
+  }
+}

@@ -1,13 +1,17 @@
 # Architektura
 
+Tento dokument popisuje, jak jsou části aplikace propojené. Důvody, proč to tak
+je, jsou v [rozhodnutích](decisions.md); konkrétní soubory a symboly najdeš
+v [mapě kódu](code-map.md).
+
 ## Cíle
 
-Aplikace je navržená jako **offline-first** desktopový přehled:
+Aplikace je **offline-first** desktopový přehled:
 
 - při startu nepotřebuje internet a nic automaticky nestahuje,
 - veřejné zdroje čte jen po výslovné akci uživatele,
 - uložená data nikdy nezničí kvůli chybě sítě nebo změně formátu na webu,
-- všechna historie je lokální a přenositelná přes JSON zálohu,
+- celá historie je lokální a přenositelná přes JSON zálohu,
 - UI je oddělené od datové logiky a síťových požadavků.
 
 ## Vrstvy
@@ -31,23 +35,23 @@ QML nikdy nevolá SQLite ani síť přímo. Vidí pouze vlastnosti a sloty objek
 
 | Modul | Odpovědnost |
 |---|---|
-| `fishao_market/store.py` | SQLite schéma, transakce, importy, export/restore záloh, výpočet statistik a sloupců tabulky, cache verzovaných wiki assetů. |
-| `fishao_market/sources.py` | Čtení wiki a Trackeru, parsování HTML/JS/CSV, limit velikosti odpovědi, chybové typy. Nikdy nespouští stažené skripty. |
-| `fishao_market/estimate.py` | Vzorec vlastního odhadu, vzácnost v kategorii, validace konfigurace a načtení `fish_meta.json` / `fish_factors.json` / `fish_baits.json`. |
-| `fishao_market/timeline.py` | Vzorkování historie pro vykreslení grafu (`sample_runs`, `nearest`). `Viewport` je testovaná pomocná utilita; aktuální UI zoom nenabízí, historii posouvá vodorovně. |
-| `fishao_market/text.py` | Společné texty a formátování použitelné i mimo Qt. |
-| `fishao_market/ui/app.py` | Vytvoření `QGuiApplication`, načtení QML, volba databázových cest, `--check`, volitelný log. |
-| `fishao_market/ui/controller.py` | `QObject` `Market`: vlastnosti pro QML, fronty úloh, přepínání jazyka a variant, 60s cooldowny. |
-| `fishao_market/ui/jobs.py` | Jednotlivé úlohy: start, wiki, Tracker, synchronizace, ruční cena, export/restore, CSV, jazyk, vlastní odhad. |
-| `fishao_market/ui/catalog.py` | `QAbstractListModel` s rolemi, filtrováním, řazením a stabilními ID. |
-| `fishao_market/ui/history.py` | Data pro detail a graf: plná historie, formát data, hover, pásy odhadů. |
-| `fishao_market/ui/strings.py` | České a anglické texty UI a formátování cen/procent. |
-| `fishao_market/shop/` | Pasivní detekce herního obchodu (Fáze 0/1/2), offline OCR (`rapidocr-onnxruntime`), výpočet hodnot, geometrie a renderer HUDu + tenké OS adaptéry (`platform/windows.py`, `platform/linux.py`, `platform/wayland_overlay.py`, `platform/hotkey.py`). Snímání se spouští jen po stisku globální zkratky. |
-| `scripts/` | Ruční údržba přibalených dat (`capture_seed`, `capture_meta`). |
+| [store.py](../fishao_market/store.py) | SQLite schéma, transakce, importy, export/restore záloh, výpočet statistik a sloupců tabulky, cache verzovaných wiki assetů. |
+| [sources.py](../fishao_market/sources.py) | Čtení wiki a Trackeru, parsování HTML/JS/CSV, limit velikosti odpovědi, chybové typy. Nikdy nespouští stažené skripty. |
+| [estimate.py](../fishao_market/estimate.py) | Vzorec výchozího i vlastního odhadu, vzácnost v kategorii, validace konfigurace, výjimky a načtení přibalených JSON souborů. |
+| [timeline.py](../fishao_market/timeline.py) | Vzorkování historie pro vykreslení grafu (`sample_runs`, `nearest`). `Viewport` je testovaná pomocná utilita; aktuální UI zoom nenabízí. |
+| [text.py](../fishao_market/text.py) | Společné texty a formátování použitelné i mimo Qt. |
+| [ui/app.py](../fishao_market/ui/app.py) | Vytvoření `QGuiApplication`, načtení QML, volba databázových cest, `--check`, volitelný log. |
+| [ui/controller.py](../fishao_market/ui/controller.py) | `QObject` `Market`: vlastnosti pro QML, fronty úloh, přepínání jazyka a variant, cooldowny. |
+| [ui/jobs.py](../fishao_market/ui/jobs.py) | Jednotlivé úlohy: start, wiki, Tracker, synchronizace, ruční cena, export/restore, CSV, jazyk, vlastní odhad, výjimky. |
+| [ui/catalog.py](../fishao_market/ui/catalog.py) | `QAbstractListModel` s rolemi, filtrováním, řazením a stabilními ID. |
+| [ui/history.py](../fishao_market/ui/history.py) | Data pro detail a graf: plná historie, formát data, hover, pásy odhadů. |
+| [ui/strings.py](../fishao_market/ui/strings.py) | České a anglické texty UI a formátování cen/procent. |
+| [shop/](../fishao_market/shop) | Pasivní detekce herního obchodu, offline OCR, výpočet hodnot, geometrie a renderer HUDu + platformní adaptéry. Snímání se spouští jen po stisku globální zkratky. |
+| [scripts/](../scripts) | Ruční údržba přibalených dat (`capture_seed`, `capture_meta`). |
 
 ## Start aplikace
 
-1. `main.py` zavolá `fishao_market.ui.app.main`.
+1. [main.py](../main.py) zavolá `fishao_market.ui.app.main`.
 2. `_paths()` zjistí datovou složku a připraví cestu k `fishao.sqlite3`.
    Pokud existuje starší `quick.sqlite3`, jednorázově ji převezme přes SQLite
    backup API a původní soubor ponechá.
@@ -68,19 +72,18 @@ QML nikdy nevolá SQLite ani síť přímo. Vidí pouze vlastnosti a sloty objek
   - **writer** pro zápisy, importy, exporty a síťové aktualizace,
   - **reader** pro načtení detailu ryby, aby pomalý síťový požadavek neblokoval
     otevírání jiné ryby.
-- Výsledek úlohy se posílá zpět do GUI vlákna přes Qt signál
-  `_delivered` s `QueuedConnection`.
+- Výsledek úlohy se posílá zpět do GUI vlákna přes Qt signál `_delivered`
+  s `QueuedConnection`.
 - `_busy` zajišťuje, že v jednu chvíli běží jen jedna zapisující úloha.
 - Controller drží 60s cooldowny:
   - wiki aktualizace a synchronizace katalogu sdílejí jeden,
   - Tracker má vlastní.
 - Cooldown běží i po chybě a je pouze v paměti; restart ho resetuje.
 - Žádné požadavky se neřadí do fronty ani se automaticky neopakují.
-- HUD snímání se spouští až globální zkratkou (`RegisterHotKey`, `XGrabKey`,
-  nebo Wayland `GlobalShortcuts`). Backend dostává jen aktivaci této zkratky,
-  ne ostatní klávesy; na Windows a X11 se při ztrátě fokusu hry snímání pauzne,
-  při ukončení hry se zastaví. Wayland nemá portabilní dotaz na aktivní okno,
-  takže tam snímání zastaví zkratka nebo ukončení hry.
+- HUD snímání se spouští až globální zkratkou. Backend dostává jen aktivaci
+  této zkratky, ne ostatní klávesy; na Windows a X11 se při ztrátě fokusu hry
+  snímání pauzne, při ukončení hry se zastaví. Wayland nemá portabilní dotaz na
+  aktivní okno, takže tam snímání zastaví zkratka nebo ukončení hry.
 
 ## Chybový model
 
@@ -97,29 +100,31 @@ QML nikdy nevolá SQLite ani síť přímo. Vidí pouze vlastnosti a sloty objek
 
 - Veškerý čas se ukládá v UTC a dny ve formátu `YYYY-MM-DD`.
 - Nedělní trh je zavřený; „aktuální tržní den“ je v neděli sobota.
-- Jeden záznam je unikátní kombinací `(fish_id, day, shiny)`.
+- Jeden záznam je unikátní kombinace `(fish_id, day, shiny)`.
 - Zdroj ceny je `wiki`, `manual` nebo `tracker`; wiki má při stejném dni
   přednost a same-day update snímek nahradí.
 - Zářivá cena se při čtení odvozuje jako `round(3 × běžná cena)`, pokud pro
   daný den chybí přesný záznam. Přesná data mají přednost a derived hodnoty se
   do databáze neukládají. Výchozí i vlastní odhad se pro zářivou variantu
-  násobí (`shiny_factor`, výchozí 3). Výchozí odhad navíc násobí ryby
-  s Monster Baitem (`monster_factor`, výchozí 2).
-- Katalog se nikdy nemaže; nové ryby se přidávají se datem `catalog_added`,
+  násobí (výchozí 3×; vlastní odhad používá konfigurovatelný `shiny_factor`).
+  Výchozí i vlastní odhad používají `monster_factor` (výchozí 2) pro ryby
+  s Monster Baitem.
+- Katalog se nikdy nemaže; nové ryby se přidávají s datem `catalog_added`,
   aby zůstaly staré snímky validní.
 - Vzácnost v rámci hvězdičkové kategorie je uložená jako `factor` (běžná ryba
   `1`, stokrát vzácnější `0.01`). Ceny a odhady do 30. 11. 2026 se při prvním
   otevření starší databáze jednorázově vynásobí `1 / factor`; od 1. 12. 2026
   už trh používá nový model a data se dál nepřepočítávají.
+- Výjimky mění jen výpočet. Systémová pravidla jsou data v
+  `fish_exceptions.json`; uživatelská výjimka je uložená zvlášť, má přednost a
+  celkové **Obnovit** se vrací k systémové hodnotě. Reset jednotlivého pole
+  vrací jeho výchozí hodnotu. Stejný verzovaný formát používá import a export
+  uživatelských výjimek.
 
-## Kde co měnit
+## Kam dál
 
-- **Nový zdroj nebo parser:** `sources.py` + testy v `tests/test_market.py`.
-- **Nová datová operace nebo sloupec:** `store.py`, `ui/catalog.py`,
-  `ui/jobs.py` a odpovídající testy.
-- **Nová obrazovka nebo ovládací prvek:** `ui/qml/`, případně vlastnosti
-  v `ui/controller.py`.
-- **Texty a překlady:** `ui/strings.py` a `text.py`.
-- **Build a cesty:** `ui/app.py`, `build.cmd`, `build.sh`.
-
-Konkrétní pravidla pro změny jsou v [přispívání](contributing.md).
+- [Rozhodnutí](decisions.md)
+- [Mapa kódu](code-map.md)
+- [Data a zdroje](data-and-sources.md)
+- [UI](ui.md)
+- [Vývoj](development.md)

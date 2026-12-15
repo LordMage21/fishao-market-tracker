@@ -7,6 +7,7 @@ Rectangle {
     objectName: "catalogPane"
     required property var market
     signal customEstimateRequested()
+    signal exceptionsRequested()
     readonly property var w: market.words
     readonly property bool rangeColumn: width >= 1180
     readonly property bool daysColumn: width >= 1260
@@ -193,6 +194,16 @@ Rectangle {
                         Layout.fillWidth: false
                         enabled: pane.market.ready && !pane.market.busy
                         onClicked: pane.customEstimateRequested()
+                    }
+                    ActionButton {
+                        objectName: "exceptionsManage"
+                        text: pane.w.exception_manage
+                        font.pixelSize: 13
+                        Layout.preferredWidth: 160
+                        Layout.minimumWidth: 130
+                        Layout.fillWidth: false
+                        enabled: pane.market.ready && !pane.market.busy
+                        onClicked: pane.exceptionsRequested()
                     }
                 }
                 Item {
