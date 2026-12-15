@@ -39,8 +39,8 @@ main.py
 | Model tabulky | [ui/catalog.py](../fishao_market/ui/catalog.py) | `Catalog`, `_compute_custom`, `replace`, `sortBy` |
 | Detail a graf | [ui/history.py](../fishao_market/ui/history.py), [timeline.py](../fishao_market/timeline.py) | `History`, `frame`, `pick`, `sample_runs`, `nearest` |
 | Překlady a formátování | [text.py](../fishao_market/text.py), [ui/strings.py](../fishao_market/ui/strings.py) | `TEXT`, `EXTRA`, `strings`, `number`, `price`, `percent` |
-| Hlavní okno a dialogy | [ui/qml/main.qml](../fishao_market/ui/qml/main.qml) | `exportChoice`, `importChoice`, `exceptionsExportDialog`, `exceptionsImportDialog`, `exceptionImportConflictDialog`, `customDialog`, `exceptionsDialog`, `exceptionEditor` |
-| Stav výjimky v UI | [ui/qml/StateBadge.qml](../fishao_market/ui/qml/StateBadge.qml), [ui/qml/EstimateValueField.qml](../fishao_market/ui/qml/EstimateValueField.qml) | `StateBadge`, `EstimateValueField`, `reset`, `resetToInherited` |
+| Hlavní okno a dialogy | [ui/qml/main.qml](../fishao_market/ui/qml/main.qml) | `exportChoice`, `importChoice`, `exceptionsExportDialog`, `exceptionsImportDialog`, `exceptionImportConflictDialog`, `customDialog`, `exceptionsDialog`, `exceptionEditor`, `baitPicker` |
+| Stav výjimky v UI | [ui/qml/StateBadge.qml](../fishao_market/ui/qml/StateBadge.qml), [ui/qml/EstimateValueField.qml](../fishao_market/ui/qml/EstimateValueField.qml), [ui/qml/BaitPickerField.qml](../fishao_market/ui/qml/BaitPickerField.qml), [ui/qml/BaitPickerDialog.qml](../fishao_market/ui/qml/BaitPickerDialog.qml) | `StateBadge`, `EstimateValueField`, `BaitPickerField`, `BaitPickerDialog`, `reset`, `resetToInherited` |
 | Tabulka katalogu | [ui/qml/CatalogPane.qml](../fishao_market/ui/qml/CatalogPane.qml) | `catalogList`, `catalogSearch` |
 | Detail a graf | [ui/qml/DetailPane.qml](../fishao_market/ui/qml/DetailPane.qml), [ui/qml/HistoryChart.qml](../fishao_market/ui/qml/HistoryChart.qml) | `detailPage`, `HistoryChart` |
 | Herní HUD | [shop/service.py](../fishao_market/shop/service.py), [shop/analyzer.py](../fishao_market/shop/analyzer.py) | `ShopHudService`, `build_hud_rows` |
@@ -61,7 +61,7 @@ main.py
 | Novou datovou operaci nebo sloupec | [store.py](../fishao_market/store.py) | `Fish`, `summaries`, role v [catalog.py](../fishao_market/ui/catalog.py), QML a zálohu. |
 | Novou obrazovku nebo ovládací prvek | [ui/qml/](../fishao_market/ui/qml) | Slot/property v [controller.py](../fishao_market/ui/controller.py), `objectName`, oba jazyky. |
 | Vzorec nebo výjimku | [fish_exceptions.json](../fishao_market/fish_exceptions.json), [estimate.py](../fishao_market/estimate.py) | Nová systémová pravidla jako JSON; [controller.py](../fishao_market/ui/controller.py), testy v [test_estimate.py](../tests/test_estimate.py) a [test_ui.py](../tests/test_ui.py). |
-| Nové pole výjimky | [ui/controller.py](../fishao_market/ui/controller.py) | `EXCEPTION_FIELDS`, validace v [estimate.py](../fishao_market/estimate.py), QML `EstimateValueField`, testy. |
+| Nové pole výjimky | [ui/controller.py](../fishao_market/ui/controller.py) | `EXCEPTION_FIELDS`, validace v [estimate.py](../fishao_market/estimate.py), QML `EstimateValueField` nebo `BaitPickerField`, testy. |
 | Formát zálohy | [store.py](../fishao_market/store.py) | `FORMAT`, `validate_backup`, test exportu i obnovy. |
 | Chování HUDu | [shop/service.py](../fishao_market/shop/service.py) | Platformní adaptéry, [test_shop.py](../tests/test_shop.py), dokumentace omezení. |
 | Texty | [text.py](../fishao_market/text.py), [ui/strings.py](../fishao_market/ui/strings.py) | Česká i anglická varianta. |

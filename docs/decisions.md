@@ -151,6 +151,13 @@ Jednotlivá pole nemají vlastní stavové popisky ani souhrny s výchozími hod
 Pole obsahuje jen název, hodnotu a reset; stav výjimky nese celkový badge.
 Logika hodnot a souhrnu ve správci je v `EXCEPTION_FIELDS`.
 
+Návnady se v editoru nevybírají volným textem, ale z nabídky známých typů
+v samostatném modálním dialogu. Ukládají se nadále klíče, takže formát exportu
+a importu zůstává kompatibilní; neznámé klíče z importu se zachovají. Cenu
+zatím ovlivňuje pouze `monster`. Kombinace násobičů dalších návnad zůstává
+otevřená pro chvíli, kdy se do vlastního odhadu přidají jejich násobiče; do té
+doby se žádné pravidlo „nejvyšší/nejnižší násobek“ nezavádí.
+
 **Důsledky:** Přidání systémové výjimky znamená zapsat jen skutečně změněné
 hodnoty. Defaulty se nekopírují do uložené výjimky, protože je už zná katalog a
 konfigurace. Controller rozlišuje vrstvy `default`, `builtin` a `fixed` pro
@@ -162,7 +169,9 @@ souhrn ve správci se počítají na jednom místě v controlleru.
 `normalize_exception`, `effective_exception`),
 [ui/controller.py](../fishao_market/ui/controller.py) (`EXCEPTION_FIELDS`,
 `exceptionFor`, `exceptionPreview`, `saveEstimateException`,
-`deleteEstimateException`),
+`deleteEstimateException`, `baitOptions`),
+[ui/qml/BaitPickerField.qml](../fishao_market/ui/qml/BaitPickerField.qml),
+[ui/qml/BaitPickerDialog.qml](../fishao_market/ui/qml/BaitPickerDialog.qml),
 [store.py](../fishao_market/store.py) (`Store.estimate_exceptions`,
 `Store.set_estimate_exception`),
 [ui/qml/main.qml](../fishao_market/ui/qml/main.qml),

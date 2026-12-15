@@ -115,6 +115,10 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   v kategorii, nejnižší level, návnady, horní násobek a násobek zářivé ceny.
   U každé položky lze ponechat zděděnou hodnotu, nebo zadat pevnou hodnotu.
   Hodnota, která se rovná zděděné, se nepovažuje za změnu a neukládá se.
+  Návnady se nevyplňují ručně: políčko zobrazuje jejich názvy a kliknutím
+  otevře zaškrtávací seznam všech známých typů; **Obnovit** v dialogu vrátí
+  výchozí návnady ryby a výběr se propíše do výjimky až po potvrzení a uloží
+  se spolu s ní.
   Systémová pravidla jsou v `fishao_market/fish_exceptions.json` a používají
   stejný JSON formát jako export uživatelských výjimek. Vestavěná výjimka
   `#184 Flying Fish` vynechává příplatek za level lokace podle pravidla

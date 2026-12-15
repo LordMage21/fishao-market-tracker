@@ -53,6 +53,7 @@ ApplicationWindow {
     readonly property int marketTrackerCooldown: ctrl ? ctrl.trackerCooldown : 0
     readonly property var marketExceptions: ctrl ? ctrl.estimateExceptions : []
     readonly property var marketExceptionOptions: ctrl ? ctrl.exceptionFishOptions : []
+    readonly property var marketBaitOptions: ctrl ? ctrl.baitOptions : []
     readonly property var marketCustomConfig: ctrl ? ctrl.customConfig : ({})
     readonly property var marketCustomDefaults: ctrl ? ctrl.customDefaults : ({})
     width: Screen.desktopAvailableWidth > 0 ? Math.min(1180, Math.max(640, Screen.desktopAvailableWidth - 16)) : 1180
@@ -95,8 +96,8 @@ ApplicationWindow {
     }
     function anyModalDialogOpen() {
         return settingsDialog.visible || manualDialog.visible || customDialog.visible
-            || exceptionsDialog.visible || exceptionEditor.visible || syncDialog.visible
-            || trackerDialog.visible || confirmRestore.visible
+            || exceptionsDialog.visible || exceptionEditor.visible || baitPicker.visible
+            || syncDialog.visible || trackerDialog.visible || confirmRestore.visible
     }
     function handleEscape() {
         if (window.anyModalDialogOpen())
@@ -913,7 +914,7 @@ ApplicationWindow {
             if (!exBaseField.inherited) d.base = exBaseField.number()
             if (!exFactorField.inherited) d.factor = exFactorField.number()
             if (!exLevelField.inherited) d.level = parseInt(exLevelField.text())
-            if (!exBaitsField.inherited) d.baits = exBaitsField.text()
+            if (!exBaitsField.inherited) d.baits = exBaitsField.keys()
             if (!exRangeField.inherited) d.range = exRangeField.number()
             if (!exShinyField.inherited) d.shiny = exShinyField.number()
             return d
@@ -1025,6 +1026,9 @@ ApplicationWindow {
         }
         onOpened: {
             if (fishId < 0) beginChange()
+        }
+        onClosed: {
+            if (baitPicker.visible) baitPicker.close()
         }
         ColumnLayout {
             anchors.fill: parent
@@ -1142,8 +1146,12 @@ ApplicationWindow {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 14
+                    // Fixed widths keep the asymmetric editor layout stable when values grow.
                     ColumnLayout {
-                        Layout.fillWidth: true
+                        Layout.fillWidth: false
+                        Layout.minimumWidth: 196
+                        Layout.maximumWidth: 196
+                        Layout.preferredWidth: 196
                         spacing: 4
                         Label { text: window.w.exception_rating; color: Theme.muted; font.pixelSize: 13 }
                         RowLayout {
@@ -1176,7 +1184,10 @@ ApplicationWindow {
                         }
                     }
                     ColumnLayout {
-                        Layout.fillWidth: true
+                        Layout.fillWidth: false
+                        Layout.minimumWidth: 618
+                        Layout.maximumWidth: 618
+                        Layout.preferredWidth: 618
                         spacing: 4
                         Label { text: window.w.exception_base_field; color: Theme.muted; font.pixelSize: 13 }
                         EstimateValueField {
@@ -1201,7 +1212,10 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     spacing: 14
                     ColumnLayout {
-                        Layout.fillWidth: true
+                        Layout.fillWidth: false
+                        Layout.minimumWidth: 268
+                        Layout.maximumWidth: 268
+                        Layout.preferredWidth: 268
                         spacing: 4
                         Label { text: window.w.exception_factor; color: Theme.muted; font.pixelSize: 13 }
                         EstimateValueField {
@@ -1214,7 +1228,10 @@ ApplicationWindow {
                         }
                     }
                     ColumnLayout {
-                        Layout.fillWidth: true
+                        Layout.fillWidth: false
+                        Layout.minimumWidth: 281
+                        Layout.maximumWidth: 281
+                        Layout.preferredWidth: 281
                         spacing: 4
                         Label { text: window.w.exception_level_field; color: Theme.muted; font.pixelSize: 13 }
                         EstimateValueField {
@@ -1226,16 +1243,20 @@ ApplicationWindow {
                         }
                     }
                     ColumnLayout {
-                        Layout.fillWidth: true
+                        Layout.fillWidth: false
+                        Layout.minimumWidth: 251
+                        Layout.maximumWidth: 251
+                        Layout.preferredWidth: 251
                         spacing: 4
                         Label { text: window.w.exception_baits; color: Theme.muted; font.pixelSize: 13 }
-                        EstimateValueField {
+                        BaitPickerField {
                             id: exBaitsField
                             Layout.fillWidth: true
                             objectName: "exceptionBaits"
                             words: window.w
-                            list: true
+                            options: window.marketBaitOptions
                             onChanged: exceptionEditor.changed()
+                            onPickerRequested: baitPicker.openFor(exBaitsField.keys())
                         }
                     }
                 }
@@ -1243,7 +1264,10 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     spacing: 14
                     ColumnLayout {
-                        Layout.fillWidth: true
+                        Layout.fillWidth: false
+                        Layout.minimumWidth: 427
+                        Layout.maximumWidth: 427
+                        Layout.preferredWidth: 427
                         spacing: 4
                         Label { text: window.w.exception_range_field; color: Theme.muted; font.pixelSize: 13 }
                         EstimateValueField {
@@ -1256,7 +1280,10 @@ ApplicationWindow {
                         }
                     }
                     ColumnLayout {
-                        Layout.fillWidth: true
+                        Layout.fillWidth: false
+                        Layout.minimumWidth: 387
+                        Layout.maximumWidth: 387
+                        Layout.preferredWidth: 387
                         spacing: 4
                         Label { text: window.w.exception_shiny_field; color: Theme.muted; font.pixelSize: 13 }
                         EstimateValueField {
@@ -1410,6 +1437,15 @@ ApplicationWindow {
                 }
             }
         }
+    }
+
+    BaitPickerDialog {
+        id: baitPicker
+        objectName: "baitPickerDialog"
+        words: window.w
+        options: window.marketBaitOptions
+        defaultKeys: exBaitsField.defaultKeys
+        onApplied: keys => exBaitsField.setSelection(keys)
     }
 
     Dialog {
