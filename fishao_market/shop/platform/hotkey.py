@@ -187,7 +187,19 @@ class WindowsHotkeyBackend:
         if self._user32 is None:
             if sys.platform != "win32":
                 return None
-            self._user32 = ctypes.WinDLL("user32", use_last_error=True)
+            from ctypes import wintypes
+
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            user32.RegisterHotKey.argtypes = [
+                wintypes.HWND,
+                ctypes.c_int,
+                wintypes.UINT,
+                wintypes.UINT,
+            ]
+            user32.RegisterHotKey.restype = wintypes.BOOL
+            user32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
+            user32.UnregisterHotKey.restype = wintypes.BOOL
+            self._user32 = user32
         return self._user32
 
     def register(
