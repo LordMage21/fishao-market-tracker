@@ -65,6 +65,41 @@ def _short_price(value: int | None, lang: str, estimated: bool = False) -> str:
     return f"~{text}" if estimated else text
 
 
+def _placeholder_row() -> HudRow:
+    """Keep an empty row slot so later fish stay aligned with the game list."""
+    return HudRow(
+        fish_id=0,
+        name="",
+        count=None,
+        shiny=False,
+        live_price=None,
+        min_price=None,
+        max_price=None,
+        range_is_estimate=False,
+        min_text="—",
+        score_text="—",
+        max_text="—",
+        thumbnail_png=b"",
+    )
+
+
+def _row_slots(
+    recognized: list[RecognizedRow],
+    row_count: int,
+) -> list[RecognizedRow | None]:
+    """Map recognized rows back to their original visible row positions."""
+    slots: list[RecognizedRow | None] = [None] * max(0, row_count)
+    if not slots:
+        return slots
+    for item in recognized:
+        index = getattr(item, "row_index", None)
+        if index is None or not (0 <= index < len(slots)) or slots[index] is not None:
+            index = next((idx for idx, slot in enumerate(slots) if slot is None), None)
+        if index is not None:
+            slots[index] = item
+    return slots
+
+
 def build_hud_rows(
     recognized: list[RecognizedRow],
     normal_rows: dict[int, Fish],
@@ -73,18 +108,33 @@ def build_hud_rows(
     meta: dict[int, tuple[int, int]] | None = None,
     factors: dict[int, float] | None = None,
     custom_config: dict | None = None,
+    row_count: int | None = None,
 ) -> list[HudRow]:
-    """Combine live recognized shop rows with local database statistics."""
+    """Combine live recognized shop rows with local database statistics.
+
+    When ``row_count`` is provided, the result keeps one entry per visible shop
+    row, using an empty placeholder for a fish that could not be recognized or
+    matched.  This keeps the HUD's 1:1 row alignment intact.
+    """
     meta = meta or {}
     factors = factors or {}
     result: list[HudRow] = []
+    sparse = row_count is not None and row_count > 0
+    items: list[RecognizedRow | None] = (
+        _row_slots(recognized, row_count) if sparse else list(recognized)
+    )
 
-    for item in recognized:
+    for item in items:
+        if item is None:
+            result.append(_placeholder_row())
+            continue
         lookup = shiny_rows if item.shiny else normal_rows
         fish = lookup.get(item.fish_id)
         # The normal catalog can supply the name of a shiny fish, never its prices.
         catalog_fish = fish or normal_rows.get(item.fish_id)
         if catalog_fish is None:
+            if sparse:
+                result.append(_placeholder_row())
             continue
 
         name = catalog_fish.name_en if lang == "en" else catalog_fish.name_cs

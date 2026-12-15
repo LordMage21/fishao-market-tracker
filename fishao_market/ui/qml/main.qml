@@ -7,8 +7,10 @@ ApplicationWindow {
     id: window
     // Context properties are not visible as bare names inside child object scopes.
     readonly property var ctrl: market
-    width: 1180; height: 720
-    minimumWidth: 900; minimumHeight: 540
+    width: Screen.desktopAvailableWidth > 0 ? Math.min(1180, Math.max(640, Screen.desktopAvailableWidth - 16)) : 1180
+    height: Screen.desktopAvailableHeight > 0 ? Math.min(720, Math.max(420, Screen.desktopAvailableHeight - 16)) : 720
+    minimumWidth: Screen.desktopAvailableWidth > 0 ? Math.min(900, Math.max(600, Screen.desktopAvailableWidth - 16)) : 900
+    minimumHeight: Screen.desktopAvailableHeight > 0 ? Math.min(540, Math.max(380, Screen.desktopAvailableHeight - 16)) : 540
     visible: true
     title: market.detailId >= 0
            ? "#" + market.detailId + "  " + market.fishName + " — FISHAO Market"
@@ -63,6 +65,32 @@ ApplicationWindow {
                 primary: market.shopHud.scanning
                 enabled: market.ready
                 onClicked: market.shopHud.toggle()
+            }
+            Rectangle {
+                id: hudHotkeyBadge
+                objectName: "hudHotkeyBadge"
+                visible: market.shopHud.hotkeyText.length > 0
+                Layout.alignment: Qt.AlignVCenter
+                implicitHeight: 28
+                implicitWidth: hotkeyLabel.implicitWidth + 18
+                radius: 6
+                color: market.shopHud.scanning ? "#0b6e64" : (market.shopHud.enabled ? "#2b5960" : "#1d3d43")
+                border.width: 1
+                border.color: market.shopHud.enabled ? "#7fd8c2" : "#58747a"
+                Accessible.role: Accessible.StaticText
+                Accessible.name: (market.words.hud_shortcut_hint || "").replace("{hotkey}", market.shopHud.hotkeyText)
+                Label {
+                    id: hotkeyLabel
+                    anchors.centerIn: parent
+                    text: market.shopHud.hotkeyText
+                    color: "#e6f7f3"
+                    font.pixelSize: 12
+                    font.bold: true
+                }
+                HoverHandler { id: hotkeyHover }
+                ToolTip.visible: hotkeyHover.hovered
+                ToolTip.delay: 400
+                ToolTip.text: (market.words.hud_shortcut_hint || "").replace("{hotkey}", market.shopHud.hotkeyText)
             }
             ActionButton {
                 text: market.words.data_menu + "  ▾"
