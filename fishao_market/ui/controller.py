@@ -1,3 +1,5 @@
+import os
+import re
 from collections import namedtuple
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -5,7 +7,9 @@ from math import ceil
 from pathlib import Path
 from time import monotonic
 
-from PySide6.QtCore import QObject, Property, QTimer, Qt, QUrl, Signal, Slot
+from PySide6.QtCore import (
+    QObject, Property, QProcess, QProcessEnvironment, QTimer, Qt, QUrl, Signal, Slot,
+)
 
 from ..estimate import (
     BUILTIN_EXCEPTIONS, default_config, effective_exception, estimate, load_baits,
@@ -16,7 +20,7 @@ from ..store import (
     DEFAULT_HUD_AUTO_ARM, DEFAULT_HUD_OPACITY, DEFAULT_HUD_STYLE, DEFAULT_THEME, HUD_STYLES,
     MAX_HUD_OPACITY, MAX_PRICE, MIN_HUD_OPACITY, THEMES, FishHistory, market_day, normalize,
 )
-from . import jobs
+from . import jobs, kde_dialog
 from .catalog import Catalog
 from .history import History
 from .strings import BAIT_LABELS, bait_label, number, percent, price, strings
@@ -31,6 +35,51 @@ EXCEPTION_FIELDS = (
     ExceptionField("range", "exception_range", "×", "number", "label"),
     ExceptionField("shiny", "exception_shiny", "×", "number", "label"),
 )
+
+# File-picker actions: (is_save, extension, title string key, filter string
+# key, default filename for save dialogs).  Titles/filters reuse existing
+# localized strings; the filter key's trailing " (.json)"/" (.csv)" is
+# stripped because kde_dialog.build_command adds the suffix itself.
+_FILE_PICKERS = {
+    "export": (True, "json", "export", "backups", "fishao-backup.json"),
+    "export_exceptions": (
+        True, "json", "export_choice_exceptions", "exception_backup",
+        "fishao-exceptions.json"),
+    "exceptions_import": (
+        False, "json", "import_choice_exceptions", "exception_backup", None),
+    "restore": (False, "json", "restore_title", "backups", None),
+    "csv": (False, "csv", "tracker_csv", "tracker_csv_type", None),
+}
+
+# Captured at import time so enum comparisons keep working when tests patch
+# controller.QProcess with a fake process class.
+_CRASH_EXIT = QProcess.ExitStatus.CrashExit
+_FAILED_TO_START = QProcess.ProcessError.FailedToStart
+
+
+def _picker_filter_label(text):
+    """Drop a trailing ``(.json)``/``(.csv)`` hint from a filter label."""
+    label = re.sub(r"\s*\([^()]*\)\s*$", "", str(text or "")).strip()
+    return label or str(text or "")
+
+
+def _enum_matches(value, candidate):
+    """Enum equality tolerant of plain-Enum/int/fake-process values."""
+    if value is candidate:
+        return True
+    try:
+        if value == candidate:
+            return True
+    except Exception:
+        pass
+    candidate_number = getattr(candidate, "value", None)
+    if candidate_number is None:
+        return False
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        number = getattr(value, "value", None)
+    return number is not None and number == candidate_number
 
 
 class Market(QObject):
@@ -47,6 +96,8 @@ class Market(QObject):
     exceptionsChanged = Signal()
     baitOptionsChanged = Signal()
     exceptionImportReady = Signal(int)
+    fileDialogFallbackRequested = Signal(str)
+    restoreChosen = Signal(str)
     cooldownChanged = Signal()
     _delivered = Signal(object)
 
@@ -73,6 +124,9 @@ class Market(QObject):
         self._exceptions = {}
         self._list.set_exceptions(self._exceptions)
         self._exception_import_path = None
+        self._file_dialog_process = None
+        self._file_dialog_state = None
+        self._last_dialog_dir = None
         self._custom = default_config()
         self._rows = [], []
         self._lang, self._words = "cs", strings("cs")
@@ -97,6 +151,7 @@ class Market(QObject):
         self._cooldown_timer.setInterval(250)
         self._cooldown_timer.timeout.connect(self._tick_cooldowns)
         self._delivered.connect(self._receive, Qt.ConnectionType.QueuedConnection)
+        self.destroyed.connect(self._discard_file_dialog_process)
         # Propagate HUD capture-reset availability changes to QML.
         try:
             self._shop_hud.stateChanged.connect(lambda: self.stateChanged.emit())
@@ -770,6 +825,174 @@ class Market(QObject):
     def cancelExceptionImport(self):
         self._exception_import_path = None
 
+    @Slot(str)
+    def pickFile(self, action):
+        """Open a file picker for ``action`` (KDE ``kdialog`` first, Qt fallback).
+
+        Never blocks the GUI thread: ``kdialog`` runs in a child ``QProcess``
+        and its result is dispatched from the finished handler.  When the
+        KDE adapter is unavailable (or ``kdialog`` cannot be started) the
+        ``fileDialogFallbackRequested`` signal asks QML to open the matching
+        standard ``FileDialog`` instead.  A user cancel (exit code 1 with
+        empty output) does nothing.
+        """
+        spec = _FILE_PICKERS.get(action)
+        if spec is None or self._file_dialog_process is not None:
+            return
+        if not kde_dialog.is_available():
+            self.fileDialogFallbackRequested.emit(action)
+            return
+        is_save, ext, title_key, filter_key, default_filename = spec
+        try:
+            config_dir = kde_dialog.write_theme_config_dir(self._theme)
+        except OSError:
+            self.fileDialogFallbackRequested.emit(action)
+            return
+        command = kde_dialog.build_command(
+            action, str(self._last_dialog_dir or Path.home()),
+            _picker_filter_label(self._words.get(filter_key, "")),
+            ext, self._words.get(title_key, ""), default_filename)
+        child_env = kde_dialog.build_child_env(os.environ, config_dir)
+        state = {"fallback_sent": False, "discarded": False, "deleted": False}
+        process = QProcess(self)
+        process.setProgram(command[0])
+        process.setArguments(command[1:])
+        environment = QProcessEnvironment.systemEnvironment()
+        for key in list(environment.keys()):
+            if key not in child_env:
+                environment.remove(key)
+        for key, value in child_env.items():
+            environment.insert(key, str(value))
+        process.setProcessEnvironment(environment)
+        process.finished.connect(
+            lambda code, status, p=process, a=action, s=state:
+                self._file_dialog_finished(p, a, s, code, status))
+        process.errorOccurred.connect(
+            lambda error, p=process, a=action, s=state:
+                self._file_dialog_error(p, a, s, error))
+        self._file_dialog_process = process
+        self._file_dialog_state = state
+        try:
+            process.start()
+        except Exception:
+            self._release_file_dialog(process)
+            self._delete_file_dialog_process(process, state)
+            self._emit_file_dialog_fallback(action, state)
+
+    def _file_dialog_discarded(self, state):
+        return bool(state is not None and state.get("discarded")) or bool(
+            getattr(self, "_closed", False))
+
+    def _delete_file_dialog_process(self, process, state):
+        if state is not None:
+            if state.get("deleted"):
+                return
+            state["deleted"] = True
+        try:
+            process.deleteLater()
+        except Exception:
+            pass
+
+    def _emit_file_dialog_fallback(self, action, state):
+        if self._file_dialog_discarded(state):
+            return
+        if not state["fallback_sent"]:
+            state["fallback_sent"] = True
+            self.fileDialogFallbackRequested.emit(action)
+
+    def _release_file_dialog(self, process):
+        if self._file_dialog_process is process:
+            self._file_dialog_process = None
+            self._file_dialog_state = None
+
+    def _discard_file_dialog_process(self, *_args):
+        process = self._file_dialog_process
+        state = self._file_dialog_state
+        self._file_dialog_process = None
+        self._file_dialog_state = None
+        if state is not None:
+            state["discarded"] = True
+        if process is None:
+            return
+        try:
+            if process.state() != QProcess.ProcessState.NotRunning:
+                process.kill()
+        except Exception:
+            try:
+                process.kill()
+            except Exception:
+                pass
+        self._delete_file_dialog_process(process, state)
+
+    def _file_dialog_error(self, process, action, state, error):
+        if self._file_dialog_discarded(state):
+            self._release_file_dialog(process)
+            self._delete_file_dialog_process(process, state)
+            return
+        # FailedToStart may not be followed by finished(); release and fall
+        # back now (the once-guard in state prevents a second fallback if
+        # finished() still arrives).  Other errors are resolved there.
+        if _enum_matches(error, _FAILED_TO_START):
+            self._release_file_dialog(process)
+            self._delete_file_dialog_process(process, state)
+            self._emit_file_dialog_fallback(action, state)
+
+    def _file_dialog_finished(self, process, action, state, exit_code, exit_status):
+        if self._file_dialog_discarded(state):
+            self._release_file_dialog(process)
+            self._delete_file_dialog_process(process, state)
+            return
+        try:
+            raw = process.readAllStandardOutput()
+        except Exception:
+            raw = b""
+        if isinstance(raw, str):
+            text = raw
+        else:
+            try:
+                text = bytes(raw).decode("utf-8", "replace")
+            except Exception:
+                text = ""
+        self._release_file_dialog(process)
+        self._delete_file_dialog_process(process, state)
+        if state["fallback_sent"]:
+            return
+        if _enum_matches(exit_status, _CRASH_EXIT):
+            self._emit_file_dialog_fallback(action, state)
+            return
+        spec = _FILE_PICKERS.get(action)
+        if spec is None:
+            return
+        is_save, ext = spec[0], spec[1]
+        path = kde_dialog.normalize_selected_path(
+            text, is_save=is_save, default_suffix=ext if is_save else "")
+        if path is not None and exit_code == 0:
+            try:
+                self._last_dialog_dir = Path(path).parent
+            except Exception:
+                pass
+            self._dispatch_picked_file(action, path)
+        elif exit_code == 1 and path is None:
+            return  # clean cancel: never reopen the Qt dialog
+        else:
+            self._emit_file_dialog_fallback(action, state)
+
+    def _dispatch_picked_file(self, action, path):
+        # fileAction/importExceptions are QUrl slots and PySide6 does not
+        # convert str -> QUrl, so pass the QUrl object itself; only
+        # restoreChosen (Signal(str)) receives the URL string for QML.
+        url = QUrl.fromLocalFile(path)
+        if action == "export":
+            self.fileAction("export", url)
+        elif action == "export_exceptions":
+            self.fileAction("export_exceptions", url)
+        elif action == "exceptions_import":
+            self.importExceptions(url)
+        elif action == "restore":
+            self.restoreChosen.emit(url.toString())
+        elif action == "csv":
+            self.fileAction("csv", url)
+
     @Slot(result=str)
     def tradeDay(self):
         return market_day().isoformat()
@@ -916,6 +1139,7 @@ class Market(QObject):
 
     def shutdown(self):
         self._closed = True
+        self._discard_file_dialog_process()
         self._cooldown_timer.stop()
         self._shop_hud.shutdown()
         self._reader.shutdown(wait=True, cancel_futures=True)

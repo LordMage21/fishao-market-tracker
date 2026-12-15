@@ -74,10 +74,38 @@ def _diagnose(log, market, engine, app):
     QTimer.singleShot(2000, lambda: snapshot("at 2s"))
 
 
+def _prefer_portal_file_dialogs(env=None, platform=None):
+    """Prefer the desktop's native file picker on KDE, keeping Qt as fallback.
+
+    This is the fallback tier of the KDE/Dolphin strategy (see
+    ``kde_dialog.py``): when ``kdialog`` is unavailable the controller asks
+    QML to open the standard Qt ``FileDialog``, and this setting makes that
+    dialog the Dolphin-backed ``xdg-desktop-portal-kde`` picker instead of
+    the small built-in Qt Quick popup.  The built-in KDE platform theme
+    cannot supply a native dialog through the bundled PySide6-Essentials
+    build, so an unset value or an explicit ``kde`` is replaced with
+    ``xdgdesktopportal``.  Any other explicit ``QT_QPA_PLATFORMTHEME``
+    (``qt6ct``, ``gtk3``, ``xdgdesktopportal`` itself, ...) is respected,
+    as are non-KDE sessions and headless QPA platforms.
+    """
+    from .kde_dialog import is_kde_session
+
+    env = os.environ if env is None else env
+    platform = sys.platform if platform is None else platform
+    if not is_kde_session(env, platform):
+        return False
+    current = str(env.get("QT_QPA_PLATFORMTHEME") or "").strip()
+    if current and current.lower() != "kde":
+        return False
+    env["QT_QPA_PLATFORMTHEME"] = "xdgdesktopportal"
+    return True
+
+
 def _make_app(argv):
     from PySide6.QtGui import QGuiApplication, QIcon
     from PySide6.QtQuickControls2 import QQuickStyle
 
+    _prefer_portal_file_dialogs()
     QQuickStyle.setStyle("Fusion")  # the native style ignores custom backgrounds
     app = QGuiApplication([argv[0] if argv else "FishaoMarket"])
     app.setApplicationName("FISHAO Market")

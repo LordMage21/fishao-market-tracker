@@ -226,6 +226,29 @@ headless s `QT_QPA_PLATFORM=offscreen`.
 [ui/history.py](../fishao_market/ui/history.py) (`History`),
 [ui/qml/main.qml](../fishao_market/ui/qml/main.qml).
 
+Souborové dialogy mají dvě úrovně. Primárně se na KDE/Plasmy používá nativní
+`kdialog` (Dolphin picker) spuštěný controllerem v `QProcess`; dítě dostane
+`XDG_CONFIG_HOME` na per-theme config dir, jehož `kdeglobals` je uživatelův
+vlastní soubor s `[Colors:*]` a `[General] ColorScheme` přepsanými z aktuálního
+app tématu (sourozenecký config je symlinkován, `XDG_DATA_HOME` se nemění,
+takže záložky zůstávají), takže picker přesně ladí s aplikací. Cesta přes
+`KDE_COLOR_SCHEME_PATH` nefunguje a vědomě se nepoužívá: na Plasma 6 je to
+v `KDEPlasmaPlatformTheme6.so` jen název `QCoreApplication` property pro X11
+integraci; paleta se staví z `kdeglobals` (ověřeno disassembly i živě). Když `kdialog`
+není dostupný nebo selže při startu, controller emituje
+`fileDialogFallbackRequested` a QML otevře standardní `FileDialog`; díky
+`_prefer_portal_file_dialogs` je to na KDE `xdg-desktop-portal-kde` picker
+a teprve když portál není dostupný, Qt použije svůj vlastní dialog.
+Zrušení pickeru uživatelem fallback nespouští. Explicitní
+`QT_QPA_PLATFORMTHEME` jiné než `kde` se respektuje (hodnota `kde` se nahrazuje
+portálem, protože bundled PySide6-Essentials neumí načíst systémový KDE plugin)
+a headless platformy (`offscreen`, `minimal` apod.) se nemění. Adaptér
+[ui/kde_dialog.py](../fishao_market/ui/kde_dialog.py) je čistě stdlib, takže
+na Windows/macOS jen hlásí nedostupnost a běží Qt fallback. Implementace a testy:
+`kde_dialog` + `Market.pickFile` v [ui/controller.py](../fishao_market/ui/controller.py),
+`_prefer_portal_file_dialogs` v [ui/app.py](../fishao_market/ui/app.py),
+[tests/test_kde_dialog.py](../tests/test_kde_dialog.py).
+
 ## 10. Dvojjazyčné UI a barva není jediný nositel informace
 
 **Kontext:** Uživatelé jsou čeští i angličtí a někteří nerozlišují barvy.

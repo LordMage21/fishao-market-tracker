@@ -12,10 +12,12 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Fusion")
 
+from fishao_market.ui.app import _prefer_portal_file_dialogs
+
 PY_SIDE = find_spec("PySide6")
 
 if PY_SIDE:
-    from PySide6.QtCore import QCoreApplication, QEvent, QObject, QUrl
+    from PySide6.QtCore import QCoreApplication, QEvent, QObject, QProcess, QUrl
     from PySide6.QtGui import QGuiApplication
     from PySide6.QtQml import QQmlApplicationEngine
 
@@ -32,6 +34,89 @@ if PY_SIDE:
 
 APP = None
 
+if PY_SIDE:
+
+    class _FakeSignal:
+        def __init__(self):
+            self.callbacks = []
+
+        def connect(self, callback):
+            self.callbacks.append(callback)
+
+        def emit(self, *args):
+            for callback in list(self.callbacks):
+                callback(*args)
+
+    class _FakeProcess:
+        """Minimal QProcess stand-in recording the kdialog invocation."""
+
+        instances = []
+        ProcessState = QProcess.ProcessState
+        ExitStatus = QProcess.ExitStatus
+        ProcessError = QProcess.ProcessError
+
+        def __init__(self, parent=None):
+            self.parent = parent
+            self._program = ""
+            self._arguments = []
+            self._environment = None
+            self.finished = _FakeSignal()
+            self.errorOccurred = _FakeSignal()
+            self.stdout = b""
+            self.started = False
+            self.killed = False
+            self.deleted = False
+            self._state = QProcess.ProcessState.NotRunning
+            _FakeProcess.instances.append(self)
+
+        def setProgram(self, program):
+            self._program = program
+
+        def program(self):
+            return self._program
+
+        def setArguments(self, arguments):
+            self._arguments = list(arguments)
+
+        def arguments(self):
+            return list(self._arguments)
+
+        def setProcessEnvironment(self, environment):
+            self._environment = environment
+
+        def environment_dict(self):
+            if self._environment is None:
+                return {}
+            return {key: self._environment.value(key)
+                    for key in self._environment.keys()}
+
+        def start(self):
+            self.started = True
+            self._state = QProcess.ProcessState.Running
+
+        def readAllStandardOutput(self):
+            return self.stdout
+
+        def state(self):
+            return self._state
+
+        def kill(self):
+            self.killed = True
+            self._state = QProcess.ProcessState.NotRunning
+
+        def terminate(self):
+            self.killed = True
+
+        def deleteLater(self):
+            self.deleted = True
+
+        def emit_finished(self, exit_code, exit_status):
+            self._state = QProcess.ProcessState.NotRunning
+            self.finished.emit(exit_code, exit_status)
+
+        def emit_error(self, error):
+            self.errorOccurred.emit(error)
+
 
 class FridayDatetime(datetime):
     @classmethod
@@ -46,6 +131,53 @@ def pump(condition, timeout=10.0):
             raise AssertionError("Timed out waiting for the desktop UI worker.")
         APP.processEvents()
         time.sleep(0.01)
+
+
+class PortalFileDialogPreferenceTests(unittest.TestCase):
+    def test_kde_prefers_portal_file_dialogs(self):
+        for env in (
+            {"XDG_CURRENT_DESKTOP": "KDE"},
+            {"XDG_CURRENT_DESKTOP": "plasma"},
+            {"KDE_FULL_SESSION": "true"},
+            {"XDG_CURRENT_DESKTOP": "ubuntu:GNOME", "KDE_FULL_SESSION": "TRUE"},
+        ):
+            with self.subTest(env=env):
+                target = dict(env)
+                self.assertTrue(_prefer_portal_file_dialogs(target, "linux"))
+                self.assertEqual(target["QT_QPA_PLATFORMTHEME"], "xdgdesktopportal")
+
+    def test_kde_platform_theme_is_replaced_with_portal(self):
+        # The bundled PySide6-Essentials build cannot load the system KDE
+        # platform plugin, so an explicit "kde" must become the portal theme.
+        for theme in ("kde", "KDE", "Kde"):
+            with self.subTest(theme=theme):
+                target = {"XDG_CURRENT_DESKTOP": "KDE",
+                          "QT_QPA_PLATFORMTHEME": theme}
+                self.assertTrue(_prefer_portal_file_dialogs(target, "linux"))
+                self.assertEqual(target["QT_QPA_PLATFORMTHEME"], "xdgdesktopportal")
+
+    def test_explicit_platform_theme_and_other_desktops_are_unchanged(self):
+        cases = (
+            ({"XDG_CURRENT_DESKTOP": "KDE", "QT_QPA_PLATFORMTHEME": "qt6ct"}, "linux"),
+            ({"XDG_CURRENT_DESKTOP": "KDE", "QT_QPA_PLATFORMTHEME": "gtk3"}, "linux"),
+            ({"XDG_CURRENT_DESKTOP": "KDE",
+              "QT_QPA_PLATFORMTHEME": "xdgdesktopportal"}, "linux"),
+            ({"XDG_CURRENT_DESKTOP": "GNOME"}, "linux"),
+            ({"XDG_CURRENT_DESKTOP": "KDE"}, "win32"),
+            ({"XDG_CURRENT_DESKTOP": "KDE"}, "darwin"),
+        )
+        for env, platform in cases:
+            with self.subTest(env=env, platform=platform):
+                target = dict(env)
+                self.assertFalse(_prefer_portal_file_dialogs(target, platform))
+                self.assertEqual(target, env)
+
+    def test_headless_qpa_does_not_get_portal_theme(self):
+        for qpa in ("offscreen", "minimal", "wayland;offscreen", "xcb;minimal"):
+            with self.subTest(qpa=qpa):
+                target = {"XDG_CURRENT_DESKTOP": "KDE", "QT_QPA_PLATFORM": qpa}
+                self.assertFalse(_prefer_portal_file_dialogs(target, "linux"))
+                self.assertNotIn("QT_QPA_PLATFORMTHEME", target)
 
 
 @unittest.skipUnless(PY_SIDE, "PySide6 is unavailable")
@@ -70,6 +202,17 @@ class UiTests(unittest.TestCase):
     def start(self):
         self.market.start()
         pump(lambda: self.market.ready)
+
+    def _begin_pick(self, action, available=True):
+        """Call pickFile with a fake QProcess; return the created process."""
+        config_dir = self.base / "fishao-config-test"
+        with patch("fishao_market.ui.kde_dialog.is_available",
+                   return_value=available), \
+                patch("fishao_market.ui.kde_dialog.write_theme_config_dir",
+                      return_value=config_dir), \
+                patch("fishao_market.ui.controller.QProcess", _FakeProcess):
+            self.market.pickFile(action)
+        return _FakeProcess.instances[-1] if _FakeProcess.instances else None
 
     def open_exception_ui(self):
         self.start()
@@ -1760,6 +1903,277 @@ class UiTests(unittest.TestCase):
             QQmlExpression(engine.rootContext(), root, "handleEscape()").evaluate()
             APP.processEvents()
             self.assertEqual(search.property("text"), "")
+            self.assertEqual(problems, [])
+        finally:
+            engine.deleteLater()
+            for _ in range(5):
+                APP.processEvents()
+                time.sleep(0.01)
+            self.assertEqual(problems, [])
+
+    def test_pick_file_fallback_when_kdialog_unavailable(self):
+        fallbacks = []
+        self.market.fileDialogFallbackRequested.connect(fallbacks.append)
+        _FakeProcess.instances.clear()
+        actions = ("export", "export_exceptions", "exceptions_import",
+                   "restore", "csv")
+        with patch("fishao_market.ui.kde_dialog.is_available", return_value=False), \
+                patch("fishao_market.ui.controller.QProcess", _FakeProcess):
+            for action in actions:
+                self.market.pickFile(action)
+        self.assertEqual(fallbacks, list(actions))
+        self.assertEqual(_FakeProcess.instances, [])
+        # Unknown actions are silent no-ops even when kdialog is available.
+        self.assertIsNone(self._begin_pick("bogus"))
+        self.assertEqual(fallbacks, list(actions))
+
+    def test_pick_file_dispatches_all_actions(self):
+        self.start()
+        fallbacks, restored = [], []
+        self.market.fileDialogFallbackRequested.connect(fallbacks.append)
+        self.market.restoreChosen.connect(restored.append)
+        normal = QProcess.ExitStatus.NormalExit
+
+        # The kdialog child is pinned to the KDE platform theme with the
+        # per-theme XDG_CONFIG_HOME (the portal theme must not leak in).
+        _FakeProcess.instances.clear()
+        with patch.dict(os.environ, {"QT_QPA_PLATFORMTHEME": "xdgdesktopportal"}):
+            proc = self._begin_pick("export")
+        self.assertEqual(proc.environment_dict()["QT_QPA_PLATFORMTHEME"], "kde")
+        proc.emit_finished(1, normal)  # cancel, release the guard
+
+        cases = (
+            ("export", b"/tmp/picked-backup\n",
+             ("export", Path("/tmp/picked-backup.json"))),
+            ("export_exceptions", b"/tmp/picked-exceptions.json\n",
+             ("export_exceptions", Path("/tmp/picked-exceptions.json"))),
+            ("exceptions_import", b"/tmp/picked-exceptions.json\n",
+             ("import_exceptions", Path("/tmp/picked-exceptions.json"), None)),
+            ("csv", b"/tmp/picked.csv\n", ("csv", Path("/tmp/picked.csv"))),
+        )
+        with patch.object(self.market, "_job", return_value=True) as job:
+            for action, stdout, expected in cases:
+                with self.subTest(action=action):
+                    _FakeProcess.instances.clear()
+                    proc = self._begin_pick(action)
+                    self.assertIsNotNone(proc)
+                    self.assertTrue(proc.started)
+                    self.assertEqual(proc.program(), "kdialog")
+                    joined = " ".join(proc.arguments())
+                    flag = ("--getsavefilename" if action in
+                            ("export", "export_exceptions")
+                            else "--getopenfilename")
+                    self.assertIn(flag, joined)
+                    child_env = proc.environment_dict()
+                    self.assertTrue(child_env["XDG_CONFIG_HOME"]
+                                    .endswith("fishao-config-test"))
+                    self.assertEqual(child_env["QT_QPA_PLATFORMTHEME"], "kde")
+                    self.assertNotIn("KDE_COLOR_SCHEME_PATH", child_env)
+                    proc.stdout = stdout
+                    proc.emit_finished(0, normal)
+                    self.assertIsNone(self.market._file_dialog_process)
+                    job.assert_any_call(*expected)
+            self.assertEqual(fallbacks, [])
+            self.assertEqual(restored, [])
+            # Restore goes through the signal (QML confirm dialog), not _job.
+            _FakeProcess.instances.clear()
+            proc = self._begin_pick("restore")
+            proc.stdout = b"/tmp/picked-backup.json\n"
+            proc.emit_finished(0, normal)
+            self.assertEqual(restored, ["file:///tmp/picked-backup.json"])
+            job_actions = [call[0][0] for call in job.call_args_list]
+            self.assertNotIn("restore", job_actions)
+            self.assertEqual(fallbacks, [])
+
+    def test_pick_file_cancel_is_silent(self):
+        fallbacks = []
+        self.market.fileDialogFallbackRequested.connect(fallbacks.append)
+        _FakeProcess.instances.clear()
+        proc = self._begin_pick("export")
+        proc.stdout = b""
+        with patch.object(self.market, "_job", return_value=True) as job:
+            proc.emit_finished(1, QProcess.ExitStatus.NormalExit)
+        job.assert_not_called()
+        self.assertEqual(fallbacks, [])
+        self.assertIsNone(self.market._file_dialog_process)
+        self.assertTrue(proc.deleted)
+
+    def test_pick_file_spawn_failure_falls_back_once(self):
+        fallbacks = []
+        self.market.fileDialogFallbackRequested.connect(fallbacks.append)
+        _FakeProcess.instances.clear()
+        proc = self._begin_pick("csv")
+        with patch.object(self.market, "_job", return_value=True) as job:
+            proc.emit_error(QProcess.ProcessError.FailedToStart)
+            self.assertEqual(fallbacks, ["csv"])
+            self.assertIsNone(self.market._file_dialog_process)
+            # A late finished() must neither dispatch nor fall back again.
+            proc.stdout = b"/tmp/picked.csv\n"
+            proc.emit_finished(0, QProcess.ExitStatus.NormalExit)
+        job.assert_not_called()
+        self.assertEqual(fallbacks, ["csv"])
+
+    def test_pick_file_crash_falls_back_without_dispatch(self):
+        fallbacks, restored = [], []
+        self.market.fileDialogFallbackRequested.connect(fallbacks.append)
+        self.market.restoreChosen.connect(restored.append)
+        _FakeProcess.instances.clear()
+        proc = self._begin_pick("restore")
+        proc.stdout = b"/tmp/picked-backup.json\n"
+        with patch.object(self.market, "_job", return_value=True) as job:
+            proc.emit_finished(139, QProcess.ExitStatus.CrashExit)
+        job.assert_not_called()
+        self.assertEqual(fallbacks, ["restore"])
+        self.assertEqual(restored, [])
+
+    def test_pick_file_failed_to_start_deletes_process_once(self):
+        fallbacks = []
+        self.market.fileDialogFallbackRequested.connect(fallbacks.append)
+        _FakeProcess.instances.clear()
+        proc = self._begin_pick("csv")
+        deletes = []
+        original_delete = proc.deleteLater
+
+        def counting_delete():
+            deletes.append(1)
+            original_delete()
+
+        proc.deleteLater = counting_delete
+        proc.emit_error(QProcess.ProcessError.FailedToStart)
+        # FailedToStart is not followed by finished(); the process must
+        # still be released for deletion (no leaked child QProcess).
+        self.assertEqual(deletes, [1])
+        self.assertTrue(proc.deleted)
+        self.assertEqual(fallbacks, ["csv"])
+        self.assertIsNone(self.market._file_dialog_process)
+        # A late finished() must not delete (or fall back) a second time.
+        proc.stdout = b"/tmp/picked.csv\n"
+        with patch.object(self.market, "_job", return_value=True) as job:
+            proc.emit_finished(0, QProcess.ExitStatus.NormalExit)
+        job.assert_not_called()
+        self.assertEqual(deletes, [1])
+        self.assertEqual(fallbacks, ["csv"])
+
+    def test_pick_file_shutdown_discards_in_flight_dialog(self):
+        variants = (
+            ("normal", 0, QProcess.ExitStatus.NormalExit),
+            ("crash", 2, QProcess.ExitStatus.CrashExit),
+        )
+        for name, code, status in variants:
+            with self.subTest(variant=name):
+                market = Market(self.database, self.classic)
+                self.addCleanup(market.shutdown)
+                fallbacks, restored = [], []
+                market.fileDialogFallbackRequested.connect(fallbacks.append)
+                market.restoreChosen.connect(restored.append)
+                _FakeProcess.instances.clear()
+                config_dir = self.base / "fishao-config-test"
+                with patch("fishao_market.ui.kde_dialog.is_available",
+                           return_value=True), \
+                        patch("fishao_market.ui.kde_dialog.write_theme_config_dir",
+                              return_value=config_dir), \
+                        patch("fishao_market.ui.controller.QProcess", _FakeProcess):
+                    market.pickFile("restore")
+                proc = _FakeProcess.instances[-1]
+                proc.stdout = b"/tmp/picked-backup.json\n"
+                with patch.object(market, "_job", return_value=True) as job:
+                    market.shutdown()
+                    self.assertTrue(proc.killed)
+                    self.assertTrue(proc.deleted)
+                    self.assertIsNone(market._file_dialog_process)
+                    # A late finished()/error after shutdown must neither
+                    # fall back nor dispatch the picked file.
+                    proc.emit_finished(code, status)
+                    proc.emit_error(QProcess.ProcessError.FailedToStart)
+                job.assert_not_called()
+                self.assertEqual(fallbacks, [])
+                self.assertEqual(restored, [])
+
+    def test_pick_file_remembers_last_directory(self):
+        self.assertIsNone(self.market._last_dialog_dir)
+        _FakeProcess.instances.clear()
+        proc = self._begin_pick("export")
+        self.assertTrue(any(str(Path.home()) in arg for arg in proc.arguments()))
+        with patch.object(self.market, "_job", return_value=True) as job:
+            proc.stdout = b"/tmp/fishao-picked/my-backup.json\n"
+            proc.emit_finished(0, QProcess.ExitStatus.NormalExit)
+        job.assert_called_once_with("export", Path("/tmp/fishao-picked/my-backup.json"))
+        self.assertEqual(self.market._last_dialog_dir, Path("/tmp/fishao-picked"))
+        _FakeProcess.instances.clear()
+        proc2 = self._begin_pick("csv")
+        self.assertIn("/tmp/fishao-picked", proc2.arguments())
+        proc2.emit_finished(1, QProcess.ExitStatus.NormalExit)
+
+    def test_pick_file_double_open_guard(self):
+        fallbacks = []
+        self.market.fileDialogFallbackRequested.connect(fallbacks.append)
+        _FakeProcess.instances.clear()
+        first = self._begin_pick("export")
+        self.market.pickFile("csv")  # ignored while the first picker runs
+        self.assertEqual(_FakeProcess.instances, [first])
+        self.assertEqual(fallbacks, [])
+        self.assertIs(self.market._file_dialog_process, first)
+        first.emit_finished(1, QProcess.ExitStatus.NormalExit)
+        second = self._begin_pick("csv")
+        self.assertEqual(_FakeProcess.instances, [first, second])
+        second.emit_finished(1, QProcess.ExitStatus.NormalExit)
+
+    def test_pick_file_theme_config_failure_falls_back(self):
+        fallbacks = []
+        self.market.fileDialogFallbackRequested.connect(fallbacks.append)
+        _FakeProcess.instances.clear()
+        with patch("fishao_market.ui.kde_dialog.is_available", return_value=True), \
+                patch("fishao_market.ui.kde_dialog.write_theme_config_dir",
+                      side_effect=OSError("disk full")), \
+                patch("fishao_market.ui.controller.QProcess", _FakeProcess):
+            self.market.pickFile("export")
+        self.assertEqual(fallbacks, ["export"])
+        self.assertEqual(_FakeProcess.instances, [])
+
+    def test_file_dialog_fallbacks_and_restore_chosen_qml_offscreen(self):
+        from PySide6.QtCore import QMetaObject
+
+        self.start()
+        engine = QQmlApplicationEngine()
+        problems = []
+        engine.warnings.connect(
+            lambda warnings: problems.extend(w.toString() for w in warnings))
+        engine.rootContext().setContextProperty("market", self.market)
+        qml = Path(__file__).parent.parent / "fishao_market" / "ui" / "qml" / "main.qml"
+        engine.load(QUrl.fromLocalFile(str(qml)))
+        try:
+            self.assertTrue(engine.rootObjects(), problems)
+            root = engine.rootObjects()[0]
+            names = ("exportDialog", "exceptionsExportDialog",
+                     "exceptionsImportDialog", "restoreDialog", "csvDialog",
+                     "confirmRestore")
+            dialogs = {name: root.findChild(QObject, name) for name in names}
+            for name, dialog in dialogs.items():
+                self.assertIsNotNone(dialog, name)
+
+            # Unavailable kdialog: pickFile falls back to the QML dialogs.
+            with patch("fishao_market.ui.kde_dialog.is_available",
+                       return_value=False):
+                self.market.pickFile("csv")
+                APP.processEvents()
+                self.assertTrue(dialogs["csvDialog"].property("visible"), problems)
+                QMetaObject.invokeMethod(dialogs["csvDialog"], "close")
+                APP.processEvents()
+                self.market.pickFile("restore")
+                APP.processEvents()
+                self.assertTrue(dialogs["restoreDialog"].property("visible"),
+                                problems)
+                QMetaObject.invokeMethod(dialogs["restoreDialog"], "close")
+                APP.processEvents()
+
+            # The native-picker restore path lands in the confirm dialog.
+            self.market.restoreChosen.emit("file:///tmp/fishao-backup.json")
+            APP.processEvents()
+            self.assertEqual(dialogs["restoreDialog"].property("chosen"),
+                             QUrl("file:///tmp/fishao-backup.json"))
+            self.assertTrue(dialogs["confirmRestore"].property("visible"), problems)
+            QMetaObject.invokeMethod(dialogs["confirmRestore"], "close")
+            APP.processEvents()
             self.assertEqual(problems, [])
         finally:
             engine.deleteLater()

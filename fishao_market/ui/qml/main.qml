@@ -137,6 +137,22 @@ ApplicationWindow {
             exceptionImportConflictDialog.conflictCount = count
             exceptionImportConflictDialog.open()
         }
+        function onFileDialogFallbackRequested(action) {
+            if (action === "export")
+                exportDialog.open()
+            else if (action === "export_exceptions")
+                exceptionsExportDialog.open()
+            else if (action === "exceptions_import")
+                exceptionsImportDialog.open()
+            else if (action === "restore")
+                restoreDialog.open()
+            else if (action === "csv")
+                csvDialog.open()
+        }
+        function onRestoreChosen(url) {
+            restoreDialog.chosen = url
+            confirmRestore.open()
+        }
     }
 
     header: Rectangle {
@@ -224,7 +240,7 @@ ApplicationWindow {
                     onTriggered: importChoice.open()
                 }
                 MenuSeparator {}
-                MenuItem { text: window.w.tracker_csv; onTriggered: csvDialog.open() }
+                MenuItem { text: window.w.tracker_csv; onTriggered: window.ctrl.pickFile("csv") }
                 MenuItem {
                     objectName: "trackerOpen"
                     text: window.w.tracker_open
@@ -375,6 +391,7 @@ ApplicationWindow {
 
     FileDialog {
         id: exportDialog
+        objectName: "exportDialog"
         fileMode: FileDialog.SaveFile
         defaultSuffix: ".json"
         nameFilters: [window.w.backups + " (*.json)"]
@@ -397,6 +414,7 @@ ApplicationWindow {
     }
     FileDialog {
         id: restoreDialog
+        objectName: "restoreDialog"
         fileMode: FileDialog.OpenFile
         nameFilters: [window.w.backups + " (*.json)"]
         property url chosen: ""
@@ -404,6 +422,7 @@ ApplicationWindow {
     }
     FileDialog {
         id: csvDialog
+        objectName: "csvDialog"
         fileMode: FileDialog.OpenFile
         nameFilters: [window.w.tracker_csv_type + " (*.csv)"]
         onAccepted: window.ctrl.fileAction("csv", selectedFile)
@@ -441,7 +460,7 @@ ApplicationWindow {
                 primary: true
                 onClicked: {
                     exportChoice.close()
-                    exportDialog.open()
+                    window.ctrl.pickFile("export")
                 }
             }
             Label {
@@ -458,7 +477,7 @@ ApplicationWindow {
                 text: window.w.export_choice_exceptions
                 onClicked: {
                     exportChoice.close()
-                    exceptionsExportDialog.open()
+                    window.ctrl.pickFile("export_exceptions")
                 }
             }
             RowLayout {
@@ -504,7 +523,7 @@ ApplicationWindow {
                 primary: true
                 onClicked: {
                     importChoice.close()
-                    restoreDialog.open()
+                    window.ctrl.pickFile("restore")
                 }
             }
             Label {
@@ -521,7 +540,7 @@ ApplicationWindow {
                 text: window.w.import_choice_exceptions
                 onClicked: {
                     importChoice.close()
-                    exceptionsImportDialog.open()
+                    window.ctrl.pickFile("exceptions_import")
                 }
             }
             RowLayout {
@@ -537,6 +556,7 @@ ApplicationWindow {
 
     Dialog {
         id: confirmRestore
+        objectName: "confirmRestore"
         title: window.w.restore_title
         modal: true
         width: 400

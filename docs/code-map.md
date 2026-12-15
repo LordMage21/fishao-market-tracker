@@ -23,8 +23,9 @@ main.py
 | Oblast | Soubor | Klíčové symboly |
 |---|---|---|
 | Vstupní bod aplikace | [main.py](../main.py) | `main` |
-| Start, cesty, `--check`, logování | [ui/app.py](../fishao_market/ui/app.py) | `main`, `_paths`, `_engine`, `_check`, `_StartupLog` |
-| Stav UI a API pro QML | [ui/controller.py](../fishao_market/ui/controller.py) | `Market`, `_receive`, `_job`, `fileAction`, `importExceptions`, `resolveExceptionImport` |
+| Start, cesty, `--check`, logování | [ui/app.py](../fishao_market/ui/app.py) | `main`, `_paths`, `_prefer_portal_file_dialogs`, `_engine`, `_check`, `_StartupLog` |
+| Stav UI a API pro QML | [ui/controller.py](../fishao_market/ui/controller.py) | `Market`, `_receive`, `_job`, `pickFile`, `fileDialogFallbackRequested`, `restoreChosen`, `fileAction`, `importExceptions`, `resolveExceptionImport` |
+| Nativní KDE souborový dialog | [ui/kde_dialog.py](../fishao_market/ui/kde_dialog.py) | `is_kde_session`, `is_available`, `THEME_PALETTES`, `render_colors`, `write_theme_colors_file`, `write_theme_config_dir`, `build_command`, `build_child_env`, `normalize_selected_path` |
 | Fronty, start a datové úlohy | [ui/jobs.py](../fishao_market/ui/jobs.py) | `prepare`, `refresh`, `run_job`, `tracker`, `sync_catalog`, `load_history` |
 | SQLite schéma a migrace | [store.py](../fishao_market/store.py) | `SCHEMA`, `TABLES`, `Store._upgrade`, `Store._replace` |
 | Zálohy a validace | [store.py](../fishao_market/store.py) | `read_backup`, `validate_backup`, `Store.export`, `Store.restore` |
@@ -50,7 +51,8 @@ main.py
 | Údržba přibalených dat | [scripts/capture_seed.py](../scripts/capture_seed.py), [scripts/capture_meta.py](../scripts/capture_meta.py), [scripts/validate_exceptions.py](../scripts/validate_exceptions.py) | `main`, `fetch`, `load_exception_file` |
 | Testy store a zdrojů | [tests/test_market.py](../tests/test_market.py) | `StoreTests`, `SourceTests` |
 | Testy odhadu | [tests/test_estimate.py](../tests/test_estimate.py) | `EstimateTests` |
-| Headless UI testy | [tests/test_ui.py](../tests/test_ui.py) | `UiTests` |
+| Headless UI testy | [tests/test_ui.py](../tests/test_ui.py) | `UiTests`, `PortalFileDialogPreferenceTests` |
+| Testy KDE dialog adaptéru | [tests/test_kde_dialog.py](../tests/test_kde_dialog.py) | `KdeSessionTests`, `KdeDialogCommandTests`, `KdeThemeRenderTests` (bez PySide6) |
 | Testy HUDu | [tests/test_shop.py](../tests/test_shop.py) | testy detekce, OCR, layoutu a adaptérů |
 
 ## Typické změny
