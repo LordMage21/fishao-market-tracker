@@ -75,13 +75,16 @@ def _diagnose(log, market, engine, app):
 
 
 def _make_app(argv):
-    from PySide6.QtGui import QGuiApplication
+    from PySide6.QtGui import QGuiApplication, QIcon
     from PySide6.QtQuickControls2 import QQuickStyle
 
     QQuickStyle.setStyle("Fusion")  # the native style ignores custom backgrounds
     app = QGuiApplication([argv[0] if argv else "FishaoMarket"])
     app.setApplicationName("FISHAO Market")
     app.setOrganizationName("FishaoMarket")
+    icon_path = Path(__file__).with_name("assets") / "app-icon.png"
+    if icon_path.is_file():
+        app.setWindowIcon(QIcon(str(icon_path)))
     if sys.platform.startswith("linux"):
         app.setDesktopFileName("net.fishao.Market")
     return app

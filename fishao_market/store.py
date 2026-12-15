@@ -35,6 +35,14 @@ FISH_BAIT_EXTRA_KEY = "fish_bait_extra"
 ESTIMATE_EXCEPTIONS_KEY = "estimate_exceptions"
 RARITY_PRICE_START = "2026-12-01"  # First market day with within-rarity pricing.
 RARITY_PRICE_KEY = "rarity_prices_v1"
+THEMES = ("deep_ocean", "dark_wood", "alpine_lake")
+DEFAULT_THEME = "alpine_lake"
+HUD_STYLES = ("inline_pills", "corner_gauge", "floating_tabs", "side_panel")
+DEFAULT_HUD_STYLE = "side_panel"
+DEFAULT_HUD_OPACITY = 100
+MIN_HUD_OPACITY = 30
+MAX_HUD_OPACITY = 100
+DEFAULT_HUD_AUTO_ARM = False
 
 TABLES = {
     "catalog": ("id", "name_cs", "name_en"),
@@ -264,6 +272,19 @@ def validate_backup(data: dict) -> None:
     if not isinstance(settings, dict) or any(
         not isinstance(value, str) for value in settings.values()
     ) or settings.get("language", "cs") not in ("cs", "en"):
+        raise StoreError("Invalid settings.")
+    if settings.get("theme") and settings["theme"] not in THEMES:
+        raise StoreError("Invalid settings.")
+    if settings.get("hud_style") and settings["hud_style"] not in HUD_STYLES:
+        raise StoreError("Invalid settings.")
+    if "hud_opacity" in settings:
+        try:
+            opacity = int(settings["hud_opacity"])
+        except (TypeError, ValueError) as exc:
+            raise StoreError("Invalid settings.") from exc
+        if str(opacity) != settings["hud_opacity"] or not MIN_HUD_OPACITY <= opacity <= MAX_HUD_OPACITY:
+            raise StoreError("Invalid settings.")
+    if "hud_auto_arm" in settings and settings["hud_auto_arm"] not in ("0", "1"):
         raise StoreError("Invalid settings.")
     if settings.get("market_start"):
         iso_day(settings["market_start"])
@@ -500,6 +521,47 @@ class Store:
             raise StoreError("Unknown language.")
         with self.connection:
             self._set("language", value)
+
+    def set_theme(self, theme: str) -> str:
+        if theme not in THEMES:
+            raise StoreError(f"Unsupported theme: {theme}.")
+        with self.connection:
+            self._set("theme", theme)
+        return theme
+
+    def set_hud_style(self, style: str) -> str:
+        if style not in HUD_STYLES:
+            raise StoreError(f"Unsupported HUD style: {style}.")
+        with self.connection:
+            self._set("hud_style", style)
+        return style
+
+    def hud_opacity(self) -> int:
+        raw = self.setting("hud_opacity", "")
+        try:
+            value = int(raw)
+        except (TypeError, ValueError):
+            return DEFAULT_HUD_OPACITY
+        if str(value) != raw or not MIN_HUD_OPACITY <= value <= MAX_HUD_OPACITY:
+            return DEFAULT_HUD_OPACITY
+        return value
+
+    def set_hud_opacity(self, opacity: int) -> int:
+        if type(opacity) is not int or not MIN_HUD_OPACITY <= opacity <= MAX_HUD_OPACITY:
+            raise StoreError(f"Unsupported HUD opacity: {opacity!r}.")
+        with self.connection:
+            self._set("hud_opacity", str(opacity))
+        return opacity
+
+    def hud_auto_arm(self) -> bool:
+        return self.setting("hud_auto_arm", "1" if DEFAULT_HUD_AUTO_ARM else "0") == "1"
+
+    def set_hud_auto_arm(self, enabled: bool) -> bool:
+        if type(enabled) is not bool:
+            raise StoreError(f"Unsupported HUD auto-arm value: {enabled!r}.")
+        with self.connection:
+            self._set("hud_auto_arm", "1" if enabled else "0")
+        return enabled
 
     def custom_estimate_config(self):
         raw = self.setting(CUSTOM_ESTIMATE_KEY)

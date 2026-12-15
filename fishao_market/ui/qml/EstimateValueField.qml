@@ -2,21 +2,21 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-ColumnLayout {
+RowLayout {
     id: root
     property bool inherited: true
-    property string title: ""
     property string value: ""
     property string resetValue: ""
     property string defaultValue: ""
     property string suffix: ""
     property bool list: false
+    property var words: ({})
     signal changed()
 
     readonly property bool canReset: !sameValue(value, defaultValue)
     readonly property string defaultText: defaultValue.length
-        ? defaultValue : market.words.exception_none
-    readonly property string resetLabel: market.words.exception_default.replace(
+        ? defaultValue : (words.exception_none || "žádné")
+    readonly property string resetLabel: (words.exception_default || "Výchozí {value}").replace(
         "{value}", defaultText + suffix)
 
     spacing: 4
@@ -64,7 +64,7 @@ ColumnLayout {
     function reset() {
         value = defaultValue
         field.text = defaultValue
-        if (defaultValue === resetValue) {
+        if (sameValue(defaultValue, resetValue)) {
             inherited = true
             field.color = Theme.muted
         } else {
@@ -90,48 +90,42 @@ ColumnLayout {
         return field.text
     }
 
-    Label {
+    TextField {
+        id: field
+        objectName: root.objectName.length ? root.objectName + "Input" : ""
         Layout.fillWidth: true
-        text: root.title
-        color: Theme.muted
-        font.pixelSize: 13
-        elide: Text.ElideRight
-    }
-    RowLayout {
-        Layout.fillWidth: true
-        spacing: 4
-
-        TextField {
-            id: field
-            objectName: root.objectName.length ? root.objectName + "Input" : ""
-            Layout.fillWidth: true
-            implicitHeight: 36
-            font.pixelSize: 14
-            selectByMouse: true
-            onTextEdited: {
-                root.inherited = root.sameValue(text, root.resetValue)
-                root.value = text
-                field.color = root.inherited ? Theme.muted : Theme.ink
-                root.changed()
-            }
+        implicitHeight: 36
+        font.pixelSize: 14
+        selectByMouse: true
+        onTextEdited: {
+            root.inherited = root.sameValue(text, root.resetValue)
+            root.value = text
+            field.color = root.inherited ? Theme.muted : Theme.ink
+            root.changed()
         }
-        ToolButton {
-            id: resetButton
-            implicitWidth: 32
-            implicitHeight: 32
-            text: "\u21BA"
-            font.pixelSize: 16
-            enabled: root.canReset
-            ToolTip.visible: hovered
-            ToolTip.text: root.resetLabel
-            onClicked: root.reset()
-            background: Rectangle {
-                radius: width / 2
-                color: !resetButton.enabled ? "transparent"
-                     : resetButton.hovered ? Theme.mint : Theme.paper
-                border.color: resetButton.enabled ? Theme.teal : Theme.line
-                border.width: 1
-            }
+        background: Rectangle {
+            color: Theme.inputBg
+            radius: 7
+            border.color: field.activeFocus ? Theme.accent : Theme.inputBorder
+            border.width: field.activeFocus ? 2 : 1
+        }
+    }
+    ToolButton {
+        id: resetButton
+        implicitWidth: 32
+        implicitHeight: 32
+        text: "\u21BA"
+        font.pixelSize: 16
+        enabled: root.canReset
+        ToolTip.visible: hovered
+        ToolTip.text: root.resetLabel
+        onClicked: root.reset()
+        background: Rectangle {
+            radius: width / 2
+            color: !resetButton.enabled ? "transparent"
+                 : resetButton.hovered ? Theme.mint : Theme.paper
+            border.color: resetButton.enabled ? Theme.accent : Theme.line
+            border.width: 1
         }
     }
 }

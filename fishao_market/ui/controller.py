@@ -12,7 +12,10 @@ from ..estimate import (
     load_factors, load_meta, normalize_config, normalize_exception, shiny_estimate,
 )
 from ..shop.service import ShopHudService
-from ..store import MAX_PRICE, FishHistory, market_day, normalize
+from ..store import (
+    DEFAULT_HUD_AUTO_ARM, DEFAULT_HUD_OPACITY, DEFAULT_HUD_STYLE, DEFAULT_THEME, HUD_STYLES,
+    MAX_HUD_OPACITY, MAX_PRICE, MIN_HUD_OPACITY, THEMES, FishHistory, market_day, normalize,
+)
 from . import jobs
 from .catalog import Catalog
 from .history import History
@@ -33,6 +36,10 @@ EXCEPTION_FIELDS = (
 class Market(QObject):
     stateChanged = Signal()
     languageChanged = Signal()
+    themeChanged = Signal()
+    hudStyleChanged = Signal()
+    hudOpacityChanged = Signal()
+    hudAutoArmChanged = Signal()
     selectionChanged = Signal()
     detailChanged = Signal()
     detailClosed = Signal()
@@ -68,6 +75,11 @@ class Market(QObject):
         self._custom = default_config()
         self._rows = [], []
         self._lang, self._words = "cs", strings("cs")
+        self._theme = DEFAULT_THEME
+        self._hud_style = DEFAULT_HUD_STYLE
+        self._hud_opacity = DEFAULT_HUD_OPACITY
+        self._hud_auto_arm = DEFAULT_HUD_AUTO_ARM
+        self._auto_arm_applied = False
         self._busy, self._ready, self._error = "startup", False, False
         self._messages, self._dates = [], ("", "")
         self._selected = self._detail = -1
@@ -84,12 +96,25 @@ class Market(QObject):
         self._cooldown_timer.setInterval(250)
         self._cooldown_timer.timeout.connect(self._tick_cooldowns)
         self._delivered.connect(self._receive, Qt.ConnectionType.QueuedConnection)
+        # Propagate HUD capture-reset availability changes to QML.
+        try:
+            self._shop_hud.stateChanged.connect(lambda: self.stateChanged.emit())
+        except Exception:
+            pass
 
     catalog = Property(QObject, lambda self: self._list, constant=True)
     history = Property(QObject, lambda self: self._history, constant=True)
     shopHud = Property(QObject, lambda self: self._shop_hud, constant=True)
     words = Property("QVariantMap", lambda self: self._words, notify=languageChanged)
     language = Property(str, lambda self: self._lang, notify=languageChanged)
+    themeName = Property(str, lambda self: self._theme, notify=themeChanged)
+    hudStyle = Property(str, lambda self: self._hud_style, notify=hudStyleChanged)
+    hudOpacity = Property(int, lambda self: self._hud_opacity, notify=hudOpacityChanged)
+    hudAutoArm = Property(bool, lambda self: self._hud_auto_arm, notify=hudAutoArmChanged)
+    captureResetAvailable = Property(
+        bool, lambda self: bool(getattr(self._shop_hud, "captureResetAvailable", False)),
+        notify=stateChanged,
+    )
     ready = Property(bool, lambda self: self._ready, notify=stateChanged)
     busy = Property(bool, lambda self: bool(self._busy), notify=stateChanged)
     failed = Property(bool, lambda self: self._error, notify=stateChanged)
@@ -407,8 +432,10 @@ class Market(QObject):
             row = next((item for item in self._rows[self._detail_variant]
                         if item.id == self._detail), None)
         change = row.change if row else None
+        tone = self._tone(row.today, row.previous) if row else ""
+        arrow = "▲ " if tone == "up" else "▼ " if tone == "down" else ""
         return {
-            "todayText": price(row.today if row else None, self._lang),
+            "todayText": arrow + price(row.today if row else None, self._lang),
             "todayTone": self._tone(row.today, row.previous) if row else "",
             "changeText": percent(change, self._lang),
             "changeTone": self._tone(round(change, 1) if change is not None else None, 0),
@@ -540,6 +567,79 @@ class Market(QObject):
         self.detailChanged.emit()
         self.stateChanged.emit()
         self._submit(self._writer, ("setting",), jobs.run_job, self.path, "language", (lang,))
+
+    @Slot(str)
+    def setTheme(self, theme):
+        if theme not in THEMES or theme == self._theme:
+            return
+        self._theme = theme
+        self.themeChanged.emit()
+        self._submit(self._writer, ("setting",), jobs.run_job, self.path, "theme", (theme,))
+
+    @Slot(str)
+    def setHudStyle(self, style):
+        if style not in HUD_STYLES or style == self._hud_style:
+            return
+        self._hud_style = style
+        set_fn = getattr(self._shop_hud, "set_hud_style", None)
+        if callable(set_fn):
+            set_fn(style)
+        self.hudStyleChanged.emit()
+        self._submit(self._writer, ("setting",), jobs.run_job, self.path, "hud_style", (style,))
+
+    @staticmethod
+    def _clamp_hud_opacity(opacity):
+        try:
+            value = int(opacity)
+        except (TypeError, ValueError):
+            return DEFAULT_HUD_OPACITY
+        return max(MIN_HUD_OPACITY, min(MAX_HUD_OPACITY, value))
+
+    def _apply_hud_opacity_live(self, value):
+        set_fn = getattr(self._shop_hud, "set_hud_opacity", None)
+        if callable(set_fn):
+            try:
+                set_fn(value)
+            except Exception:
+                pass
+
+    @Slot(int)
+    def previewHudOpacity(self, opacity):
+        value = self._clamp_hud_opacity(opacity)
+        if value != self._hud_opacity:
+            self._hud_opacity = value
+            self.hudOpacityChanged.emit()
+        self._apply_hud_opacity_live(value)
+
+    @Slot(int)
+    def setHudOpacity(self, opacity):
+        value = self._clamp_hud_opacity(opacity)
+        changed = value != self._hud_opacity
+        self._hud_opacity = value
+        self._apply_hud_opacity_live(value)
+        if changed:
+            self.hudOpacityChanged.emit()
+        self._submit(self._writer, ("setting",), jobs.run_job, self.path, "hud_opacity", (value,))
+
+    @Slot(bool)
+    def setHudAutoArm(self, enabled):
+        value = bool(enabled)
+        if value != self._hud_auto_arm:
+            self._hud_auto_arm = value
+            self.hudAutoArmChanged.emit()
+        self._submit(self._writer, ("setting",), jobs.run_job, self.path, "hud_auto_arm", (value,))
+
+    @Slot(result=bool)
+    def resetCaptureSelection(self):
+        fn = getattr(self._shop_hud, "resetCaptureSelection", None)
+        if not callable(fn):
+            return False
+        try:
+            result = bool(fn())
+        except Exception:
+            return False
+        self.stateChanged.emit()
+        return result
 
     @Slot(int)
     def setVariant(self, shiny):
@@ -753,6 +853,41 @@ class Market(QObject):
                 self._read()
             elif self._detail >= 0:
                 self.closeDetail()
+        theme = getattr(result, "theme", "")
+        if theme and theme in THEMES and theme != self._theme:
+            self._theme = theme
+            self.themeChanged.emit()
+        hud_style = getattr(result, "hud_style", "")
+        if hud_style and hud_style in HUD_STYLES:
+            set_fn = getattr(self._shop_hud, "set_hud_style", None)
+            if callable(set_fn):
+                set_fn(hud_style)
+            if hud_style != self._hud_style:
+                self._hud_style = hud_style
+                self.hudStyleChanged.emit()
+        hud_opacity = getattr(result, "hud_opacity", None)
+        if hud_opacity is not None:
+            value = self._clamp_hud_opacity(hud_opacity)
+            if value != self._hud_opacity:
+                self._hud_opacity = value
+                self.hudOpacityChanged.emit()
+            self._apply_hud_opacity_live(value)
+        hud_auto_arm = getattr(result, "hud_auto_arm", None)
+        if hud_auto_arm is not None and bool(hud_auto_arm) != self._hud_auto_arm:
+            self._hud_auto_arm = bool(hud_auto_arm)
+            self.hudAutoArmChanged.emit()
+        elif hud_auto_arm is not None:
+            self._hud_auto_arm = bool(hud_auto_arm)
+        if not self._auto_arm_applied and self._hud_auto_arm:
+            self._auto_arm_applied = True
+            set_enabled = getattr(self._shop_hud, "setEnabled", None)
+            if callable(set_enabled):
+                try:
+                    set_enabled(True)
+                except Exception:
+                    pass
+        else:
+            self._auto_arm_applied = True
         if self._rows[0]:
             self._shop_hud.update_catalog_data(
                 self._rows[0], self._rows[1], self._lang, self._words, self._meta,
