@@ -67,10 +67,38 @@ python3 -m unittest discover -s tests
 | [test_timeline.py](../tests/test_timeline.py) | Vzorkování grafu. |
 | [test_shop.py](../tests/test_shop.py) | Detekce obchodu, OCR/párování, layout HUDu, renderer, stavový automat zkratky a mockované platformní adaptéry. |
 | [test_ui.py](../tests/test_ui.py) | Qt Quick v režimu `offscreen`; bez PySide6 se přeskočí. |
+| [test_typing.py](../tests/test_typing.py) | Anotace všech Python souborů, `Any`, modulové/class proměnné a QML `Qt boundary:` výjimky. |
 
 Testy nikdy nesmí volat skutečné weby. Síť se mockuje přes
 `patch("fishao_market.sources._get", ...)` nebo přes patch konkrétní `fetch_*`
 funkce.
+
+## Typová kontrola
+
+Produkční kód se kontroluje přes `mypy`; konfigurace je v
+[pyproject.toml](../pyproject.toml). Testy a skripty hlídá
+[test_typing.py](../tests/test_typing.py), protože plný `mypy` na PySide6
+testovacích dvojnících produkuje mnoho falešných poplachů.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m mypy
+.\.venv\Scripts\python.exe -m unittest tests.test_typing
+```
+
+Na Linuxu:
+
+```sh
+.venv/bin/python -m pip install -r requirements-dev.txt
+.venv/bin/python -m mypy
+.venv/bin/python -m unittest tests.test_typing
+```
+
+Pravidla pro QML: `property var` je povolen jen pro `QVariantMap`,
+JavaScriptový objekt, polymorfní `QObject` nebo `modelData` delegáta. Každý
+takový řádek musí mít na stejném nebo předchozím řádku komentář
+`// Qt boundary: <důvod>`. `test_typing.py` to ověřuje společně s anotacemi
+všech funkcí a modulových proměnných.
 
 ## Systémové výjimky
 

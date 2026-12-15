@@ -1,41 +1,55 @@
 """Disk and network work for the desktop UI. Connections belong to the calling worker."""
 
+from __future__ import annotations
+
 import os
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Literal, cast
 
 from .. import sources
 from ..store import (
     DEFAULT_HUD_AUTO_ARM, DEFAULT_HUD_OPACITY, DEFAULT_HUD_STYLE, DEFAULT_THEME, HUD_STYLES,
-    THEMES, Fish, Store, StoreError, market_day,
+    THEMES, Fish, FishHistory, Store, StoreError, market_day,
+)
+from ..types import (
+    EstimateConfig, ExceptionMap, FishBaits, FishFactors, FishMeta, Language, Message,
 )
 
 
 @dataclass
 class Result:
-    messages: list = field(default_factory=list)
+    """Everything one background job hands back to the UI thread."""
+
+    messages: list[Message] = field(default_factory=list)
     failed: bool = False
     rows: tuple[list[Fish], list[Fish]] | None = None
-    language: str = ""
+    language: Language | Literal[""] = ""
     theme: str = ""
     hud_style: str = ""
     hud_opacity: int = DEFAULT_HUD_OPACITY
     hud_auto_arm: bool = DEFAULT_HUD_AUTO_ARM
     wiki: str = ""
     tracker: str = ""
-    custom_config: dict | None = None
-    meta: dict | None = None
-    factors: dict | None = None
-    baits: dict | None = None
-    exceptions: dict | None = None
+    custom_config: EstimateConfig | None = None
+    meta: FishMeta | None = None
+    factors: FishFactors | None = None
+    baits: FishBaits | None = None
+    exceptions: ExceptionMap | None = None
     exception_conflicts: tuple[int, ...] | None = None
 
-    def note(self, key, **values):
+    def note(self, key: str, **values: object) -> None:
+        """Append one localized status line for the UI thread to render."""
         self.messages.append((key, values))
+
+
+def _job_path(value: object) -> Path:
+    """The controller always dispatches local paths as ``Path`` objects."""
+    return Path(cast("str | Path", value))
 
 
 def prepare(path: Path, classic: Path) -> Result:
@@ -62,7 +76,8 @@ def prepare(path: Path, classic: Path) -> Result:
         return refresh(store, Result(), language=True)
 
 
-def refresh(store, result, *, language=False):
+def refresh(store: Store, result: Result, *, language: bool = False) -> Result:
+    """Reload every catalog value the UI shows from the local database."""
     today = market_day().isoformat()
     result.rows = store.summaries(0, today), store.summaries(1, today)
     result.wiki = store.last_wiki_day() or ""
@@ -73,7 +88,8 @@ def refresh(store, result, *, language=False):
     result.baits = store.fish_baits()
     result.exceptions = store.estimate_exceptions()
     if language:
-        result.language = store.setting("language", "cs")
+        # Stored settings are written through the validated UI slots.
+        result.language = cast(Language, store.setting("language", "cs"))
         theme_val = store.setting("theme", DEFAULT_THEME)
         result.theme = theme_val if theme_val in THEMES else DEFAULT_THEME
         style_val = store.setting("hud_style", DEFAULT_HUD_STYLE)
@@ -83,38 +99,41 @@ def refresh(store, result, *, language=False):
     return result
 
 
-def tracker(store, result, history_enabled=True, estimates_enabled=True):
+def tracker(
+    store: Store, result: Result, history_enabled: bool = True, estimates_enabled: bool = True,
+) -> None:
+    """Fetch the Tracker archive and/or its estimates without cross-contamination."""
     # Independent results: losing the archive must not discard new estimates, or vice versa.
     ids, months = store.ids(), store.tracker_archived_months()
     optional = store.catalog_added_ids() & ids
     success = False
     with ThreadPoolExecutor(max_workers=2) as network:
-        history = (
+        history_future: Future[sources.TrackerHistory] | None = (
             network.submit(sources.fetch_tracker_history, ids, months)
             if history_enabled else None
         )
-        estimates = (
+        estimates_future: Future[sources.Estimates] | None = (
             network.submit(sources.fetch_estimates, ids, optional)
             if estimates_enabled else None
         )
-        if history is not None:
+        if history_future is not None:
             try:
-                snapshot = history.result()
-                report = store.add_tracker_history(snapshot)
-                result.note("tracker_history_done", count=report.added,
-                            conflicts=report.conflicts + snapshot.ambiguous,
-                            unknown=snapshot.unknown)
-                if snapshot.interruption:
+                archive = history_future.result()
+                tracker_report = store.add_tracker_history(archive)
+                result.note("tracker_history_done", count=tracker_report.added,
+                            conflicts=tracker_report.conflicts + archive.ambiguous,
+                            unknown=archive.unknown)
+                if archive.interruption:
                     result.note("tracker_history_partial")
-                    if getattr(snapshot.interruption, "status", None) == 429:
+                    if getattr(archive.interruption, "status", None) == 429:
                         result.note("tracker_history_quota")
                 success = True
             except Exception as exc:
                 result.note("tracker_history_quota" if getattr(exc, "status", None) == 429
                             else "tracker_history_failed")
-        if estimates is not None:
+        if estimates_future is not None:
             try:
-                store.set_estimates(estimates.result())
+                store.set_estimates(estimates_future.result())
                 result.note("tracker_estimates_done")
                 success = True
             except Exception:
@@ -122,7 +141,10 @@ def tracker(store, result, history_enabled=True, estimates_enabled=True):
     result.failed = not success
 
 
-def sync_catalog(store, result, add_new=True, update_existing=False):
+def sync_catalog(
+    store: Store, result: Result, add_new: bool = True, update_existing: bool = False,
+) -> None:
+    """Add or update catalog entries from the versioned wiki assets."""
     if not add_new and not update_existing:
         result.note("sync_none")
         result.failed = True
@@ -138,16 +160,16 @@ def sync_catalog(store, result, add_new=True, update_existing=False):
         return
     known = store.ids()
     new_ids = sorted(set(names) - known) if add_new else []
-    update_ids = (set(names) & known) if update_existing else set()
+    update_ids: set[int] = (set(names) & known) if update_existing else set()
     if add_new and not new_ids:
         result.note("sync_empty")
     if new_ids:
         rows = [(fish_id, names[fish_id][0], names[fish_id][1]) for fish_id in new_ids]
-        new_meta = {fish_id: meta[fish_id] for fish_id in new_ids}
-        new_factors = {fish_id: factors[fish_id] for fish_id in new_ids if fish_id in factors}
-        new_baits = {fish_id: baits[fish_id] for fish_id in new_ids if fish_id in baits}
+        new_meta: FishMeta = {fish_id: meta[fish_id] for fish_id in new_ids}
+        new_factors: FishFactors = {fish_id: factors[fish_id] for fish_id in new_ids if fish_id in factors}
+        new_baits: FishBaits = {fish_id: baits[fish_id] for fish_id in new_ids if fish_id in baits}
         today = datetime.now(UTC).date()
-        snapshot = None
+        snapshot: sources.MarketSnapshot | None = None
         added_day = today
         if store.has_wiki_day(today.isoformat()):
             try:
@@ -178,23 +200,26 @@ def sync_catalog(store, result, add_new=True, update_existing=False):
             result.failed = True
 
 
-def run_job(path: Path, action: str, args: tuple) -> Result:
+def run_job(path: Path, action: str, args: tuple[object, ...]) -> Result:
+    """Open the database once, run one controller job and collect its result."""
     result = Result()
     with closing(Store(path)) as store:
+        # ``args`` is positional so the controller can submit any slot payload;
+        # the casts document the shape each action expects.
         if action == "language":
-            store.set_language(args[0])
+            store.set_language(cast(str, args[0]))
             return result
         if action == "theme":
-            store.set_theme(args[0])
+            store.set_theme(cast(str, args[0]))
             return result
         if action == "hud_style":
-            store.set_hud_style(args[0])
+            store.set_hud_style(cast(str, args[0]))
             return result
         if action == "hud_opacity":
-            store.set_hud_opacity(args[0])
+            store.set_hud_opacity(cast(int, args[0]))
             return result
         if action == "hud_auto_arm":
-            store.set_hud_auto_arm(args[0])
+            store.set_hud_auto_arm(cast(bool, args[0]))
             return result
         if action == "custom_estimate":
             if args and args[0] is not None:
@@ -205,49 +230,52 @@ def run_job(path: Path, action: str, args: tuple) -> Result:
                 result.note("custom_reset")
             return result
         if action == "exception_save":
-            result.exceptions = store.set_estimate_exception(args[0], args[1])
+            result.exceptions = store.set_estimate_exception(cast(int, args[0]), args[1])
             result.note("exception_saved")
             return refresh(store, result)
         if action == "exception_delete":
-            result.exceptions = store.delete_estimate_exception(args[0])
+            result.exceptions = store.delete_estimate_exception(cast(int, args[0]))
             result.note("exception_deleted")
             return refresh(store, result)
         if action == "sync_catalog":
             add_new, update_existing = args if args else (True, False)
-            sync_catalog(store, result, add_new, update_existing)
+            sync_catalog(store, result, bool(add_new), bool(update_existing))
             return refresh(store, result)
         if action == "export":
-            store.export(Path(args[0]))
-            result.note("export_done", name=Path(args[0]).name)
+            target = _job_path(args[0])
+            store.export(target)
+            result.note("export_done", name=target.name)
             return result
         if action == "export_exceptions":
-            store.export_exceptions(Path(args[0]))
-            result.note("exception_export_done", name=Path(args[0]).name)
+            target = _job_path(args[0])
+            store.export_exceptions(target)
+            result.note("exception_export_done", name=target.name)
             return result
         if action == "import_exceptions":
-            path, overwrite = args
-            report = store.import_exceptions(Path(path), overwrite)
-            result.exception_conflicts = report.conflicts if not report.applied else None
-            if not report.applied:
-                result.note("exception_import_conflict", count=len(report.conflicts))
+            source, overwrite = args
+            import_report = store.import_exceptions(_job_path(source), cast("bool | None", overwrite))
+            result.exception_conflicts = import_report.conflicts if not import_report.applied else None
+            if not import_report.applied:
+                result.note("exception_import_conflict", count=len(import_report.conflicts))
                 return result
             result.exceptions = store.estimate_exceptions()
             result.note(
                 "exception_import_done",
-                added=report.added,
-                replaced=report.replaced,
-                kept=report.kept,
-                unknown=report.unknown,
+                added=import_report.added,
+                replaced=import_report.replaced,
+                kept=import_report.kept,
+                unknown=import_report.unknown,
             )
             return refresh(store, result)
         if action == "restore":
-            store.restore(Path(args[0]))
+            store.restore(_job_path(args[0]))
             result.note("restore_done")
         elif action == "csv":
-            snapshot = sources.read_tracker_csv(Path(args[0]), store.ids())
-            report = store.add_tracker_history(snapshot)
-            result.note("tracker_history_done", count=report.added, conflicts=report.conflicts + snapshot.ambiguous,
-                        unknown=snapshot.unknown)
+            csv_snapshot = sources.read_tracker_csv(_job_path(args[0]), store.ids())
+            csv_report = store.add_tracker_history(csv_snapshot)
+            result.note("tracker_history_done", count=csv_report.added,
+                        conflicts=csv_report.conflicts + csv_snapshot.ambiguous,
+                        unknown=csv_snapshot.unknown)
         elif action == "wiki":
             today = datetime.now(UTC).date()
             if today.weekday() == 6:
@@ -255,29 +283,29 @@ def run_job(path: Path, action: str, args: tuple) -> Result:
                 return result
             had_day = store.has_wiki_day(today.isoformat())
             try:
-                snapshot = sources.fetch_market(store.ids())
+                market_snapshot = sources.fetch_market(store.ids())
             except sources.CatalogChanged:
                 result.note("wiki_catalog_changed")
                 return result
             except sources.MarketClosed:
                 result.note("wiki_closed")
                 return result
-            store.add_market(snapshot)
+            store.add_market(market_snapshot)
             result.note("wiki_updated" if had_day else "wiki_done",
-                        day=snapshot.day, count=len(snapshot.prices))
+                        day=market_snapshot.day, count=len(market_snapshot.prices))
         elif action == "tracker":
             history, estimates = args if args else (True, True)
-            tracker(store, result, history, estimates)
+            tracker(store, result, bool(history), bool(estimates))
         elif action == "manual":
             fish, day, shiny, amount, replace = args
-            existing = store.observation(fish, day, shiny)
+            existing = store.observation(cast(int, fish), cast(str, day), cast(int, shiny))
             if existing and existing[1] == "wiki":
                 result.note("manual_exists")
                 return result
             if existing and not replace:
                 result.note("manual_replace", price=existing[0])
                 return result
-            if not store.add_manual(fish, day, shiny, amount):
+            if not store.add_manual(cast(int, fish), cast(str, day), cast(int, shiny), cast(int, amount)):
                 result.note("manual_exists")
                 return result
             result.note("manual_done")
@@ -286,6 +314,7 @@ def run_job(path: Path, action: str, args: tuple) -> Result:
         return refresh(store, result, language=action == "restore")
 
 
-def load_history(path, fish_id, shiny):
+def load_history(path: Path, fish_id: int, shiny: int) -> FishHistory:
+    """Read one fish's chart history without locking the main database."""
     with closing(Store(path, read_only=True)) as store:
         return store.fish_history(fish_id, shiny)

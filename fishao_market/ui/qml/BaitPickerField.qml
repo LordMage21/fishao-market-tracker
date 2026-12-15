@@ -5,10 +5,14 @@ import QtQuick.Layouts
 RowLayout {
     id: root
     property bool inherited: true
-    property var selectedKeys: []
-    property var resetKeys: []
-    property var defaultKeys: []
+    // The component only assigns arrays produced by keyList(), so Qt copies
+    // them element-wise into list<string> without changing the JS flow.
+    property list<string> selectedKeys: []
+    property list<string> resetKeys: []
+    property list<string> defaultKeys: []
+    // Qt boundary: QVariantList of {key, label} maps supplied by Market.baitOptions.
     property var options: []
+    // Qt boundary: QVariantMap of localized strings (Market.words).
     property var words: ({})
     signal changed()
     signal pickerRequested()

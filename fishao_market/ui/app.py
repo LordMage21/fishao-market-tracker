@@ -1,13 +1,25 @@
 """Entry point for the FISHAO Market desktop app."""
 
+from __future__ import annotations
+
 import os
 import sys
 import threading
 import traceback
 from pathlib import Path
+from types import TracebackType
+from typing import TYPE_CHECKING, TextIO, TypedDict
+
+if TYPE_CHECKING:
+    from PySide6.QtCore import QMessageLogContext, QtMsgType
+    from PySide6.QtGui import QGuiApplication
+    from PySide6.QtQml import QQmlApplicationEngine, QQmlError
+
+    from .controller import Market
 
 
-def _paths():
+def _paths() -> tuple[Path, Path]:
+    """Return the live and legacy database paths, handover included."""
     from contextlib import closing
     import sqlite3
 
@@ -31,32 +43,33 @@ def _paths():
 class _StartupLog:
     """Optional file log for launch problems: set FISHAO_LOG=<path>."""
 
-    def __init__(self, path):
-        self.handle = open(path, "a", encoding="utf-8", buffering=1)
+    def __init__(self, path: str | Path) -> None:
+        self.handle: TextIO = open(path, "a", encoding="utf-8", buffering=1)
         from PySide6.QtCore import qInstallMessageHandler
 
         qInstallMessageHandler(self._qt_message)
         sys.excepthook = self._exception
         threading.excepthook = self._thread_exception
 
-    def __call__(self, *parts):
+    def __call__(self, *parts: object) -> None:
         self.handle.write(" ".join(str(part) for part in parts) + "\n")
 
-    def _qt_message(self, mode, context, message):
+    def _qt_message(self, mode: QtMsgType, context: QMessageLogContext, message: str) -> None:
         self("qt:", mode, context.category or "", message)
 
-    def _exception(self, kind, value, tb):
+    def _exception(self, kind: type[BaseException], value: BaseException, tb: TracebackType | None) -> None:
         self("PYTHON EXCEPTION:", "".join(traceback.format_exception(kind, value, tb)))
 
-    def _thread_exception(self, args):
+    def _thread_exception(self, args: threading.ExceptHookArgs) -> None:
         self("THREAD EXCEPTION:", "".join(traceback.format_exception(
             args.exc_type, args.exc_value, args.exc_traceback)))
 
 
-def _diagnose(log, market, engine, app):
+def _diagnose(log: _StartupLog, market: Market, engine: QQmlApplicationEngine, app: QGuiApplication) -> None:
+    """Log engine, window and market state shortly after startup."""
     from PySide6.QtCore import QTimer
 
-    def snapshot(label):
+    def snapshot(label: str) -> None:
         from PySide6.QtGui import QGuiApplication
 
         try:
@@ -74,7 +87,8 @@ def _diagnose(log, market, engine, app):
     QTimer.singleShot(2000, lambda: snapshot("at 2s"))
 
 
-def _make_app(argv):
+def _make_app(argv: list[str]) -> QGuiApplication:
+    """Create the shared Qt application with its identity and icon."""
     from PySide6.QtGui import QGuiApplication, QIcon
     from PySide6.QtQuickControls2 import QQuickStyle
 
@@ -90,21 +104,74 @@ def _make_app(argv):
     return app
 
 
-def _engine(market):
+# Register once; a second call is a no-op because Qt warns about duplicates.
+_QML_TYPES_REGISTERED: bool = False
+
+
+def register_qml_types() -> None:
+    """Expose the UI controllers to QML as the ``FishaoMarket`` 1.0 module.
+
+    These objects are supplied by Python (the root context property or a
+    property on ``Market``), so QML must not create its own instances.
+    """
+    global _QML_TYPES_REGISTERED
+    if _QML_TYPES_REGISTERED:
+        return
+    from PySide6.QtCore import QObject
+    from PySide6.QtQml import qmlRegisterUncreatableType
+
+    from ..shop.service import ShopHudService
+    from .catalog import Catalog
+    from .controller import Market
+    from .history import History
+
+    types: tuple[tuple[type[QObject], str], ...] = (
+        (Market, "Market"),
+        (Catalog, "Catalog"),
+        (History, "History"),
+        (ShopHudService, "ShopHudService"),
+    )
+    for type_obj, name in types:
+        qmlRegisterUncreatableType(
+            type_obj,
+            "FishaoMarket",
+            1,
+            0,
+            name,  # type: ignore[arg-type]  # PySide6 stubs say bytes; runtime wants str.
+            "Provided by the FISHAO Market Python application.",  # type: ignore[arg-type]
+        )
+    _QML_TYPES_REGISTERED = True
+
+
+def _engine(market: Market) -> QQmlApplicationEngine | None:
+    """Register the QML types, load the main window and return its engine."""
     from PySide6.QtCore import QUrl
     from PySide6.QtQml import QQmlApplicationEngine
 
+    register_qml_types()
     engine = QQmlApplicationEngine()
     engine.rootContext().setContextProperty("market", market)
+    # ``QQmlApplicationEngine.warnings`` is a signal; collect the load errors
+    # before loading so a broken QML file can be reported.
+    warnings: list[QQmlError] = []
+    engine.warnings.connect(warnings.extend)
     engine.load(QUrl.fromLocalFile(str(Path(__file__).with_name("qml") / "main.qml")))
     if not engine.rootObjects():
-        for error in engine.warnings():
-            print(error.toString(), file=sys.stderr)
+        for warning in warnings:
+            print(warning.toString(), file=sys.stderr)
         return None
     return engine
 
 
-def _check():
+class _CheckOutcome(TypedDict):
+    """Result of the headless ``--check`` run: exit code plus the failure."""
+
+    code: int
+    error: BaseException | None
+
+
+def _check() -> int:
+    """Run the headless smoke check used by packaging and CI."""
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from tempfile import TemporaryDirectory
 
@@ -113,7 +180,7 @@ def _check():
     from .controller import Market
 
     app = _make_app(sys.argv)
-    outcome = {"code": 1, "error": None}
+    outcome: _CheckOutcome = {"code": 1, "error": None}
     with TemporaryDirectory() as folder:
         base = Path(folder)
         market = Market(base / "fishao.sqlite3", base / "market.sqlite3")
@@ -123,13 +190,13 @@ def _check():
         root = engine.rootObjects()[0]
         market.start()
 
-        def finish(error=None):
+        def finish(error: BaseException | None = None) -> None:
             outcome["error"] = error
             outcome["code"] = 0 if error is None else 1
             market.shutdown()
             app.quit()
 
-        def pump():
+        def pump() -> None:
             try:
                 app.processEvents()
                 if not market.ready:
@@ -153,7 +220,7 @@ def _check():
             except Exception as exc:
                 finish(exc)
 
-        def pump2():
+        def pump2() -> None:
             try:
                 app.processEvents()
                 if market.historyLoading:
@@ -198,16 +265,18 @@ def _check():
 
         QTimer.singleShot(0, pump)
         app.exec()
-    if outcome["error"] is not None:
-        raise outcome["error"]
+    error = outcome["error"]
+    if error is not None:
+        raise error
     return outcome["code"]
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
+    """Start the desktop app, or run ``--check`` when requested."""
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv == ["--check"]:
         return _check()
-    log = None
+    log: _StartupLog | None = None
     if os.environ.get("FISHAO_LOG"):
         try:
             log = _StartupLog(os.environ["FISHAO_LOG"])

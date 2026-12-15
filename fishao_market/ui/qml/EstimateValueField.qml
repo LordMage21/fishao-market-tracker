@@ -9,6 +9,7 @@ RowLayout {
     property string resetValue: ""
     property string defaultValue: ""
     property string suffix: ""
+    // Qt boundary: QVariantMap of localized strings (Market.words).
     property var words: ({})
     signal changed()
 

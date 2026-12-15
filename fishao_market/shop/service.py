@@ -6,16 +6,19 @@ import os
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol, TypedDict, cast
 
 from PySide6.QtCore import QObject, Property, QTimer, Qt, Signal, Slot
 
 from ..store import Fish
+from ..types import EstimateConfig, HudRowDict, ImageArray, Language
 from .analyzer import HudRow, build_hud_rows
 from .detector import (
+    DetectedRow,
     Rect,
     ShopGeometry,
     detect_shop_geometry,
@@ -32,8 +35,6 @@ from .detector import (
     title_grid,
 )
 
-if TYPE_CHECKING:
-    import numpy as np
 from .layout import (
     HUD_STYLES,
     HUD_STYLE_CORNER_GAUGE,
@@ -45,9 +46,58 @@ from .layout import (
 )
 from .ocr import FishMatcher, OcrEngine, RapidOcrEngine, RecognizedRow, RowOcrCache, extract_rows_with_ocr
 from .platform import create_capture_backend
-from .platform.base import CaptureBackend, CapturedFrame
+from .platform.base import CaptureBackend, CapturedFrame, PushCaptureBackend
 from .platform.hotkey import DEFAULT_HOTKEY, HotkeyBackend, create_hotkey_backend
 from .renderer import render_hud_image
+
+if TYPE_CHECKING:
+    import numpy as np
+    from numpy.typing import NDArray
+
+    class _WaylandOverlay(Protocol):
+        """Local view of the optional Wayland layer-shell overlay contract."""
+
+        @property
+        def available(self) -> bool: ...
+
+        @property
+        def last_error(self) -> str: ...
+
+        @property
+        def last_surface_created_at(self) -> float: ...
+
+        def connect(self) -> bool: ...
+
+        def show_argb(
+            self,
+            argb_bytes: bytes,
+            x: int,
+            y: int,
+            width: int,
+            height: int,
+            monitor_x: int | None = None,
+            monitor_y: int | None = None,
+        ) -> bool: ...
+
+        def hide(self) -> None: ...
+
+        def close(self) -> None: ...
+
+        def destroy_surface(self) -> None: ...
+
+    class _NativeWindow(Protocol):
+        """Native Qt window members used for Windows capture exclusion."""
+
+        def winId(self) -> int: ...
+
+        def isVisible(self) -> bool: ...
+
+
+class _FrameMeta(TypedDict, total=False):
+    """Physical origin metadata of the last frame, kept for live style switches."""
+
+    monitor_phys_origin: tuple[int, int] | None
+    monitor_name: str
 
 
 def physical_to_logical(
@@ -167,80 +217,82 @@ class ShopHudService(QObject):
     _hotkeyError = Signal(str)
     _frameArrived = Signal(int)
 
-    ACTIVE_POLL_MS = 16
-    POLL_MS = 100
-    PAUSED_POLL_MS = 250
-    PUSH_WATCHDOG_MS = 500
-    CLEAN_SETTLE_MS = 60
-    CLEAN_MAX_SETTLE_MS = 250
-    CLEAN_WATERMARK_TIMEOUT_S = 2.0
-    TOPMOST_HEARTBEAT_S = 0.5
-    CLOSE_DEBOUNCE = 2
-    WAYLAND_MAP_ANIMATION_GRACE_S = 0.40
-    ERROR_BACKOFF_MS = 5000
-    ERROR_BACKOFF_MAX_MS = 30000
+    ACTIVE_POLL_MS: int = 16
+    POLL_MS: int = 100
+    PAUSED_POLL_MS: int = 250
+    PUSH_WATCHDOG_MS: int = 500
+    CLEAN_SETTLE_MS: int = 60
+    CLEAN_MAX_SETTLE_MS: int = 250
+    CLEAN_WATERMARK_TIMEOUT_S: float = 2.0
+    TOPMOST_HEARTBEAT_S: float = 0.5
+    CLOSE_DEBOUNCE: int = 2
+    WAYLAND_MAP_ANIMATION_GRACE_S: float = 0.40
+    ERROR_BACKOFF_MS: int = 5000
+    ERROR_BACKOFF_MAX_MS: int = 30000
 
     def __init__(
         self,
-        parent=None,
+        parent: QObject | None = None,
         *,
         data_dir: Path | None = None,
         capture_backend: CaptureBackend | None = None,
         ocr_engine: OcrEngine | None = None,
-        wayland_overlay=None,
+        wayland_overlay: object | None = None,
         hotkey_backend: HotkeyBackend | None = None,
-    ):
+    ) -> None:
         super().__init__(parent)
-        self._data_dir = data_dir
-        self._capture = capture_backend
-        self._capture_custom = capture_backend is not None
+        self._data_dir: Path | None = data_dir
+        self._capture: CaptureBackend | None = capture_backend
+        self._capture_custom: bool = capture_backend is not None
         self._ocr: OcrEngine = ocr_engine if ocr_engine is not None else RapidOcrEngine()
-        self._wayland_overlay = wayland_overlay
-        self._wayland_probed = wayland_overlay is not None
+        self._wayland_overlay: _WaylandOverlay | None = cast(
+            "_WaylandOverlay | None", wayland_overlay
+        )
+        self._wayland_probed: bool = wayland_overlay is not None
         self._hotkey: HotkeyBackend = (
             hotkey_backend if hotkey_backend is not None else create_hotkey_backend()
         )
-        self._hotkey_text = getattr(self._hotkey, "text", DEFAULT_HOTKEY)
+        self._hotkey_text: str = getattr(self._hotkey, "text", DEFAULT_HOTKEY)
 
         self._normal_rows: dict[int, Fish] = {}
         self._shiny_rows: dict[int, Fish] = {}
         self._matcher: FishMatcher | None = None
         self._meta: dict[int, tuple[int, int]] = {}
         self._factors: dict[int, float] = {}
-        self._custom_config: dict | None = None
-        self._lang = "cs"
+        self._custom_config: EstimateConfig | None = None
+        self._lang: Language = "cs"
         self._words: dict[str, str] = {}
 
-        self._enabled = False
-        self._scanning = False
-        self._awaiting_capture = False
-        self._game_running = False
-        self._shop_open = False
-        self._error = ""
-        self._error_backoff_ms = 0
-        self._last_worker_error = ""
-        self._last_wayland_error = ""
-        self._status_key = "hud_off"
+        self._enabled: bool = False
+        self._scanning: bool = False
+        self._awaiting_capture: bool = False
+        self._game_running: bool = False
+        self._shop_open: bool = False
+        self._error: str = ""
+        self._error_backoff_ms: int = 0
+        self._last_worker_error: str = ""
+        self._last_wayland_error: str = ""
+        self._status_key: str = "hud_off"
 
         self._hud_rect = Rect(0, 0, 380, 190)
         self._hud_style: str = HUD_STYLE_SIDE_PANEL
         self._worker_hud_style: str = HUD_STYLE_SIDE_PANEL
         self._last_geom: ShopGeometry | None = None
         self._last_frame_origin: tuple[int, int] | None = None
-        self._last_frame_meta: dict = {}
+        self._last_frame_meta: _FrameMeta = {}
         self._overlay_present_in_capture: bool = False
         self._wayland_overlay_present: bool = False
         self._wayland_just_painted: bool = False
         self._clean_capture_pending: bool = False
         self._overlay_suppressed: bool = False
         self._hud_opacity: int = 100
-        self._last_wayland_present_key = None
+        self._last_wayland_present_key: tuple[object, ...] | None = None
         self._last_topmost_at: float = 0.0
         self._last_change_at: float = 0.0
-        self._last_presentation_key = None
+        self._last_presentation_key: tuple[object, ...] | None = None
         self._qml_has_thumbnails: bool = False
         self._push_capable: bool = False
-        self._wake_lock = threading.Lock()
+        self._wake_lock: threading.Lock = threading.Lock()
         self._wake_signalled: bool = False
         self._wake_pending: bool = False
         self._last_arrival_at: float = 0.0
@@ -252,48 +304,49 @@ class ShopHudService(QObject):
         self._last_recognized: list[RecognizedRow] = []
         self._visible_row_count: int = 0
         self._hud_rows: list[HudRow] = []
-        self._qml_rows: list[dict] = []
-        self._hud_window: QObject | None = None
+        self._qml_rows: list[HudRowDict] = []
+        self._hud_window: object | None = None
         self._win_affinity_hwnd: int = 0
         self._win_affinity_applied: bool = False
         self._win_capture_excluded: bool = False
         self._win_click_through_applied: bool = False
         self._win_affinity_retries: int = 0
         self._win_affinity_warned_hwnd: int | None = None
+        self._native_attach_retries: int = 0
 
         # Worker-thread state (guarded by single-thread executor).
-        self._worker_ocr_cache = RowOcrCache()
+        self._worker_ocr_cache: RowOcrCache = RowOcrCache()
         self._worker_epoch: int = 0
         self._worker_seen_epoch: int = 0
-        self._worker_open = False
-        self._worker_miss_streak = 0
-        self._worker_last_hash = b""
+        self._worker_open: bool = False
+        self._worker_miss_streak: int = 0
+        self._worker_last_hash: bytes = b""
         self._worker_last_geom: ShopGeometry | None = None
-        self._worker_last_rgb: np.ndarray | None = None
+        self._worker_last_rgb: ImageArray | None = None
         self._worker_last_origin: tuple[int, int, float] | None = None
         self._worker_last_recognized: tuple[RecognizedRow, ...] = ()
         self._worker_last_row_count: int = 0
-        self._worker_closed_grid: np.ndarray | None = None
-        self._worker_open_list_grid: np.ndarray | None = None
-        self._worker_open_title_grid: np.ndarray | None = None
+        self._worker_closed_grid: NDArray[np.uint8] | None = None
+        self._worker_open_list_grid: NDArray[np.uint8] | None = None
+        self._worker_open_title_grid: NDArray[np.uint8] | None = None
         self._worker_open_signature: bytes = b""
-        self._worker_open_edges: tuple[np.ndarray, ...] = ()
+        self._worker_open_edges: tuple[NDArray[np.uint8], ...] = ()
         self._worker_last_seq: int = 0
         self._worker_clean_after_seq: int = 0
         self._worker_last_had_thumbnails: bool = False
         self._worker_overlay_present: bool = False
-        self._worker_last_rows: tuple = ()
+        self._worker_last_rows: tuple[DetectedRow, ...] = ()
         self._worker_open_style: str = ""
         self._worker_last_rgb_had_overlay: bool = False
-        self._worker_last_clean_rgb: np.ndarray | None = None
+        self._worker_last_clean_rgb: ImageArray | None = None
         self._wayland_map_seen_at: float = 0.0
         self._worker_map_grace_until: float = 0.0
         self._debug_last_game_state: tuple[bool, bool, bool] | None = None
-        self._worker_busy = False
-        self._closed = False
-        self._executor = ThreadPoolExecutor(1, thread_name_prefix="shop-hud")
+        self._worker_busy: bool = False
+        self._closed: bool = False
+        self._executor: ThreadPoolExecutor = ThreadPoolExecutor(1, thread_name_prefix="shop-hud")
 
-        self._timer = QTimer(self)
+        self._timer: QTimer = QTimer(self)
         self._timer.setInterval(self.POLL_MS)
         self._timer.timeout.connect(self._poll)
 
@@ -318,8 +371,16 @@ class ShopHudService(QObject):
     hudY = Property(int, lambda self: self._hud_rect.y, notify=geometryChanged)
     hudWidth = Property(int, lambda self: self._hud_rect.width, notify=geometryChanged)
     hudHeight = Property(int, lambda self: self._hud_rect.height, notify=geometryChanged)
-    rows = Property("QVariantList", lambda self: self._qml_rows, notify=rowsChanged)
-    headers = Property("QVariantMap", lambda self: self._headers_map(), notify=stateChanged)
+    rows = Property(
+        "QVariantList",  # type: ignore[arg-type]  # Qt boundary: QVariantList has no Python type
+        lambda self: self._qml_rows,
+        notify=rowsChanged,
+    )
+    headers = Property(
+        "QVariantMap",  # type: ignore[arg-type]  # Qt boundary: QVariantMap has no Python type
+        lambda self: self._headers_map(),
+        notify=stateChanged,
+    )
     hudStyle = Property(
         str,
         lambda self: self._hud_style,
@@ -433,7 +494,9 @@ class ShopHudService(QObject):
         support = getattr(type(capture), "has_saved_selection_support", None)
         if callable(support):
             try:
-                return bool(capture.has_saved_selection_support())
+                return bool(
+                    cast(PushCaptureBackend, capture).has_saved_selection_support()
+                )
             except Exception:
                 return False
         return True
@@ -452,7 +515,9 @@ class ShopHudService(QObject):
         capture = self._capture
         if capture is not None and callable(getattr(capture, "clear_saved_selection", None)):
             try:
-                result = bool(capture.clear_saved_selection())
+                result = bool(
+                    cast(PushCaptureBackend, capture).clear_saved_selection()
+                )
             except Exception:
                 result = False
         if result:
@@ -483,7 +548,7 @@ class ShopHudService(QObject):
         return self._status_text()
 
     @staticmethod
-    def _supports_push(capture) -> bool:
+    def _supports_push(capture: object) -> bool:
         if capture is None:
             return False
         cls = type(capture)
@@ -495,7 +560,7 @@ class ShopHudService(QObject):
         streaming_fn = getattr(cls, "is_push_streaming", None)
         if callable(streaming_fn):
             try:
-                return bool(capture.is_push_streaming())
+                return bool(cast(PushCaptureBackend, capture).is_push_streaming())
             except Exception:
                 return False
         return True
@@ -518,7 +583,7 @@ class ShopHudService(QObject):
         seq = 0
         try:
             if self._capture is not None:
-                seq = int(self._capture.latest_seq())
+                seq = int(cast(PushCaptureBackend, self._capture).latest_seq())
         except Exception:
             seq = 0
         self._frameArrived.emit(seq)
@@ -554,7 +619,7 @@ class ShopHudService(QObject):
             return
         self._poll()
 
-    def _desired_poll_ms(self, outcome=None) -> int:
+    def _desired_poll_ms(self, outcome: _TickOutcome | None = None) -> int:
         if self._push_capable:
             return self.PUSH_WATCHDOG_MS
         if self._shop_open or (outcome is not None and getattr(outcome, "shop_open", False)):
@@ -641,27 +706,27 @@ class ShopHudService(QObject):
         words: dict[str, str],
         meta: dict[int, tuple[int, int]] | None = None,
         factors: dict[int, float] | None = None,
-        custom_config: dict | None = None,
+        custom_config: EstimateConfig | None = None,
     ) -> None:
         """Keep the HUD synchronized with Market's catalog, prices and language."""
         self._normal_rows = {f.id: f for f in normal_rows}
         self._shiny_rows = {f.id: f for f in shiny_rows}
         self._matcher = FishMatcher(normal_rows) if normal_rows else None
-        self._lang = lang
+        self._lang = cast(Language, lang)
         self._words = dict(words)
         if meta is not None:
             self._meta = dict(meta)
         if factors is not None:
             self._factors = dict(factors)
         if custom_config is not None:
-            self._custom_config = dict(custom_config)
+            self._custom_config = cast(EstimateConfig, dict(custom_config))
 
         if self._shop_open and self._last_recognized:
             self._rebuild_rows()
         self.stateChanged.emit()
 
     def set_language(self, lang: str, words: dict[str, str]) -> None:
-        self._lang = lang
+        self._lang = cast(Language, lang)
         self._words = dict(words)
         if self._shop_open and self._last_recognized:
             self._rebuild_rows()
@@ -734,7 +799,9 @@ class ShopHudService(QObject):
         self._push_capable = self._supports_push(self._capture)
         if self._push_capable:
             try:
-                self._capture.set_frame_callback(self._signal_frame_arrival)
+                cast(PushCaptureBackend, self._capture).set_frame_callback(
+                    self._signal_frame_arrival
+                )
             except Exception:
                 self._push_capable = False
         try:
@@ -750,14 +817,14 @@ class ShopHudService(QObject):
             self.stateChanged.emit()
 
     @staticmethod
-    def _safe_release_worker_resources(release_fn) -> None:
+    def _safe_release_worker_resources(release_fn: Callable[[], None]) -> None:
         try:
             release_fn()
         except Exception:
             pass
 
     @staticmethod
-    def _is_window_visible(window) -> bool:
+    def _is_window_visible(window: object) -> bool:
         is_vis = getattr(window, "isVisible", None)
         if callable(is_vis):
             try:
@@ -770,7 +837,7 @@ class ShopHudService(QObject):
         capture = self._capture
         if capture is not None and self._supports_push(capture):
             try:
-                capture.set_frame_callback(None)
+                cast(PushCaptureBackend, capture).set_frame_callback(None)
             except Exception:
                 pass
         self._push_capable = False
@@ -814,7 +881,7 @@ class ShopHudService(QObject):
             self.stateChanged.emit()
 
     @staticmethod
-    def _apply_win_capture_exclusion(win_platform, win_id: int) -> tuple[bool, bool]:
+    def _apply_win_capture_exclusion(win_platform: object, win_id: int) -> tuple[bool, bool]:
         """Return ``(affinity_applied, truly_excluded)`` for ``win_id``.
 
         Uses ``exclude_from_capture_mode`` when available and not overridden by a
@@ -830,7 +897,7 @@ class ShopHudService(QObject):
             and getattr(exclude_fn, "__module__", "") == getattr(win_platform, "__name__", "")
         )
         try:
-            if use_mode:
+            if use_mode and callable(mode_fn):
                 mode = mode_fn(win_id)
                 if mode == "excluded":
                     return True, True
@@ -849,7 +916,7 @@ class ShopHudService(QObject):
         if not self._is_window_visible(self._hud_window):
             return
         try:
-            win_id = int(self._hud_window.winId())
+            win_id = int(cast("_NativeWindow", self._hud_window).winId())
         except (AttributeError, RuntimeError, TypeError, ValueError):
             return
         if not win_id:
@@ -879,13 +946,13 @@ class ShopHudService(QObject):
         self._last_topmost_at = time.monotonic()
 
     @Slot(QObject)
-    def attachNativeWindow(self, window) -> None:
+    def attachNativeWindow(self, window: QObject | None) -> None:
         """Hide the QML HUD from captures so the detector never sees itself."""
         if sys.platform != "win32" or window is None or self._closed:
             return
         self._hud_window = window
         try:
-            win_id = int(window.winId())
+            win_id = int(cast("_NativeWindow", window).winId())
         except (AttributeError, RuntimeError, TypeError, ValueError):
             win_id = 0
         if not win_id:
@@ -966,7 +1033,7 @@ class ShopHudService(QObject):
 
             overlay = WaylandLayerShellOverlay()
             if overlay.connect():
-                self._wayland_overlay = overlay
+                self._wayland_overlay = cast("_WaylandOverlay", overlay)
             else:
                 overlay.close()
         except Exception:
@@ -1038,9 +1105,9 @@ class ShopHudService(QObject):
 
     def _cache_closed_frame(
         self,
-        rgb: np.ndarray | None,
+        rgb: ImageArray | None,
         origin: tuple[int, int, float],
-        fgrid: np.ndarray | None = None,
+        fgrid: NDArray[np.uint8] | None = None,
         seq: int = 0,
     ) -> None:
         if seq:
@@ -1061,10 +1128,10 @@ class ShopHudService(QObject):
 
     def _cache_open_frame(
         self,
-        rgb: np.ndarray,
+        rgb: ImageArray,
         geom: ShopGeometry,
         origin: tuple[int, int, float],
-        ignore_rects=None,
+        ignore_rects: list[Rect] | None = None,
         seq: int = 0,
     ) -> None:
         if seq:
@@ -1119,12 +1186,13 @@ class ShopHudService(QObject):
             self.stateChanged.emit()
 
     def _poll(self) -> None:
-        if not self._enabled or not self._scanning or self._closed or self._capture is None:
+        capture = self._capture
+        if not self._enabled or not self._scanning or self._closed or capture is None:
             return
         if self._worker_busy:
             self._wake_pending = True
             return
-        if not self._capture.is_ready():
+        if not capture.is_ready():
             return
         if self._should_defer_clean_settle():
             self._schedule_settle_retry()
@@ -1136,7 +1204,7 @@ class ShopHudService(QObject):
             self._worker_clean_after_seq = self._clean_after_seq
         matcher = self._matcher
         epoch = self._worker_epoch
-        self._executor.submit(self._run_tick, self._capture, matcher, epoch)
+        self._executor.submit(self._run_tick, capture, matcher, epoch)
 
     def _run_tick(
         self,
@@ -1234,7 +1302,7 @@ class ShopHudService(QObject):
         worker_style = self._worker_hud_style
         if worker_style not in HUD_STYLES:
             worker_style = HUD_STYLE_SIDE_PANEL
-        rgb = frame.rgb
+        rgb = cast(ImageArray | None, frame.rgb)
         dpr = max(1.0, float(frame.dpr or 1.0))
         origin = (frame.origin_x, frame.origin_y, float(frame.dpr))
         mon_phys_origin, mon_name = self._frame_monitor_info(frame)
@@ -1293,10 +1361,10 @@ class ShopHudService(QObject):
             )
 
         valid_rgb = rgb is not None and getattr(rgb, "ndim", 0) == 3 and rgb.shape[2] >= 3
-        fgrid: np.ndarray | None = None
+        fgrid: NDArray[np.uint8] | None = None
 
         # Fast path 1: shop closed & coarse frame grid matches last closed grid.
-        if not self._worker_open and valid_rgb:
+        if not self._worker_open and valid_rgb and rgb is not None:
             fgrid = frame_grid(rgb)
             if origin == self._worker_last_origin and grids_similar(fgrid, self._worker_closed_grid):
                 self._worker_last_rgb = rgb
@@ -1335,7 +1403,7 @@ class ShopHudService(QObject):
             and self._worker_last_row_count > 0
             and valid_rgb
         ):
-            switch_ignore = None
+            switch_ignore: list[Rect] | None = None
             if worker_style in (HUD_STYLE_INLINE_PILLS, HUD_STYLE_CORNER_GAUGE):
                 switch_ignore = (
                     overlay_footprint_rects(
@@ -1365,7 +1433,7 @@ class ShopHudService(QObject):
             self._worker_open_style = worker_style
         # Mask by style footprint (not only while present) so clean caches and
         # contaminated frames compare consistently and never strobe.
-        ignore_rects = None
+        ignore_rects: list[Rect] | None = None
         if cached_geom is not None and worker_style in (
             HUD_STYLE_INLINE_PILLS,
             HUD_STYLE_CORNER_GAUGE,
@@ -1384,6 +1452,7 @@ class ShopHudService(QObject):
             and cached_geom is not None
             and self._worker_miss_streak == 0
             and valid_rgb
+            and rgb is not None
             and not thumbs_refresh_needed
             and origin == self._worker_last_origin
             and rgb.shape[1] == cached_geom.frame_width
@@ -1525,10 +1594,12 @@ class ShopHudService(QObject):
                 self._cache_closed_frame(rgb if valid_rgb else None, origin, fgrid, seq=seq)
             return outcome
 
+        # ``geom`` can only be non-None here, which also required a usable frame.
+        frame_rgb = cast(ImageArray, rgb)
         # On first transition closed -> open, verify the title once to prevent false positives.
         if not self._worker_open:
             tb = geom.title_box
-            title_crop = rgb[tb.y:tb.bottom, tb.x:tb.right, :3]
+            title_crop = frame_rgb[tb.y:tb.bottom, tb.x:tb.right, :3]
             if title_crop.size > 0 and title_crop.shape[0] < 48:
                 import numpy as np
                 from PIL import Image
@@ -1562,7 +1633,7 @@ class ShopHudService(QObject):
 
         # Phase 2: skip OCR completely if the denser list signature is
         # unchanged (masked by the overlay footprint when present).
-        digest_ignore = None
+        digest_ignore: list[Rect] | None = None
         if worker_style in (HUD_STYLE_INLINE_PILLS, HUD_STYLE_CORNER_GAUGE):
             digest_ignore = (
                 overlay_footprint_rects(
@@ -1570,7 +1641,7 @@ class ShopHudService(QObject):
                 )
                 or None
             )
-        digest = list_signature(rgb, geom, ignore_rects=digest_ignore)
+        digest = list_signature(frame_rgb, geom, ignore_rects=digest_ignore)
         if (
             digest
             and digest == self._worker_last_hash
@@ -1578,7 +1649,7 @@ class ShopHudService(QObject):
         ):
             if not origin_changed and not geom_changed:
                 self._cache_open_frame(
-                    rgb, geom, origin, ignore_rects=digest_ignore, seq=seq
+                    frame_rgb, geom, origin, ignore_rects=digest_ignore, seq=seq
                 )
                 return _TickOutcome(
                     shop_open=True,
@@ -1602,7 +1673,7 @@ class ShopHudService(QObject):
             )
             hud_rect = physical_to_logical(phys_hud_rect, frame.dpr)
             self._cache_open_frame(
-                rgb, geom, origin, ignore_rects=digest_ignore, seq=seq
+                frame_rgb, geom, origin, ignore_rects=digest_ignore, seq=seq
             )
             return _TickOutcome(
                 shop_open=True,
@@ -1623,10 +1694,12 @@ class ShopHudService(QObject):
             )
 
         include_thumbs = worker_style == HUD_STYLE_SIDE_PANEL
-        rows = segment_shop_rows(rgb, geom, include_thumbnails=include_thumbs)
+        rows = segment_shop_rows(frame_rgb, geom, include_thumbnails=include_thumbs)
         self._worker_last_rows = tuple(rows)
         recognized = tuple(
-            extract_rows_with_ocr(rgb, geom, rows, self._ocr, matcher, cache=self._worker_ocr_cache)
+            extract_rows_with_ocr(
+                frame_rgb, geom, rows, self._ocr, matcher, cache=self._worker_ocr_cache
+            )
             if matcher is not None
             else ()
         )
@@ -1639,13 +1712,13 @@ class ShopHudService(QObject):
                 )
                 or None
             )
-            digest = list_signature(rgb, geom, ignore_rects=digest_ignore)
+            digest = list_signature(frame_rgb, geom, ignore_rects=digest_ignore)
         self._worker_last_hash = digest
         self._worker_last_recognized = recognized
         self._worker_last_row_count = len(rows)
         self._worker_last_had_thumbnails = include_thumbs
         self._cache_open_frame(
-            rgb, geom, origin, ignore_rects=digest_ignore, seq=seq
+            frame_rgb, geom, origin, ignore_rects=digest_ignore, seq=seq
         )
         # Capture coordinates are physical pixels; QML windows use logical pixels.
         phys_hud_rect = compute_hud_rect(
@@ -1886,6 +1959,7 @@ class ShopHudService(QObject):
             self._last_hud_dpr = dpr
 
         phys_rect = getattr(outcome, "phys_hud_rect", None)
+        logical_rect: Rect | None
         if phys_rect is not None:
             mon_logical = _resolve_monitor_logical_origin(getattr(outcome, "monitor_name", ""))
             logical_rect = physical_to_logical(
@@ -1904,7 +1978,7 @@ class ShopHudService(QObject):
             and logical_rect is not None
             and logical_rect != self._hud_rect
         )
-        if geom_changed:
+        if geom_changed and logical_rect is not None:
             self._hud_rect = logical_rect
             self.geometryChanged.emit()
         presented = self._rebuild_rows()
@@ -1917,7 +1991,7 @@ class ShopHudService(QObject):
         self.stateChanged.emit()
 
     @staticmethod
-    def _same_presentation(a: list[dict], b: list[dict]) -> bool:
+    def _same_presentation(a: list[HudRowDict], b: list[HudRowDict]) -> bool:
         """Compare visible row content, ignoring freshly re-cropped thumbnails."""
         if len(a) != len(b):
             return False
@@ -1929,7 +2003,7 @@ class ShopHudService(QObject):
         return True
 
     @staticmethod
-    def _presentation_key(hud_rows) -> tuple:
+    def _presentation_key(hud_rows: list[HudRow]) -> tuple[object, ...]:
         """Cheap presentation tuple, compared before any base64 thumbnail work."""
         return tuple(
             (
@@ -2066,7 +2140,7 @@ class ShopHudService(QObject):
             except Exception:
                 pass
             self._wayland_overlay = None
-        release_future = None
+        release_future: Future[None] | None = None
         if self._capture is not None:
             release_fn = getattr(self._capture, "release_worker_resources", None)
             if callable(release_fn):

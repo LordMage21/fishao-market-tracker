@@ -17,18 +17,20 @@ import json
 import statistics
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT: Path = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from fishao_market.shop import (
     FishMatcher,
     RapidOcrEngine,
+    RecognizedRow,
     detect_shop_geometry,
     extract_rows_with_ocr,
     list_grid,
@@ -46,7 +48,7 @@ from fishao_market.shop.ocr import (
 )
 from fishao_market.store import Fish
 
-DEFAULT_FIXTURE = ROOT / "tests" / "fixtures" / "shop-new-7rows.png"
+DEFAULT_FIXTURE: Path = ROOT / "tests" / "fixtures" / "shop-new-7rows.png"
 
 
 def _catalog() -> list[Fish]:
@@ -54,7 +56,7 @@ def _catalog() -> list[Fish]:
     return [Fish(row[0], row[1], row[2], None, None, None, 0, None) for row in seed["catalog"]]
 
 
-def _measure(label: str, fn, repeats: int) -> None:
+def _measure(label: str, fn: Callable[[], object], repeats: int) -> None:
     samples: list[float] = []
     for _ in range(repeats):
         started = time.perf_counter()
@@ -152,7 +154,7 @@ def main() -> None:
         changed_name_digest = _crop_digest(_row_name_raw_crop(changed, lb, target))
         changed_price_digest = _crop_digest(_row_price_raw_crop(changed, lb, target))
 
-        def _one_row_changed():
+        def _one_row_changed() -> list[RecognizedRow]:
             # Re-evict the changed row so every repeat re-OCRs exactly that row.
             cache.name_cache.pop(changed_name_digest, None)
             cache.price_cache.pop(changed_price_digest, None)

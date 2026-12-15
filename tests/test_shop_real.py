@@ -18,6 +18,7 @@ from PIL import Image
 
 from fishao_market.shop import (
     FishMatcher,
+    HudRow,
     OcrBox,
     RapidOcrEngine,
     build_hud_rows,
@@ -30,11 +31,12 @@ from fishao_market.shop.detector import geometry_still_valid
 from fishao_market.shop.platform.base import CapturedFrame
 from fishao_market.shop.service import ShopHudService, physical_to_logical
 from fishao_market.store import Fish, Store
+from fishao_market.types import ImageArray
 
 
-FIXTURE = Path(__file__).with_name("fixtures") / "shop-new-7rows.png"
-EXPECTED_IDS = (85, 90, 16, 64, 58, 1116, 73)
-EXPECTED_PRICES = (39, 32, 28, 19, 19, 18, 16)
+FIXTURE: Path = Path(__file__).with_name("fixtures") / "shop-new-7rows.png"
+EXPECTED_IDS: tuple[int, ...] = (85, 90, 16, 64, 58, 1116, 73)
+EXPECTED_PRICES: tuple[int, ...] = (39, 32, 28, 19, 19, 18, 16)
 
 
 def _catalog() -> list[Fish]:
@@ -43,7 +45,7 @@ def _catalog() -> list[Fish]:
     return [Fish(row[0], row[1], row[2], None, None, None, 0, None) for row in seed["catalog"]]
 
 
-def _load_frame() -> np.ndarray:
+def _load_frame() -> ImageArray:
     return np.asarray(Image.open(FIXTURE).convert("RGB"))
 
 
@@ -164,20 +166,22 @@ class RealShopFixtureTests(unittest.TestCase):
 class ScriptedShopOcr:
     """Deterministic OCR double for row-slot and fast-path tests."""
 
-    def __init__(self, names: list[str], prices: list[str], title: str = "NAŠE DNEŠNÍ CENY"):
+    def __init__(
+        self, names: list[str], prices: list[str], title: str = "NAŠE DNEŠNÍ CENY"
+    ) -> None:
         self.names = names
         self.prices = prices
         self.title = title
         self.read_calls = 0
         self.line_calls = 0
 
-    def read(self, rgb) -> list[OcrBox]:
+    def read(self, rgb: ImageArray) -> list[OcrBox]:
         self.read_calls += 1
         if self.read_calls == 1:
             return [OcrBox(0, 0, 10, 10, self.title, 0.99)]
         return []
 
-    def read_lines(self, images: list) -> list[str]:
+    def read_lines(self, images: list[ImageArray]) -> list[str]:
         self.line_calls += 1
         return list(self.names) + list(self.prices)
 
@@ -193,7 +197,7 @@ class RealShopServiceTests(unittest.TestCase):
         cls.catalog = _catalog()
         cls.matcher = FishMatcher(cls.catalog)
 
-    def _service(self, ocr) -> ShopHudService:
+    def _service(self, ocr: ScriptedShopOcr | RapidOcrEngine) -> ShopHudService:
         return ShopHudService(ocr_engine=ocr)
 
     def test_price_only_change_invalidates_skip(self) -> None:
@@ -483,7 +487,7 @@ class RealShopServiceTests(unittest.TestCase):
         finally:
             service.shutdown()
 
-    def _manual_hud_rows(self):
+    def _manual_hud_rows(self) -> list[HudRow]:
         from fishao_market.shop.analyzer import HudRow
 
         rows = []
@@ -499,7 +503,13 @@ class RealShopServiceTests(unittest.TestCase):
             )
         return rows
 
-    def _composite_overlay(self, frame, style, rows=None, dpr=1.0):
+    def _composite_overlay(
+        self,
+        frame: ImageArray,
+        style: str,
+        rows: list[HudRow] | None = None,
+        dpr: float = 1.0,
+    ) -> tuple[ImageArray, ImageArray]:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PySide6.QtGui import QGuiApplication
 

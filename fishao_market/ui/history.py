@@ -1,49 +1,65 @@
 """Chart geometry for the desktop UI: one fixed view of the full history."""
 
+from __future__ import annotations
+
 from datetime import date
 from math import ceil, floor, log10
+from typing import TypeAlias
 
 from PySide6.QtCore import QObject, Property, Signal, Slot
 
 from ..store import FishHistory, price_stats
 from ..timeline import nearest, sample_runs
+from ..types import Language, PriceRange, QmlMap
 from .strings import price, strings
 
+# A band hover candidate: distance, priority, band key, edge and the band value.
+BandHit: TypeAlias = tuple[float, int, str, str, int]
 
-def step(raw):
+
+def step(raw: float) -> int:
+    """Pick a readable axis step (1, 2, 5 × a power of ten) above ``raw``."""
     if raw <= 1:
         return 1
     base = 10 ** floor(log10(raw))
     return next(round(base * n) for n in (1, 2, 5, 10) if base * n >= raw)
 
 
-def display_day(day):
+def display_day(day: str) -> str:
+    """Format an ISO day as ``DD-MM-YYYY`` for the chart tooltip."""
     return date.fromisoformat(day).strftime("%d-%m-%Y")
 
 
-def short_day(day):
+def short_day(day: str) -> str:
+    """Format an ISO day as ``DD-MM`` for the chart axis."""
     return date.fromisoformat(day).strftime("%d-%m")
 
 
 class History(QObject):
+    """Series, statistics and chart frames for the fish open in the detail pane."""
+
     changed = Signal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
-        self.lang = "cs"
-        self.words = strings("cs")
-        self.origin, self.total = 1, 1
-        self.offsets, self.prices = (), ()
-        self.data = FishHistory((), None)
-        self.custom_estimate = None
-        self.observed = self.typical = None
+        self.lang: Language = "cs"
+        self.words: dict[str, str] = strings("cs")
+        self.origin: int = 1
+        self.total: int = 1
+        self.offsets: tuple[float, ...] = ()
+        self.prices: tuple[int, ...] = ()
+        self.data: FishHistory = FishHistory((), None)
+        self.custom_estimate: PriceRange | None = None
+        self.observed: PriceRange | None = None
+        self.typical: int | float | None = None
         self.load(FishHistory((), None))
 
-    def language(self, lang):
+    def language(self, lang: Language) -> None:
+        """Switch the localized labels used by tooltips and axis hints."""
         self.lang, self.words = lang, strings(lang)
         self.changed.emit()
 
-    def load(self, data, *, custom=None):
+    def load(self, data: FishHistory, *, custom: PriceRange | None = None) -> None:
         """Replace the series; the view is always the complete history."""
         self.data = data
         self.custom_estimate = custom
@@ -55,21 +71,25 @@ class History(QObject):
         self.observed, self.typical = price_stats(self.prices)
         self.changed.emit()
 
-    def set_custom_estimate(self, custom):
+    def set_custom_estimate(self, custom: PriceRange | None) -> None:
+        """Replace the custom-estimate band drawn behind the price line."""
         self.custom_estimate = custom
         self.changed.emit()
 
-    pointCount = Property(int, lambda self: len(self.prices), notify=changed)
+    # Typed for Python callers; QML still sees the runtime Property object.
+    pointCount: int = Property(int, lambda self: len(self.prices), notify=changed)  # type: ignore[assignment]
     totalDays = Property(int, lambda self: self.total, notify=changed)
     period = Property(str, lambda self: (display_day(self.data.observations[0].day) + "  –  "
                                          + display_day(self.data.observations[-1].day))
                       if self.prices else "—", notify=changed)
 
-    def x(self, offset):
+    def x(self, offset: float) -> float:
+        """Map a day offset onto the fixed ``0..1`` chart axis."""
         return offset / self.total
 
     @Slot(float, float, result="QVariantMap")
-    def pick(self, fraction, tolerance):
+    def pick(self, fraction: float, tolerance: float) -> QmlMap:
+        """Return the observation under the cursor, or an empty map."""
         i = nearest(self.offsets, fraction * self.total)
         if i is None:
             return {}
@@ -83,8 +103,9 @@ class History(QObject):
                 "source": self.words["chart_source_" + row.source]}
 
     @Slot(float, float, result="QVariantMap")
-    def band_hover(self, value, tolerance):
-        hits = []
+    def band_hover(self, value: float, tolerance: float) -> QmlMap:
+        """Describe the estimate band edge nearest to ``value``, if any."""
+        hits: list[BandHit] = []
         if self.data.estimate:
             self._band_hits(hits, self.data.estimate, "estimate", value, tolerance)
         if self.custom_estimate:
@@ -98,7 +119,10 @@ class History(QObject):
                 "band": key, "edge": edge}
 
     @staticmethod
-    def _band_hits(hits, band, key, value, tolerance):
+    def _band_hits(
+        hits: list[BandHit], band: PriceRange, key: str, value: float, tolerance: float,
+    ) -> None:
+        """Collect band edges close to ``value``; the default band wins ties."""
         priority = 0 if key == "estimate" else 1
         for edge, amount in (("bottom", band[0]), ("top", band[1])):
             distance = abs(value - amount)
@@ -106,7 +130,8 @@ class History(QObject):
                 hits.append((distance, priority, key, edge, amount))
 
     @Slot(int, result="QVariantMap")
-    def frame(self, pixels):
+    def frame(self, pixels: int) -> QmlMap:
+        """Build the complete chart frame for a viewport of ``pixels`` width."""
         pixels = max(1, pixels)
         values = list(self.observed or self.prices)
         estimate = self.data.estimate
@@ -117,14 +142,19 @@ class History(QObject):
             values.extend(custom)
         if not values:
             return {}
-        low, high = min(values), max(values)
-        pad = max(2, (high - low) * .14)
+        # The annotations keep the arithmetic readable for mypy; the runtime
+        # values stay the same ints/floats the formatter and QML expect.
+        low: float = min(values)
+        high: float = max(values)
+        pad: float = max(2, (high - low) * .14)
         low, high = max(0, low - pad), high + pad
         yt = step((high - low) / 5)
         dates = range(0, self.total)
-        levels = []
-        def level(value, key, amount):
+        levels: list[list[object]] = []
+
+        def level(value: float, key: str, amount: float) -> None:
             levels.append([value, key, self.words["chart_" + key].format(price=price(amount, self.lang))])
+
         if self.observed:
             level(self.observed[0], "min", self.observed[0])
             level(self.observed[1], "max", self.observed[1])

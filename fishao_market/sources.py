@@ -1,5 +1,7 @@
 """Read only public wiki and Tracker data. Never execute downloaded scripts."""
 
+from __future__ import annotations
+
 import csv
 import gzip
 import io
@@ -11,24 +13,27 @@ from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from pathlib import Path
+from typing import TypeAlias, cast
 from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin, urlsplit
 from urllib.request import Request, urlopen
 
-WIKI = "https://www.fishao.net"
-MARKET_URL = f"{WIKI}/wiki/market"
-CATALOG_URL = f"{WIKI}/wiki/fish?lang=cz"
-TRACKER_URL = "https://fishao-tracker.cz/"
+from .types import FishBaits, FishFactors, FishMeta, PriceRange
+
+WIKI: str = "https://www.fishao.net"
+MARKET_URL: str = f"{WIKI}/wiki/market"
+CATALOG_URL: str = f"{WIKI}/wiki/fish?lang=cz"
+TRACKER_URL: str = "https://fishao-tracker.cz/"
 # The same public, read-only daily price archive used by the Tracker's chart.
-TRACKER_DAILY = (
+TRACKER_DAILY: str = (
     "https://firestore.googleapis.com/v1/projects/fishao-fun/databases/"
     "(default)/documents/fishao_market_daily"
 )
-TRACKER_HISTORY_START = date(2026, 11, 10)  # Tracker's published market reset.
-MAX_RESPONSE = 4 * 1024 * 1024
-NUMBER = r"\d+(?:e[0-9]{1,2})?"
+TRACKER_HISTORY_START: date = date(2026, 11, 10)  # Tracker's published market reset.
+MAX_RESPONSE: int = 4 * 1024 * 1024
+NUMBER: str = r"\d+(?:e[0-9]{1,2})?"
 # Public wiki pages sit behind Cloudflare and reject application-specific UAs.
-BROWSER_HEADERS = {
+BROWSER_HEADERS: dict[str, str] = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
         "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -39,44 +44,62 @@ BROWSER_HEADERS = {
     "Cache-Control": "no-cache",
 }
 
+# ``(regular, shiny)`` prices keyed by fish ID.
+PriceMap: TypeAlias = dict[int, PriceRange]
+# Czech/English names keyed by fish ID.
+FishNames: TypeAlias = dict[int, tuple[str, str]]
+# Everything a catalog sync needs from the wiki assets.
+CatalogDetails: TypeAlias = tuple[FishNames, FishMeta, FishFactors, FishBaits]
+# Month batches decoded from the Tracker's daily Firestore documents.
+TrackerRow: TypeAlias = tuple[int, str, int]
+
 
 class SourceError(Exception):
     """A network or source-format error that leaves saved data untouched."""
 
 
 class MarketClosed(SourceError):
-    pass
+    """The market is closed today, so no prices may be published."""
 
 
 class CatalogChanged(SourceError):
     """The source catalog no longer matches the local one."""
 
-    def __init__(self, missing: int, extra: int):
+    def __init__(self, missing: int, extra: int) -> None:
         super().__init__(f"Catalog does not match the source ({missing} missing, {extra} unknown).")
-        self.missing, self.extra = missing, extra
+        self.missing: int = missing
+        self.extra: int = extra
 
 
 class SourceHttpError(SourceError):
-    def __init__(self, status: int, message: str):
+    """An HTTP status returned by a public source."""
+
+    def __init__(self, status: int, message: str) -> None:
         super().__init__(message)
-        self.status = status
+        self.status: int = status
 
 
 @dataclass(frozen=True)
 class MarketSnapshot:
+    """One verified wiki market day."""
+
     day: str
     recorded_at: str
-    prices: dict[int, tuple[int, int]]
+    prices: PriceMap
 
 
 @dataclass(frozen=True)
 class Estimates:
+    """Tracker estimates captured at one point in time."""
+
     recorded_at: str
-    prices: dict[int, tuple[int, int]]
+    prices: PriceMap
 
 
 @dataclass(frozen=True)
 class TrackerHistory:
+    """Dated prices decoded from the Tracker's public archive."""
+
     recorded_at: str
     prices: dict[tuple[int, str], int]
     ambiguous: int = 0
@@ -140,11 +163,11 @@ def _get(url: str, *, immutable: bool = False) -> tuple[str, str | None, int]:
         raise SourceError(str(exc)) from exc
 
 
-def _pairs(body: str, anchor: str, row: str) -> dict[int, tuple[int, int]]:
+def _pairs(body: str, anchor: str, row: str) -> PriceMap:
     block = re.search(anchor + r"\s*\{((?:[^{}]|\{[^{}]*\})*)\}", body)
     if block is None:
         raise SourceError("Price data was not found.")
-    result = {}
+    result: PriceMap = {}
     for field in re.split(r"\},\s*", block[1].strip().rstrip(",")):
         match = re.fullmatch(row, field.removesuffix("}").strip())
         if match is None:
@@ -156,14 +179,16 @@ def _pairs(body: str, anchor: str, row: str) -> dict[int, tuple[int, int]]:
     return result
 
 
-def _check_coverage(prices: dict, expected_ids: set[int], optional_ids=()) -> None:
+def _check_coverage(
+    prices: PriceMap, expected_ids: set[int], optional_ids: Collection[int] = (),
+) -> None:
     missing = len(expected_ids - prices.keys() - set(optional_ids))
     extra = len(prices.keys() - expected_ids)
     if missing or extra:
         raise CatalogChanged(missing, extra)
 
 
-def parse_market(html: str, expected_ids: set[int]) -> dict[int, tuple[int, int]]:
+def parse_market(html: str, expected_ids: set[int]) -> PriceMap:
     badge = re.search(r'</h1>\s*<span class="pill (up|down)"[^>]*>', html)
     if badge is None:
         raise SourceError("The market status could not be verified.")
@@ -207,14 +232,18 @@ def fetch_market(expected_ids: set[int]) -> MarketSnapshot:
     )
 
 
-def parse_estimates(script: str, expected_ids: set[int], optional_ids=()) -> dict[int, tuple[int, int]]:
+def parse_estimates(
+    script: str, expected_ids: set[int], optional_ids: Collection[int] = (),
+) -> PriceMap:
     row = rf"({NUMBER})\s*:\s*\{{\s*min\s*:\s*({NUMBER})\s*,\s*max\s*:\s*({NUMBER})\s*"
     prices = _pairs(script, r"\bwindow\.FISHAO_ESTIMATED_PRICES\s*=", row)
     _check_coverage(prices, expected_ids, optional_ids)
     return prices
 
 
-def fetch_estimates(expected_ids: set[int], optional_ids=()) -> Estimates:
+def fetch_estimates(
+    expected_ids: set[int], optional_ids: Collection[int] = (),
+) -> Estimates:
     page, _, _ = _get(TRACKER_URL)
     asset = re.search(r'<script\b[^>]*\bsrc="(/dist/app\.[\w-]+\.min\.js)"', page)
     if asset is None:
@@ -223,14 +252,23 @@ def fetch_estimates(expected_ids: set[int], optional_ids=()) -> Estimates:
     return Estimates(utc_stamp(datetime.now(UTC)), parse_estimates(script, expected_ids, optional_ids))
 
 
-def _tracker_fields(value: dict) -> dict:
-    fields = value["mapValue"].get("fields", {})
+def _tracker_fields(value: object) -> dict[str, object]:
+    """Return the ``fields`` map of one Firestore map value."""
+    if not isinstance(value, dict):
+        raise ValueError("Invalid map")
+    inner = value.get("mapValue")
+    if not isinstance(inner, dict):
+        raise ValueError("Invalid map")
+    fields = inner.get("fields", {})
     if not isinstance(fields, dict):
         raise ValueError("Invalid map")
-    return fields
+    return cast(dict[str, object], fields)
 
 
-def _tracker_price(value: dict) -> int:
+def _tracker_price(value: object) -> int:
+    """Decode one whole Firestore price, whatever numeric type it uses."""
+    if not isinstance(value, dict):
+        raise ValueError("Invalid whole price")
     if "integerValue" in value:
         raw = str(value["integerValue"])
         if not re.fullmatch(r"[0-9]{1,10}", raw):
@@ -239,18 +277,23 @@ def _tracker_price(value: dict) -> int:
         if not 0 < amount <= 1_000_000_000:
             raise ValueError("Invalid whole price")
         return amount
-    raw = value["doubleValue"]
-    if type(raw) not in (int, float) or not (0 < raw <= 1_000_000_000) or int(raw) != raw:
+    raw_number = value["doubleValue"]
+    if (
+        isinstance(raw_number, bool)
+        or not isinstance(raw_number, (int, float))
+        or not (0 < raw_number <= 1_000_000_000)
+        or int(raw_number) != raw_number
+    ):
         raise ValueError("Invalid whole price")
-    return int(raw)
+    return int(raw_number)
 
 
-def parse_tracker_month(body: str, start: date, end: date) -> list[tuple[int, str, int]]:
+def parse_tracker_month(body: str, start: date, end: date) -> list[TrackerRow]:
     """Decode the Firestore document without using accounts or SDK credentials."""
     try:
         document = json.loads(body)
         days = _tracker_fields(document["fields"]["days"])
-        rows = []
+        rows: list[TrackerRow] = []
         for day, fish in days.items():
             current = date.fromisoformat(day)
             if current.isoformat() != day:
@@ -260,7 +303,18 @@ def parse_tracker_month(body: str, start: date, end: date) -> list[tuple[int, st
             for fish_id, value in _tracker_fields(fish).items():
                 if not re.fullmatch(r"[0-9]{1,10}", fish_id):
                     raise ValueError("Invalid fish ID")
-                prices = value["arrayValue"].get("values", []) if "arrayValue" in value else [value]
+                if not isinstance(value, dict):
+                    raise ValueError("Invalid price value")
+                if "arrayValue" in value:
+                    array = value["arrayValue"]
+                    if not isinstance(array, dict):
+                        raise ValueError("Invalid price array")
+                    raw_prices = array.get("values", [])
+                    if not isinstance(raw_prices, list):
+                        raise ValueError("Invalid price array")
+                    prices: list[object] = raw_prices
+                else:
+                    prices = [value]
                 for price in prices:
                     rows.append((int(fish_id), day, _tracker_price(price)))
         return rows
@@ -269,10 +323,10 @@ def parse_tracker_month(body: str, start: date, end: date) -> list[tuple[int, st
 
 
 def _tracker_snapshot(
-    rows: list[tuple[int, str, int]], expected_ids: set[int], now: datetime
+    rows: list[TrackerRow], expected_ids: set[int], now: datetime
 ) -> TrackerHistory:
     candidates: dict[tuple[int, str], set[int]] = {}
-    unknown = set()
+    unknown: set[tuple[int, str]] = set()
     for fish_id, day, price in rows:
         key = fish_id, day
         if not 0 < price <= 1_000_000_000:
@@ -292,8 +346,9 @@ def fetch_tracker_history(
     end = now.date()
     current = end.replace(day=1)
     cursor = TRACKER_HISTORY_START.replace(day=1)
-    rows, completed = [], []
-    interruption = None
+    rows: list[TrackerRow] = []
+    completed: list[str] = []
+    interruption: SourceError | None = None
     while cursor <= current:
         month = cursor.strftime("%Y-%m")
         next_month = (cursor + timedelta(days=32)).replace(day=1)
@@ -336,7 +391,7 @@ def read_tracker_csv(path: Path, expected_ids: set[int]) -> TrackerHistory:
         fields = csv.reader(io.StringIO(text, newline=""), delimiter=";" if ";" in first else ",", strict=True)
         if tuple(cell.strip() for cell in next(fields, [])) != ("date", "fish_id", "price"):
             raise ValueError("Expected CSV header: date,fish_id,price")
-        rows = []
+        rows: list[TrackerRow] = []
         for row in fields:
             if not row or not any(cell.strip() for cell in row):
                 continue
@@ -358,7 +413,7 @@ def read_tracker_csv(path: Path, expected_ids: set[int]) -> TrackerHistory:
     return _tracker_snapshot(rows, expected_ids, now)
 
 
-DATA_ASSET_PATTERNS = (
+DATA_ASSET_PATTERNS: tuple[str, ...] = (
     # Known import signatures of the catalog data chunk. Their minified names
     # changed between wiki deployments, but the surrounding import shape did not.
     r'\ba as \w+,o as \w+\}from"(\.\./chunks/[\w-]+\.js)"',
@@ -372,7 +427,7 @@ def _preloaded_chunk(page: str) -> str | None:
     SvelteKit emits a route's dependencies before the route module itself.
     This is only a candidate: its contents are verified before use.
     """
-    links = []
+    links: list[str] = []
     for tag in re.findall(r"<link\b[^>]*>", page):
         if not re.search(r'\brel="modulepreload"', tag):
             continue
@@ -387,6 +442,7 @@ def _preloaded_chunk(page: str) -> str | None:
 
 
 def _asset(url: str, cache: CatalogAssetCache | None) -> str:
+    """Return an immutable wiki asset, using the optional cache as a shortcut."""
     if cache is not None:
         try:
             cached = cache.load(url)
@@ -403,7 +459,7 @@ def _asset(url: str, cache: CatalogAssetCache | None) -> str:
     return body
 
 
-def fetch_catalog_details(cache: CatalogAssetCache | None = None):
+def fetch_catalog_details(cache: CatalogAssetCache | None = None) -> CatalogDetails:
     """Capture names, rarities, locations, rarity factors and baits from the wiki assets."""
     page, _, _ = _get(CATALOG_URL)
     core_asset = re.search(r'href="(/_app/immutable/nodes/2\.[\w-]+\.js)"', page)
@@ -431,7 +487,7 @@ def fetch_catalog_details(cache: CatalogAssetCache | None = None):
         translations = json.loads(cs_block[1])
         rows = re.findall(rf"\{{id:({NUMBER}),name:`([^`\\]+)`,rating:", fish_block[1])
         # Wiki translations address the catalog's positions, not fish IDs.
-        names = {
+        names: FishNames = {
             js_int(raw_id): (translations.get(str(index), {}).get("name", english), english)
             for index, (raw_id, english) in enumerate(rows)
         }
@@ -442,22 +498,25 @@ def fetch_catalog_details(cache: CatalogAssetCache | None = None):
         ):
             raise ValueError("Incomplete catalog")
 
-        levels = {}
+        levels: dict[int, int] = {}
         for location_id, lock in re.findall(
             r"\{id:(\d+),name:`[^`]*`,lock:(null|\{[^}]*\})", fish[fish_block.end():]
         ):
             level = re.search(r"level:(\d+)", lock)
             levels[int(location_id)] = int(level[1]) if level else 0
 
-        meta = {}
-        factors = {}
-        baits = {}
+        meta: FishMeta = {}
+        factors: FishFactors = {}
+        baits: FishBaits = {}
         positions = list(re.finditer(rf"\{{id:({NUMBER}),name:`", fish_block[1]))
         for index, match in enumerate(positions):
             fish_id = js_int(match[1])
             segment = fish_block[1][match.start():positions[index + 1].start()
                                      if index + 1 < len(positions) else len(fish_block[1])]
-            rating = int(re.search(r"rating:(\d+)", segment)[1])
+            rating_match = re.search(r"rating:(\d+)", segment)
+            if rating_match is None:
+                raise ValueError("Missing rarity")
+            rating = int(rating_match[1])
             factor_match = re.search(r"\bfactor:([0-9]*\.?[0-9]+(?:[eE][+-]?[0-9]+)?)", segment)
             factor = float(factor_match[1]) if factor_match else 1.0
             if not 0 < factor <= 1:
@@ -488,6 +547,6 @@ def fetch_catalog_details(cache: CatalogAssetCache | None = None):
         raise SourceError("The wiki catalog format has changed.") from exc
 
 
-def fetch_catalog() -> dict[int, tuple[str, str]]:
+def fetch_catalog() -> FishNames:
     """Capture Czech/English names from the wiki's public catalog assets."""
     return fetch_catalog_details()[0]
