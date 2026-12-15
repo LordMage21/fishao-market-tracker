@@ -20,6 +20,8 @@ class CapturedFrame:
     monitor_origin_x: int | None = None
     monitor_origin_y: int | None = None
     monitor_name: str = ""
+    frame_seq: int = 0
+    captured_at: float = 0.0
 
 
 @dataclass(frozen=True)

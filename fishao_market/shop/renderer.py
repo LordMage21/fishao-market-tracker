@@ -64,7 +64,7 @@ _TIER_COLORS = {
 
 
 def _tier_for_score(score: float) -> str:
-    if score >= 85.0:
+    if score >= 90.0:
         return "high"
     if score >= 65.0:
         return "mid"
@@ -95,26 +95,24 @@ def _row_tier(row: HudRow, score: float) -> str:
 
 def _format_overlay_pct(row: HudRow) -> str:
     """Compact integer percent for in-shop overlays (never raw decimal scores)."""
+    prefix = "★ " if row.shiny else ""
     if row.score_value is not None:
         try:
             value = float(row.score_value)
         except (TypeError, ValueError):
-            return row.score_text or ""
+            return prefix + (row.score_text or "")
         if value >= 100.0:
-            return "100%"
-        return f"{min(99, round(value))}%"
-    return row.score_text or ""
+            return prefix + "100%"
+        return prefix + f"{min(99, round(value))}%"
+    return prefix + (row.score_text or "")
 
 
-def _format_score(score: float, tier: str, with_arrow: bool = True) -> str:
-    number = f"{score:g}"
-    arrow = ""
-    if with_arrow:
-        if tier == "high":
-            arrow = "▲ "
-        elif tier == "low":
-            arrow = "▼ "
-    return f"{arrow}{number} %"
+def _clamp_opacity(opacity: float) -> float:
+    try:
+        value = float(opacity)
+    except (TypeError, ValueError):
+        return 1.0
+    return max(0.3, min(1.0, value))
 
 
 def _render_overlay_image(
@@ -123,11 +121,13 @@ def _render_overlay_image(
     height: int,
     scale: float,
     style: str,
+    opacity: float = 1.0,
 ) -> QImage:
     """Render a fully transparent in-shop overlay (pills, corner gauge or tabs)."""
     image = QImage(width, height, QImage.Format.Format_ARGB32_Premultiplied)
     image.fill(Qt.GlobalColor.transparent)
     painter = QPainter(image)
+    painter.setOpacity(_clamp_opacity(opacity))
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
     painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
@@ -200,7 +200,7 @@ def _render_overlay_image(
                 badge = QRect(bx, by, bw, bh)
                 bradius = max(1, min(round(4 * scale), bh // 2))
                 painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(bar)
+                painter.setBrush(fg)
                 painter.drawRoundedRect(badge, bradius, bradius)
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 logical_badge_px = max(9, min(13, round(7.5 + logical_row_h * 0.085)))
@@ -319,6 +319,7 @@ def render_hud_image(
     empty_text: str = "",
     dpr: float = 1.0,
     style: str = HUD_STYLE_SIDE_PANEL,
+    opacity: float = 1.0,
 ) -> QImage:
     """Render the sharp-edged cream/wood HUD panel into an ARGB32 premultiplied QImage.
 
@@ -336,11 +337,12 @@ def render_hud_image(
         min_w = 120
         width = max(min_w, int(width))
         height = max(24, int(height))
-        return _render_overlay_image(rows, width, height, scale, style)
+        return _render_overlay_image(rows, width, height, scale, style, opacity=opacity)
     image = QImage(width, height, QImage.Format.Format_ARGB32_Premultiplied)
     image.fill(Qt.GlobalColor.transparent)
 
     painter = QPainter(image)
+    painter.setOpacity(_clamp_opacity(opacity))
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
     painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
     painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)

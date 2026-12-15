@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from ..estimate import estimate as compute_custom_estimate
 from ..estimate import shiny_estimate as compute_shiny_estimate
 from ..store import Fish
-from ..ui.strings import sale_score_text, sale_score_tone
+from ..ui.strings import SALE_HIGH_THRESHOLD, sale_score_text, sale_score_tone
 from ..ui.strings import price as format_price
 from .ocr import RecognizedRow
 
@@ -179,7 +179,7 @@ def build_hud_rows(
         score_value = fish.sale_score(live_price) if fish else None
         if score_value is None:
             overlay_tier = ""
-        elif score_value >= 85.0:
+        elif score_value >= SALE_HIGH_THRESHOLD:
             overlay_tier = "high"
         elif score_value >= 65.0:
             overlay_tier = "mid"
