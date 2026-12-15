@@ -25,7 +25,10 @@ if PY_SIDE:
     from fishao_market.ui.controller import Market
     from fishao_market.ui.strings import percent
     from fishao_market.sources import CatalogChanged, Estimates, MarketSnapshot, SourceError, TrackerHistory
-    from fishao_market.store import Fish, Store, price_stats
+    from fishao_market.store import (
+        DEFAULT_HUD_STYLE, DEFAULT_THEME, HUD_STYLES, THEMES, Fish, Store, StoreError,
+        price_stats, validate_backup,
+    )
 
 APP = None
 
@@ -869,6 +872,169 @@ class UiTests(unittest.TestCase):
         # offscreen runner; keep the strict check for local runs only.
         if os.environ.get("FISHAO_CI_ALLOW_QML_WARNINGS") != "1":
             self.assertFalse(problems)
+
+
+    def test_store_theme_and_hud_style_persistence_and_rejection(self):
+        jobs.prepare(self.database, self.classic)
+        with closing(Store(self.database)) as store:
+            for theme in THEMES:
+                self.assertEqual(store.set_theme(theme), theme)
+                self.assertEqual(store.setting("theme"), theme)
+            for style in HUD_STYLES:
+                self.assertEqual(store.set_hud_style(style), style)
+                self.assertEqual(store.setting("hud_style"), style)
+            for invalid in ("neon", "", None, 42):
+                with self.assertRaises(StoreError, msg=repr(invalid)):
+                    store.set_theme(invalid)
+                with self.assertRaises(StoreError, msg=repr(invalid)):
+                    store.set_hud_style(invalid)
+            # Rejected values must not overwrite the last valid settings.
+            self.assertEqual(store.setting("theme"), THEMES[-1])
+            self.assertEqual(store.setting("hud_style"), HUD_STYLES[-1])
+        with closing(Store(self.database, read_only=True)) as store:
+            self.assertEqual(store.setting("theme"), THEMES[-1])
+            self.assertEqual(store.setting("hud_style"), HUD_STYLES[-1])
+
+    def test_validate_backup_theme_and_hud_style_compatibility(self):
+        def backup(settings):
+            return {
+                "format": 2,
+                "catalog": [[17, "Hořavka duhová", "Bitterling"]],
+                "estimates": [],
+                "wiki_days": [],
+                "observations": [],
+                "settings": dict(settings),
+            }
+
+        # Older backups without theme/hud_style stay valid.
+        validate_backup(backup({}))
+        validate_backup(backup({"language": "en"}))
+        for theme in THEMES:
+            validate_backup(backup({"theme": theme}))
+        for style in HUD_STYLES:
+            validate_backup(backup({"hud_style": style}))
+        validate_backup(backup({"theme": "deep_ocean", "hud_style": "corner_gauge"}))
+        for bad in ({"theme": "neon"}, {"theme": 42}, {"hud_style": "banner"},
+                    {"hud_style": 42}):
+            with self.assertRaises(StoreError, msg=repr(bad)):
+                validate_backup(backup(bad))
+
+    def test_market_theme_and_hud_style_properties_signals_and_reload(self):
+        self.start()
+        market = self.market
+        self.assertEqual(market.themeName, DEFAULT_THEME)
+        self.assertEqual(market.hudStyle, DEFAULT_HUD_STYLE)
+        self.assertEqual(market.shopHud.property("hudStyle"), DEFAULT_HUD_STYLE)
+
+        themes, styles = [], []
+        market.themeChanged.connect(lambda: themes.append(market.themeName))
+        market.hudStyleChanged.connect(lambda: styles.append(market.hudStyle))
+
+        def wait_setting(key, value):
+            def done():
+                try:
+                    with closing(Store(self.database, read_only=True)) as store:
+                        return store.setting(key) == value
+                except Exception:
+                    return False
+            pump(done)
+
+        market.setTheme("deep_ocean")
+        APP.processEvents()
+        self.assertEqual(market.themeName, "deep_ocean")
+        self.assertEqual(themes, ["deep_ocean"])
+        wait_setting("theme", "deep_ocean")
+
+        market.setHudStyle("corner_gauge")
+        APP.processEvents()
+        self.assertEqual(market.hudStyle, "corner_gauge")
+        self.assertEqual(market.shopHud.property("hudStyle"), "corner_gauge")
+        self.assertEqual(styles, ["corner_gauge"])
+        wait_setting("hud_style", "corner_gauge")
+
+        # Same-value and invalid switches are silent no-ops.
+        market.setTheme("deep_ocean")
+        market.setTheme("neon")
+        market.setHudStyle("corner_gauge")
+        market.setHudStyle("bogus")
+        APP.processEvents()
+        self.assertEqual(themes, ["deep_ocean"])
+        self.assertEqual(styles, ["corner_gauge"])
+        self.assertEqual(market.themeName, "deep_ocean")
+        self.assertEqual(market.hudStyle, "corner_gauge")
+
+        # A fresh Market on the same database restores both settings cleanly.
+        second = Market(self.database, self.classic)
+        self.addCleanup(second.shutdown)
+        second.start()
+        pump(lambda: second.ready)
+        self.assertEqual(second.themeName, "deep_ocean")
+        self.assertEqual(second.hudStyle, "corner_gauge")
+        self.assertEqual(second.shopHud.property("hudStyle"), "corner_gauge")
+
+    def test_settings_dialog_themes_and_overlay_styles_qml_offscreen(self):
+        from PySide6.QtCore import QMetaObject
+        from PySide6.QtGui import QColor
+        from PySide6.QtQml import QQmlExpression
+
+        self.start()
+        engine = QQmlApplicationEngine()
+        problems = []
+        engine.warnings.connect(lambda warnings: problems.extend(w.toString() for w in warnings))
+        engine.rootContext().setContextProperty("market", self.market)
+        qml = Path(__file__).parent.parent / "fishao_market" / "ui" / "qml" / "main.qml"
+        engine.load(QUrl.fromLocalFile(str(qml)))
+        try:
+            self.assertTrue(engine.rootObjects(), problems)
+            root = engine.rootObjects()[0]
+            expected_names = (
+                "settingsButton", "settingsDialog",
+                "themeOption_deep_ocean", "themeOption_dark_wood", "themeOption_alpine_lake",
+                "overlayOption_inline_pills", "overlayOption_corner_gauge",
+                "overlayOption_floating_tabs", "overlayOption_side_panel",
+            )
+            for name in expected_names:
+                self.assertIsNotNone(root.findChild(QObject, name), name)
+            dialog = root.findChild(QObject, "settingsDialog")
+            QMetaObject.invokeMethod(dialog, "open")
+            APP.processEvents()
+
+            ground = {"deep_ocean": "#0D1821", "dark_wood": "#1F150E", "alpine_lake": "#F4F7FA"}
+            paper = {"deep_ocean": "#13222E", "dark_wood": "#2A1C13", "alpine_lake": "#FFFFFF"}
+            for theme in ("deep_ocean", "dark_wood", "alpine_lake"):
+                self.market.setTheme(theme)
+                APP.processEvents()
+                pump(lambda: root.property("color").name() == QColor(ground[theme]).name())
+                bg_color, _undefined = QQmlExpression(
+                    engine.rootContext(), dialog, "background.color"
+                ).evaluate()
+                self.assertEqual(bg_color.name(), QColor(paper[theme]).name())
+                self.assertEqual(problems, [])
+
+            for style in ("inline_pills", "corner_gauge", "floating_tabs", "side_panel"):
+                self.market.setHudStyle(style)
+                APP.processEvents()
+                self.assertEqual(self.market.hudStyle, style)
+                self.assertEqual(self.market.shopHud.property("hudStyle"), style)
+                self.assertEqual(problems, [])
+            self.assertEqual(problems, [])
+        finally:
+            engine.deleteLater()
+            APP.processEvents()
+
+    def test_app_icon_assets(self):
+        from PIL import Image
+
+        assets = Path(__file__).parent.parent / "fishao_market" / "ui" / "assets"
+        with Image.open(assets / "app-icon.png") as png:
+            self.assertEqual(png.size, (256, 256))
+            self.assertEqual(png.mode, "RGBA")
+            for corner in ((0, 0), (255, 0), (0, 255), (255, 255)):
+                self.assertEqual(png.getpixel(corner)[3], 0, f"corner {corner} must be transparent")
+        with Image.open(assets / "app-icon.ico") as ico:
+            sizes = set(ico.info.get("sizes", set()))
+            self.assertIn((16, 16), sizes)
+            self.assertIn((256, 256), sizes)
 
 
 if __name__ == "__main__":

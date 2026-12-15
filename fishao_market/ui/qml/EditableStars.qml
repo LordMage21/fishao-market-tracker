@@ -19,8 +19,8 @@ Row {
                 text: "\u2605"
                 font.pixelSize: stars.starSize
                 color: stars.linked
-                       ? (index < stars.rating ? Theme.gold : Theme.line)
-                       : Qt.lighter(Theme.blue, 1.7)
+                       ? (index < stars.rating ? Theme.gold : Theme.starEmpty)
+                       : Theme.blue
             }
             MouseArea {
                 anchors.fill: parent
