@@ -1,3 +1,7 @@
+"""Tests for the estimate formula, bundled metadata and exception documents."""
+
+from __future__ import annotations
+
 import json
 import unittest
 from pathlib import Path
@@ -10,11 +14,11 @@ from fishao_market.estimate import (
 )
 from fishao_market.store import SEED_PATH, read_exception_export
 
-MONSTER_IDS = {1000, 1001, 1002}
+MONSTER_IDS: set[int] = {1000, 1001, 1002}
 
 
 class EstimateTests(unittest.TestCase):
-    def test_default_formula_matches_every_bundled_estimate(self):
+    def test_default_formula_matches_every_bundled_estimate(self) -> None:
         seed = json.loads(SEED_PATH.read_text(encoding="utf-8"))
         meta = load_meta()
         self.assertEqual(len(meta), 615)
@@ -25,7 +29,7 @@ class EstimateTests(unittest.TestCase):
         ]
         self.assertEqual(mismatches, [])
 
-    def test_examples_and_custom_coefficient(self):
+    def test_examples_and_custom_coefficient(self) -> None:
         self.assertEqual(estimate(2, 0), (8, 20))
         self.assertEqual(estimate(1, 60), (7, 17))
         self.assertEqual(estimate(4, 40), (130, 324))
@@ -38,7 +42,7 @@ class EstimateTests(unittest.TestCase):
             normalize_config({"global": float("nan"), "base": [1, 2, 3, 4, 5],
                               "level_step": 40, "range": 2.5})
 
-    def test_shiny_multiplier_defaults_and_is_configurable(self):
+    def test_shiny_multiplier_defaults_and_is_configurable(self) -> None:
         self.assertEqual(default_config()["shiny_factor"], 3.0)
         self.assertEqual(shiny_price(20), 60)
         self.assertEqual(shiny_estimate(2, 0), (24, 60))
@@ -48,7 +52,7 @@ class EstimateTests(unittest.TestCase):
         with self.assertRaises(EstimateError):
             normalize_config({**default_config(), "shiny_factor": 0.5})
 
-    def test_config_validation(self):
+    def test_config_validation(self) -> None:
         self.assertEqual(normalize_config(DEFAULT_CONFIG)["base"][4], 240)
         self.assertEqual(normalize_config({"global": 1, "base": [1, 2, 3, 4, 5],
                                            "level_step": 40, "range": 2.5})["monster_factor"], 2.0)
@@ -67,12 +71,12 @@ class EstimateTests(unittest.TestCase):
         with self.assertRaises(EstimateError):
             estimate(1, -1)
 
-    def test_meta_file_is_present_and_includes_greenland_shark(self):
+    def test_meta_file_is_present_and_includes_greenland_shark(self) -> None:
         meta = load_meta()
         self.assertEqual(meta[1000], (5, 0))
         self.assertTrue(Path(SEED_PATH).with_name("fish_meta.json").is_file())
 
-    def test_within_rarity_factor_scales_both_bounds(self):
+    def test_within_rarity_factor_scales_both_bounds(self) -> None:
         factors = load_factors()
         self.assertEqual(len(factors), 47)
         self.assertEqual(factors[606], 0.01)
@@ -86,7 +90,7 @@ class EstimateTests(unittest.TestCase):
             with self.assertRaises(EstimateError):
                 estimate(2, 0, factor=invalid)
 
-    def test_monster_bait_multiplier_scales_both_bounds(self):
+    def test_monster_bait_multiplier_scales_both_bounds(self) -> None:
         baits = load_baits()
         self.assertEqual(baits[1000], ("monster",))
         self.assertEqual(estimate(5, 0, baits=baits[1000]), (432, 1080))
@@ -96,20 +100,20 @@ class EstimateTests(unittest.TestCase):
         self.assertEqual(shiny_estimate(5, 0, baits=baits[1000]), (1296, 3240))
         self.assertEqual(estimate(5, 0, baits=("fish",)), (216, 540))
 
-    def test_builtin_flying_fish_exception_ignores_location_level(self):
+    def test_builtin_flying_fish_exception_ignores_location_level(self) -> None:
         self.assertEqual(estimate(2, 60), (20, 51))
         exception = effective_exception(184)
         self.assertEqual(estimate(2, 60, exception=exception), (8, 20))
         self.assertEqual(shiny_estimate(2, 60, exception=exception), (24, 60))
         self.assertIn("Flying Fish", BUILTIN_EXCEPTIONS[184]["description"])
 
-    def test_builtin_exceptions_are_json_data(self):
+    def test_builtin_exceptions_are_json_data(self) -> None:
         self.assertEqual(load_builtin_exceptions(), BUILTIN_EXCEPTIONS)
         self.assertEqual(load_exception_file(EXCEPTIONS_PATH)[184]["level"], 0)
         self.assertEqual(read_exception_export(EXCEPTIONS_PATH)[184]["level"], 0)
         self.assertEqual(json.loads(EXCEPTIONS_PATH.read_text(encoding="utf-8"))["format"], 1)
 
-    def test_exception_document_validation(self):
+    def test_exception_document_validation(self) -> None:
         document = {
             "format": 1,
             "kind": "fishao-market-exceptions",
@@ -133,7 +137,7 @@ class EstimateTests(unittest.TestCase):
         with self.assertRaises(EstimateError):
             load_exception_file(EXCEPTIONS_PATH.with_name("missing-exceptions.json"))
 
-    def test_exception_keeps_inherited_and_fixed_values_distinct(self):
+    def test_exception_keeps_inherited_and_fixed_values_distinct(self) -> None:
         inherited = effective_exception(184, {184: {"level": 60}})
         self.assertEqual(estimate(2, 60, exception=inherited), (20, 51))
         self.assertEqual(effective_exception(184)["level"], 0)
@@ -153,7 +157,7 @@ class EstimateTests(unittest.TestCase):
         with self.assertRaises(EstimateError):
             normalize_exception({"level": -1})
 
-    def test_bundled_baits_cover_the_catalog(self):
+    def test_bundled_baits_cover_the_catalog(self) -> None:
         baits = load_baits()
         self.assertEqual(len(baits), 615)
         self.assertEqual(baits[606], ("fish", "insects"))

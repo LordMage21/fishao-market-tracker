@@ -1,6 +1,10 @@
 """User-visible strings as Czech/English pairs."""
 
-TEXT = {
+from __future__ import annotations
+
+# Every entry maps a stable key to its (Czech, English) pair.  The dict is the
+# single source of truth for both languages so a missing translation is obvious.
+TEXT: dict[str, tuple[str, str]] = {
     "subtitle": ("Offline přehled výkupních cen ryb", "Offline fish market price journal"),
     "local": ("LOKÁLNÍ DATA  /  FB", "LOCAL DATA  /  FB"),
     "wiki": ("Aktualizovat ceny z wiki", "Update wiki prices"),

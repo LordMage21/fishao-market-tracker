@@ -15,20 +15,34 @@ import socket
 import struct
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TypeAlias, cast
 
-_WL_DISPLAY_ID = 1
+_WL_DISPLAY_ID: int = 1
 
 # zwlr_layer_shell_v1 constants
-_LAYER_OVERLAY = 3
-_ANCHOR_TOP = 1
-_ANCHOR_LEFT = 4
-_KEYBOARD_NONE = 0
-_SHM_FORMAT_ARGB8888 = 0
+_LAYER_OVERLAY: int = 3
+_ANCHOR_TOP: int = 1
+_ANCHOR_LEFT: int = 4
+_KEYBOARD_NONE: int = 0
+_SHM_FORMAT_ARGB8888: int = 0
+
+# One decoded ``wl_registry`` event: interface name plus (name, version).
+_GlobalEntry: TypeAlias = tuple[int, int]
+# One decoded Wayland event: (object id, opcode, body).
+_WaylandEvent: TypeAlias = tuple[int, int, bytes]
+# ``socket.sendmsg`` is Unix-only and absent from the Windows stubs, so it is
+# resolved dynamically and called through this signature.
+_SendMessage: TypeAlias = Callable[
+    [list[bytes], list[tuple[int, int, array.array[int]]]],
+    int,
+]
 
 
 def _pack_string(text: str | None) -> bytes:
+    """Encode one Wayland string (length prefix plus 4-byte padding)."""
     if text is None:
         return struct.pack("=I", 0)
     raw = text.encode("utf-8") + b"\x00"
@@ -37,6 +51,7 @@ def _pack_string(text: str | None) -> bytes:
 
 
 def _unpack_string(payload: bytes, offset: int) -> tuple[str, int]:
+    """Decode one Wayland string, returning ``(text, next_offset)``."""
     (length,) = struct.unpack_from("=I", payload, offset)
     offset += 4
     if length == 0:
@@ -47,6 +62,7 @@ def _unpack_string(payload: bytes, offset: int) -> tuple[str, int]:
 
 
 def _encode_msg(obj_id: int, opcode: int, body: bytes = b"") -> bytes:
+    """Encode one Wayland request header plus its already-packed body."""
     size = 8 + len(body)
     return struct.pack("=II", obj_id, (size << 16) | opcode) + body
 
@@ -66,11 +82,12 @@ class _OutputInfo:
 class WaylandLayerShellOverlay:
     """Minimal Wayland client presenting a single click-through OVERLAY surface."""
 
-    def __init__(self):
+    def __init__(self) -> None:
+        """Initialize an offline overlay client with no compositor connection."""
         self._sock: socket.socket | None = None
         self._rx = bytearray()
         self._next_id = 2
-        self._globals: dict[str, tuple[int, int]] = {}
+        self._globals: dict[str, _GlobalEntry] = {}
         self._outputs: dict[int, _OutputInfo] = {}
         self._compositor_id = 0
         self._shm_id = 0
@@ -90,35 +107,46 @@ class WaylandLayerShellOverlay:
 
     @property
     def available(self) -> bool:
+        """True while a compositor connection is bound and healthy."""
         return self._available
 
     @property
     def last_surface_created_at(self) -> float:
+        """Monotonic time when the current layer surface was created."""
         return self._last_surface_created_at
 
     @property
     def last_error(self) -> str:
+        """Last protocol or socket error reported by the compositor."""
         return self._last_error
 
     def _alloc_id(self) -> int:
+        """Reserve and return the next client object id."""
         oid = self._next_id
         self._next_id += 1
         return oid
 
     def _send(self, obj_id: int, opcode: int, body: bytes = b"", fd: int | None = None) -> None:
+        """Send one request, attaching a Unix FD when ``fd`` is given."""
         if self._sock is None:
             return
         msg = _encode_msg(obj_id, opcode, body)
         if fd is None:
             self._sock.sendall(msg)
         else:
-            anc = [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", [fd]))]
-            self._sock.sendmsg([msg], anc)
+            # SCM_RIGHTS and sendmsg() are Unix-only names missing from the
+            # Windows stubs; both are resolved dynamically and called through
+            # explicit signatures so the module type-checks on every platform.
+            scm_rights = cast(int, getattr(socket, "SCM_RIGHTS"))
+            anc = [(socket.SOL_SOCKET, scm_rights, array.array("i", [fd]))]
+            send_msg = cast(_SendMessage, getattr(self._sock, "sendmsg"))
+            send_msg([msg], anc)
 
-    def _pump(self, timeout: float = 0.0) -> list[tuple[int, int, bytes]]:
+    def _pump(self, timeout: float = 0.0) -> list[_WaylandEvent]:
+        """Read and dispatch pending events, returning the newly decoded ones."""
         if self._sock is None:
             return []
-        events: list[tuple[int, int, bytes]] = []
+        events: list[_WaylandEvent] = []
         ready, _, _ = select.select([self._sock], [], [], timeout)
         if ready:
             try:
@@ -143,6 +171,7 @@ class WaylandLayerShellOverlay:
         return events
 
     def _handle_core_event(self, obj_id: int, opcode: int, body: bytes) -> None:
+        """Update cached error, configure, buffer and output state for one event."""
         if obj_id == _WL_DISPLAY_ID and opcode == 0 and len(body) >= 12:
             err_obj, code = struct.unpack_from("=II", body, 0)
             msg, _ = _unpack_string(body, 8)
@@ -170,6 +199,7 @@ class WaylandLayerShellOverlay:
                 (info.scale,) = struct.unpack_from("=i", body, 0)
 
     def _roundtrip(self, timeout: float = 0.5) -> bool:
+        """Send a sync request and wait for the compositor's done callback."""
         if self._sock is None:
             return False
         cb_id = self._alloc_id()
@@ -197,7 +227,10 @@ class WaylandLayerShellOverlay:
             return False
 
         try:
-            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            # AF_UNIX is Unix-only in the Windows stubs but exists at runtime on
+            # supported Python versions; resolving it keeps both cases typed.
+            unix_family = cast(int, getattr(socket, "AF_UNIX"))
+            sock = socket.socket(unix_family, socket.SOCK_STREAM)
             sock.connect(str(sock_path))
         except OSError as exc:
             self._last_error = str(exc)
@@ -214,7 +247,7 @@ class WaylandLayerShellOverlay:
         cb_id = self._alloc_id()
         self._send(_WL_DISPLAY_ID, 0, struct.pack("=I", cb_id))  # sync
 
-        output_globals: list[tuple[int, int]] = []
+        output_globals: list[_GlobalEntry] = []
         done = False
         for _ in range(20):
             events = self._pump(0.05)
@@ -237,7 +270,8 @@ class WaylandLayerShellOverlay:
             self.close()
             return False
 
-        def bind(iface: str, max_ver: int, name_ver: tuple[int, int] | None = None) -> int:
+        def bind(iface: str, max_ver: int, name_ver: _GlobalEntry | None = None) -> int:
+            """Bind one registry global at ``min(version, max_ver)``."""
             name, ver = name_ver if name_ver is not None else self._globals[iface]
             use_ver = min(ver, max_ver)
             oid = self._alloc_id()
@@ -265,11 +299,13 @@ class WaylandLayerShellOverlay:
         return 0, 0, 0
 
     def _commit_buffer(self, argb_bytes: bytes, width: int, height: int) -> bool:
+        """Upload ARGB pixels into a fresh wl_shm buffer and attach it."""
         stride = width * 4
         size = stride * height
         fd = -1
         try:
             if hasattr(os, "memfd_create"):
+                # memfd is Linux-only; the hasattr guard keeps Windows working.
                 fd = os.memfd_create("fishao-hud", getattr(os, "MFD_CLOEXEC", 0))
             else:
                 tmp = tempfile.TemporaryFile()
@@ -278,7 +314,7 @@ class WaylandLayerShellOverlay:
             os.ftruncate(fd, size)
             view = memoryview(argb_bytes)[:size]
             written = 0
-            pwrite = getattr(os, "pwrite", None)
+            pwrite = cast("Callable[[int, memoryview, int], int] | None", getattr(os, "pwrite", None))
             while written < size:
                 n = pwrite(fd, view[written:], written) if pwrite is not None else os.write(fd, view[written:])
                 if n <= 0:
@@ -310,6 +346,7 @@ class WaylandLayerShellOverlay:
         return self._sock is not None and not self._last_error
 
     def _destroy_surface(self) -> None:
+        """Destroy the layer surface, surface and buffers, and reset their state."""
         self._hidden = False
         self._last_surface_created_at = 0.0
         if self._sock is None:
@@ -439,6 +476,7 @@ class WaylandLayerShellOverlay:
             self._pump(0.0)
 
     def close(self) -> None:
+        """Close the Wayland socket and mark the overlay unavailable."""
         if self._sock is not None:
             try:
                 self._destroy_surface()

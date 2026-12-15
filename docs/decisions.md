@@ -308,3 +308,38 @@ součástí balíčku a testů.
 `Store.export_exceptions`, `Store.import_exceptions`),
 [ui/controller.py](../fishao_market/ui/controller.py) (`EXCEPTION_FIELDS`,
 `exceptionFor`, `exceptionPreview`).
+
+## 14. Typová kázeň a hranice Qt/QML
+
+**Kontext:** Projekt je offline-first nástroj, kde chyba v datovém modelu nebo
+v předání mezi Pythonem a QML může tiše poškodit ceny, historii nebo stav HUDu.
+`AGENTS.md` proto vyžaduje kompletní anotace, konkrétní kolekce a vyhýbání se
+`Any`. QML zároveň nemá typovanou obdobu `QVariantMap` ani JavaScriptového
+objektu, takže část dynamických dat musí zůstat na hranici `var`.
+
+**Rozhodnutí:** Všechny produkční i testovací funkce, metody a modulové
+proměnné mají úplné typové anotace. Sdílené datové kontrakty jsou v
+[types.py](../fishao_market/types.py) (`TypedDict`, aliasy pro ceny, metadata,
+obrázky a QML mapy). Produkční kód musí projít `mypy` bez chyb a bez explicitního
+`Any`; na třetí strany a Qt se používají `Protocol`, `cast` a úzké
+`# type: ignore[...]` s odůvodněním. Testy se vůči PySide6 stubům nekontrolují
+plným `mypy`, ale jejich anotace vynucuje [test_typing.py](../tests/test_typing.py).
+QML používá konkrétní typy všude, kde to jde; `property var` je povolen jen pro
+`QVariantMap`, JavaScriptový objekt, polymorfní `QObject` nebo `modelData`
+delegáta a vždy musí mít komentář `Qt boundary:` s důvodem. QML typy `Market`,
+`Catalog`, `History` a `ShopHudService` se registrují přes
+`qmlRegisterUncreatableType`, aby šly v komponentách použít jako
+`required property` a QML si je nemohlo omylem vytvořit samo.
+
+**Důsledky:** Nová funkce nebo změněný datový kontrakt musí mít anotaci a projít
+`mypy` i `test_typing.py`. Přidání nového textu nebo pole grafu zůstává levné:
+patří do existující mapy a nemusí kvůli tomu vznikat nová QML `Property`.
+Přísné odstranění všech `property var` by znamenalo přepsat mapy a seznamy na
+`QObject`/`QAbstractListModel`; to je samostatné architektonické rozhodnutí, ne
+součást běžné typové údržby. `Any` se nesmí objevit ani jako zkratka pro
+platformní ctypes nebo Qt stuby.
+
+**Kód:** [types.py](../fishao_market/types.py), [pyproject.toml](../pyproject.toml),
+[requirements-dev.txt](../requirements-dev.txt),
+[test_typing.py](../tests/test_typing.py), [ui/app.py](../fishao_market/ui/app.py)
+(`register_qml_types`), [docs/development.md](development.md).

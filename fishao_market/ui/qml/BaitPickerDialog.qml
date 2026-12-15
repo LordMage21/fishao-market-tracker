@@ -5,13 +5,19 @@ import QtQuick.Layouts
 
 Dialog {
     id: root
+    // Qt boundary: QVariantList of {key, label} maps supplied by Market.baitOptions.
     property var options: []
+    // Qt boundary: QVariantMap of localized strings (Market.words).
     property var words: ({})
-    property var defaultKeys: []
-    property var draftKeys: []
+    // defaultKeys is bound to a list<string> and draftKeys is only assigned
+    // from keyList(); both keep length/index iteration semantics in JS.
+    property list<string> defaultKeys: []
+    property list<string> draftKeys: []
+    // Qt boundary: JavaScript object used as a string -> bool lookup for checkboxes.
     property var checkedMap: ({})
     signal applied(var keys)
 
+    // Qt boundary: JavaScript array of {key, label} objects merged for the grid.
     readonly property var mergedOptions: {
         var result = []
         var seen = {}
@@ -161,6 +167,7 @@ Dialog {
             Repeater {
                 model: root.mergedOptions
                 delegate: CheckBox {
+                    // Qt boundary: delegate modelData - JavaScript {key, label} object from mergedOptions.
                     required property var modelData
                     objectName: "baitOption_" + modelData.key
                     Layout.fillWidth: true

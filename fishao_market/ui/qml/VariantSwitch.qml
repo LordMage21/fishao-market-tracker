@@ -3,6 +3,7 @@ import QtQuick.Controls
 
 Rectangle {
     id: group
+    // Qt boundary: QVariantMap of localized strings (Market.words).
     required property var words
     required property int variant
     signal chosen(int variant)

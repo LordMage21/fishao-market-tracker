@@ -193,6 +193,21 @@ Kód: [ui/controller.py](../fishao_market/ui/controller.py) (`_remaining`,
   desetinnou čárku a znaménko `−`.
 - Nové texty musí mít českou i anglickou variantu.
 
+## Typování QML
+
+- Preferuj konkrétní typy: `property int`, `property string`, `property bool`,
+  `property real`, `required property Market market`, `property list<string>`.
+- `Market`, `Catalog`, `History` a `ShopHudService` jsou registrované jako QML
+  typy v modulu `FishaoMarket` ([ui/app.py](../fishao_market/ui/app.py),
+  `register_qml_types`). Komponenty je mohou používat přes `required property`.
+- `property var` je povolen jen pro `QVariantMap`, JavaScriptový objekt,
+  polymorfní `QObject` (např. `ShopHudService` vs. fallback) nebo `modelData`
+  delegáta. Na stejném či předchozím řádku musí být komentář
+  `// Qt boundary: <důvod>`; hlídá to
+  [test_typing.py](../tests/test_typing.py).
+- Seznamy řetězců používej jako `property list<string>`, ne `var`.
+- `objectName` a `Accessible.name` zůstávají i u typovaných komponent.
+
 ## Tipy pro QML
 
 - Používá se `QQuickStyle Fusion`, protože nativní styl ignoruje vlastní pozadí.

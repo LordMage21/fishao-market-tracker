@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from ..estimate import estimate as compute_custom_estimate
 from ..estimate import shiny_estimate as compute_shiny_estimate
 from ..store import Fish
+from ..types import EstimateConfig, HudRowDict, Language
 from ..ui.strings import SALE_HIGH_THRESHOLD, sale_score_text, sale_score_tone
 from ..ui.strings import price as format_price
 from .ocr import RecognizedRow
@@ -15,6 +16,8 @@ from .ocr import RecognizedRow
 
 @dataclass(frozen=True)
 class HudRow:
+    """One analyzed shop row combining live values with local statistics."""
+
     fish_id: int
     name: str
     count: int | None
@@ -44,7 +47,8 @@ class HudRow:
         encoded = base64.b64encode(self.thumbnail_png).decode("ascii")
         return f"data:image/png;base64,{encoded}"
 
-    def to_qml_dict(self) -> dict:
+    def to_qml_dict(self) -> HudRowDict:
+        """Convert the row to the JSON-compatible mapping consumed by QML."""
         return {
             "fishId": self.fish_id,
             "name": self.name,
@@ -65,10 +69,11 @@ class HudRow:
         }
 
 
-def _short_price(value: int | None, lang: str, estimated: bool = False) -> str:
+def _short_price(value: int | None, lang: Language, estimated: bool = False) -> str:
+    """Format one price for the HUD, marking estimated ranges with a tilde."""
     if value is None:
         return "—"
-    text = format_price(value, lang)
+    text: str = format_price(value, lang)
     return f"~{text}" if estimated else text
 
 
@@ -114,10 +119,10 @@ def build_hud_rows(
     recognized: list[RecognizedRow],
     normal_rows: dict[int, Fish],
     shiny_rows: dict[int, Fish],
-    lang: str,
+    lang: Language,
     meta: dict[int, tuple[int, int]] | None = None,
     factors: dict[int, float] | None = None,
-    custom_config: dict | None = None,
+    custom_config: EstimateConfig | None = None,
     row_count: int | None = None,
 ) -> list[HudRow]:
     """Combine live recognized shop rows with local database statistics.
@@ -130,9 +135,11 @@ def build_hud_rows(
     factors = factors or {}
     result: list[HudRow] = []
     sparse = row_count is not None and row_count > 0
-    items: list[RecognizedRow | None] = (
-        _row_slots(recognized, row_count) if sparse else list(recognized)
-    )
+    items: list[RecognizedRow | None]
+    if sparse and row_count is not None:
+        items = _row_slots(recognized, row_count)
+    else:
+        items = list(recognized)
 
     for item in items:
         if item is None:
@@ -153,6 +160,8 @@ def build_hud_rows(
 
         # Prefer observed min/max; fall back to Tracker or custom estimate when <2 days.
         range_is_estimate = False
+        min_price: int | None
+        max_price: int | None
         if fish is None:
             min_price, max_price = None, None
         elif fish.observed is not None:

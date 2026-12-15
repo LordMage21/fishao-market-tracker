@@ -1,5 +1,7 @@
 """Passive Fishmarket shop detection, OCR and floating HUD support."""
 
+from __future__ import annotations
+
 from .analyzer import HudRow, build_hud_rows
 from .detector import (
     DetectedRow,
@@ -26,7 +28,7 @@ from .layout import (
 )
 from .ocr import FishMatcher, OcrBox, OcrEngine, RapidOcrEngine, RecognizedRow, extract_rows_with_ocr, parse_name_and_count
 
-__all__ = [
+__all__: list[str] = [
     "HUD_STYLES",
     "HUD_STYLE_CORNER_GAUGE",
     "HUD_STYLE_FLOATING_TABS",

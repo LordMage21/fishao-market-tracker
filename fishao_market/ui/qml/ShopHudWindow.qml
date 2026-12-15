@@ -5,8 +5,11 @@ import QtQuick.Layouts
 Window {
     id: hudWindow
     objectName: "shopHudWindow"
+    // Qt boundary: polymorphic QObject - the real Market or a focused test double.
     required property var market
+    // Qt boundary: QVariantMap of localized strings (Market.words).
     readonly property var w: market ? market.words : ({})
+    // Qt boundary: polymorphic QObject - ShopHudService or a focused test double.
     readonly property var hud: market ? market.shopHud : null
     readonly property int frameBorder: 6
     property int headerHeight: 28
@@ -170,6 +173,7 @@ Window {
 
                     delegate: Rectangle {
                         id: rowDelegate
+                        // Qt boundary: delegate modelData - QVariantMap of one HUD row from ShopHudService.rows.
                         required property var modelData
                         required property int index
                         width: hudList.width
@@ -315,6 +319,7 @@ Window {
 
             delegate: Item {
                 id: overlayRow
+                // Qt boundary: delegate modelData - QVariantMap of one HUD row from ShopHudService.rows.
                 required property var modelData
                 required property int index
                 width: overlayList.width
@@ -323,10 +328,13 @@ Window {
                     : overlayList.height
 
                 readonly property bool isPlaceholder: modelData.isPlaceholder === true || modelData.fishId === 0
-                readonly property var rawScore: modelData.scoreValue
-                readonly property bool hasScore: rawScore !== null && rawScore !== undefined && !isNaN(rawScore) && rawScore >= 0
-                    || (!hasNumericScore && modelData.scoreText && modelData.scoreText !== "—" && modelData.scoreText !== "")
-                readonly property bool hasNumericScore: rawScore !== null && rawScore !== undefined && !isNaN(rawScore) && rawScore >= 0
+                // Qt boundary: scoreValue arrives as a QVariant double or null.
+                // A -1 sentinel keeps the "no score" case expressible in a real
+                // property; every consumer below still guards with >= 0.
+                readonly property real rawScore: (modelData.scoreValue === null || modelData.scoreValue === undefined) ? -1 : modelData.scoreValue
+                readonly property bool hasNumericScore: !isNaN(rawScore) && rawScore >= 0
+                readonly property bool hasScore: hasNumericScore
+                    || (modelData.scoreText && modelData.scoreText !== "—" && modelData.scoreText !== "")
                 readonly property string tier: modelData.overlayTier ? modelData.overlayTier
                     : (hasNumericScore ? (rawScore >= 90 ? "high" : (rawScore >= 65 ? "mid" : "low")) : (modelData.scoreTone === "up" ? "high" : "mid"))
                 readonly property string inlineBg: tier === "high" ? "#dff6ea" : (tier === "low" ? "#fde2df" : "#fef1d1")

@@ -8,15 +8,51 @@ import subprocess
 import threading
 import time
 import uuid
+from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import IO, Protocol, SupportsInt, TypeAlias, cast
 
-from .base import CapturedFrame, GameWindowInfo
+from ...types import ImageArray
+from .base import (
+    CaptureRegion,
+    CapturedFrame,
+    Cv2Conversion,
+    ErrorCallback,
+    GameWindowInfo,
+    ReadyCallback,
+    ScreenCapture,
+)
+from .hotkey import DBusConnection, PortalBody, PortalReply
 
-_PORTAL_BUS = "org.freedesktop.portal.Desktop"
-_PORTAL_PATH = "/org/freedesktop/portal/desktop"
-_SCREENCAST_IFACE = "org.freedesktop.portal.ScreenCast"
-_REQUEST_IFACE = "org.freedesktop.portal.Request"
-_SESSION_IFACE = "org.freedesktop.portal.Session"
+_PORTAL_BUS: str = "org.freedesktop.portal.Desktop"
+_PORTAL_PATH: str = "/org/freedesktop/portal/desktop"
+_SCREENCAST_IFACE: str = "org.freedesktop.portal.ScreenCast"
+_REQUEST_IFACE: str = "org.freedesktop.portal.Request"
+_SESSION_IFACE: str = "org.freedesktop.portal.Session"
+
+# One ``(node_id, properties)`` entry of the ScreenCast ``streams`` reply.
+PortalStream: TypeAlias = tuple[int, dict[str, object]]
+
+
+class MonitorCapture(ScreenCapture, Protocol):
+    """``mss`` session that also lists monitors for the X11 fallback."""
+
+    @property
+    def monitors(self) -> Sequence[CaptureRegion]:
+        """Return monitor regions (index 0 is the union of all monitors)."""
+        ...
+
+
+class _PortalFileDescriptor(Protocol):
+    """Unix FD wrapper (jeepney ``FileDescriptor``) returned by the portal."""
+
+    def fileno(self) -> int:
+        """Return the raw descriptor number."""
+        ...
+
+    def close(self) -> None:
+        """Close the wrapper's copy of the descriptor."""
+        ...
 
 
 def is_fishao_running(proc_root: Path = Path("/proc")) -> bool:
@@ -37,7 +73,7 @@ def is_fishao_running(proc_root: Path = Path("/proc")) -> bool:
     return False
 
 
-def read_next_ppm_frame(stream):
+def read_next_ppm_frame(stream: IO[bytes]) -> ImageArray | None:
     """Read one binary PPM (P6) RGB image from a binary stream, returning ndarray or None."""
     import numpy as np
 
@@ -140,10 +176,15 @@ def _gst_pipeline_cmd(pw_fd: int, node_id: int, max_fps: int | None = None) -> l
 
 
 def _is_wayland_session() -> bool:
+    """Return True when the session is Wayland (not an X11/XWayland session)."""
     return bool(os.environ.get("WAYLAND_DISPLAY")) and os.environ.get("XDG_SESSION_TYPE", "wayland") != "x11"
 
 
-def monitor_for_point(monitors, x: int, y: int):
+def monitor_for_point(
+    monitors: Sequence[CaptureRegion],
+    x: int,
+    y: int,
+) -> CaptureRegion | None:
     """Return the ``mss`` monitor dict containing desktop point ``(x, y)``.
 
     Index 0 in ``mss`` is the union of all monitors, so it is only used when no
@@ -218,7 +259,8 @@ def _x11_active_window_is_game() -> bool | None:
 class LinuxCaptureBackend:
     """Captures FISHAO frames on Linux (Wayland ScreenCast+PipeWire or X11 mss)."""
 
-    def __init__(self, data_dir: Path | None = None, proc_root: Path = Path("/proc")):
+    def __init__(self, data_dir: Path | None = None, proc_root: Path = Path("/proc")) -> None:
+        """Store the portal token directory and initialize idle capture state."""
         self._data_dir = data_dir
         self._proc_root = proc_root
         self._lock = threading.Lock()
@@ -227,27 +269,28 @@ class LinuxCaptureBackend:
         self._stopping = threading.Event()
         self._setup_thread: threading.Thread | None = None
         self._reader_thread: threading.Thread | None = None
-        self._gst_proc: subprocess.Popen | None = None
+        self._gst_proc: subprocess.Popen[bytes] | None = None
         self._pw_fd: int | None = None
-        self._dbus_conn = None
+        self._dbus_conn: DBusConnection | None = None
         self._session_path: str | None = None
-        self._sct = None
+        self._sct: MonitorCapture | None = None
         self._use_x11 = False
-        self._x11_monitor = None
+        self._x11_monitor: CaptureRegion | None = None
         self._x11_monitor_at = 0.0
         self._x11_monitor_ttl = 15.0
         self._x11_focus = True
         self._x11_focus_at = 0.0
         self._x11_focus_ttl = 1.0
         self._seq: int = 0
-        self._frame_callback = None
+        self._frame_callback: Callable[[], None] | None = None
 
-    def set_frame_callback(self, callback) -> None:
+    def set_frame_callback(self, callback: Callable[[], None] | None) -> None:
         """Register a no-arg callback fired after each new frame is stored."""
         with self._lock:
             self._frame_callback = callback
 
     def latest_seq(self) -> int:
+        """Return the sequence number of the newest stored or grabbed frame."""
         with self._lock:
             return self._seq
 
@@ -264,14 +307,17 @@ class LinuxCaptureBackend:
         return not path.exists()
 
     def has_saved_selection_support(self) -> bool:
+        """Return True when a persisted ScreenCast token can be reset (Wayland)."""
         return _is_wayland_session()
 
     def _token_path(self) -> Path | None:
+        """Return the token file path, or None when no data directory is set."""
         if self._data_dir is None:
             return None
         return self._data_dir / "screencast_token"
 
     def _load_restore_token(self) -> str:
+        """Read the persisted ScreenCast restore token (empty when absent)."""
         path = self._token_path()
         if path is None or not path.exists():
             return ""
@@ -281,6 +327,7 @@ class LinuxCaptureBackend:
             return ""
 
     def _save_restore_token(self, token: str) -> None:
+        """Persist the ScreenCast restore token for the next portal session."""
         path = self._token_path()
         if path is None or not token:
             return
@@ -291,6 +338,7 @@ class LinuxCaptureBackend:
             pass
 
     def _clear_restore_token(self) -> None:
+        """Delete the persisted ScreenCast restore token, if it exists."""
         path = self._token_path()
         if path is not None:
             try:
@@ -298,7 +346,12 @@ class LinuxCaptureBackend:
             except OSError:
                 pass
 
-    def start(self, on_ready=None, on_error=None) -> None:
+    def start(
+        self,
+        on_ready: ReadyCallback | None = None,
+        on_error: ErrorCallback | None = None,
+    ) -> None:
+        """Start X11 polling or kick off the asynchronous Wayland portal setup."""
         self.stop()
         self._stopping.clear()
 
@@ -318,7 +371,12 @@ class LinuxCaptureBackend:
         )
         self._setup_thread.start()
 
-    def _start_wayland_portal(self, on_ready, on_error) -> None:
+    def _start_wayland_portal(
+        self,
+        on_ready: ReadyCallback | None,
+        on_error: ErrorCallback | None,
+    ) -> None:
+        """Run the ScreenCast portal handshake and spawn the PipeWire reader."""
         if shutil.which("gst-launch-1.0") is None:
             if on_error is not None:
                 on_error("gst-launch-1.0 is not installed.")
@@ -331,7 +389,7 @@ class LinuxCaptureBackend:
                 on_error(str(exc))
             return
 
-        conn = None
+        conn: DBusConnection
         try:
             conn = open_dbus_connection(bus="SESSION", enable_fds=True)
             self._dbus_conn = conn
@@ -342,7 +400,13 @@ class LinuxCaptureBackend:
             portal = DBusAddress(_PORTAL_PATH, bus_name=_PORTAL_BUS, interface=_SCREENCAST_IFACE)
             dbus_daemon = DBusAddress("/org/freedesktop/DBus", "org.freedesktop.DBus", "org.freedesktop.DBus")
 
-            def portal_request(method: str, sig: str, body: tuple, tok: str, timeout: float = 90.0):
+            def portal_request(
+                method: str,
+                sig: str,
+                body: PortalBody,
+                tok: str,
+                timeout: float = 90.0,
+            ) -> PortalReply:
                 req_path = f"/org/freedesktop/portal/desktop/request/{sender}/{tok}"
                 rule = MatchRule(
                     type="signal",
@@ -363,7 +427,7 @@ class LinuxCaptureBackend:
                         waited += 0.5
                         continue
                     if msg.header.message_type == MessageType.signal and msg.header.fields.get(1) == req_path:
-                        return msg.body
+                        return cast(PortalReply, msg.body)
                 raise RuntimeError("ScreenCast request cancelled or timed out.")
 
             # 1. CreateSession
@@ -377,7 +441,7 @@ class LinuxCaptureBackend:
             )
             if code != 0 or "session_handle" not in res:
                 raise RuntimeError("ScreenCast CreateSession was rejected.")
-            session_path = res["session_handle"][1]
+            session_path = cast(tuple[str, str], res["session_handle"])[1]
             self._session_path = session_path
 
             # 2. SelectSources (Monitor | Window, cursor hidden, persistent restore token)
@@ -416,18 +480,24 @@ class LinuxCaptureBackend:
                 self._save_restore_token(new_token[1])
 
             streams_entry = res3.get("streams")
-            streams = streams_entry[1] if isinstance(streams_entry, tuple) and len(streams_entry) == 2 else []
+            streams = (
+                cast(list[PortalStream], streams_entry[1])
+                if isinstance(streams_entry, tuple) and len(streams_entry) == 2
+                else []
+            )
             if not streams:
                 raise RuntimeError("No PipeWire stream returned by ScreenCast portal.")
 
             node_id = int(streams[0][0])
             props = streams[0][1] if len(streams[0]) > 1 and isinstance(streams[0][1], dict) else {}
-            monitor_x = monitor_y = None
+            monitor_x: int | None = None
+            monitor_y: int | None = None
             pos_entry = props.get("position")
             if isinstance(pos_entry, tuple) and len(pos_entry) == 2:
                 pos = pos_entry[1]
                 if isinstance(pos, (list, tuple)) and len(pos) == 2:
-                    monitor_x, monitor_y = int(pos[0]), int(pos[1])
+                    pos_pair = cast(tuple[int, int], pos)
+                    monitor_x, monitor_y = int(pos_pair[0]), int(pos_pair[1])
 
             # 4. OpenPipeWireRemote -> Unix FD passed to GStreamer pipewiresrc
             fd_reply = conn.send_and_get_reply(
@@ -435,8 +505,8 @@ class LinuxCaptureBackend:
             )
             if fd_reply.header.message_type != MessageType.method_return or not fd_reply.body:
                 raise RuntimeError("OpenPipeWireRemote failed.")
-            fd_obj = fd_reply.body[0]
-            raw_fd = fd_obj.fileno() if hasattr(fd_obj, "fileno") else int(fd_obj)
+            fd_obj = cast(_PortalFileDescriptor, fd_reply.body[0])
+            raw_fd = fd_obj.fileno() if hasattr(fd_obj, "fileno") else int(cast(SupportsInt, fd_obj))
             pw_fd = os.dup(raw_fd)
             if hasattr(fd_obj, "close"):
                 fd_obj.close()
@@ -468,7 +538,13 @@ class LinuxCaptureBackend:
             if not self._stopping.is_set() and on_error is not None:
                 on_error(str(exc))
 
-    def _read_stream_loop(self, proc: subprocess.Popen, monitor_x: int | None, monitor_y: int | None) -> None:
+    def _read_stream_loop(
+        self,
+        proc: subprocess.Popen[bytes],
+        monitor_x: int | None,
+        monitor_y: int | None,
+    ) -> None:
+        """Decode PPM frames from ``gst-launch`` until the stream stops."""
         stream = proc.stdout
         if stream is None:
             return
@@ -499,6 +575,7 @@ class LinuxCaptureBackend:
                     pass
 
     def stop(self) -> None:
+        """Stop the stream, close the portal session and release mss resources."""
         self._stopping.set()
         self._ready = False
         with self._lock:
@@ -549,12 +626,18 @@ class LinuxCaptureBackend:
         self._x11_monitor = None
         self._x11_monitor_at = 0.0
 
+    def release_worker_resources(self) -> None:
+        """Nothing to release: :meth:`stop` already closes the reader and mss session."""
+        return None
+
     def is_ready(self) -> bool:
+        """Return True when the active mode can provide frames."""
         if self._use_x11:
             return self._ready
         return self._ready and self._gst_proc is not None and self._gst_proc.poll() is None
 
     def game_state(self) -> GameWindowInfo:
+        """Report whether FISHAO runs; on X11 also track window focus."""
         running = is_fishao_running(self._proc_root)
         if not running:
             return GameWindowInfo(running=False)
@@ -573,7 +656,7 @@ class LinuxCaptureBackend:
             focused = self._x11_focus
         return GameWindowInfo(running=True, visible=True, focused=focused)
 
-    def _pick_x11_monitor(self):
+    def _pick_x11_monitor(self) -> CaptureRegion:
         """Choose the monitor hosting the game (cached briefly to avoid ``xdotool`` churn)."""
         import time
 
@@ -581,8 +664,10 @@ class LinuxCaptureBackend:
         if self._x11_monitor is not None and now - self._x11_monitor_at < self._x11_monitor_ttl:
             return self._x11_monitor
 
-        monitors = self._sct.monitors
-        chosen = None
+        # grab_frame opens the mss session before asking for a monitor; the cast
+        # keeps the original AttributeError if that invariant is ever broken.
+        monitors = cast(MonitorCapture, self._sct).monitors
+        chosen: CaptureRegion | None = None
         override = os.environ.get("FISHAO_X11_MONITOR")
         if override is not None:
             try:
@@ -603,6 +688,7 @@ class LinuxCaptureBackend:
         return chosen
 
     def grab_frame(self) -> CapturedFrame | None:
+        """Return the newest pushed frame or grab the chosen X11 monitor."""
         if not self.is_ready():
             return None
         if self._use_x11:
@@ -611,14 +697,15 @@ class LinuxCaptureBackend:
             if self._sct is None:
                 import mss
 
-                self._sct = mss.mss()
+                self._sct = cast(MonitorCapture, mss.mss())
             mon = self._pick_x11_monitor()
             shot = self._sct.grab(mon)
             bgra = np.frombuffer(shot.bgra, dtype=np.uint8).reshape((shot.height, shot.width, 4))
+            rgb: ImageArray
             try:
                 from ..ocr import _import_cv2
 
-                cv2 = _import_cv2()
+                cv2 = cast(Cv2Conversion | None, _import_cv2())
                 rgb = cv2.cvtColor(bgra, cv2.COLOR_BGRA2RGB) if cv2 is not None else bgra[:, :, 2::-1].copy()
             except Exception:
                 rgb = bgra[:, :, 2::-1].copy()
