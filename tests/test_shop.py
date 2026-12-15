@@ -2756,7 +2756,9 @@ class ShopHudQtTests(unittest.TestCase):
         img = render_hud_image(rows, 480, 147, headers, style="corner_gauge")
         for idx, fill in enumerate(("#4ba35f", "#e89f28", "#df6557")):
             ry = idx * 49
-            self.assertEqual(img.pixelColor(12, ry + 6).name(), fill, idx)
+            # Sample the solid fill in the badge's left padding, clear of the
+            # centered white label (font metrics differ between Linux/Windows).
+            self.assertEqual(img.pixelColor(6, ry + 9).name(), fill, idx)
             bar_y = ry + round(49 * 0.858)
             self.assertEqual(img.pixelColor(125, bar_y).name(),
                              ("#5ba362", "#e5b34c", "#d57363")[idx], idx)
