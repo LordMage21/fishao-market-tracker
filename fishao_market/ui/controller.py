@@ -19,7 +19,7 @@ from ..store import (
 from . import jobs
 from .catalog import Catalog
 from .history import History
-from .strings import bait_label, number, percent, price, strings
+from .strings import BAIT_LABELS, bait_label, number, percent, price, strings
 
 ExceptionField = namedtuple("ExceptionField", "key summary_label suffix kind summary")
 EXCEPTION_FIELDS = (
@@ -45,6 +45,7 @@ class Market(QObject):
     detailClosed = Signal()
     customChanged = Signal()
     exceptionsChanged = Signal()
+    baitOptionsChanged = Signal()
     exceptionImportReady = Signal(int)
     cooldownChanged = Signal()
     _delivered = Signal(object)
@@ -140,6 +141,8 @@ class Market(QObject):
                                   notify=exceptionsChanged)
     exceptionFishOptions = Property("QVariantList", lambda self: self._fish_options(),
                                      notify=exceptionsChanged)
+    baitOptions = Property("QVariantList", lambda self: self._bait_options(),
+                           notify=baitOptionsChanged)
     wikiCooldown = Property(int, lambda self: self._remaining("wiki"), notify=cooldownChanged)
     trackerCooldown = Property(int, lambda self: self._remaining("tracker"), notify=cooldownChanged)
 
@@ -170,6 +173,20 @@ class Market(QObject):
         if not baits:
             return "—"
         return ", ".join(bait_label(key, self._lang) for key in baits)
+
+    def _bait_options(self):
+        """All known bait types in a stable, localized order."""
+        keys = list(BAIT_LABELS)
+        known = set(keys)
+        extras = {
+            key for values in self._baits.values() for key in values if key not in known
+        }
+        keys.extend(sorted(extras))
+        return [{"key": key, "label": bait_label(key, self._lang)} for key in keys]
+
+    def _bait_text(self, baits):
+        labels = ", ".join(bait_label(key, self._lang) for key in baits)
+        return labels or self._words["exception_none"]
 
     def _fish_name(self, fish_id):
         row = self._list.rows.get(fish_id)
@@ -207,7 +224,7 @@ class Market(QObject):
         if field.kind == "factor":
             return number(1 / value, self._lang) + field.suffix
         if field.kind == "baits":
-            return ", ".join(value) or self._words["exception_none"]
+            return self._bait_text(value)
         return number(value, self._lang) + field.suffix
 
     def _exception_summary(self, exception):
@@ -222,7 +239,7 @@ class Market(QObject):
                     multiplier=number(1 / exception[field.key], self._lang)))
             elif field.summary == "baits":
                 parts.append(self._words["exception_baits_value"].format(
-                    baits=", ".join(exception[field.key]) or self._words["exception_none"]))
+                    baits=self._bait_text(exception[field.key])))
             else:
                 parts.append(f"{self._words[field.summary_label]} "
                              f"{self._format_exception_value(field, exception[field.key])}")
@@ -336,7 +353,7 @@ class Market(QObject):
         for key in ("factor", "factorDefault", "factorReset"):
             result[key] = 1 / result[key]
         for key in ("baits", "baitsDefault", "baitsReset"):
-            result[key] = ", ".join(result[key])
+            result[key] = list(result[key])
         result.update({
             "description": user.get("description", ""),
             "builtinDescription": builtin.get("description", ""),
@@ -476,6 +493,7 @@ class Market(QObject):
         self._history.language(lang)
         self._shop_hud.set_language(lang, self._words)
         self.languageChanged.emit()
+        self.baitOptionsChanged.emit()
         self.exceptionsChanged.emit()
 
     def _apply_custom(self, config):
@@ -828,6 +846,7 @@ class Market(QObject):
         if result.baits is not None:
             self._baits = result.baits
             self._list.set_baits(self._baits)
+            self.baitOptionsChanged.emit()
         if result.custom_config is not None:
             try:
                 self._apply_custom(result.custom_config)

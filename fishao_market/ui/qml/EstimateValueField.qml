@@ -9,7 +9,6 @@ RowLayout {
     property string resetValue: ""
     property string defaultValue: ""
     property string suffix: ""
-    property bool list: false
     property var words: ({})
     signal changed()
 
@@ -21,18 +20,7 @@ RowLayout {
 
     spacing: 4
 
-    function normalized(text) {
-        if (!root.list)
-            return String(text)
-        return String(text).split(",")
-            .map(part => part.trim())
-            .filter(part => part.length > 0)
-            .join(", ")
-    }
-
     function sameValue(a, b) {
-        if (root.list)
-            return normalized(a) === normalized(b)
         var left = String(a).trim()
         var right = String(b).trim()
         if (!left.length || !right.length)
