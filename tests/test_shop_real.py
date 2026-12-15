@@ -8,6 +8,8 @@ font, row rhythm, colours and unit-price placement.
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -27,7 +29,7 @@ from fishao_market.shop import (
 from fishao_market.shop.detector import geometry_still_valid
 from fishao_market.shop.platform.base import CapturedFrame
 from fishao_market.shop.service import ShopHudService, physical_to_logical
-from fishao_market.store import Fish
+from fishao_market.store import Fish, Store
 
 
 FIXTURE = Path(__file__).with_name("fixtures") / "shop-new-7rows.png"
@@ -86,6 +88,67 @@ class RealShopFixtureTests(unittest.TestCase):
         )
         self.assertEqual([row.fish_id for row in recognized], list(EXPECTED_IDS))
         self.assertEqual([row.live_price for row in recognized], list(EXPECTED_PRICES))
+
+    def test_real_hud_rows_populate_overlay_fields_and_render_all_styles(self) -> None:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtGui import QGuiApplication
+
+        from fishao_market.shop.renderer import render_hud_image
+
+        QGuiApplication.instance() or QGuiApplication([])
+
+        matcher = FishMatcher(_catalog())
+        recognized = extract_rows_with_ocr(
+            self.rgb, self.geom, self.rows, RapidOcrEngine(), matcher
+        )
+        self.assertEqual([row.fish_id for row in recognized], list(EXPECTED_IDS))
+
+        # Production valuation data comes from the offline seed Store.
+        with tempfile.TemporaryDirectory() as folder:
+            store = Store(Path(folder) / "fishao.sqlite3")
+            try:
+                normal = {fish.id: fish for fish in store.summaries(0)}
+            finally:
+                store.close()
+
+        hud_rows = build_hud_rows(recognized, normal, {}, "en", row_count=7)
+        self.assertEqual([row.fish_id for row in hud_rows], list(EXPECTED_IDS))
+        for row, price in zip(hud_rows, EXPECTED_PRICES):
+            with self.subTest(fish_id=row.fish_id):
+                self.assertEqual(row.live_price, price)
+                self.assertIsNotNone(row.score_value)
+                assert row.score_value is not None
+                self.assertGreaterEqual(row.score_value, 0.0)
+                self.assertLessEqual(row.score_value, 100.0)
+                expected_tier = (
+                    "high" if row.score_value >= 85.0
+                    else "mid" if row.score_value >= 65.0
+                    else "low"
+                )
+                self.assertEqual(row.overlay_tier, expected_tier)
+                self.assertTrue(row.compact_range_text)
+                self.assertIn("–", row.compact_range_text)
+                self.assertEqual(row.to_qml_dict()["overlayTier"], expected_tier)
+                self.assertEqual(
+                    row.to_qml_dict()["compactRangeText"], row.compact_range_text
+                )
+
+        headers = {"fish": "Fish", "min": "Min", "score": "Score", "max": "Max"}
+        for style in ("inline_pills", "corner_gauge", "floating_tabs"):
+            with self.subTest(style=style):
+                rect = compute_hud_rect(0, 0, self.geom, row_count=7, style=style)
+                img = render_hud_image(hud_rows, rect.width, rect.height, headers, style=style)
+                self.assertFalse(img.isNull())
+                self.assertEqual((img.width(), img.height()), (rect.width, rect.height))
+                painted = sum(
+                    1
+                    for y in range(0, img.height(), 8)
+                    for x in range(0, img.width(), 8)
+                    if img.pixelColor(x, y).alpha() > 0
+                )
+                self.assertGreater(painted, 20)
+                self.assertEqual(img.pixelColor(0, 0).alpha(), 0)
+                self.assertEqual(img.pixelColor(img.width() - 1, 0).alpha(), 0)
 
     def test_real_shop_survives_hud_overlay(self) -> None:
         frame = self.rgb.copy()
