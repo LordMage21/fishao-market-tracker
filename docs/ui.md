@@ -13,6 +13,8 @@ Pythonem je v [rozhodnutích](decisions.md); soubory a symboly v [mapě kódu](c
 | [qml/DetailPane.qml](../fishao_market/ui/qml/DetailPane.qml) | Detail ryby s historií, statistikami a grafem. |
 | [qml/HistoryChart.qml](../fishao_market/ui/qml/HistoryChart.qml) | Vykreslení grafu na `Canvas`, hover a tooltip. |
 | [qml/EstimateValueField.qml](../fishao_market/ui/qml/EstimateValueField.qml) | Číselné pole s výchozí hodnotou a tlačítkem pro návrat na ni; používá se v editoru výjimek. |
+| [qml/BaitPickerField.qml](../fishao_market/ui/qml/BaitPickerField.qml) | Náhled vybraných návnad s resetem; kliknutím otevírá dialog výběru, ne textové pole. |
+| [qml/BaitPickerDialog.qml](../fishao_market/ui/qml/BaitPickerDialog.qml) | Modální výběr návnad ve dvou sloupcích; potvrzuje se tlačítkem **Použít**. |
 | [qml/StateBadge.qml](../fishao_market/ui/qml/StateBadge.qml) | Jednotný štítek celkového stavu výjimky (`Systémová`, `Vlastní`, `Systémová · Vlastní`) s tooltipem. |
 | [qml/ActionButton.qml](../fishao_market/ui/qml/ActionButton.qml) | Společný styl tlačítek (primární/sekundární, hint, tmavá hlavička). |
 | [qml/VariantSwitch.qml](../fishao_market/ui/qml/VariantSwitch.qml) | Přepínač Běžné/Zářivé. |
@@ -48,6 +50,7 @@ pro QML. Drží stav, fronty úloh a cooldowny; samotnou práci předává do
 | `detailBaits` | Lokalizovaný seznam návnad otevřené ryby, např. `Ryba, Hmyz`; bez dat `—`. |
 | `customConfig`, `customDefaults`, `customModified` | Stav vlastního odhadu. |
 | `estimateExceptions`, `exceptionFishOptions` | Řádky správce výjimek a nabídka ryb. |
+| `baitOptions` | Lokalizovaný seznam všech známých typů návnad (`key`, `label`) pro dialog výběru. |
 | `wikiCooldown`, `trackerCooldown` | Zbývající sekundy ochrany aktualizací. |
 | `status`, `sourceLine` | Textový stav a datum posledních zdrojů. |
 | `shopHud` | Stav HUDu: `enabled`, `scanning`, `shopOpen`, `buttonText`, `hotkeyText`, `statusText`. |
@@ -123,6 +126,17 @@ bez výjimky, aktuální stav a stav po úpravě. Konkrétní hodnoty dodává
 [ui/controller.py](../fishao_market/ui/controller.py) (`exceptionFor`,
 `exceptionPreview`), ukládání [store.py](../fishao_market/store.py)
 (`Store.set_estimate_exception`).
+
+Pole **Návnady** je náhled lokalizovaných názvů. Kliknutí na něj otevře
+`BaitPickerDialog` se všemi známými typy ve dvou sloupcích; tlačítko přepíná
+mezi **Označit vše** a **Odznačit vše**. **Obnovit** vrátí zaškrtnutí na výchozí
+návnady ryby a dialog přitom zůstane otevřený. **Použít** propíše výběr do
+formuláře, **Zrušit** ho zahodí. Ukládají se nadále klíče, takže export a import
+zůstávají kompatibilní; neznámé klíče z importovaných výjimek se v dialogu
+nabídnou jako doplňkové položky. Cenu zatím ovlivňuje pouze `monster`.
+
+Formulář editoru používá pevné šířky sloupců, aby se zachoval asymetrický
+vzhled z návrhu a pole se neroztahovala podle délky hodnot.
 
 ## Export a import
 
