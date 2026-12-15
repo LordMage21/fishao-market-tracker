@@ -360,8 +360,9 @@ class WaylandLayerShellOverlay:
             os.ftruncate(fd, size)
             view = memoryview(argb_bytes)[:size]
             written = 0
+            pwrite = getattr(os, "pwrite", None)
             while written < size:
-                n = os.pwrite(fd, view[written:], written)
+                n = pwrite(fd, view[written:], written) if pwrite is not None else os.write(fd, view[written:])
                 if n <= 0:
                     break
                 written += n
@@ -387,13 +388,13 @@ class WaylandLayerShellOverlay:
         self._send(self._surface_id, 1, struct.pack("=Iii", buf_id, 0, 0))  # attach
         self._send(self._surface_id, 2, struct.pack("=iiii", 0, 0, width, height))  # damage
         self._send(self._surface_id, 6)  # commit
-        self._pump(0.01)
+        self._pump(0.0)
         return self._sock is not None and not self._last_error
 
     def hide(self) -> None:
         """Immediately remove the overlay surface from the screen."""
         self._destroy_surface()
-        self._pump(0.01)
+        self._pump(0.0)
 
     def close(self) -> None:
         if self._sock is not None:

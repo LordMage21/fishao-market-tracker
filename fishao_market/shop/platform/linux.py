@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -70,13 +71,72 @@ def read_next_ppm_frame(stream):
         return None
 
     expected = width * height * 3
-    payload = bytearray()
-    while len(payload) < expected:
-        chunk = stream.read(expected - len(payload))
+    payload = bytearray(expected)
+    view = memoryview(payload)
+    filled = 0
+    while filled < expected:
+        chunk = stream.read(expected - filled)
         if not chunk:
             return None
-        payload.extend(chunk)
-    return np.frombuffer(payload, dtype=np.uint8).reshape((height, width, 3)).copy()
+        view[filled:filled + len(chunk)] = chunk
+        filled += len(chunk)
+    # ``payload`` is a fresh owned bytearray per frame, so the ndarray view is
+    # writable and safe to hand out without a redundant 6-11 MB copy. No
+    # caller mutates captured frames in-place (detector/service only read).
+    return np.frombuffer(payload, dtype=np.uint8).reshape((height, width, 3))
+
+
+def _gst_pipeline_cmd(pw_fd: int, node_id: int, max_fps: int | None = None) -> list[str]:
+    """Build the ``gst-launch-1.0`` argv for the PipeWire ScreenCast stream.
+
+    Leaky single-buffer queues before the rate limiter and before ``pnmenc``
+    keep frames from backing up into a stale backlog; the reader always sees
+    the newest frame. ``max_fps`` defaults to ``FISHAO_HUD_CAPTURE_FPS`` or 60;
+    a value <= 0 omits the ``videorate`` framerate cap entirely.
+    """
+    if max_fps is None:
+        raw = os.environ.get("FISHAO_HUD_CAPTURE_FPS")
+        try:
+            max_fps = int(raw) if raw is not None else 60
+        except (TypeError, ValueError):
+            max_fps = 60
+    cmd = [
+        "gst-launch-1.0",
+        "-q",
+        "pipewiresrc",
+        f"fd={pw_fd}",
+        f"path={node_id}",
+        "do-timestamp=true",
+        "keepalive-time=1000",
+        "!",
+        "queue",
+        "max-size-buffers=1",
+        "leaky=downstream",
+        "!",
+    ]
+    if max_fps > 0:
+        cmd += [
+            "videorate",
+            "drop-only=true",
+            "!",
+            f"video/x-raw,framerate={max_fps}/1",
+            "!",
+        ]
+    cmd += [
+        "videoconvert",
+        "!",
+        "video/x-raw,format=RGB",
+        "!",
+        "queue",
+        "max-size-buffers=1",
+        "leaky=downstream",
+        "!",
+        "pnmenc",
+        "!",
+        "fdsink",
+        "fd=1",
+    ]
+    return cmd
 
 
 def _is_wayland_session() -> bool:
@@ -179,6 +239,32 @@ class LinuxCaptureBackend:
         self._x11_focus = True
         self._x11_focus_at = 0.0
         self._x11_focus_ttl = 1.0
+        self._seq: int = 0
+        self._frame_callback = None
+
+    def set_frame_callback(self, callback) -> None:
+        """Register a no-arg callback fired after each new frame is stored."""
+        with self._lock:
+            self._frame_callback = callback
+
+    def latest_seq(self) -> int:
+        with self._lock:
+            return self._seq
+
+    def is_push_streaming(self) -> bool:
+        """True only in Wayland PipeWire stream mode; X11 mss uses adaptive polling."""
+        return not self._use_x11
+
+    def clear_saved_selection(self) -> bool:
+        """Forget the persisted ScreenCast restore token, if any."""
+        path = self._token_path()
+        if path is None:
+            return False
+        self._clear_restore_token()
+        return not path.exists()
+
+    def has_saved_selection_support(self) -> bool:
+        return _is_wayland_session()
 
     def _token_path(self) -> Path | None:
         if self._data_dir is None:
@@ -360,29 +446,7 @@ class LinuxCaptureBackend:
                 return
 
             self._pw_fd = pw_fd
-            cmd = [
-                "gst-launch-1.0",
-                "-q",
-                "pipewiresrc",
-                f"fd={pw_fd}",
-                f"path={node_id}",
-                "do-timestamp=true",
-                "keepalive-time=1000",
-                "!",
-                "videorate",
-                "drop-only=true",
-                "!",
-                "video/x-raw,framerate=2/1",
-                "!",
-                "videoconvert",
-                "!",
-                "video/x-raw,format=RGB",
-                "!",
-                "pnmenc",
-                "!",
-                "fdsink",
-                "fd=1",
-            ]
+            cmd = _gst_pipeline_cmd(pw_fd, node_id)
             proc = subprocess.Popen(
                 cmd,
                 stdout=subprocess.PIPE,
@@ -414,21 +478,32 @@ class LinuxCaptureBackend:
             rgb = read_next_ppm_frame(stream)
             if rgb is None:
                 break
-            frame = CapturedFrame(
-                rgb=rgb,
-                origin_x=origin_x,
-                origin_y=origin_y,
-                monitor_x=monitor_x,
-                monitor_y=monitor_y,
-            )
             with self._lock:
+                self._seq += 1
+                seq = self._seq
+                frame = CapturedFrame(
+                    rgb=rgb,
+                    origin_x=origin_x,
+                    origin_y=origin_y,
+                    monitor_x=monitor_x,
+                    monitor_y=monitor_y,
+                    frame_seq=seq,
+                    captured_at=time.monotonic(),
+                )
                 self._latest = frame
+                callback = self._frame_callback
+            if callback is not None:
+                try:
+                    callback()
+                except Exception:
+                    pass
 
     def stop(self) -> None:
         self._stopping.set()
         self._ready = False
         with self._lock:
             self._latest = None
+            self._seq = 0
 
         proc = self._gst_proc
         self._gst_proc = None
@@ -540,13 +615,24 @@ class LinuxCaptureBackend:
             mon = self._pick_x11_monitor()
             shot = self._sct.grab(mon)
             bgra = np.frombuffer(shot.bgra, dtype=np.uint8).reshape((shot.height, shot.width, 4))
-            rgb = bgra[:, :, 2::-1].copy()
+            try:
+                from ..ocr import _import_cv2
+
+                cv2 = _import_cv2()
+                rgb = cv2.cvtColor(bgra, cv2.COLOR_BGRA2RGB) if cv2 is not None else bgra[:, :, 2::-1].copy()
+            except Exception:
+                rgb = bgra[:, :, 2::-1].copy()
+            with self._lock:
+                self._seq += 1
+                seq = self._seq
             return CapturedFrame(
                 rgb=rgb,
                 origin_x=int(mon["left"]),
                 origin_y=int(mon["top"]),
                 monitor_x=int(mon["left"]),
                 monitor_y=int(mon["top"]),
+                frame_seq=seq,
+                captured_at=time.monotonic(),
             )
         with self._lock:
             return self._latest

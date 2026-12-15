@@ -17,6 +17,11 @@ class CapturedFrame:
     monitor_y: int | None = None
     # Physical pixels per device-independent pixel of the captured screen.
     dpr: float = 1.0
+    monitor_origin_x: int | None = None
+    monitor_origin_y: int | None = None
+    monitor_name: str = ""
+    frame_seq: int = 0
+    captured_at: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -30,6 +35,9 @@ class GameWindowInfo:
     y: int = 0
     width: int = 0
     height: int = 0
+    monitor_origin_x: int | None = None
+    monitor_origin_y: int | None = None
+    monitor_name: str = ""
 
 
 class CaptureBackend(Protocol):
@@ -54,3 +62,7 @@ class CaptureBackend(Protocol):
     def grab_frame(self) -> CapturedFrame | None:
         """Return the latest RGB frame of the game window/screen, or None."""
         ...
+
+    def release_worker_resources(self) -> None:
+        """Release any resources owned by the capture worker thread."""
+        return None

@@ -80,10 +80,17 @@ QML nikdy nevolá SQLite ani síť přímo. Vidí pouze vlastnosti a sloty objek
   - Tracker má vlastní.
 - Cooldown běží i po chybě a je pouze v paměti; restart ho resetuje.
 - Žádné požadavky se neřadí do fronty ani se automaticky neopakují.
-- HUD snímání se spouští až globální zkratkou. Backend dostává jen aktivaci
-  této zkratky, ne ostatní klávesy; na Windows a X11 se při ztrátě fokusu hry
-  snímání pauzne, při ukončení hry se zastaví. Wayland nemá portabilní dotaz na
-  aktivní okno, takže tam snímání zastaví zkratka nebo ukončení hry.
+- HUD snímání se spouští až globální zkratkou (`RegisterHotKey`, `XGrabKey`,
+  nebo Wayland `GlobalShortcuts`). Backend dostává jen aktivaci této zkratky,
+  ne ostatní klávesy; na Windows a X11 se při ztrátě fokusu hry snímání pauzne,
+  při ukončení hry se zastaví. Wayland nemá portabilní dotaz na aktivní okno,
+  takže tam snímání zastaví zkratka nebo ukončení hry.
+- HUD podporuje nový 7řádkový obchod; starý 3řádkový vzhled se záměrně
+  nepodporuje. Detekce běží na 10 Hz a při nezměněném titulku a levých 62 %
+  seznamu přeskočí segmentaci i OCR. Změna pozadí/hoveru ani celkové ceny
+  vpravo se nepočítá, změna jména nebo jednotkové ceny ano.
+- Při částečném OCR zůstávají prázdné sloty řádků, aby HUD zůstal zarovnaný
+  1:1 s herním seznamem.
 
 ## Chybový model
 

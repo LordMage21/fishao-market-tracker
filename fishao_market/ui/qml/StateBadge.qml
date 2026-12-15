@@ -4,9 +4,16 @@ import QtQuick.Controls
 Rectangle {
     id: root
     property string state: ""
-    readonly property string text: state === "builtin" ? market.words.exception_system
-        : state === "fixed" ? market.words.exception_custom
-        : state === "builtin_fixed" ? market.words.exception_system_custom : ""
+    property var words: ({})
+    readonly property string text: {
+        if (state === "builtin")
+            return words.exception_system || "Systémová"
+        if (state === "fixed")
+            return words.exception_custom || "Vlastní"
+        if (state === "builtin_fixed")
+            return words.exception_system_custom || "Systémová · Vlastní"
+        return ""
+    }
     visible: text.length > 0
     implicitWidth: label.implicitWidth + 12
     implicitHeight: 18

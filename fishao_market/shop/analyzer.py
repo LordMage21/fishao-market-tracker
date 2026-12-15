@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from ..estimate import estimate as compute_custom_estimate
 from ..estimate import shiny_estimate as compute_shiny_estimate
 from ..store import Fish
-from ..ui.strings import sale_score_text, sale_score_tone
+from ..ui.strings import SALE_HIGH_THRESHOLD, sale_score_text, sale_score_tone
 from ..ui.strings import price as format_price
 from .ocr import RecognizedRow
 
@@ -28,6 +28,9 @@ class HudRow:
     max_text: str
     thumbnail_png: bytes
     score_tone: str = ""
+    score_value: float | None = None
+    compact_range_text: str = ""
+    overlay_tier: str = ""
 
     @property
     def display_name(self) -> str:
@@ -52,6 +55,10 @@ class HudRow:
             "minText": self.min_text,
             "scoreText": self.score_text,
             "scoreTone": self.score_tone,
+            "scoreValue": self.score_value,
+            "compactRangeText": self.compact_range_text,
+            "overlayTier": self.overlay_tier,
+            "isPlaceholder": self.fish_id == 0,
             "maxText": self.max_text,
             "rangeIsEstimate": self.range_is_estimate,
             "thumbnail": self.thumbnail_data_url,
@@ -65,6 +72,44 @@ def _short_price(value: int | None, lang: str, estimated: bool = False) -> str:
     return f"~{text}" if estimated else text
 
 
+def _placeholder_row() -> HudRow:
+    """Keep an empty row slot so later fish stay aligned with the game list."""
+    return HudRow(
+        fish_id=0,
+        name="",
+        count=None,
+        shiny=False,
+        live_price=None,
+        min_price=None,
+        max_price=None,
+        range_is_estimate=False,
+        min_text="—",
+        score_text="—",
+        max_text="—",
+        thumbnail_png=b"",
+        score_value=None,
+        compact_range_text="",
+        overlay_tier="",
+    )
+
+
+def _row_slots(
+    recognized: list[RecognizedRow],
+    row_count: int,
+) -> list[RecognizedRow | None]:
+    """Map recognized rows back to their original visible row positions."""
+    slots: list[RecognizedRow | None] = [None] * max(0, row_count)
+    if not slots:
+        return slots
+    for item in recognized:
+        index = getattr(item, "row_index", None)
+        if index is None or not (0 <= index < len(slots)) or slots[index] is not None:
+            index = next((idx for idx, slot in enumerate(slots) if slot is None), None)
+        if index is not None:
+            slots[index] = item
+    return slots
+
+
 def build_hud_rows(
     recognized: list[RecognizedRow],
     normal_rows: dict[int, Fish],
@@ -73,18 +118,33 @@ def build_hud_rows(
     meta: dict[int, tuple[int, int]] | None = None,
     factors: dict[int, float] | None = None,
     custom_config: dict | None = None,
+    row_count: int | None = None,
 ) -> list[HudRow]:
-    """Combine live recognized shop rows with local database statistics."""
+    """Combine live recognized shop rows with local database statistics.
+
+    When ``row_count`` is provided, the result keeps one entry per visible shop
+    row, using an empty placeholder for a fish that could not be recognized or
+    matched.  This keeps the HUD's 1:1 row alignment intact.
+    """
     meta = meta or {}
     factors = factors or {}
     result: list[HudRow] = []
+    sparse = row_count is not None and row_count > 0
+    items: list[RecognizedRow | None] = (
+        _row_slots(recognized, row_count) if sparse else list(recognized)
+    )
 
-    for item in recognized:
+    for item in items:
+        if item is None:
+            result.append(_placeholder_row())
+            continue
         lookup = shiny_rows if item.shiny else normal_rows
         fish = lookup.get(item.fish_id)
         # The normal catalog can supply the name of a shiny fish, never its prices.
         catalog_fish = fish or normal_rows.get(item.fish_id)
         if catalog_fish is None:
+            if sparse:
+                result.append(_placeholder_row())
             continue
 
         name = catalog_fish.name_en if lang == "en" else catalog_fish.name_cs
@@ -116,6 +176,21 @@ def build_hud_rows(
         else:
             min_price, max_price = None, None
 
+        score_value = fish.sale_score(live_price) if fish else None
+        if score_value is None:
+            overlay_tier = ""
+        elif score_value >= SALE_HIGH_THRESHOLD:
+            overlay_tier = "high"
+        elif score_value >= 65.0:
+            overlay_tier = "mid"
+        else:
+            overlay_tier = "low"
+        if min_price is not None and max_price is not None:
+            prefix = "~" if range_is_estimate else ""
+            compact_range_text = f"{prefix}{min_price}–{max_price}"
+        else:
+            compact_range_text = ""
+
         result.append(
             HudRow(
                 fish_id=item.fish_id,
@@ -131,6 +206,9 @@ def build_hud_rows(
                 max_text=_short_price(max_price, lang, range_is_estimate),
                 thumbnail_png=item.row.fish_png,
                 score_tone=sale_score_tone(fish, live_price),
+                score_value=score_value,
+                compact_range_text=compact_range_text,
+                overlay_tier=overlay_tier,
             )
         )
     return result
