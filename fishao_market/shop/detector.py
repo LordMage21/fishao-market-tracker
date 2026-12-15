@@ -413,12 +413,12 @@ def list_grid(
     cols: int = 32,
     ignore_rects=None,
 ) -> np.ndarray:
-    """Sample the left 62% of ``geom.list_box`` (icons, names, stars, unit prices)."""
+    """Sample the left 59.2% of ``geom.list_box`` (icons, names, stars, unit prices)."""
     import numpy as np
 
     lb = geom.list_box
     x0 = lb.x
-    x1 = x0 + max(1, int(lb.width * 0.62)) if lb.width > 0 else x0
+    x1 = x0 + max(1, int(lb.width * 0.592)) if lb.width > 0 else x0
     grid = _strided_crop_grid(frame_rgb, x0, lb.y, x1, lb.bottom, rows, cols)
     if ignore_rects:
         ch = max(0, lb.height)
@@ -439,7 +439,7 @@ def list_signature(
     cols: int = 64,
     ignore_rects=None,
 ) -> bytes:
-    """Perceptual digest of the left 62% of the list, including unit prices.
+    """Perceptual digest of the left 59.2% of the list, including unit prices.
 
     The coarse ``list_grid`` comparison is deliberately tolerant of tiny video
     noise, which also makes it blind to a single changed price digit.  This
@@ -450,7 +450,7 @@ def list_signature(
     import numpy as np
 
     lb = geom.list_box
-    x1 = lb.x + max(1, int(lb.width * 0.62)) if lb.width > 0 else lb.x
+    x1 = lb.x + max(1, int(lb.width * 0.592)) if lb.width > 0 else lb.x
     crop = frame_rgb[lb.y:lb.bottom, lb.x:x1, :3]
     if crop.size == 0:
         return b""

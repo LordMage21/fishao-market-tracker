@@ -7,7 +7,7 @@ brown typography.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QByteArray, QRect, Qt
+from PySide6.QtCore import QByteArray, QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -17,6 +17,7 @@ from PySide6.QtGui import (
     QPainter,
     QPainterPath,
     QPen,
+    QPolygonF,
 )
 
 from .analyzer import HudRow
@@ -55,12 +56,42 @@ _COLOR_NEUTRAL = QColor(102, 76, 46)
 _PILL_NEUTRAL = QColor(234, 222, 192)
 _PILL_NEUTRAL_BORDER = QColor(204, 186, 142)
 
-# Overlay tier palette: tier -> (background, border, foreground, bar).
+# Overlay tier palettes sampled from the Nano Banana target mockups.
+# inline_pills: warm harmonized pastels with subtle borders.
+# floating_tabs: crisper saturated borders on a pale fill.
 _TIER_COLORS = {
     "high": (QColor(220, 252, 231), QColor(22, 163, 74), QColor(6, 95, 70), QColor(16, 185, 129)),
     "mid": (QColor(254, 243, 199), QColor(217, 119, 6), QColor(146, 64, 14), QColor(245, 158, 11)),
     "low": (QColor(254, 226, 226), QColor(220, 38, 38), QColor(153, 27, 27), QColor(239, 68, 68)),
 }
+_INLINE_PILL_COLORS = {
+    "high": (QColor("#dff6ea"), QColor("#9cd5b7"), QColor("#115e43")),
+    "mid": (QColor("#fef1d1"), QColor("#e4cb8e"), QColor("#6f4908")),
+    "low": (QColor("#fde2df"), QColor("#e3b0aa"), QColor("#8c2b29")),
+}
+_FLOATING_PILL_COLORS = {
+    "high": (QColor("#d6f5e8"), QColor("#24a276"), QColor("#096644")),
+    "mid": (QColor("#fdf0d0"), QColor("#c88922"), QColor("#8d560c")),
+    "low": (QColor("#fbe2e2"), QColor("#cd5656"), QColor("#a02828")),
+}
+# corner_gauge: solid badge fill (white text) and bottom gauge fill.
+_BADGE_COLORS = {
+    "high": QColor("#4ba35f"),
+    "mid": QColor("#e89f28"),
+    "low": QColor("#df6557"),
+}
+_BAR_COLORS = {
+    "high": QColor("#5ba362"),
+    "mid": QColor("#e5b34c"),
+    "low": QColor("#d57363"),
+}
+_BAR_TRACK = QColor("#e2d7c3")
+_RANGE_INLINE = QColor("#73614c")
+_RANGE_CORNER = QColor("#73634b")
+_RANGE_FLOATING = QColor("#613e1f")
+_TAB_BORDER = QColor("#a45817")
+_TAB_GRADIENT_TOP = QColor("#f5efdf")
+_TAB_GRADIENT_BOTTOM = QColor("#ebe0c7")
 
 
 def _tier_for_score(score: float) -> str:
@@ -107,6 +138,148 @@ def _format_overlay_pct(row: HudRow) -> str:
     return prefix + (row.score_text or "")
 
 
+def _format_pill_pct(row: HudRow, tier: str) -> str:
+    """Percent label for ``inline_pills`` / ``floating_tabs`` with tier arrow.
+
+    ``high`` gets ``▲``, ``mid`` gets no arrow and ``low`` gets ``▼``; a
+    shiny fish additionally gets the ``★`` prefix (``★ ▲ 100%``).
+    """
+    core = _format_overlay_pct(row)
+    if core.startswith("★ "):
+        core = core[2:]
+    core = core.lstrip()
+    while core[:1] in ("▲", "▼", "★"):
+        core = core[1:].lstrip()
+    arrow = "▲ " if tier == "high" else ("▼ " if tier == "low" else "")
+    prefix = "★ " if row.shiny else ""
+    return f"{prefix}{arrow}{core}"
+
+
+def _fit_pixel_size(
+    font: QFont,
+    text: str,
+    max_width: int,
+    target_px: int,
+    min_px: int = 6,
+) -> int:
+    """Shrink-to-fit pixel size so ``text`` fits ``max_width`` (never elide)."""
+    if not text or max_width <= 0:
+        return max(min_px, target_px)
+    size = max(min_px, int(target_px))
+    while size > min_px:
+        probe = QFont(font)
+        probe.setPixelSize(size)
+        if QFontMetrics(probe).horizontalAdvance(text) <= max_width:
+            break
+        size -= 1
+    return size
+
+
+def _make_font(pixel_size: int, bold: bool = False, weight=None) -> QFont:
+    font = QFont()
+    font.setPixelSize(max(1, int(pixel_size)))
+    if weight is not None:
+        font.setWeight(weight)
+    elif bold:
+        font.setBold(True)
+    return font
+
+
+def _pill_digits_text(row: HudRow) -> str:
+    """Bare percent digits (``100%``) without star or tier arrow."""
+    core = _format_overlay_pct(row)
+    if core.startswith("★ "):
+        core = core[2:]
+    core = core.lstrip()
+    while core[:1] in ("▲", "▼", "★"):
+        core = core[1:].lstrip()
+    return core
+
+
+def _draw_pill_badge_content(
+    painter: QPainter,
+    rect,
+    row: HudRow,
+    tier: str,
+    color,
+    base_px: int,
+    scale: float,
+) -> None:
+    """Draw shiny star, sleek vector triangle and bold digits as one centred unit.
+
+    The triangle (``high`` up, ``low`` down, none for ``mid``) is a crisp
+    antialiased ``QPolygonF`` at about 62% of the digit cap height,
+    vertically centred with the digits, instead of the blockier Unicode
+    arrow glyphs. ``px`` shrinks from ``base_px`` until the whole unit
+    fits ``rect.width() - pad*2``.
+    """
+    digits = _pill_digits_text(row)
+    show_star = bool(row.shiny)
+    show_tri = tier in ("high", "low")
+    pad = max(3.0, 3.0 * float(scale or 1.0))
+    avail_w = max(1.0, float(rect.width()) - pad * 2)
+    px = max(6, int(base_px))
+
+    def _measure(size: int):
+        font = _make_font(size, bold=True)
+        metrics = QFontMetrics(font)
+        cap_h = float(metrics.capHeight()) if metrics.capHeight() > 0 else size * 0.72
+        tri_h = max(4.0, cap_h * 0.62) if show_tri else 0.0
+        tri_w = tri_h * 1.15
+        gap = max(2.0, cap_h * 0.28)
+        star_w = float(metrics.horizontalAdvance("★")) if show_star else 0.0
+        digits_w = float(metrics.horizontalAdvance(digits))
+        gaps = gap * ((1 if show_star else 0) + (1 if show_tri else 0))
+        total = star_w + tri_w + digits_w + gaps
+        return font, cap_h, tri_h, tri_w, gap, star_w, digits_w, total
+
+    font, cap_h, tri_h, tri_w, gap, star_w, digits_w, total = _measure(px)
+    while px > 6 and total > avail_w:
+        px -= 1
+        font, cap_h, tri_h, tri_w, gap, star_w, digits_w, total = _measure(px)
+
+    painter.setFont(font)
+    painter.setPen(color)
+    center_x = float(rect.center().x())
+    center_y = float(rect.center().y())
+    cur_x = center_x - total / 2.0
+    rect_y = float(rect.y())
+    rect_h = float(rect.height())
+
+    if show_star:
+        painter.drawText(
+            QRectF(cur_x, rect_y, star_w, rect_h),
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            "★",
+        )
+        cur_x += star_w + gap
+
+    if show_tri:
+        cx = cur_x + tri_w / 2.0
+        top = center_y - tri_h / 2.0
+        bottom = center_y + tri_h / 2.0
+        if tier == "high":
+            poly = QPolygonF(
+                [QPointF(cx, top), QPointF(cur_x, bottom), QPointF(cur_x + tri_w, bottom)]
+            )
+        else:
+            poly = QPolygonF(
+                [QPointF(cur_x, top), QPointF(cur_x + tri_w, top), QPointF(cx, bottom)]
+            )
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(color)
+        painter.drawPolygon(poly)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(color)
+        cur_x += tri_w + gap
+
+    painter.drawText(
+        QRectF(cur_x, rect_y, max(0.0, digits_w), rect_h),
+        Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+        digits,
+    )
+
+
 def _clamp_opacity(opacity: float) -> float:
     try:
         value = float(opacity)
@@ -134,8 +307,6 @@ def _render_overlay_image(
 
     n = len(rows)
     if n:
-        cream_backing = QColor(253, 245, 224, 210)
-        track_color = QColor(120, 90, 50, 90)
         for idx, row in enumerate(rows):
             ry = round(idx * height / n)
             ry_next = round((idx + 1) * height / n)
@@ -146,120 +317,127 @@ def _render_overlay_image(
             if score is None:
                 continue
             tier = _row_tier(row, score)
-            bg, border, fg, bar = _TIER_COLORS[tier]
-            logical_row_h = row_h / scale
+            text_pad = max(4, round(4 * scale))
 
             if style == HUD_STYLE_INLINE_PILLS:
-                x0 = round(width * 0.472)
-                x1 = round(width * 0.596)
-                y0 = ry + round(row_h * 0.43)
-                y1 = ry_next - max(2, round(row_h * 0.06))
-                rect = QRect(x0, y0, max(1, x1 - x0), max(1, y1 - y0))
-                if rect.width() < 8 or rect.height() < 8:
+                bg, border, fg = _INLINE_PILL_COLORS[tier]
+                x0 = round(width * 0.507)
+                x1 = round(width * 0.586)
+                y0 = ry + round(row_h * 0.16)
+                y1 = ry + round(row_h * 0.53)
+                pill_w = max(1, x1 - x0)
+                pill_h = max(1, y1 - y0)
+                if pill_w < 8 or pill_h < 8:
                     continue
-                radius = max(1, min(round(9 * scale), rect.height() // 2))
+                radius = max(2, min(round(8 * scale), round(pill_h * 0.34)))
+                rect = QRect(x0, y0, pill_w, pill_h)
                 painter.setPen(QPen(border, max(1.0, 1.0 * scale)))
                 painter.setBrush(bg)
                 painter.drawRoundedRect(rect, radius, radius)
                 painter.setBrush(Qt.BrushStyle.NoBrush)
+                target_px = max(6, round(pill_h * 0.52))
+                _draw_pill_badge_content(painter, rect, row, tier, fg, target_px, scale)
 
-                show_range = bool(row.compact_range_text) and rect.height() >= round(26 * scale)
-                top_h = int(rect.height() * 0.58) if show_range else rect.height()
-                logical_top_px = max(10, min(15, round(8.5 + logical_row_h * 0.095)))
-                top_px = max(9, min(round(logical_top_px * scale), max(9, int(top_h * 0.95))))
-                top_px = min(top_px, max(9, int(row_h * 0.34)))
-                top_font = QFont()
-                top_font.setPixelSize(top_px)
-                top_font.setBold(True)
-                painter.setFont(top_font)
-                painter.setPen(fg)
-                painter.drawText(
-                    QRect(rect.x(), rect.y(), rect.width(), top_h),
-                    Qt.AlignmentFlag.AlignCenter,
-                    _format_overlay_pct(row),
-                )
-                if show_range:
-                    bot_px = max(8, min(round(10 * scale), max(8, int((rect.height() - top_h) * 0.95))))
-                    bot_font = QFont()
-                    bot_font.setPixelSize(bot_px)
-                    bot_font.setWeight(QFont.Weight.Medium)
-                    painter.setFont(bot_font)
-                    painter.setPen(_TEXT_MUTED)
-                    painter.drawText(
-                        QRect(rect.x(), rect.y() + top_h, rect.width(), rect.height() - top_h),
-                        Qt.AlignmentFlag.AlignCenter,
-                        row.compact_range_text,
-                    )
+                if row.compact_range_text:
+                    ext = round(width * 0.004)
+                    rx0 = x0 - ext
+                    rx1 = x1 + ext
+                    ry0 = ry + round(row_h * 0.58)
+                    ry1 = ry + round(row_h * 0.85)
+                    rect2 = QRect(rx0, ry0, max(1, rx1 - rx0), max(1, ry1 - ry0))
+                    if rect2.width() >= 8 and rect2.height() >= 6:
+                        rtarget = max(6, round(row_h * 0.20))
+                        rbase = _make_font(rtarget, weight=QFont.Weight.Medium)
+                        rfit = _fit_pixel_size(rbase, row.compact_range_text, max(1, rect2.width() - 2), rtarget)
+                        painter.setFont(_make_font(rfit, weight=QFont.Weight.Medium))
+                        painter.setPen(_RANGE_INLINE)
+                        painter.drawText(
+                            rect2,
+                            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignCenter,
+                            row.compact_range_text,
+                        )
 
             elif style == HUD_STYLE_CORNER_GAUGE:
-                # 1. Solid top-left corner % badge.
-                bx = round(width * 0.012)
-                by = ry + max(2, round(row_h * 0.06))
-                bw = max(round(32 * scale), round(width * 0.088))
-                bh = max(round(14 * scale), round(row_h * 0.34))
+                # 1. Compact solid top-left corner badge (no arrows).
+                bw = max(round(26 * scale), round(width * 0.056))
+                if row.shiny:
+                    bw = max(bw, round(width * 0.072))
+                bh = max(round(13 * scale), round(row_h * 0.275))
+                bx = round(width * 0.008)
+                by = ry + max(2, round(row_h * 0.065))
                 badge = QRect(bx, by, bw, bh)
-                bradius = max(1, min(round(4 * scale), bh // 2))
+                bradius = max(2, min(round(4 * scale), round(bh * 0.26)))
                 painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(fg)
+                painter.setBrush(_BADGE_COLORS[tier])
                 painter.drawRoundedRect(badge, bradius, bradius)
                 painter.setBrush(Qt.BrushStyle.NoBrush)
-                logical_badge_px = max(9, min(13, round(7.5 + logical_row_h * 0.085)))
-                badge_px = max(8, min(round(logical_badge_px * scale), max(8, int(bh * 0.85))))
-                badge_font = QFont()
-                badge_font.setPixelSize(badge_px)
-                badge_font.setBold(True)
-                painter.setFont(badge_font)
+                badge_label = _format_overlay_pct(row)
+                btarget = max(6, round(bh * 0.60))
+                bbase = _make_font(btarget, bold=True)
+                bfit = _fit_pixel_size(bbase, badge_label, max(1, bw - text_pad * 2), btarget)
+                painter.setFont(_make_font(bfit, bold=True))
                 painter.setPen(Qt.GlobalColor.white)
-                painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, _format_overlay_pct(row))
+                painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, badge_label)
 
-                # 2. Muted range inside the lower pocket beside the unit price.
+                # 2. Plain parenthesized range right after the unit price.
                 if row.compact_range_text:
-                    rx0 = round(width * 0.468)
-                    rx1 = round(width * 0.596)
-                    ry0 = ry + round(row_h * 0.48)
-                    ry1 = ry_next - max(4, round(row_h * 0.14))
+                    live = row.live_price
+                    if live is None or live < 0:
+                        frac = 0.453
+                    elif live < 10:
+                        frac = 0.445
+                    elif live < 100:
+                        frac = 0.453
+                    elif live < 1000:
+                        frac = 0.466
+                    else:
+                        frac = 0.480
+                    rx0 = round(width * frac)
+                    rx1 = round(width * 0.584)
+                    ry0 = ry + round(row_h * 0.50)
+                    ry1 = ry + round(row_h * 0.78)
                     rect2 = QRect(rx0, ry0, max(1, rx1 - rx0), max(1, ry1 - ry0))
-                    if rect2.width() >= 12 and rect2.height() >= 8:
-                        rradius = max(1, min(round(4 * scale), rect2.height() // 2))
-                        painter.setPen(QPen(QColor(122, 91, 58, 90), 1))
-                        painter.setBrush(cream_backing)
-                        painter.drawRoundedRect(rect2, rradius, rradius)
-                        painter.setBrush(Qt.BrushStyle.NoBrush)
-                        logical_range_px = max(10, min(14, round(logical_row_h * 0.24)))
-                        range_px = max(10, min(round(logical_range_px * scale), max(10, int(rect2.height() * 0.9))))
-                        range_font = QFont()
-                        range_font.setPixelSize(range_px)
-                        range_font.setWeight(QFont.Weight.Medium)
-                        painter.setFont(range_font)
-                        painter.setPen(_TEXT_MUTED)
-                        painter.drawText(rect2, Qt.AlignmentFlag.AlignCenter, row.compact_range_text)
+                    if rect2.width() >= 12 and rect2.height() >= 6:
+                        range_text = f"({row.compact_range_text})"
+                        rtarget = max(6, round(row_h * 0.205))
+                        rbase = _make_font(rtarget, weight=QFont.Weight.Medium)
+                        rfit = _fit_pixel_size(rbase, range_text, max(1, rect2.width() - 2), rtarget)
+                        painter.setFont(_make_font(rfit, weight=QFont.Weight.Medium))
+                        painter.setPen(_RANGE_CORNER)
+                        painter.drawText(
+                            rect2,
+                            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                            range_text,
+                        )
 
-                # 3. Sleek bottom horizontal price gauge bar.
-                gx0 = round(width * 0.235)
-                gx1 = round(width * 0.96)
+                # 3. Slim bottom horizontal price gauge bar.
+                gx0 = round(width * 0.250)
+                gx1 = round(width * 0.980)
                 track_w = max(1, gx1 - gx0)
-                gh = max(2, round(3 * scale))
-                gy = ry_next - max(2, round(2 * scale)) - gh
+                gh = max(2, round(row_h * 0.055))
+                gy = ry + round(row_h * 0.858)
                 track = QRect(gx0, gy, track_w, gh)
                 painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(track_color)
+                painter.setBrush(_BAR_TRACK)
                 painter.drawRoundedRect(track, gh / 2, gh / 2)
                 fill_w = max(1, int(track_w * max(0.06, min(1.0, score / 100.0))))
-                painter.setBrush(bar)
+                painter.setBrush(_BAR_COLORS[tier])
                 painter.drawRoundedRect(QRect(gx0, gy, fill_w, gh), gh / 2, gh / 2)
                 painter.setBrush(Qt.BrushStyle.NoBrush)
 
             elif style == HUD_STYLE_FLOATING_TABS:
-                pad_v = max(2, round(row_h * 0.09))
-                y0 = ry + pad_v
-                y1 = ry_next - pad_v
+                bg, border, fg = _FLOATING_PILL_COLORS[tier]
+                pad_top = max(2, round(row_h * 0.052))
+                pad_bot = max(2, round(row_h * 0.072))
+                y0 = ry + pad_top
+                y1 = ry_next - pad_bot
                 tab_h = y1 - y0
                 if tab_h < 8 or width < 24:
                     continue
-                r = max(1, min(round(10 * scale), tab_h // 2, width // 2))
+                r = max(2, min(round(11 * scale), round(tab_h * 0.14), max(2, width // 3)))
                 gradient = QLinearGradient(0, y0, 0, y1)
-                gradient.setColorAt(0.0, QColor(253, 247, 232))
-                gradient.setColorAt(1.0, QColor(244, 232, 206))
+                gradient.setColorAt(0.0, _TAB_GRADIENT_TOP)
+                gradient.setColorAt(1.0, _TAB_GRADIENT_BOTTOM)
                 path = QPainterPath()
                 path.moveTo(0, y0)
                 path.lineTo(width - r, y0)
@@ -268,42 +446,40 @@ def _render_overlay_image(
                 path.quadTo(width, y1, width - r, y1)
                 path.lineTo(0, y1)
                 path.closeSubpath()
-                painter.setPen(QPen(QColor(165, 84, 16), max(1.0, 1.5 * scale)))
+                border_w = max(1.5, min(3.0 * scale, tab_h * 0.032))
+                painter.setPen(QPen(_TAB_BORDER, border_w))
                 painter.setBrush(gradient)
                 painter.drawPath(path)
                 painter.setBrush(Qt.BrushStyle.NoBrush)
 
-                pill_x = max(2, round(width * 0.03))
-                pill_w = max(16, round(width * 0.52) - pill_x)
-                pill_inset = max(2, round(tab_h * 0.16))
-                pill = QRect(pill_x, y0 + pill_inset, pill_w, max(1, tab_h - pill_inset * 2))
-                pradius = max(1, min(round(7 * scale), pill.height() // 2))
-                painter.setPen(QPen(border, max(1.0, 1.0 * scale)))
+                pill_x = max(5, round(width * 0.062))
+                pill_w = max(36, round(width * 0.515))
+                pill_w = min(pill_w, max(8, width - pill_x - 2))
+                pill_h = min(tab_h, max(14, round(tab_h * 0.43)))
+                pill_y = y0 + (tab_h - pill_h) // 2
+                pill = QRect(pill_x, pill_y, pill_w, pill_h)
+                pradius = max(3, min(round(11 * scale), round(pill_h * 0.34)))
+                pill_border_w = max(1.2, min(2.2 * scale, tab_h * 0.025))
+                painter.setPen(QPen(border, pill_border_w))
                 painter.setBrush(bg)
                 painter.drawRoundedRect(pill, pradius, pradius)
                 painter.setBrush(Qt.BrushStyle.NoBrush)
-                logical_pill_px = max(10, min(15, round(8.5 + logical_row_h * 0.095)))
-                pill_px = max(9, min(round(logical_pill_px * scale), max(9, int(pill.height() * 0.95))))
-                pill_font = QFont()
-                pill_font.setPixelSize(pill_px)
-                pill_font.setBold(True)
-                painter.setFont(pill_font)
-                painter.setPen(fg)
-                painter.drawText(pill, Qt.AlignmentFlag.AlignCenter, _format_overlay_pct(row))
+                ptarget = max(6, round(pill_h * 0.52))
+                _draw_pill_badge_content(painter, pill, row, tier, fg, ptarget, scale)
 
                 if row.compact_range_text:
-                    range_x = round(width * 0.56)
-                    range_w = max(8, width - range_x - max(2, round(width * 0.03)))
-                    logical_range_px = max(10, min(14, round(logical_row_h * 0.24)))
-                    range_px = max(10, min(round(logical_range_px * scale), max(10, int(tab_h * 0.55))))
-                    range_font = QFont()
-                    range_font.setPixelSize(range_px)
-                    range_font.setWeight(QFont.Weight.Medium)
-                    painter.setFont(range_font)
-                    painter.setPen(_TEXT_MUTED)
+                    range_x = pill_x + pill_w + max(4, round(width * 0.048))
+                    range_w = max(12, width - range_x - max(4, round(width * 0.04)))
+                    if range_x + range_w > width:
+                        range_w = max(8, width - range_x)
+                    rtarget = max(6, round(tab_h * 0.235))
+                    rbase = _make_font(rtarget, weight=QFont.Weight.DemiBold)
+                    rfit = _fit_pixel_size(rbase, row.compact_range_text, max(1, range_w - 2), rtarget)
+                    painter.setFont(_make_font(rfit, weight=QFont.Weight.DemiBold))
+                    painter.setPen(_RANGE_FLOATING)
                     painter.drawText(
                         QRect(range_x, y0, range_w, tab_h),
-                        Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
+                        Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
                         row.compact_range_text,
                     )
 
@@ -334,7 +510,7 @@ def render_hud_image(
         width = max(200, int(width))
         height = max(80, int(height))
     else:
-        min_w = 120
+        min_w = 80 if style == HUD_STYLE_FLOATING_TABS else 120
         width = max(min_w, int(width))
         height = max(24, int(height))
         return _render_overlay_image(rows, width, height, scale, style, opacity=opacity)
