@@ -15,7 +15,7 @@ os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Fusion")
 PY_SIDE = find_spec("PySide6")
 
 if PY_SIDE:
-    from PySide6.QtCore import QObject, QUrl
+    from PySide6.QtCore import QCoreApplication, QEvent, QObject, QUrl
     from PySide6.QtGui import QGuiApplication
     from PySide6.QtQml import QQmlApplicationEngine
 
@@ -27,7 +27,7 @@ if PY_SIDE:
     from fishao_market.sources import CatalogChanged, Estimates, MarketSnapshot, SourceError, TrackerHistory
     from fishao_market.store import (
         DEFAULT_HUD_STYLE, DEFAULT_THEME, HUD_STYLES, THEMES, Fish, Store, StoreError,
-        price_stats, validate_backup,
+        price_stats, read_exception_export, validate_backup,
     )
 
 APP = None
@@ -56,6 +56,9 @@ class UiTests(unittest.TestCase):
         APP = QGuiApplication.instance() or QGuiApplication(["tests"])
 
     def setUp(self):
+        # Destroy QML engines from the previous test before creating a new one.
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        APP.processEvents()
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
         self.base = Path(self.folder.name)
@@ -67,6 +70,14 @@ class UiTests(unittest.TestCase):
     def start(self):
         self.market.start()
         pump(lambda: self.market.ready)
+
+    def open_exception_ui(self):
+        self.start()
+        engine = QQmlApplicationEngine()
+        engine.rootContext().setContextProperty("market", self.market)
+        qml = Path(__file__).parent.parent / "fishao_market" / "ui" / "qml" / "main.qml"
+        engine.load(QUrl.fromLocalFile(str(qml)))
+        return engine, engine.rootObjects()[0]
 
     def open_fish(self, fish=17):
         self.market.openFish(fish)
@@ -257,6 +268,8 @@ class UiTests(unittest.TestCase):
         self.assertEqual(shiny.property("text"), "3")
         self.assertEqual(monster.property("text"), "2")
         self.assertFalse(self.market.customModified)
+        engine.deleteLater()
+        APP.processEvents()
 
     def test_exception_manager_and_editor_open(self):
         from PySide6.QtCore import QMetaObject
@@ -270,15 +283,17 @@ class UiTests(unittest.TestCase):
         root = engine.rootObjects()[0]
         manager = root.findChild(QObject, "exceptionsDialog")
         add = root.findChild(QObject, "exceptionAdd")
+        manage = root.findChild(QObject, "exceptionsManage")
         editor = root.findChild(QObject, "exceptionEditor")
         form = root.findChild(QObject, "exceptionForm")
         popup = root.findChild(QObject, "exceptionFishPopup")
         self.assertIsNotNone(manager)
         self.assertIsNotNone(add)
+        self.assertIsNotNone(manage)
         self.assertIsNotNone(editor)
         self.assertIsNotNone(form)
         self.assertIsNotNone(popup)
-        QMetaObject.invokeMethod(manager, "open")
+        QMetaObject.invokeMethod(manage, "click")
         APP.processEvents()
         self.assertTrue(manager.property("visible"))
         QMetaObject.invokeMethod(add, "click")
@@ -298,17 +313,52 @@ class UiTests(unittest.TestCase):
         self.assertTrue(form.property("visible"))
         rating = root.findChild(QObject, "exceptionRating")
         base = root.findChild(QObject, "exceptionBase")
+        level = root.findChild(QObject, "exceptionLevel")
+        preview_default = root.findChild(QObject, "exceptionPreviewDefault")
         preview_before = root.findChild(QObject, "exceptionPreviewBefore")
         preview_after = root.findChild(QObject, "exceptionPreviewAfter")
         self.assertIsNotNone(rating)
         self.assertIsNotNone(base)
+        self.assertIsNotNone(level)
+        self.assertIsNotNone(preview_default)
         self.assertIsNotNone(preview_before)
         self.assertIsNotNone(preview_after)
+        self.assertEqual(preview_default.property("text"), "Běžné: 20–51 FB")
         self.assertEqual(preview_before.property("text"), "Běžné: 8–20 FB")
         self.assertEqual(preview_after.property("text"), "Běžné: 8–20 FB")
+        self.assertEqual(level.property("value"), "0")
+        self.assertEqual(level.property("resetValue"), "0")
+        self.assertEqual(level.property("defaultValue"), "60")
+        self.assertTrue(level.property("inherited"))
+        self.assertTrue(level.property("canReset"))
+        self.assertEqual(level.property("resetLabel"), "Výchozí 60")
+        badge = root.findChild(QObject, "exceptionBadge")
+        self.assertIsNotNone(badge)
+        self.assertEqual(badge.property("state"), "builtin")
+        self.assertEqual(badge.property("text"), "Systémová")
+        self.assertTrue(rating.property("linked"))
+        base_input = root.findChild(QObject, "exceptionBaseInput")
+        self.assertIsNotNone(base_input)
+        base_input.setProperty("text", "9")
+        QMetaObject.invokeMethod(base_input, "textEdited")
+        APP.processEvents()
+        self.assertTrue(base.property("inherited"))
+        self.assertFalse(base.property("canReset"))
+        self.assertTrue(rating.property("linked"))
+        base_input.setProperty("text", "10")
+        QMetaObject.invokeMethod(base_input, "textEdited")
+        APP.processEvents()
+        self.assertFalse(base.property("inherited"))
+        self.assertFalse(rating.property("linked"))
+        base_input.setProperty("text", "9")
+        QMetaObject.invokeMethod(base_input, "textEdited")
+        APP.processEvents()
+        self.assertTrue(base.property("inherited"))
         self.assertTrue(rating.property("linked"))
         QQmlExpression(engine.rootContext(), editor, "chooseRating(3)").evaluate()
         APP.processEvents()
+        self.assertFalse(editor.property("ratingInherited"))
+        self.assertEqual(base.property("resetValue"), "24")
         self.assertEqual(base.property("defaultValue"), "24")
         self.assertTrue(base.property("inherited"))
         base.setProperty("inherited", False)
@@ -316,8 +366,375 @@ class UiTests(unittest.TestCase):
         self.assertFalse(rating.property("linked"))
         QQmlExpression(engine.rootContext(), editor, "chooseRating(2)").evaluate()
         APP.processEvents()
+        self.assertTrue(editor.property("ratingInherited"))
         self.assertTrue(base.property("inherited"))
+        self.assertEqual(base.property("resetValue"), "9")
         self.assertEqual(base.property("defaultValue"), "9")
+        engine.deleteLater()
+        APP.processEvents()
+
+    def test_exception_editor_restores_default_without_cycling(self):
+        from PySide6.QtCore import QMetaObject
+        from PySide6.QtQml import QQmlExpression
+
+        self.start()
+        self.assertTrue(self.market.saveEstimateException(184, {"level": 70}))
+        pump(lambda: not self.market.busy)
+        engine = QQmlApplicationEngine()
+        engine.rootContext().setContextProperty("market", self.market)
+        qml = Path(__file__).parent.parent / "fishao_market" / "ui" / "qml" / "main.qml"
+        engine.load(QUrl.fromLocalFile(str(qml)))
+        root = engine.rootObjects()[0]
+        editor = root.findChild(QObject, "exceptionEditor")
+        level = root.findChild(QObject, "exceptionLevel")
+        badge = root.findChild(QObject, "exceptionBadge")
+        preview_after = root.findChild(QObject, "exceptionPreviewAfter")
+        QQmlExpression(engine.rootContext(), editor, "loadFish(184)").evaluate()
+        APP.processEvents()
+        self.assertEqual(level.property("value"), "70")
+        self.assertFalse(level.property("inherited"))
+        self.assertEqual(level.property("resetValue"), "0")
+        self.assertEqual(level.property("defaultValue"), "60")
+        self.assertTrue(level.property("canReset"))
+        self.assertEqual(level.property("resetLabel"), "Výchozí 60")
+        self.assertEqual(badge.property("state"), "builtin_fixed")
+        self.assertEqual(badge.property("text"), "Systémová · Vlastní")
+        QMetaObject.invokeMethod(level, "reset")
+        APP.processEvents()
+        self.assertEqual(level.property("value"), "60")
+        self.assertFalse(level.property("inherited"))
+        self.assertFalse(level.property("canReset"))
+        self.assertEqual(level.property("resetLabel"), "Výchozí 60")
+        self.assertEqual(badge.property("text"), "Systémová · Vlastní")
+        self.assertEqual(preview_after.property("text"), "Běžné: 20–51 FB")
+        engine.deleteLater()
+        APP.processEvents()
+
+    def test_exception_editor_resets_system_value_to_default(self):
+        from PySide6.QtCore import QMetaObject
+        from PySide6.QtQml import QQmlExpression
+
+        self.start()
+        engine = QQmlApplicationEngine()
+        engine.rootContext().setContextProperty("market", self.market)
+        qml = Path(__file__).parent.parent / "fishao_market" / "ui" / "qml" / "main.qml"
+        engine.load(QUrl.fromLocalFile(str(qml)))
+        root = engine.rootObjects()[0]
+        editor = root.findChild(QObject, "exceptionEditor")
+        level = root.findChild(QObject, "exceptionLevel")
+        badge = root.findChild(QObject, "exceptionBadge")
+        preview_after = root.findChild(QObject, "exceptionPreviewAfter")
+        QQmlExpression(engine.rootContext(), editor, "loadFish(184)").evaluate()
+        APP.processEvents()
+        self.assertEqual(level.property("value"), "0")
+        self.assertTrue(level.property("inherited"))
+        self.assertTrue(level.property("canReset"))
+        self.assertEqual(level.property("resetLabel"), "Výchozí 60")
+        QMetaObject.invokeMethod(level, "reset")
+        APP.processEvents()
+        self.assertEqual(level.property("value"), "60")
+        self.assertFalse(level.property("inherited"))
+        self.assertFalse(level.property("canReset"))
+        self.assertEqual(badge.property("text"), "Systémová · Vlastní")
+        self.assertEqual(preview_after.property("text"), "Běžné: 20–51 FB")
+        engine.deleteLater()
+        APP.processEvents()
+
+    def test_exception_layers_cover_every_field(self):
+        from fishao_market import estimate as estimate_module
+
+        self.start()
+        original = estimate_module.BUILTIN_EXCEPTIONS.get(184)
+        try:
+            estimate_module.BUILTIN_EXCEPTIONS[184] = {
+                "rating": 3,
+                "base": 12,
+                "factor": 0.5,
+                "level": 0,
+                "baits": ["monster"],
+                "range": 2.0,
+                "shiny": 4,
+                "description": "test",
+            }
+            info = self.market.exceptionFor(184)
+            self.assertEqual((info["rating"], info["ratingDefault"], info["ratingReset"]), (3, 2, 3))
+            self.assertEqual(info["ratingMode"], "builtin")
+            self.assertEqual((info["base"], info["baseDefault"], info["baseReset"]), (12, 24, 12))
+            self.assertEqual(info["baseMode"], "builtin")
+            self.assertEqual((info["factor"], info["factorDefault"], info["factorReset"]), (2.0, 1.0, 2.0))
+            self.assertEqual(info["factorMode"], "builtin")
+            self.assertEqual((info["level"], info["levelDefault"], info["levelReset"]), (0, 60, 0))
+            self.assertEqual(info["levelMode"], "builtin")
+            self.assertEqual((info["baits"], info["baitsDefault"], info["baitsReset"]),
+                             (["monster"], ["dough", "insects"], ["monster"]))
+            self.assertEqual(info["baitsMode"], "builtin")
+            self.assertEqual((info["range"], info["rangeDefault"], info["rangeReset"]), (2.0, 2.5, 2.0))
+            self.assertEqual(info["rangeMode"], "builtin")
+            self.assertEqual((info["shiny"], info["shinyDefault"], info["shinyReset"]), (4, 3, 4))
+            self.assertEqual(info["shinyMode"], "builtin")
+            self.assertEqual(info["state"], "builtin")
+        finally:
+            if original is None:
+                estimate_module.BUILTIN_EXCEPTIONS.pop(184, None)
+            else:
+                estimate_module.BUILTIN_EXCEPTIONS[184] = original
+
+    def test_exception_bait_picker_selects_baits_for_a_user_exception(self):
+        from PySide6.QtCore import QMetaObject
+        from PySide6.QtQml import QQmlExpression
+
+        engine, root = self.open_exception_ui()
+        editor = root.findChild(QObject, "exceptionEditor")
+        field = root.findChild(QObject, "exceptionBaits")
+        preview_after = root.findChild(QObject, "exceptionPreviewAfter")
+        self.assertIsNotNone(field)
+        QQmlExpression(engine.rootContext(), editor, "loadFish(17)").evaluate()
+        APP.processEvents()
+        self.assertEqual(field.property("previewText"), "Těsto, Hmyz")
+        self.assertTrue(field.property("inherited"))
+        self.assertFalse(field.property("canReset"))
+        preview = root.findChild(QObject, "exceptionBaitsPreview")
+        strip = root.findChild(QObject, "exceptionBaitsStrip")
+        self.assertIsNotNone(preview)
+        self.assertIsNotNone(strip)
+        self.assertEqual(strip.property("width"), 34)
+        self.assertEqual(strip.property("height"), preview.property("height"))
+
+        QQmlExpression(engine.rootContext(), field, "openPicker()").evaluate()
+        APP.processEvents()
+        dialog = root.findChild(QObject, "baitPickerDialog")
+        self.assertTrue(dialog.property("visible"))
+        self.assertEqual(dialog.property("title"), "Vybrat návnady")
+        options = dialog.property("mergedOptions").toVariant()
+        self.assertEqual(len(options), 16)
+        labels = {item["key"]: item["label"] for item in options}
+        self.assertEqual(labels["fish"], "Ryba")
+        self.assertEqual(labels["monster"], "Návnada na monstra")
+        toggle = root.findChild(QObject, "baitPickerToggleAll")
+        self.assertEqual(toggle.property("text"), "Označit vše")
+        self.assertFalse(dialog.property("allChecked"))
+
+        QQmlExpression(engine.rootContext(), dialog, "toggleAll()").evaluate()
+        APP.processEvents()
+        self.assertTrue(dialog.property("allChecked"))
+        self.assertEqual(toggle.property("text"), "Odznačit vše")
+        QQmlExpression(engine.rootContext(), dialog, "toggleAll()").evaluate()
+        APP.processEvents()
+        self.assertFalse(dialog.property("allChecked"))
+        self.assertEqual(toggle.property("text"), "Označit vše")
+
+        QQmlExpression(engine.rootContext(), dialog, "setItemChecked('monster', true)").evaluate()
+        APP.processEvents()
+        apply = root.findChild(QObject, "baitPickerApply")
+        QMetaObject.invokeMethod(apply, "click")
+        APP.processEvents()
+        self.assertFalse(dialog.property("visible"))
+        self.assertEqual(field.property("previewText"), "Návnada na monstra")
+        self.assertFalse(field.property("inherited"))
+        self.assertTrue(field.property("canReset"))
+        self.assertEqual(preview_after.property("text"), "Běžné: 16–40 FB")
+
+        QMetaObject.invokeMethod(field, "reset")
+        APP.processEvents()
+        self.assertEqual(field.property("previewText"), "Těsto, Hmyz")
+        self.assertTrue(field.property("inherited"))
+        self.assertFalse(field.property("canReset"))
+        self.assertEqual(preview_after.property("text"), "Běžné: 8–20 FB")
+
+        QQmlExpression(engine.rootContext(), field, "openPicker()").evaluate()
+        APP.processEvents()
+        QQmlExpression(engine.rootContext(), dialog, "setItemChecked('monster', true)").evaluate()
+        APP.processEvents()
+        cancel = root.findChild(QObject, "baitPickerCancel")
+        QMetaObject.invokeMethod(cancel, "click")
+        APP.processEvents()
+        self.assertEqual(field.property("previewText"), "Těsto, Hmyz")
+        self.assertTrue(field.property("inherited"))
+        self.assertEqual(preview_after.property("text"), "Běžné: 8–20 FB")
+
+        self.assertTrue(self.market.saveEstimateException(17, {"baits": ["mystery_bait"]}))
+        pump(lambda: not self.market.busy)
+        QQmlExpression(engine.rootContext(), editor, "loadFish(17)").evaluate()
+        APP.processEvents()
+        self.assertEqual(field.property("previewText"), "Mystery Bait")
+        QQmlExpression(engine.rootContext(), field, "openPicker()").evaluate()
+        APP.processEvents()
+        options = dialog.property("mergedOptions").toVariant()
+        self.assertEqual(len(options), 17)
+        self.assertEqual(options[-1], {"key": "mystery_bait", "label": "Mystery Bait"})
+        QMetaObject.invokeMethod(cancel, "click")
+        APP.processEvents()
+        self.assertTrue(self.market.deleteEstimateException(17))
+        pump(lambda: not self.market.busy)
+
+        engine.deleteLater()
+        APP.processEvents()
+
+    def test_exception_bait_picker_keeps_width_and_resets_to_defaults(self):
+        from PySide6.QtCore import QMetaObject
+        from PySide6.QtQml import QQmlExpression
+
+        engine, root = self.open_exception_ui()
+        editor = root.findChild(QObject, "exceptionEditor")
+        field = root.findChild(QObject, "exceptionBaits")
+        preview = root.findChild(QObject, "exceptionBaitsPreview")
+        QQmlExpression(engine.rootContext(), editor, "loadFish(17)").evaluate()
+        QMetaObject.invokeMethod(editor, "open")
+        pump(lambda: editor.property("width") >= 839)
+        APP.processEvents()
+        for name, width in {
+            "exceptionBaseInput": 582,
+            "exceptionFactorInput": 232,
+            "exceptionLevelInput": 245,
+            "exceptionBaitsPreview": 215,
+            "exceptionRangeInput": 391,
+            "exceptionShinyInput": 351,
+        }.items():
+            item = root.findChild(QObject, name)
+            self.assertIsNotNone(item, name)
+            self.assertEqual(item.property("width"), width, name)
+        initial_width = preview.property("width")
+
+        QQmlExpression(engine.rootContext(), field, "openPicker()").evaluate()
+        APP.processEvents()
+        dialog = root.findChild(QObject, "baitPickerDialog")
+        QQmlExpression(engine.rootContext(), dialog, "toggleAll()").evaluate()
+        APP.processEvents()
+        apply = root.findChild(QObject, "baitPickerApply")
+        QMetaObject.invokeMethod(apply, "click")
+        APP.processEvents()
+        self.assertEqual(preview.property("width"), initial_width)
+        self.assertTrue(field.property("previewText").startswith("Těsto, Hmyz"))
+        QMetaObject.invokeMethod(field, "reset")
+        APP.processEvents()
+
+        QQmlExpression(engine.rootContext(), field, "openPicker()").evaluate()
+        APP.processEvents()
+        QQmlExpression(engine.rootContext(), dialog, "setItemChecked('monster', true)").evaluate()
+        APP.processEvents()
+        reset = root.findChild(QObject, "baitPickerReset")
+        self.assertIsNotNone(reset)
+        self.assertEqual(reset.property("text"), "Obnovit")
+        QMetaObject.invokeMethod(reset, "click")
+        APP.processEvents()
+        self.assertTrue(dialog.property("visible"))
+        checked = dialog.property("checkedMap").toVariant()
+        self.assertEqual(sorted(key for key, value in checked.items() if value),
+                         ["dough", "insects"])
+        self.assertFalse(dialog.property("allChecked"))
+        QMetaObject.invokeMethod(apply, "click")
+        APP.processEvents()
+        self.assertEqual(field.property("previewText"), "Těsto, Hmyz")
+        self.assertTrue(field.property("inherited"))
+        self.assertFalse(dialog.property("visible"))
+
+        engine.deleteLater()
+        APP.processEvents()
+
+    def test_exception_bait_picker_applies_monster_for_a_builtin_exception(self):
+        from PySide6.QtCore import QMetaObject
+        from PySide6.QtQml import QQmlExpression
+
+        engine, root = self.open_exception_ui()
+        editor = root.findChild(QObject, "exceptionEditor")
+        field = root.findChild(QObject, "exceptionBaits")
+        badge = root.findChild(QObject, "exceptionBadge")
+        preview_after = root.findChild(QObject, "exceptionPreviewAfter")
+        QQmlExpression(engine.rootContext(), editor, "loadFish(184)").evaluate()
+        APP.processEvents()
+        self.assertEqual(field.property("previewText"), "Těsto, Hmyz")
+        self.assertEqual(badge.property("state"), "builtin")
+
+        QQmlExpression(engine.rootContext(), field, "openPicker()").evaluate()
+        APP.processEvents()
+        dialog = root.findChild(QObject, "baitPickerDialog")
+        QQmlExpression(engine.rootContext(), dialog, "setItemChecked('monster', true)").evaluate()
+        APP.processEvents()
+        apply = root.findChild(QObject, "baitPickerApply")
+        QMetaObject.invokeMethod(apply, "click")
+        APP.processEvents()
+        self.assertEqual(field.property("previewText"), "Těsto, Hmyz, Návnada na monstra")
+        self.assertFalse(field.property("inherited"))
+        self.assertEqual(badge.property("state"), "builtin_fixed")
+        self.assertEqual(preview_after.property("text"), "Běžné: 16–40 FB")
+
+        QMetaObject.invokeMethod(field, "reset")
+        APP.processEvents()
+        self.assertEqual(field.property("previewText"), "Těsto, Hmyz")
+        self.assertTrue(field.property("inherited"))
+        self.assertEqual(badge.property("state"), "builtin")
+        self.assertEqual(preview_after.property("text"), "Běžné: 8–20 FB")
+
+        engine.deleteLater()
+        APP.processEvents()
+
+    def test_export_choice_and_exception_import_conflict_dialog(self):
+        from PySide6.QtCore import QMetaObject
+
+        self.start()
+        engine = QQmlApplicationEngine()
+        engine.rootContext().setContextProperty("market", self.market)
+        qml = Path(__file__).parent.parent / "fishao_market" / "ui" / "qml" / "main.qml"
+        engine.load(QUrl.fromLocalFile(str(qml)))
+        root = engine.rootObjects()[0]
+        choice = root.findChild(QObject, "exportChoice")
+        import_choice = root.findChild(QObject, "importChoice")
+        open_import = root.findChild(QObject, "importChoiceOpen")
+        self.assertIsNotNone(choice)
+        self.assertIsNotNone(import_choice)
+        self.assertIsNotNone(open_import)
+        self.assertIsNotNone(root.findChild(QObject, "exportPricesChoice"))
+        self.assertIsNotNone(root.findChild(QObject, "exportExceptionsChoice"))
+        QMetaObject.invokeMethod(choice, "open")
+        APP.processEvents()
+        self.assertTrue(choice.property("visible"))
+        self.assertLess(root.findChild(QObject, "exportPricesNote").property("y"),
+                        root.findChild(QObject, "exportPricesChoice").property("y"))
+        self.assertLess(root.findChild(QObject, "exportExceptionsNote").property("y"),
+                        root.findChild(QObject, "exportExceptionsChoice").property("y"))
+        QMetaObject.invokeMethod(choice, "close")
+        APP.processEvents()
+
+        self.assertIsNotNone(root.findChild(QObject, "importPricesChoice"))
+        self.assertIsNotNone(root.findChild(QObject, "importExceptionsChoice"))
+        QMetaObject.invokeMethod(import_choice, "open")
+        APP.processEvents()
+        self.assertTrue(import_choice.property("visible"))
+        self.assertLess(root.findChild(QObject, "importPricesNote").property("y"),
+                        root.findChild(QObject, "importPricesChoice").property("y"))
+        self.assertLess(root.findChild(QObject, "importExceptionsNote").property("y"),
+                        root.findChild(QObject, "importExceptionsChoice").property("y"))
+        QMetaObject.invokeMethod(import_choice, "close")
+        APP.processEvents()
+
+        self.assertTrue(self.market.saveEstimateException(17, {"level": 10}))
+        pump(lambda: not self.market.busy)
+        path = self.base / "exceptions.json"
+        self.market.fileAction("export_exceptions", QUrl.fromLocalFile(str(path)))
+        pump(lambda: not self.market.busy)
+        self.assertEqual(read_exception_export(path)[17]["level"], 10)
+        dialog = root.findChild(QObject, "exceptionImportConflictDialog")
+        keep = root.findChild(QObject, "exceptionImportKeep")
+        self.assertIsNotNone(dialog)
+        self.assertIsNotNone(keep)
+
+        self.assertTrue(self.market.deleteEstimateException(17))
+        pump(lambda: not self.market.busy)
+        self.market.importExceptions(QUrl.fromLocalFile(str(path)))
+        pump(lambda: not self.market.busy)
+        self.assertFalse(dialog.property("visible"))
+        self.assertEqual(self.market.exceptionFor(17)["level"], 10)
+
+        self.assertTrue(self.market.saveEstimateException(17, {"level": 20}))
+        pump(lambda: not self.market.busy)
+        self.market.importExceptions(QUrl.fromLocalFile(str(path)))
+        pump(lambda: not self.market.busy)
+        self.assertTrue(dialog.property("visible"))
+        self.assertEqual(dialog.property("conflictCount"), 1)
+        QMetaObject.invokeMethod(keep, "click")
+        pump(lambda: not self.market.busy)
+        self.assertFalse(dialog.property("visible"))
+        self.assertEqual(self.market.exceptionFor(17)["level"], 20)
         engine.deleteLater()
         APP.processEvents()
 
@@ -540,29 +957,117 @@ class UiTests(unittest.TestCase):
         options = {row["fishId"]: row for row in self.market.exceptionFishOptions}
         self.assertTrue(options[184]["builtin"])
         self.assertFalse(options[184]["custom"])
-        self.assertEqual(self.market.exceptionFor(184)["levelDefault"], 0)
-        self.assertTrue(self.market.exceptionFor(184)["builtin"])
-        self.assertFalse(self.market.exceptionFor(184)["hasUser"])
+        self.assertEqual(options[184]["state"], "builtin")
+        info = self.market.exceptionFor(184)
+        self.assertEqual(info["level"], 0)
+        self.assertEqual(info["levelDefault"], 60)
+        self.assertEqual(info["levelReset"], 0)
+        self.assertEqual(info["levelMode"], "builtin")
+        self.assertEqual(info["levelResetMode"], "builtin")
+        self.assertEqual(info["state"], "builtin")
+        self.assertTrue(info["builtin"])
+        self.assertFalse(info["hasUser"])
         preview = self.market.exceptionPreview(184, {"level": 60})
+        self.assertEqual(preview["default"], "20–51 FB")
+        self.assertEqual(preview["shinyDefault"], "60–153 FB")
         self.assertEqual((preview["before"], preview["after"]), ("8–20 FB", "20–51 FB"))
+        self.assertEqual(preview["state"], "builtin_fixed")
         self.assertEqual(self.market.exceptionPreview(184, {"level": 60.0})["after"], "20–51 FB")
         self.assertTrue(self.market.saveEstimateException(184, {"level": 60.0, "description": "test"}))
         pump(lambda: not self.market.busy)
         info = self.market.exceptionFor(184)
         self.assertTrue(info["builtin"])
         self.assertTrue(info["hasUser"])
+        self.assertEqual(info["level"], 60)
+        self.assertEqual(info["levelDefault"], 60)
+        self.assertEqual(info["levelReset"], 0)
+        self.assertEqual(info["levelMode"], "fixed")
+        self.assertEqual(info["state"], "builtin_fixed")
         rows = {row["fishId"]: row for row in self.market.estimateExceptions}
         self.assertTrue(rows[184]["builtin"])
         self.assertTrue(rows[184]["custom"])
+        self.assertEqual(rows[184]["state"], "builtin_fixed")
         self.assertEqual(self.market.catalog.custom_values[184], (20, 51))
         self.assertEqual(self.market.catalog.rows[184].estimate, (8, 20))
-        self.assertEqual(self.market.exceptionFor(184)["levelMode"], "fixed")
         self.assertTrue(self.market.deleteEstimateException(184))
         pump(lambda: not self.market.busy)
         info = self.market.exceptionFor(184)
         self.assertTrue(info["builtin"])
         self.assertFalse(info["hasUser"])
+        self.assertEqual(info["level"], 0)
+        self.assertEqual(info["levelDefault"], 60)
+        self.assertEqual(info["levelReset"], 0)
+        self.assertEqual(info["levelMode"], "builtin")
+        self.assertEqual(info["state"], "builtin")
         self.assertEqual(self.market.catalog.custom_values[184], (8, 20))
+
+    def test_user_exception_baits_are_localized_saved_and_pruned(self):
+        self.start()
+        options = {item["key"]: item["label"] for item in self.market.baitOptions}
+        self.assertEqual(len(options), 16)
+        self.assertEqual(options["monster"], "Návnada na monstra")
+        info = self.market.exceptionFor(17)
+        self.assertEqual((info["baits"], info["baitsDefault"], info["baitsReset"]),
+                         (["dough", "insects"], ["dough", "insects"], ["dough", "insects"]))
+        self.assertEqual(info["baitsMode"], "default")
+
+        self.assertTrue(self.market.saveEstimateException(17, {"baits": ["monster"]}))
+        pump(lambda: not self.market.busy)
+        info = self.market.exceptionFor(17)
+        self.assertEqual(info["baits"], ["monster"])
+        self.assertEqual(info["baitsMode"], "fixed")
+        self.assertTrue(info["hasUser"])
+        self.assertEqual(self.market.catalog.custom_values[17], (16, 40))
+        rows = {row["fishId"]: row for row in self.market.estimateExceptions}
+        self.assertIn("návnady Návnada na monstra", rows[17]["summary"])
+
+        self.assertTrue(self.market.saveEstimateException(17, {"baits": []}))
+        pump(lambda: not self.market.busy)
+        info = self.market.exceptionFor(17)
+        self.assertEqual(info["baits"], [])
+        self.assertEqual(info["baitsMode"], "fixed")
+        rows = {row["fishId"]: row for row in self.market.estimateExceptions}
+        self.assertIn("návnady žádné", rows[17]["summary"])
+
+        self.assertTrue(self.market.saveEstimateException(17, {"baits": ["dough", "insects"]}))
+        pump(lambda: not self.market.busy)
+        info = self.market.exceptionFor(17)
+        self.assertFalse(info["hasUser"])
+        self.assertEqual(info["baitsMode"], "default")
+
+    def test_default_equal_values_are_not_stored(self):
+        self.start()
+        defaults = self.market.exceptionFor(17)
+        self.assertTrue(self.market.saveEstimateException(17, {
+            "rating": defaults["ratingDefault"],
+            "base": defaults["baseDefault"],
+            "level": defaults["levelDefault"],
+        }))
+        pump(lambda: not self.market.busy)
+        info = self.market.exceptionFor(17)
+        self.assertFalse(info["hasUser"])
+        self.assertEqual(info["ratingMode"], "default")
+        self.assertEqual(info["baseMode"], "default")
+        self.assertEqual(info["levelMode"], "default")
+
+        self.assertTrue(self.market.saveEstimateException(184, {"level": 0}))
+        pump(lambda: not self.market.busy)
+        self.assertFalse(self.market.exceptionFor(184)["hasUser"])
+
+        self.assertTrue(self.market.saveEstimateException(184, {"level": 60}))
+        pump(lambda: not self.market.busy)
+        info = self.market.exceptionFor(184)
+        self.assertTrue(info["hasUser"])
+        self.assertEqual(info["level"], 60)
+        self.assertEqual(info["levelMode"], "fixed")
+
+    def test_legacy_inherited_values_are_ignored(self):
+        jobs.prepare(self.database, self.classic)
+        with closing(Store(self.database)) as store:
+            store.set_estimate_exception(17, {"level": 0})
+        self.start()
+        self.assertNotIn(17, [row["fishId"] for row in self.market.estimateExceptions])
+        self.assertFalse(self.market.exceptionFor(17)["hasUser"])
 
     def test_monster_bait_scales_default_estimate(self):
         self.start()
@@ -750,6 +1255,8 @@ class UiTests(unittest.TestCase):
         scroller.setProperty("contentX", 0)
         APP.processEvents()
         self.assertEqual(scroller.property("contentX"), 0)
+        engine.deleteLater()
+        APP.processEvents()
 
     def test_qml_single_click_opens_the_detail_page_in_the_main_window(self):
         from PySide6.QtCore import QPoint, Qt
@@ -779,7 +1286,7 @@ class UiTests(unittest.TestCase):
         self.assertIsNotNone(root.findChild(QObject, "trackerHistory"))
         self.assertIsNotNone(root.findChild(QObject, "trackerEstimates"))
         self.assertIsNotNone(root.findChild(QObject, "trackerOpen"))
-        for name in ("wikiAction", "customAction"):
+        for name in ("wikiAction", "customAction", "exceptionsManage"):
             self.assertIsNotNone(root.findChild(QObject, name), name)
         self.assertIsNone(root.findChild(QObject, "trackerAction"))
         self.assertIsNotNone(root.findChild(QObject, "todayHeading"))
@@ -797,28 +1304,24 @@ class UiTests(unittest.TestCase):
         self.assertLessEqual(actions.property("x") + actions.property("width"), pane.property("width"))
         root.setProperty("width", 1180)
         APP.processEvents()
-        self.assertTrue(wiki.property("visible"))
+        pump(lambda: wiki.property("visible"))
         now = [1000.0]
         with patch("fishao_market.ui.controller.monotonic", lambda: now[0]), \
              patch.object(self.market, "_job", return_value=True):
             self.market.updateFrom("wiki")
-            APP.processEvents()
-            self.assertFalse(wiki.property("enabled"))
+            pump(lambda: not wiki.property("enabled"))
             self.assertEqual(wiki.property("text"), "Wiki za 60 s")
             self.assertTrue(root.findChild(QObject, "trackerOpen").property("enabled"))
             now[0] += 30
             self.market._tick_cooldowns()
-            APP.processEvents()
-            self.assertEqual(wiki.property("text"), "Wiki za 30 s")
+            pump(lambda: wiki.property("text") == "Wiki za 30 s")
             now[0] += 31
             self.market._tick_cooldowns()
-            APP.processEvents()
-            self.assertTrue(wiki.property("enabled"))
+            pump(lambda: wiki.property("enabled"))
         pump(lambda: self.market.catalog.rowCount() == 615)
         search.setProperty("text", "#17")
         pump(lambda: self.market.catalog.rowCount() == 1)
-        self.assertTrue(pane.property("visible"))
-        self.assertFalse(detail.property("visible"))
+        pump(lambda: pane.property("visible") and not detail.property("visible"))
 
         # A single click on the row opens the detail page in this window.
         APP.processEvents()
@@ -829,8 +1332,7 @@ class UiTests(unittest.TestCase):
         x, y = (float(value) for value in center.split(","))
         QTest.mouseClick(root, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
                          QPoint(int(x), int(y)))
-        pump(lambda: self.market.detailId == 17)
-        APP.processEvents()
+        pump(lambda: detail.property("visible") and not pane.property("visible"))
 
         self.assertTrue(detail.property("visible"))
         self.assertFalse(pane.property("visible"))

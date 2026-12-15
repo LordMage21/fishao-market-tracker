@@ -6,10 +6,12 @@ změn, které jdou snadno ověřit a nezhoršují chování při výpadku sítě
 ## Než začneš
 
 - Pro větší změnu (nový zdroj, změna schématu, nová obrazovka) nejdřív otevři
-  issue nebo napiš, co plánuješ. Ušetří to práci na špatném řešení.
+  issue nebo napiš, co plánuješ.
 - Menší opravy a dokumentaci můžeš poslat rovnou jako pull request.
 - Repozitář: <https://github.com/LordMage21/fishao-market-tracker>
 - Licence: MIT.
+- Trvalá rozhodnutí a směr jsou v [rozhodnutích](decisions.md); pokud měníš
+  některé z nich, uprav i dokument rozhodnutí.
 
 ## Vývojový postup
 
@@ -29,78 +31,53 @@ změn, které jdou snadno ověřit a nezhoršují chování při výpadku sítě
 - Menší vizuální úprava tabulky či detailu.
 - Návrh na lepší chybovou zprávu, když zdroj změní formát.
 
-U prvního příspěvku se neboj zeptat; cílem je, aby změna byla malá,
-pochopitelná a otestovaná.
-
 ## Styl kódu
 
 - Drž se existujícího stylu: krátké funkce, datové třídy, explicitní názvy.
 - Používej standardní knihovnu; novou závislost přidej jen po domluvě.
 - Čas ukládej v UTC, dny jako `YYYY-MM-DD`.
-- Uživatelské texty patří do `ui/strings.py` nebo `text.py`, oba jazyky.
+- Uživatelské texty patří do [text.py](../fishao_market/text.py) nebo
+  [ui/strings.py](../fishao_market/ui/strings.py), oba jazyky.
 - Chybové stavy nesmí zničit uložená data. Nová operace má být transakční.
-- Pro síťové chyby používej `SourceError` nebo její podtřídu.
 - Nemíchej GUI a datovou logiku: QML mluví jen s `Market`, ne se SQLite.
 
 ## Testy
 
 - Každá změna chování má mít test.
-- Preferuj `unittest` a stávající pomocné funkce v `tests/`.
-- Testy nesmí sahat na skutečný internet. Mockuj `fishao_market.sources._get`
+- Testy nesmí sahat na skutečný internet; mockuj `fishao_market.sources._get`
   nebo konkrétní `fetch_*` funkci.
 - U parsování používej malé fixture řetězce, ne stažené gigabajty.
 - U UI změn používej `QT_QPA_PLATFORM=offscreen` a `objectName`.
 - Pokud měníš počet požadavků, přidej test, který počet ověří.
-- Nikdy netestuj dotaz na jednotlivou rybu; aplikace takový požadavek nesmí
-  dělat.
 
-Spuštění:
+Podrobnosti a příkazy jsou ve [vývoji](development.md).
 
-```powershell
-py -3 -m unittest discover -s tests
-```
+## Důležité zásady
 
-## Změny ve zdrojích a parserech
+- **Zdroje:** dodrž rozpočet požadavků, nedotazuj jednotlivé ryby, nezaváděj
+  automatické opakování a při `429` přeskoč další archivní požadavky. Podrobnosti
+  v [rozhodnutích](decisions.md) a [datech a zdrojích](data-and-sources.md).
+- **Data a zálohy:** změny schématu musí projít `validate_backup`; při
+  nekompatibilní změně zvyš `FORMAT` a zachovej načtení starších záloh, pokud to
+  jde. Ověř export, restore a neúplnou zálohu testem.
+- **Katalog:** nové ryby dostanou `catalog_added`; staré wiki snímky musí zůstat
+  validní. Metadata, faktory a návnady se ukládají jako override mapy.
+- **UI:** vycházej z [Theme.qml](../fishao_market/ui/qml/Theme.qml), nastav
+  `objectName`, `Accessible.name` a oba překlady. Barva nesmí být jediný nositel
+  informace. Ověř šířku 900 px a 1180 px.
+- **Graf:** nepřidávej zoom; historie se posouvá vodorovně s pevným krokem dne.
 
-- Dodržuj požadavkový rozpočet: wiki trh 1 požadavek, katalog 4 assety,
-  Tracker odhady 2, historie 1 na otevřený měsíc.
-- Nedotazuj jednotlivé ryby.
-- Nezaváděj automatické opakování při chybě; uživatel má možnost akci spustit
-  znovu, ale aplikace nesmí sama bušit do cizího serveru.
-- Při `429` se další archivní požadavky v dané aktualizaci přeskočí.
-- Respektuj `MAX_RESPONSE` a timeouty.
-- Nestahuj ani nespouštěj cizí JavaScript; pouze parsuj data.
-- Při změně formátu zdroje zachovej chování „chyba = beze změny dat“.
-- Pokud je potřeba nové HTTP hlavičky, vysvětli to v komentáři a testu.
+## Dokumentace
 
-## Změny datového modelu a záloh
-
-- Schéma je v `store.py`; změny musí projít `validate_backup`.
-- Pokud měníš formát zálohy nekompatibilně, zvyš `FORMAT` a zachovej načtení
-  starších formátů, pokud to jde.
-- Nové sloupce tabulky přidej do `Fish`, `summaries`, rolí `Catalog` a QML.
-- U nových ryb z wiki synchronizace vždy nastav `catalog_added` a metadata.
-  Metadata, faktory a návnady se ukládají jako override mapy v `settings`; při
-  aktualizaci stávajících ryb měň jen předaná ID, ať zůstanou lokální hodnoty
-  ostatních ryb.
-- Staré wiki snímky musí zůstat validní; nepožaduj ceny pro ryby, které v daný
-  den ještě v katalogu nebyly.
-- Ověř export, restore a neúplnou zálohu testem.
-
-## UI a QML
-
-- Vycházej z `Theme.qml`; nové barvy přidávej opatrně.
-- Nepřidávej zoom grafu; historie se posouvá vodorovně s pevným krokem dne.
-- U nových ovládacích prvků nastav `objectName`, `Accessible.name` a oba
-  překlady.
-- Barva nesmí být jediný nositel informace (použij šipku, znaménko, text).
-- Ověř vzhled při minimální šířce 900 px a výchozí 1180 px.
-- Po změně QML zkontroluj, že testy nehlásí žádná `engine.warnings`.
+- Trvalé rozhodnutí patří do [decisions.md](decisions.md).
+- Kontrakty architektury, dat a UI patří do příslušných dokumentů.
+- Příkazy a release postup patří do [development.md](development.md).
+- Uživatelsky viditelné chování patří do [README](../README.md).
+- Odkazy do kódu míří na soubory a symboly, ne na čísla řádků.
 
 ## Commity a pull requesty
 
-- Commit měj krátký rozkazovací předmět, například
-  `Add today's price column`.
+- Commit měj krátký rozkazovací předmět, například `Add today's price column`.
 - V popisu uveď, co se změnilo a jak jsi to ověřil.
 - Necommituj `build/`, `dist/`, `.venv/`, databáze, logy ani osobní zálohy.
 - Pull request by měl obsahovat testy a dokumentaci, pokud mění chování.
@@ -117,12 +94,8 @@ py -3 -m unittest discover -s tests
 
 ## Hlášení chyb
 
-Uveď:
+Uveď operační systém a verzi aplikace, co jsi dělal, co se stalo, zda šlo o
+síťovou chybu nebo data, a případný `FISHAO_LOG` bez osobních údajů.
 
-- operační systém a verzi aplikace (nebo commit),
-- co jsi dělal a co se stalo,
-- zda šlo o síťovou chybu, nebo o data,
-- případný `FISHAO_LOG` bez osobních údajů.
-
-Bezpečnostní problém neposílej jako veřejné issue; nejdřív kontaktuj
-správce projektu.
+Bezpečnostní problém neposílej jako veřejné issue; nejdřív kontaktuj správce
+projektu.

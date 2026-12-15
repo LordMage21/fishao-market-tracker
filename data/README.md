@@ -2,7 +2,9 @@
 
 Tyto soubory nejsou součástí běžného provozu aplikace. Leží v repozitáři proto,
 aby cenná data přežila výpadek Trackeru, ztrátu počítače i zrušení vzdálených
-zdrojů. Aplikace je sama nenačítá; obnovení je vždy ruční.
+zdrojů. Aplikace je sama nenačítá; obnovení je vždy ruční. Kontrakt datového
+modelu a záloh je v [docs/data-and-sources.md](../docs/data-and-sources.md),
+důvody rozhodnutí v [docs/decisions.md](../docs/decisions.md).
 
 | Soubor | Význam |
 |---|---|

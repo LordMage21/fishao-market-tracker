@@ -1,77 +1,87 @@
 # Dokumentace FISHAO Market
 
-Tato složka obsahuje dokumentaci pro vývojáře, maintainery a přispěvatele.
-Uživatelská příručka je v [hlavním README](../README.md); tady jde spíš o to,
-jak aplikace funguje uvnitř a jak bezpečně měnit její části.
+Tato složka je pro vývojáře, maintainery a další agenty. Uživatelská příručka
+je v [hlavním README](../README.md). Tady jde o to, **proč** je aplikace
+postavená takhle, **kam** se má ubírat a **kde** v kódu hledat.
 
-## Kde začít
+## Co projekt je
+
+FISHAO Market je offline-first desktopový přehled výkupních cen pro fanouškovský
+remake FISHAO. Data drží lokálně v SQLite, umí se přenášet přes JSON zálohu a
+veřejné zdroje čte jen po výslovné akci uživatele.
+
+### Trvalé zásady
+
+- **Offline-first.** Start, hledání, historie i odhady fungují bez internetu.
+- **Síť jen na vyžádání.** Žádné automatické stahování, žádné opakování při
+  chybě a žádné dotazy na jednotlivé ryby.
+- **Data mají přednost.** Chyba sítě nebo změna formátu nesmí zničit uloženou
+  historii; zápisy jsou transakční a zálohy se před obnovou validují.
+- **Vysvětlitelný výpočet.** Odhad je veřejný vzorec, ne černá skříňka.
+  Nejistota a omezení mají být v UI vidět.
+- **Malý síťový rozpočet.** Wiki trh jedním požadavkem, katalog několika
+  verzovanými assety, Tracker po měsících.
+- **Jednoduché, ale poctivé UI.** Dvojjazyčné rozhraní, barva nikdy není jediný
+  nositel informace, žádné skryté automatické chování.
+- **HUD je volitelný a pasivní.** Snímání se spouští jen zkratkou, nezasahuje do
+  hry, paměti ani sítě.
+
+### Směr projektu
+
+Nové funkce by měly nejdřív projít těmito otázkami:
+
+1. Funguje to offline a bez účtu?
+2. Přidává to automatickou síťovou aktivitu? Pokud ano, je to výjimka, která
+   musí být vědomě rozhodnutá a zdokumentovaná.
+3. Může to poškodit uložená data nebo staré zálohy?
+4. Je výpočet nebo chování vysvětlitelné uživateli?
+5. Zvyšuje to počet požadavků nebo složitost neúměrně přínosu?
+6. Je změna pokrytá testem a oběma jazyky?
+
+### Non-goals
+
+Projekt záměrně neřeší účty, cloudovou synchronizaci, telemetrii, automatické
+stahování na pozadí, scraping jednotlivých ryb, automatické opakování chybujících
+požadavků ani skrytou práci se hrou.
+
+## Rozcestník
 
 | Chci… | Dokument |
 |---|---|
+| Pochopit trvalá rozhodnutí a směr projektu | [Rozhodnutí](decisions.md) |
+| Zorientovat se v souborech a funkcích | [Mapa kódu](code-map.md) |
 | Pochopit, jak jsou části aplikace propojené | [Architektura](architecture.md) |
 | Pracovat s databází, zálohami, zdroji nebo odhady | [Data a zdroje](data-and-sources.md) |
 | Měnit tabulku, detail, graf nebo QML | [Uživatelské rozhraní](ui.md) |
 | Spustit projekt, testy a build | [Vývoj](development.md) |
 | Poslat změnu do repozitáře | [Přispívání](contributing.md) |
+| Přečíst si uživatelskou příručku | [README](../README.md) |
 
-## Rychlý přehled
+## Jak číst dokumentaci
 
-- Desktopová aplikace v **Pythonu 3.11+**, **PySide6** a **Qt Quick/QML**.
-- Funguje offline; data se ukládají do lokální SQLite a přenášejí se přes JSON
-  zálohy.
-- Veřejné zdroje se čtou pouze po ruční akci uživatele, nikdy na pozadí.
-- Aplikace nikdy nedotazuje jednotlivé ryby. Wiki trh se stahuje jedním
-  požadavkem, katalog synchronizace několika málo assety.
-- Uživatelské rozhraní je dvojjazyčné (čeština a angličtina).
+- **Rozhodnutí** vysvětlují „proč“ a jsou závazná, dokud je nové rozhodnutí
+  nenahradí.
+- **Architektura, data a UI** popisují kontrakty a hranice, ne každý řádek kódu.
+- **Vývoj** obsahuje příkazy, testy, build a release postup.
+- **README** popisuje chování viditelné uživatelem.
+- **Kód a testy** jsou zdrojem pravdy pro implementační detaily. Pokud se
+  dokumentace a kód rozcházejí, oprav dokumentaci nebo kód; nenechávej obojí.
 
-## Nejčastější příkazy
+Odkazy do kódu míří na soubory a pojmenované symboly. Záměrně nepoužíváme
+odkazy na konkrétní čísla řádků, protože ta rychle zastarají; hledej symbol
+podle názvu uvedeného v [mapě kódu](code-map.md).
 
-```powershell
-# Windows – ze zdrojů
-.\run.cmd
-py -3 -m unittest discover -s tests
-py -3 main.py --check
-.\build.cmd
-```
+## Pracovní postup pro agenta
 
-```sh
-# Linux – ze zdrojů
-sh run.sh
-python3 -m unittest discover -s tests
-sh run.sh --check
-sh build.sh
-```
+1. Přečti [rozhodnutí](decisions.md) a [mapu kódu](code-map.md).
+2. Otevři konkrétní soubor a symbol z mapy; nehádej cestu ani API.
+3. U změn dat, záloh nebo zdrojů projdi [data a zdroje](data-and-sources.md).
+4. U změn UI projdi [UI](ui.md) a příslušné QML.
+5. Doplň test a aktualizuj dokumentaci na správné vrstvě.
+6. Spusť testy a při změně startu nebo UI i `main.py --check`.
 
-Podrobnosti k prostředí, testům a balíčkům jsou ve [vývoji](development.md).
+## Poznámka k údržbě
 
-## Struktura repozitáře
-
-```text
-main.py                     vstupní bod aplikace
-fishao_market/
-  store.py                  SQLite, zálohy, výpočty pro tabulku
-  sources.py                HTTP klienti a parsery veřejných zdrojů
-  estimate.py               vzorec vlastního odhadu a metadata
-  timeline.py               vzorkování dat pro graf
-  seed.json                 přibalený offline katalog a snímek trhu
-  fish_meta.json            přibalená vzácnost a levely lokací
-  fish_factors.json         přibalená vzácnost v rámci hvězdiček
-  fish_baits.json           přibalené návnady jednotlivých ryb
-  ui/
-    app.py                  start aplikace, cesty, --check, logování
-    controller.py           stav UI, fronty úloh, cooldowny
-    jobs.py                 jednotlivé úlohy (wiki, Tracker, synchronizace…)
-    catalog.py              model tabulky
-    history.py              geometrie a data grafu
-    qml/                    komponenty Qt Quick
-    strings.py, text.py     překlady a formátování
-scripts/                    pomocné údržbové skripty
-tests/                      unit a headless UI testy
-data/                       dlouhodobé JSON zálohy a původní archiv Trackeru
-```
-
-## Poznámka k dokumentaci
-
-Dokumentace popisuje aktuální stav. Pokud měníš chování aplikace, uprav prosím
-i příslušný dokument a testy. Uživatelsky viditelné změny patří také do
-[README](../README.md).
+Když měníš trvalé rozhodnutí, uprav [decisions.md](decisions.md). Když měníš
+chování viditelné uživatelem, uprav [README](../README.md) a příslušný test.
+Když měníš datový formát nebo veřejné API, uprav dokumentaci v této složce.

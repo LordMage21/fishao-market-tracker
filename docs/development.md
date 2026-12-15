@@ -1,17 +1,19 @@
 # Vývoj
 
+Příkazy, testy, build a release. Pravidla pro přispívání jsou v
+[přispívání](contributing.md), rozhodnutí projektu v [rozhodnutích](decisions.md)
+a orientace v kódu v [mapě kódu](code-map.md).
+
 ## Požadavky
 
 - Python **3.11+**
-- PySide6 a závislosti pro herní HUD (`requirements.txt`: `PySide6-Essentials==6.11.3`,
-  `Pillow==13.0.0`, `numpy==2.5.5` (na Pythonu 3.11 `2.3.5`), `mss==10.2.0`, `rapidocr-onnxruntime==1.2.3`,
-  `onnxruntime==1.32.0`, `opencv-python==5.1.0.95`, `pyclipper==1.4.0`,
-  `shapely==2.2.0`; na Linuxu navíc `jeepney==0.9.0` a `python-xlib==0.33`)
-- Na Linuxu (Wayland) pro živé snímání herního HUDu navíc `gst-launch-1.0` s pluginy
-  `pipewiresrc` a `pnmenc` (GStreamer `good` + `pipewire`) a portál
-  `org.freedesktop.portal.GlobalShortcuts` pro globální zkratku
-- Pro build: PyInstaller **6.21.0** (instaluje ho build skript)
-- Windows nebo Linux; UI testy umí běžet headless
+- Závislosti z [requirements.txt](../requirements.txt); zdrojem pravdy jsou
+  přesné verze tam, ne v dokumentaci.
+- PySide6, Pillow, numpy, mss a OCR závislosti pro HUD.
+- Na Linuxu (Wayland) navíc `gst-launch-1.0` s pluginy `pipewiresrc` a `pnmenc`
+  a portál `org.freedesktop.portal.GlobalShortcuts` pro globální zkratku.
+- Pro build PyInstaller (instaluje ho build skript).
+- Windows nebo Linux; UI testy umí běžet headless.
 
 ## Nastavení prostředí
 
@@ -58,16 +60,33 @@ Na Linuxu obdobně:
 python3 -m unittest discover -s tests
 ```
 
-- `tests/test_market.py` pokrývá store, zdroje, parsery, zálohy a výpočty.
-- `tests/test_estimate.py` pokrývá vzorec a metadata.
-- `tests/test_timeline.py` pokrývá vzorkování grafu.
-- `tests/test_shop.py` pokrývá detekci obchodu, OCR/párování (včetně jednociferných cen), rozvržení HUDu, renderer, stavový automat zkratky a mockované Windows/Linux adaptéry.
-- `tests/test_ui.py` používá Qt Quick v režimu `offscreen`; pokud PySide6 není
-  dostupné, testy se přeskočí.
+| Testy | Co pokrývají |
+|---|---|
+| [test_market.py](../tests/test_market.py) | Store, zdroje, parsery, zálohy a výpočty. |
+| [test_estimate.py](../tests/test_estimate.py) | Vzorec, metadata, výjimky. |
+| [test_timeline.py](../tests/test_timeline.py) | Vzorkování grafu. |
+| [test_shop.py](../tests/test_shop.py) | Detekce obchodu, OCR/párování, layout HUDu, renderer, stavový automat zkratky a mockované platformní adaptéry. |
+| [test_ui.py](../tests/test_ui.py) | Qt Quick v režimu `offscreen`; bez PySide6 se přeskočí. |
 
 Testy nikdy nesmí volat skutečné weby. Síť se mockuje přes
 `patch("fishao_market.sources._get", ...)` nebo přes patch konkrétní `fetch_*`
 funkce.
+
+## Systémové výjimky
+
+Systémová pravidla výpočtu jsou data v
+[fishao_market/fish_exceptions.json](../fishao_market/fish_exceptions.json).
+Soubor používá stejný verzovaný formát jako export uživatelských výjimek
+(`format`, `kind`, `exceptions`). Novou výjimku přidávej sem; validuj ji před
+buildem:
+
+```powershell
+py -3 -m scripts.validate_exceptions fishao_market/fish_exceptions.json
+```
+
+Skript ověří formát, ID ryb i jednotlivá pole. Stejný soubor lze importovat
+v aplikaci jako uživatelské výjimky, takže se dá použít i pro ruční testování
+nebo distribuci uživatelům bez nové verze.
 
 ## Kontrola aplikace
 
@@ -84,7 +103,13 @@ Stejná kontrola existuje i v zabalené aplikaci:
 dist\windows\FishaoMarket\FishaoMarket.exe --check
 ```
 
+Kód: [ui/app.py](../fishao_market/ui/app.py) (`_check`).
+
 ## Build
+
+Build se dělá vždy jen pro platformu, na které aplikaci používáš nebo vydáváš.
+Není nutné sestavovat Windows i Linux současně; linuxový build slouží linuxovým
+uživatelům.
 
 ### Windows
 
@@ -94,9 +119,11 @@ dist\windows\FishaoMarket\FishaoMarket.exe --check
 
 Skript vytvoří `.venv`, nainstaluje závislosti a PyInstaller a sestaví
 `dist\windows\FishaoMarket\`. Výsledkem je přenosná složka, ne jeden soubor.
-Společný `scripts/FishaoMarket.spec` sbírá Qt podle importovaných modulů. Na Windows
-vynechává video plugin FFmpeg: OCR pracuje s jednotlivými RGB snímky. Zabalený
-`--check` ověřuje načtení QML i přečtení ceny z testovacího obrázku.
+Společný [scripts/FishaoMarket.spec](../scripts/FishaoMarket.spec) sbírá Qt
+podle importovaných modulů. Na Windows vynechává video plugin FFmpeg: OCR
+pracuje s jednotlivými RGB snímky. Zabalený `--check` ověřuje načtení QML i
+přečtení ceny z testovacího obrázku.
+
 Build záměrně nesbírá celé balíčky `onnxruntime` a `shapely` (jen hooky a
 potřebné moduly) a vylučuje jejich testovací/nástrojové části, aby se výsledek
 zbytečně nezvětšoval.
@@ -126,10 +153,9 @@ znovu. `dist/` a `build/` jsou v `.gitignore`.
 ## Data při vývoji
 
 Aplikace používá skutečnou datovou složku podle platformy (viz
-[data a zdroje](data-and-sources.md)). Pro testování je lepší používat
-dočasnou databázi v testech nebo vlastní `TemporaryDirectory`; pracovní
-`fishao.sqlite3` do Gitu necommituj. Dlouhodobé datované zálohy patří do
-adresáře `data/`.
+[data a zdroje](data-and-sources.md)). Pro testování je lepší používat dočasnou
+databázi v testech nebo vlastní `TemporaryDirectory`; pracovní `fishao.sqlite3`
+do Gitu necommituj. Dlouhodobé datované zálohy patří do adresáře `data/`.
 
 Při startu se použije:
 
@@ -152,6 +178,8 @@ uživatelská data nad rámec názvů oken.
 QML chyby se vypisují na `stderr`; při pádu se vyplatí zkontrolovat i
 `QT_QUICK_CONTROLS_STYLE` a dostupnost Qt pluginů.
 
+Kód: [ui/app.py](../fishao_market/ui/app.py) (`_StartupLog`, `_diagnose`).
+
 ## Údržba přibalených dat
 
 ```powershell
@@ -161,20 +189,21 @@ py -3 -m scripts.capture_meta
 
 - `capture_seed` stáhne aktuální katalog, odhady a wiki snímek a přepíše
   `fishao_market/seed.json`. Vyžaduje otevřený trh.
-- `capture_meta` obnoví `fishao_market/fish_meta.json`, `fish_factors.json` a `fish_baits.json` z wiki assetů.
+- `capture_meta` obnoví `fishao_market/fish_meta.json`, `fish_factors.json` a
+  `fish_baits.json` z wiki assetů.
 
 Tyto skripty jsou určené pro maintainery. Uživatelské databáze nemění. Po
 spuštění zkontroluj diff a spusť testy.
 
 ## Release checklist
 
-1. `py -3 -m unittest discover -s tests` na Windows.
-2. Stejné testy na Linuxu/WSL.
-3. `py -3 main.py --check`.
-4. Aktualizuj README nebo dokumentaci, pokud se změnilo chování.
-5. `.\build.cmd` a `sh build.sh`.
-6. `FishaoMarket.exe --check` a linuxový `FishaoMarket --check`.
-7. Commitni pouze zdroje, testy a dokumentaci; ne `build/`, `dist/`, databáze
+1. `py -3 -m unittest discover -s tests` na cílové platformě.
+2. `py -3 main.py --check`.
+3. Aktualizuj README nebo dokumentaci, pokud se změnilo chování nebo rozhodnutí.
+4. Build jen pro cílovou platformu:
+   - Windows: `.\build.cmd` a `FishaoMarket.exe --check`,
+   - Linux: `sh build.sh` a `FishaoMarket --check`.
+5. Commitni pouze zdroje, testy a dokumentaci; ne `build/`, `dist/`, databáze
    ani logy.
 
 ## Časté problémy
@@ -191,6 +220,8 @@ spuštění zkontroluj diff a spusť testy.
 
 ## Kam dál
 
+- [Rozhodnutí](decisions.md)
+- [Mapa kódu](code-map.md)
 - [Architektura](architecture.md)
 - [Data a zdroje](data-and-sources.md)
 - [UI](ui.md)
