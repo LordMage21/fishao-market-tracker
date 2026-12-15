@@ -1295,6 +1295,77 @@ class PlatformAdapterTests(unittest.TestCase):
         overlay.hide()
         self.assertEqual(pumps, [0.0])
 
+    def test_wayland_overlay_hide_keeps_surface_alive(self):
+        from fishao_market.shop.platform.wayland_overlay import WaylandLayerShellOverlay
+
+        overlay = WaylandLayerShellOverlay()
+        overlay._sock = MagicMock()
+        overlay._available = True
+        overlay._configured = True
+        overlay._surface_id = 11
+        overlay._layer_surface_id = 12
+        overlay._buffer_id = 0
+        overlay._bound_output_id = 0
+        overlay._last_geom = (0, 0, 2, 2)
+        overlay._send = MagicMock()
+        pumps = []
+        overlay._pump = lambda timeout=0.0: pumps.append(timeout) or []
+        self.assertTrue(overlay.show_argb(b"\x00" * 16, 0, 0, 2, 2))
+        sent_before_hide = list(overlay._send.call_args_list)
+        pumps.clear()
+        overlay._send.reset_mock()
+        overlay.hide()
+        # Transparent hide: surface stays alive, exactly one non-blocking pump.
+        self.assertEqual(pumps, [0.0])
+        self.assertEqual(overlay._surface_id, 11)
+        self.assertEqual(overlay._layer_surface_id, 12)
+        self.assertTrue(overlay._hidden)
+        hide_sends = [(c.args[0], c.args[1]) for c in overlay._send.call_args_list if len(c.args) >= 2]
+        self.assertNotIn((12, 7), hide_sends)  # no layer-surface destroy
+        self.assertNotIn((11, 0), hide_sends)  # no wl_surface destroy
+        self.assertIn((11, 6), hide_sends)  # transparent frame committed
+        self.assertTrue(sent_before_hide)
+        # Second hide is a no-op frame-wise: still exactly one pump.
+        pumps.clear()
+        overlay.hide()
+        self.assertEqual(pumps, [0.0])
+        self.assertEqual(overlay._surface_id, 11)
+        # close() destroys the surface for real.
+        overlay._send.reset_mock()
+        overlay.close()
+        close_sends = [(c.args[0], c.args[1]) for c in overlay._send.call_args_list if len(c.args) >= 2]
+        self.assertIn((12, 7), close_sends)
+        self.assertEqual(overlay._surface_id, 0)
+        self.assertEqual(overlay._layer_surface_id, 0)
+        self.assertFalse(overlay._hidden)
+        self.assertEqual(overlay.last_surface_created_at, 0.0)
+
+    def test_wayland_overlay_created_at_set_once_and_reused_after_hide(self):
+        from fishao_market.shop.platform.wayland_overlay import WaylandLayerShellOverlay
+
+        overlay = WaylandLayerShellOverlay()
+        overlay._sock = MagicMock()
+        overlay._available = True
+        overlay._send = MagicMock()
+
+        def fake_pump(timeout=0.0):
+            overlay._configured = True
+            return []
+
+        overlay._pump = fake_pump
+        self.assertEqual(overlay.last_surface_created_at, 0.0)
+        self.assertTrue(overlay.show_argb(b"\x00" * 16, 0, 0, 2, 2))
+        created = overlay.last_surface_created_at
+        self.assertGreater(created, 0.0)
+        overlay.hide()
+        self.assertTrue(overlay._hidden)
+        self.assertTrue(overlay.show_argb(b"\x00" * 16, 0, 0, 2, 2))
+        self.assertFalse(overlay._hidden)
+        self.assertEqual(overlay.last_surface_created_at, created)
+        overlay.destroy_surface()
+        self.assertEqual(overlay.last_surface_created_at, 0.0)
+        self.assertEqual(overlay._surface_id, 0)
+
     def test_x11_monitor_for_point(self):
         monitors = [
             {"left": 0, "top": 0, "width": 3840, "height": 1080},
@@ -2575,16 +2646,170 @@ class ShopHudQtTests(unittest.TestCase):
                 sum(1 for y in range(0, img.height(), 3) for x in range(0, img.width(), 3)
                     if img.pixelColor(x, y).alpha() > 0), 20, style)
 
-        # Corner-gauge badge uses the dark foreground colour, not bright bar.
+        # Corner-gauge badge is the solid sampled mid fill, not the bar fill.
         mid = HudRow(16, "Barbel", 1, False, 20, 10, 54, False, "10 FB", "75 %", "54 FB", b"",
                      score_value=75.0, compact_range_text="10–54", overlay_tier="mid")
         gauge = render_hud_image([mid], 480, 343,
                                  {"fish": "Ryba", "min": "Min", "score": "Výhodnost", "max": "Max"},
                                  style="corner_gauge")
-        # Badge interior near its top-left corner (badge starts at x=6, y=21).
+        # Badge interior near its top-left corner.
         badge_color = gauge.pixelColor(9, 24)
-        self.assertEqual(badge_color.name(), "#92400e")
-        self.assertNotEqual(badge_color.name(), "#f59e0b")
+        self.assertEqual(badge_color.name(), "#e89f28")
+        self.assertNotEqual(badge_color.name(), "#e5b34c")
+
+    def test_overlay_redesign_pill_arrows_geometry_and_colors(self):
+        from fishao_market.shop.analyzer import HudRow
+        from fishao_market.shop.renderer import _format_pill_pct, _format_overlay_pct
+
+        def make(score, tier, shiny=False, live_price=39, rng="22–54"):
+            return HudRow(16, "Barbel", 1, shiny, live_price, 22, 54, tier == "high" and False,
+                          "22 FB", "x", "54 FB", b"", score_value=score,
+                          compact_range_text=rng, overlay_tier=tier)
+
+        # Pill formatter: arrows by tier, star prefix when shiny; overlay pct unchanged.
+        self.assertEqual(_format_pill_pct(make(100, "high"), "high"), "▲ 100%")
+        self.assertEqual(_format_pill_pct(make(100, "high", True), "high"), "★ ▲ 100%")
+        self.assertEqual(_format_pill_pct(make(72, "mid"), "mid"), "72%")
+        self.assertEqual(_format_pill_pct(make(72, "mid", True), "mid"), "★ 72%")
+        self.assertEqual(_format_pill_pct(make(55, "low"), "low"), "▼ 55%")
+        self.assertEqual(_format_pill_pct(make(55, "low", True), "low"), "★ ▼ 55%")
+        self.assertEqual(_format_overlay_pct(make(55, "low", True)), "★ 55%")
+
+        rows = [make(100, "high"), make(72, "mid"), make(55, "low")]
+        headers = {"fish": "Ryba", "min": "Min", "score": "Výhodnost", "max": "Max"}
+
+        # inline_pills: upper pill (0.507..0.586, 0.16..0.53 of row) + plain range below.
+        img = render_hud_image(rows, 480, 147, headers, style="inline_pills")
+        for idx, fill in enumerate(("#dff6ea", "#fef1d1", "#fde2df")):
+            ry = idx * 49
+            self.assertEqual(img.pixelColor(248, ry + 11).name(), fill, idx)
+            # Nothing painted above the pill or at the range corners (no box).
+            self.assertEqual(img.pixelColor(257, ry + 3).alpha(), 0, idx)
+            self.assertEqual(img.pixelColor(235, ry + 29).alpha(), 0, idx)
+            painted = sum(
+                1 for y in range(ry + 28, ry + 42) for x in range(230, 285)
+                if img.pixelColor(x, y).alpha() > 0
+            )
+            self.assertGreater(painted, 20, idx)
+
+        # Pass 2: the pill starts cleanly right of the longest fish names
+        # (``Ostenec sargasový`` ends at 0.506 of the list width).
+        first_painted = min(
+            x for x in range(480)
+            if any(img.pixelColor(x, y).alpha() > 0 for y in range(8, 26))
+        )
+        self.assertGreaterEqual(first_painted, round(480 * 0.507) - 1)
+        first_fill = min(
+            x for x in range(480) if img.pixelColor(x, 17).name() == "#dff6ea"
+        )
+        self.assertGreaterEqual(first_fill, round(480 * 0.506))
+
+        # Pass 2: crisp vector triangles in high/low pills are far shorter
+        # than the digit glyphs; the mid pill has no triangle group.
+        big = render_hud_image(rows, 960, 294, headers, style="inline_pills")
+
+        def _fg_groups(image, row_idx, fg_hex, width=960, row_h=98):
+            ry = row_idx * row_h
+            x0 = round(width * 0.507)
+            x1 = round(width * 0.586)
+            fr, fg_c, fb = (int(fg_hex[i:i + 2], 16) for i in (1, 3, 5))
+
+            def _is_fg(color):
+                return (
+                    color.alpha() > 200
+                    and abs(color.red() - fr) + abs(color.green() - fg_c)
+                    + abs(color.blue() - fb) < 90
+                )
+
+            cols = {}
+            for x in range(x0, x1):
+                ys = [y - ry for y in range(ry, ry + row_h) if _is_fg(image.pixelColor(x, y))]
+                if ys:
+                    cols[x] = (min(ys), max(ys))
+            groups = []
+            current = None
+            for x in sorted(cols):
+                if current is None or x - current[-1] > 2:
+                    current = [x]
+                    groups.append(current)
+                else:
+                    current.append(x)
+            return [
+                (g[-1] - g[0] + 1,
+                 max(cols[x][1] for x in g) - min(cols[x][0] for x in g) + 1)
+                for g in groups
+            ]
+
+        for idx, fg_hex in enumerate(("#115e43", "#6f4908", "#8c2b29")):
+            groups = _fg_groups(big, idx, fg_hex)
+            self.assertGreaterEqual(len(groups), 2, (idx, groups))
+            digit_h = max(h for _, h in groups[1:])
+            if idx == 1:
+                # Mid: first group is a digit, as tall as the other digits.
+                self.assertGreaterEqual(groups[0][1], digit_h * 0.75, groups)
+            else:
+                # High/low: first group is the compact vector triangle.
+                self.assertLess(groups[0][1], digit_h * 0.75, groups)
+                self.assertGreaterEqual(groups[0][1], 4, groups)
+
+        # corner_gauge: compact solid badge, "(range)" by the price, slim bottom bar.
+        img = render_hud_image(rows, 480, 147, headers, style="corner_gauge")
+        for idx, fill in enumerate(("#4ba35f", "#e89f28", "#df6557")):
+            ry = idx * 49
+            # Sample the solid fill in the badge's left padding, clear of the
+            # centered white label (font metrics differ between Linux/Windows).
+            self.assertEqual(img.pixelColor(6, ry + 9).name(), fill, idx)
+            bar_y = ry + round(49 * 0.858)
+            self.assertEqual(img.pixelColor(125, bar_y).name(),
+                             ("#5ba362", "#e5b34c", "#d57363")[idx], idx)
+            if idx > 0:
+                self.assertEqual(img.pixelColor(465, bar_y).name(), "#e2d7c3", idx)
+            # Parenthesized range pixels sit right of a 2-digit price (starts 0.453*W).
+            painted = sum(
+                1 for y in range(ry + 25, ry + 40) for x in range(round(480 * 0.453), round(480 * 0.584))
+                if img.pixelColor(x, y).alpha() > 0
+            )
+            self.assertGreater(painted, 10, idx)
+
+        # floating_tabs: crisp pill palette inside the cream tab.
+        img = render_hud_image(rows, 180, 147, headers, style="floating_tabs")
+        for idx, fill in enumerate(("#d6f5e8", "#fdf0d0", "#fbe2e2")):
+            ry = idx * 49
+            self.assertEqual(img.pixelColor(30, ry + 24).name(), fill, idx)
+            self.assertEqual(img.pixelColor(0, ry + 1).alpha(), 0, idx)
+
+        # floating_tabs window is compact: ~0.170 * frame width (floor 108px).
+        frame = _make_synthetic_shop_frame(1920, 1080)
+        geom = detect_shop_geometry(frame)
+        assert geom is not None
+        rect = compute_hud_rect(0, 0, geom, 7, dpr=1.0, style="floating_tabs")
+        self.assertEqual(rect.width, max(108, round(geom.frame.width * 0.170)))
+        self.assertLess(rect.width, round(geom.frame.width * 0.34))
+
+        # Footprints mirror the Pass 2 geometry (pill right of fish names,
+        # range mask right of prices and nudged up with the range text).
+        lb = geom.list_box
+        pills = overlay_footprint_rects("inline_pills", lb, 7)
+        self.assertEqual(pills[0].x, max(0, round(lb.width * 0.501) - 3))
+        self.assertEqual(pills[0].right, min(lb.width, round(lb.width * 0.592) + 3))
+        gauge = overlay_footprint_rects("corner_gauge", lb, 7)
+        self.assertEqual(len(gauge), 21)
+        range_rect = gauge[1]
+        self.assertEqual(range_rect.x, max(0, round(lb.width * 0.444) - 2))
+        self.assertEqual(range_rect.right, min(lb.width, round(lb.width * 0.586) + 2))
+        self.assertTrue(all(r.x >= round(lb.width * 0.501) - 3 for r in pills))
+        row_h_lb = round(lb.height / 7)
+        self.assertEqual(range_rect.y, max(0, round(row_h_lb * 0.49) - 2))
+
+        # QML mirrors the Python pill formatting, palettes and Pass 2 geometry.
+        qml = (Path(__file__).resolve().parents[1]
+               / "fishao_market" / "ui" / "qml" / "ShopHudWindow.qml").read_text(encoding="utf-8")
+        for token in ('"▲ "', '"▼ "', "#dff6ea", "#e89f28", "#e2d7c3", "#d6f5e8",
+                      "#a45817", "0.507", "0.586", "0.858", "HorizontalFit",
+                      "#9cd5b7", "#e4cb8e", "#e3b0aa", "Canvas", "pillDigits",
+                      "clearRect", "requestPaint()", "0.235", "0.062", "0.515"):
+            self.assertIn(token, qml)
+        self.assertNotIn("0.492", qml)
 
     def test_shop_hud_service_wires_row_ocr_cache(self):
         from fishao_market.shop.ocr import RowOcrCache
@@ -2937,6 +3162,98 @@ class ReviewRegressionTests(unittest.TestCase):
             svc._handle_tick(outcome)
             self.assertFalse(svc._clean_capture_pending)
             self.assertFalse(svc._overlay_suppressed)
+        finally:
+            svc.shutdown()
+
+    def test_clean_capture_watermark_hides_before_reading_latest_seq(self):
+        from fishao_market.shop.service import ShopHudService, _TickOutcome
+
+        order = []
+
+        class FakeOverlay:
+            available = False
+
+            def hide(self):
+                order.append("hide")
+
+            def close(self):
+                pass
+
+        class FakeCapture:
+            def latest_seq(self):
+                order.append("latest")
+                return 50
+
+        svc = ShopHudService(
+            ocr_engine=FakeOcrEngine([]),
+            wayland_overlay=FakeOverlay(),
+            hotkey_backend=FakeHotkeyBackend(),
+        )
+        try:
+            svc._capture = FakeCapture()
+            svc._enabled = True
+            svc._scanning = True
+            svc._shop_open = True
+            outcome = _TickOutcome(
+                shop_open=True,
+                needs_clean_capture=True,
+                frame_seq=10,
+                epoch=svc._worker_epoch,
+            )
+            svc._handle_tick(outcome)
+            self.assertEqual(order, ["hide", "latest"])
+            self.assertEqual(svc._clean_after_seq, 50)
+            self.assertEqual(svc._worker_clean_after_seq, 50)
+            self.assertTrue(svc._clean_capture_pending)
+        finally:
+            svc.shutdown()
+
+    def test_present_wayland_tracks_surface_creation_for_map_grace(self):
+        import time as _time
+
+        from fishao_market.shop.service import ShopHudService
+
+        class FakeOverlay:
+            available = True
+
+            def __init__(self):
+                self.created = _time.monotonic()
+                self.shown = 0
+
+            @property
+            def last_surface_created_at(self):
+                return self.created
+
+            def show_argb(self, raw, x, y, w, h, monitor_x=None, monitor_y=None):
+                self.shown += 1
+                return True
+
+            def hide(self):
+                pass
+
+            def close(self):
+                pass
+
+        overlay = FakeOverlay()
+        svc = ShopHudService(ocr_engine=FakeOcrEngine([]), wayland_overlay=overlay)
+        try:
+            svc._shop_open = True
+            svc._hud_style = "inline_pills"
+            svc._present_wayland()
+            self.assertEqual(svc._wayland_map_seen_at, overlay.created)
+            self.assertAlmostEqual(
+                svc._worker_map_grace_until,
+                overlay.created + svc.WAYLAND_MAP_ANIMATION_GRACE_S,
+                places=6,
+            )
+            # Same surface creation must not extend the grace window.
+            svc._last_wayland_present_key = None
+            svc._present_wayland()
+            self.assertAlmostEqual(
+                svc._worker_map_grace_until,
+                overlay.created + svc.WAYLAND_MAP_ANIMATION_GRACE_S,
+                places=6,
+            )
         finally:
             svc.shutdown()
 
