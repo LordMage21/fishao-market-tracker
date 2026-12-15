@@ -5,9 +5,27 @@ from __future__ import annotations
 from .detector import Rect, ShopGeometry
 
 HUD_FRAME_BORDER = 6
-HUD_HEADER_HEIGHT = 32
-HUD_ROW_HEIGHT = 52
-HUD_VERTICAL_PADDING = 8
+HUD_HEADER_HEIGHT = 28
+HUD_MAX_VISIBLE_ROWS = 8
+HUD_VERTICAL_PADDING = 0
+
+HUD_STYLE_INLINE_PILLS = "inline_pills"
+HUD_STYLE_CORNER_GAUGE = "corner_gauge"
+HUD_STYLE_FLOATING_TABS = "floating_tabs"
+HUD_STYLE_SIDE_PANEL = "side_panel"
+HUD_STYLES = (
+    HUD_STYLE_INLINE_PILLS,
+    HUD_STYLE_CORNER_GAUGE,
+    HUD_STYLE_FLOATING_TABS,
+    HUD_STYLE_SIDE_PANEL,
+)
+
+
+def _body_height(list_box: Rect, row_count: int) -> int:
+    count = max(1, min(row_count, HUD_MAX_VISIBLE_ROWS))
+    if count == 7:
+        return list_box.height
+    return round(list_box.height * (count / 7.0))
 
 
 def compute_hud_rect(
@@ -15,45 +33,181 @@ def compute_hud_rect(
     origin_y: int,
     geom: ShopGeometry,
     row_count: int,
+    dpr: float = 1.0,
+    style: str = HUD_STYLE_SIDE_PANEL,
 ) -> Rect:
-    """Place a compact HUD panel cleanly in the dark margin to the right of the shop.
+    """Place a compact HUD panel flush against the shop dialog's outer right edge.
 
-    - Strictly smaller than the shop frame (both narrower and shorter).
-    - Clears the Fishmarket room overhang behind the wooden modal (``right_bg_edge``).
-    - Stops cleanly before the right-edge ROD / BAIT / LINE widgets.
-    - Vertically centered on ``shop.frame.center_y``.
+    All returned coordinates are in physical pixels relative to ``(origin_x, origin_y)``:
+    - ``side_panel``: ``x`` attaches flush at ``geom.frame.right`` (0 px gap) while staying left of
+      the right-side game HUD icons (``0.942 * frame_width``), falling back cleanly
+      on tight or narrow frames; ``y`` and ``height`` align HUD rows 1-to-1 with
+      ``geom.list_box``.
+    - ``inline_pills`` / ``corner_gauge``: the transparent overlay canvas sits
+      directly over ``geom.list_box`` and rows distribute across its height.
+    - ``floating_tabs``: docked flush at ``geom.frame.right`` (0 px gap) with no
+      header or border, vertically aligned 1:1 with the visible fish rows.
     """
     frame = geom.frame
+    list_box = geom.list_box
     fw = geom.frame_width
     fh = geom.frame_height
+    scale = max(1.0, float(dpr or 1.0))
 
-    room_edge = max(frame.right, geom.right_bg_edge)
-    side_margin = max(14, int(fw * 0.010))
-    left_limit = room_edge + side_margin
-    right_limit = int(fw * 0.942) - side_margin
-    avail_right = max(0, right_limit - left_limit)
+    if style in (HUD_STYLE_INLINE_PILLS, HUD_STYLE_CORNER_GAUGE):
+        body_px = _body_height(list_box, row_count)
+        return Rect(
+            origin_x + list_box.x,
+            origin_y + list_box.y,
+            list_box.width,
+            max(24, body_px),
+        )
 
-    preferred_w = min(int(frame.width * 0.58), 424)
-    if avail_right >= 280:
-        hud_w = max(280, min(preferred_w, avail_right))
-        # Center horizontally within the dark margin between room edge and right-side HUD.
-        rel_x = left_limit + (avail_right - hud_w) // 2
+    if style == HUD_STYLE_FLOATING_TABS:
+        rel_x = frame.right
+        right_safe = int(fw * 0.942)
+        avail_right = max(0, right_safe - rel_x)
+        preferred_w = max(
+            round(136 * scale),
+            min(round(210 * scale), int(frame.width * 0.34)),
+        )
+        min_safe_w = round(100 * scale)
+        if avail_right >= min_safe_w:
+            hud_w = min(preferred_w, avail_right)
+        else:
+            tight_right = max(rel_x, fw - max(8, round(8 * scale)))
+            tight_avail = tight_right - rel_x
+            if tight_avail >= min_safe_w:
+                hud_w = min(preferred_w, tight_avail)
+            else:
+                max_avail = max(0, (fw - 4) - rel_x)
+                if max_avail >= 80:
+                    hud_w = min(preferred_w, max_avail)
+                else:
+                    hud_w = min(preferred_w, max(80, fw - 8))
+                    rel_x = max(4, fw - hud_w - 4)
+
+        hud_h = max(24, _body_height(list_box, row_count))
+        rel_y = list_box.y
+
+        margin_y = 4
+        max_h = max(24, fh - margin_y * 2)
+        if hud_h > max_h:
+            hud_h = max_h
+        if rel_y < margin_y:
+            rel_y = margin_y
+        elif rel_y + hud_h > fh - margin_y:
+            rel_y = max(margin_y, fh - hud_h - margin_y)
+
+        return Rect(origin_x + rel_x, origin_y + rel_y, hud_w, hud_h)
+
+    # side_panel (default): exact existing geometry.
+    border_px = round(HUD_FRAME_BORDER * scale)
+    header_px = round(HUD_HEADER_HEIGHT * scale)
+
+    rel_x = frame.right
+    right_safe = int(fw * 0.942)
+    avail_right = max(0, right_safe - rel_x)
+
+    min_pref_w = round(280 * scale)
+    max_pref_w = round(480 * scale)
+    preferred_w = max(min_pref_w, min(max_pref_w, int(frame.width * 0.74)))
+    min_safe_w = round(220 * scale)
+
+    if avail_right >= min_safe_w:
+        hud_w = min(preferred_w, avail_right)
     else:
-        hud_w = max(260, min(preferred_w, max(260, fw - 24)))
-        rel_x = max(12, fw - hud_w - 12)
+        tight_right = max(rel_x, fw - max(8, round(8 * scale)))
+        tight_avail = tight_right - rel_x
+        if tight_avail >= min_safe_w:
+            hud_w = min(preferred_w, tight_avail)
+        else:
+            max_avail = max(0, (fw - 4) - rel_x)
+            if max_avail >= 160:
+                hud_w = min(preferred_w, max_avail)
+            else:
+                hud_w = min(preferred_w, max(160, fw - 8))
+                rel_x = max(4, fw - hud_w - 4)
 
-    visible_rows = max(1, min(row_count, 5))
-    desired_h = (
-        HUD_FRAME_BORDER * 2
-        + HUD_HEADER_HEIGHT
-        + visible_rows * HUD_ROW_HEIGHT
-        + HUD_VERTICAL_PADDING
-    )
-    max_h = max(120, int(frame.height * 0.78))
-    hud_h = min(desired_h, max_h)
+    body_px = _body_height(list_box, row_count)
 
-    # Align vertical centers of the HUD panel and the shop dialog.
-    rel_y = int(round(frame.center_y - hud_h / 2.0))
-    rel_y = max(8, min(max(8, fh - hud_h - 8), rel_y))
+    hud_h = body_px + border_px * 2 + header_px
+    rel_y = list_box.y - border_px - header_px
+
+    margin_y = 4
+    max_h = max(80, fh - margin_y * 2)
+    if hud_h > max_h:
+        hud_h = max_h
+    if rel_y < margin_y:
+        rel_y = margin_y
+    elif rel_y + hud_h > fh - margin_y:
+        rel_y = max(margin_y, fh - hud_h - margin_y)
 
     return Rect(origin_x + rel_x, origin_y + rel_y, hud_w, hud_h)
+
+
+def overlay_footprint_rects(style: str, list_box: Rect, row_count: int) -> list[Rect]:
+    """List-box-relative rects covered by an in-shop overlay style.
+
+    Rects mirror the renderer geometry for ``inline_pills`` / ``corner_gauge``,
+    inflated by 2 px and clamped to ``(0, 0, list_box.width, list_box.height)``
+    so detection can mask overlay pixels out of list signatures. Styles that
+    never cover the list box (``floating_tabs``, ``side_panel``) return ``[]``.
+    """
+    if row_count <= 0 or style not in (HUD_STYLE_INLINE_PILLS, HUD_STYLE_CORNER_GAUGE):
+        return []
+    w = list_box.width
+    h = list_box.height
+    if w <= 0 or h <= 0:
+        return []
+    body_h = _body_height(list_box, row_count)
+    n = row_count
+
+    def _inflate_clamp(x0: int, y0: int, x1: int, y1: int) -> Rect | None:
+        cx0 = max(0, x0 - 2)
+        cy0 = max(0, y0 - 2)
+        cx1 = min(w, x1 + 2)
+        cy1 = min(h, y1 + 2)
+        if cx1 <= cx0 or cy1 <= cy0:
+            return None
+        return Rect(cx0, cy0, cx1 - cx0, cy1 - cy0)
+
+    rects: list[Rect] = []
+    for idx in range(n):
+        ry = round(idx * body_h / n)
+        ry_next = round((idx + 1) * body_h / n)
+        row_h = ry_next - ry
+        if row_h <= 0:
+            continue
+        candidates: list[tuple[int, int, int, int]] = []
+        if style == HUD_STYLE_INLINE_PILLS:
+            candidates.append(
+                (
+                    round(w * 0.472),
+                    ry + round(row_h * 0.43),
+                    round(w * 0.596),
+                    ry_next - max(2, round(row_h * 0.06)),
+                )
+            )
+        else:
+            bx = round(w * 0.012)
+            by = ry + max(2, round(row_h * 0.06))
+            bw = max(32, round(w * 0.088))
+            bh = max(14, round(row_h * 0.34))
+            candidates.append((bx, by, bx + bw, by + bh))
+            candidates.append(
+                (
+                    round(w * 0.468),
+                    ry + round(row_h * 0.48),
+                    round(w * 0.596),
+                    ry_next - max(4, round(row_h * 0.14)),
+                )
+            )
+            candidates.append(
+                (round(w * 0.235), ry_next - 8, round(w * 0.96), ry_next)
+            )
+        for x0, y0, x1, y1 in candidates:
+            rect = _inflate_clamp(x0, y0, x1, y1)
+            if rect is not None:
+                rects.append(rect)
+    return rects

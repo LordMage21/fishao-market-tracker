@@ -11,6 +11,14 @@ for filename in ("seed.json", "fish_meta.json", "fish_factors.json", "fish_baits
                  "fish_exceptions.json"):
     datas.append((str(package / filename), "fishao_market"))
 datas.append((str(package / "ui" / "qml"), "fishao_market/ui/qml"))
+datas.append((str(package / "ui" / "assets"), "fishao_market/ui/assets"))
+
+# RapidFuzz is imported lazily in fishao_market/shop/ocr.py. Its C++
+# extension variants (fuzz_cpp/process_cpp_impl, AVX2/SSE2) are referenced by
+# static imports inside rapidfuzz.fuzz / rapidfuzz.process, so PyInstaller
+# collects them from these hiddenimports without needing collect_all (which
+# would also bundle the C headers and packaging tests).
+hiddenimports.extend(["rapidfuzz", "rapidfuzz.fuzz", "rapidfuzz.process"])
 
 # Standard Qt hooks collect the plugins and QML runtime for the imported modules.
 hiddenimports.append("PySide6.QtQuick")
@@ -27,5 +35,8 @@ if sys.platform == "win32":
                          if not Path(item[0]).match("opencv_videoio_ffmpeg*.dll")]
 
 pyz = PYZ(analysis.pure)
-exe = EXE(pyz, analysis.scripts, [], exclude_binaries=True, name="FishaoMarket", console=False)
+exe_kwargs = {"exclude_binaries": True, "name": "FishaoMarket", "console": False}
+if sys.platform == "win32":
+    exe_kwargs["icon"] = str(package / "ui" / "assets" / "app-icon.ico")
+exe = EXE(pyz, analysis.scripts, [], **exe_kwargs)
 app = COLLECT(exe, analysis.binaries, analysis.datas, name="FishaoMarket")

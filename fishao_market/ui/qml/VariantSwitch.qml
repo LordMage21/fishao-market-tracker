@@ -9,7 +9,9 @@ Rectangle {
     implicitWidth: Math.ceil(Math.max(first.implicitWidth, second.implicitWidth) * 2 + 8)
     implicitHeight: 36
     radius: 8
-    color: "#e9efed"
+    color: Theme.switchTrack
+    border.color: Theme.line
+    border.width: 1
     component Segment: Button {
         required property int number
         width: (group.width - 8) / 2
@@ -24,7 +26,7 @@ Rectangle {
         contentItem: Text {
             text: parent.text
             font: parent.font
-            color: parent.checked ? Theme.teal : Theme.muted
+            color: parent.checked ? Theme.accent : Theme.muted
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
@@ -34,7 +36,7 @@ Rectangle {
             radius: 6
             color: parent.checked ? Theme.paper : "transparent"
             border.width: parent.visualFocus ? 2 : (parent.checked ? 1 : 0)
-            border.color: parent.visualFocus ? Theme.teal : Theme.line
+            border.color: parent.visualFocus ? Theme.accent : Theme.line
         }
         onClicked: group.chosen(number)
     }

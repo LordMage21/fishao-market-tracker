@@ -4,6 +4,10 @@ import QtQuick.Controls
 Item {
     id: chart
     required property var history
+    readonly property var hist: history ? history : null
+    Accessible.role: Accessible.Graphic
+    Accessible.name: chart.accessibleText
+    property string accessibleText: ""
     property string emptyText: ""
     property string sparseText: ""
     property int dayWidth: 68
@@ -11,7 +15,7 @@ Item {
     readonly property int gutterRight: 190
     readonly property int plotTop: 18
     readonly property int plotBottom: height - 46
-    readonly property real plotWidth: Math.max(1, chart.history.totalDays * chart.dayWidth)
+    readonly property real plotWidth: Math.max(1, (chart.hist ? chart.hist.totalDays : 0) * chart.dayWidth)
     readonly property real contentWidth: Math.max(chart.plotWidth, scroller.width)
     property var frame: ({})
     property var hover: ({})
@@ -23,6 +27,7 @@ Item {
     onDayWidthChanged: refresh()
 
     function refresh() {
+        if (!history) { frame = ({}); return }
         frame = history.frame(plotWidth)
         hover = {}
         Qt.callLater(scrollToEnd)
@@ -36,7 +41,7 @@ Item {
         return plotBottom - (value - frame.low) / Math.max(1e-9, frame.high - frame.low) * (plotBottom - plotTop)
     }
     function levelColor(key) {
-        return key === "min" ? "#80603d" : key === "max" ? "#a04b35"
+        return key === "min" ? Theme.chartMin : key === "max" ? Theme.chartMax
              : key === "typical" ? Theme.muted : key === "custom" ? Theme.blue : Theme.violet
     }
     // Qt Canvas does not implement ctx.roundRect, so build the path manually.
@@ -56,7 +61,15 @@ Item {
 
     Component.onCompleted: refresh()
     Connections {
-        target: chart.history
+        target: Theme
+        function onModeChanged() {
+            surface.requestPaint()
+            yAxis.requestPaint()
+            gutter.requestPaint()
+        }
+    }
+    Connections {
+        target: chart.hist
         function onChanged() { chart.refresh() }
     }
     Connections {
@@ -81,11 +94,11 @@ Item {
             if (!f.yTicks) return
             const T = chart.plotTop, B = chart.plotBottom
             ctx.font = "11px sans-serif"
-            ctx.fillStyle = "#6b8183"
+            ctx.fillStyle = Theme.muted
             ctx.textAlign = "right"
             ctx.textBaseline = "middle"
             for (const value of f.yTicks) ctx.fillText(String(value), width - 8, chart.py(value))
-            ctx.strokeStyle = "#b9cbc6"
+            ctx.strokeStyle = Theme.chartAxis
             ctx.beginPath(); ctx.moveTo(width - 1, T); ctx.lineTo(width - 1, B); ctx.stroke()
             ctx.textAlign = "right"; ctx.fillText("FB", width - 8, T - 10)
         }
@@ -134,7 +147,7 @@ Item {
             if (!f.runs) return
             const L = 0, R = width, T = chart.plotTop, B = chart.plotBottom
             // Y grid; the labels live in the fixed left axis.
-            ctx.strokeStyle = "#e3ece9"; ctx.lineWidth = 1
+            ctx.strokeStyle = Theme.chartGrid; ctx.lineWidth = 1
             for (const value of f.yTicks) {
                 const y = chart.py(value)
                 ctx.beginPath(); ctx.moveTo(L, y); ctx.lineTo(R, y); ctx.stroke()
@@ -142,29 +155,29 @@ Item {
             // One grid line and one short date label for every visible day.
             ctx.font = "10px sans-serif"
             ctx.textAlign = "center"; ctx.textBaseline = "top"
-            ctx.fillStyle = "#6b8183"
+            ctx.fillStyle = Theme.muted
             for (const tick of f.xTicks) {
                 const x = chart.px(tick[0])
                 if (x < -40 || x > width + 40) continue
-                ctx.strokeStyle = "#edf3f1"
+                ctx.strokeStyle = Theme.chartGridMinor
                 ctx.beginPath(); ctx.moveTo(x, T); ctx.lineTo(x, B); ctx.stroke()
                 ctx.textAlign = x < 18 ? "left" : x > width - 18 ? "right" : "center"
                 ctx.fillText(tick[1], x, B + 8)
             }
             ctx.textAlign = "center"
             // X axis baseline.
-            ctx.strokeStyle = "#b9cbc6"
+            ctx.strokeStyle = Theme.chartAxis
             ctx.beginPath(); ctx.moveTo(L, B); ctx.lineTo(R, B); ctx.stroke()
             // Default estimate band: fill only, no outline.
             if (f.band.length === 2) {
                 const y1 = chart.py(f.band[1]), y0 = chart.py(f.band[0])
-                ctx.fillStyle = "#efe9f6"
+                ctx.fillStyle = Theme.chartBand
                 ctx.fillRect(L, y1, R - L, Math.max(2, y0 - y1))
             }
             // Custom estimate band: fill only, translucent enough for overlaps.
             if (f.customBand.length === 2) {
                 const y1 = chart.py(f.customBand[1]), y0 = chart.py(f.customBand[0])
-                ctx.fillStyle = "rgba(66, 103, 151, 0.07)"
+                ctx.fillStyle = Theme.chartBandCustom
                 ctx.fillRect(L, y1, R - L, Math.max(2, y0 - y1))
             }
             // min/max/median/estimate reference lines.
@@ -176,7 +189,7 @@ Item {
             // Price runs; clip to the viewport so off-screen parts do not matter.
             ctx.save()
             ctx.beginPath(); ctx.rect(L, T, R - L, B - T); ctx.clip()
-            ctx.strokeStyle = Theme.teal; ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.lineCap = "round"
+            ctx.strokeStyle = Theme.accent; ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.lineCap = "round"
             for (const run of f.runs) {
                 ctx.beginPath()
                 for (let i = 0; i < run.length; i++) {
@@ -189,7 +202,7 @@ Item {
             }
             // Markers when there is enough horizontal space per day.
             if (f.markers) {
-                ctx.fillStyle = Theme.teal
+                ctx.fillStyle = Theme.accent
                 for (const run of f.runs) for (const point of run) {
                     const x = chart.px(point[0])
                     if (x < 0 || x > width) continue
@@ -203,15 +216,15 @@ Item {
                 const x = chart.px(h.x), y = chart.py(h.price)
                 const bandHover = h.band !== undefined
                 const lineColor = h.band === "custom" ? Theme.blue
-                                : h.band === "estimate" ? Theme.violet : Theme.teal
+                                : h.band === "estimate" ? Theme.violet : Theme.accent
                 ctx.strokeStyle = lineColor; ctx.lineWidth = 1; ctx.setLineDash([5, 4])
                 ctx.beginPath(); ctx.moveTo(L, y); ctx.lineTo(R, y); ctx.stroke()
                 ctx.setLineDash([])
                 if (!bandHover) {
-                    ctx.strokeStyle = "#778e9a"; ctx.setLineDash([2, 3])
+                    ctx.strokeStyle = Theme.chartDashed; ctx.setLineDash([2, 3])
                     ctx.beginPath(); ctx.moveTo(x, T); ctx.lineTo(x, B); ctx.stroke()
                     ctx.setLineDash([])
-                    ctx.fillStyle = Theme.teal; ctx.strokeStyle = Theme.paper; ctx.lineWidth = 2
+                    ctx.fillStyle = Theme.accent; ctx.strokeStyle = Theme.paper; ctx.lineWidth = 2
                     ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
                 }
                 const title = h.label, sub = h.source || ""
@@ -221,12 +234,12 @@ Item {
                 const th = sub ? 44 : 30
                 let tx = Math.max(2, Math.min(width - tw - 2, x + 12))
                 let ty = Math.min(B - th - 2, Math.max(T + 2, y - th - 10))
-                ctx.fillStyle = "white"; ctx.strokeStyle = "#a4b5c1"
+                ctx.fillStyle = Theme.chartPopupBg; ctx.strokeStyle = Theme.chartPopupBorder
                 chart.roundedPath(ctx, tx, ty, tw, th, 6); ctx.fill(); ctx.stroke()
                 ctx.fillStyle = Theme.ink; ctx.textAlign = "left"; ctx.textBaseline = "top"
                 ctx.font = "bold 12px sans-serif"; ctx.fillText(title, tx + 10, ty + 8)
                 if (sub) {
-                    ctx.font = "11px sans-serif"; ctx.fillStyle = "#6b8183"
+                    ctx.font = "11px sans-serif"; ctx.fillStyle = Theme.muted
                     ctx.fillText(sub, tx + 10, ty + 26)
                 }
             }
@@ -250,6 +263,8 @@ Item {
             const value = f.high - (mouse.y - chart.plotTop) / plotHeight * (f.high - f.low)
             const tolerance = 6 / plotHeight * (f.high - f.low)
             const fx = (mouse.x + scroller.contentX) / chart.plotWidth
+            chart.hover = {}
+            if (!chart.history) return
             const band = chart.history.band_hover(value, tolerance)
             if (band && Object.keys(band).length) {
                 band.x = fx
@@ -279,7 +294,7 @@ Item {
             const f = chart.frame
             if (!f.levels) return
             const T = chart.plotTop, B = chart.plotBottom
-            ctx.strokeStyle = "#b9cbc6"
+            ctx.strokeStyle = Theme.chartAxis
             ctx.beginPath(); ctx.moveTo(0, T); ctx.lineTo(0, B); ctx.stroke()
             const items = f.levels.map(l => ({ value: l[0], y: chart.py(l[0]), key: l[1], label: l[2] }))
             items.sort((a, b) => a.y - b.y)
@@ -308,8 +323,8 @@ Item {
                 const vx = 8
                 const vy = Math.min(B - vh, Math.max(T, y - vh / 2))
                 const tagColor = h.band === "custom" ? Theme.blue
-                               : h.band === "estimate" ? Theme.violet : Theme.teal
-                ctx.fillStyle = "white"; ctx.strokeStyle = tagColor
+                               : h.band === "estimate" ? Theme.violet : Theme.accent
+                ctx.fillStyle = Theme.chartPopupBg; ctx.strokeStyle = tagColor
                 chart.roundedPath(ctx, vx, vy, vw, vh, 4); ctx.fill(); ctx.stroke()
                 ctx.fillStyle = tagColor; ctx.textAlign = "left"; ctx.textBaseline = "middle"
                 ctx.fillText(value, vx + 7, vy + vh / 2)
@@ -319,7 +334,7 @@ Item {
 
     Label {
         anchors.centerIn: parent
-        visible: chart.history.pointCount === 0
+        visible: !chart.hist || chart.hist.pointCount === 0
         text: chart.emptyText
         color: Theme.muted
         font.pixelSize: 13
@@ -330,7 +345,7 @@ Item {
         anchors.top: parent.top
         anchors.leftMargin: chart.axisLeft + 10
         anchors.topMargin: chart.plotTop + 8
-        visible: chart.history.pointCount > 0 && chart.history.pointCount < 3
+        visible: chart.hist && chart.hist.pointCount > 0 && chart.hist.pointCount < 3
         text: chart.sparseText
         color: Theme.muted
         font.pixelSize: 11
