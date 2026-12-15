@@ -1,10 +1,12 @@
 """Optional maintainer task: refresh the offline snapshot from public sources."""
 
+from __future__ import annotations
+
 from fishao_market.sources import fetch_catalog, fetch_estimates, fetch_market
 from fishao_market.store import FORMAT, RARITY_PRICE_KEY, SEED_PATH, atomic_json, validate_backup
 
 
-def main():
+def main() -> None:
     names = fetch_catalog()
     ids = set(names)
     estimates = fetch_estimates(ids)

@@ -1,6 +1,19 @@
-from ..text import TEXT
+"""Localized UI strings plus the shared price and percentage formatters."""
 
-EXTRA = {
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, TypeAlias
+
+from ..text import TEXT
+from ..types import Language
+
+if TYPE_CHECKING:
+    from ..store import Fish
+
+# Every translation is a ``(Czech, English)`` pair; the language selects one.
+LabelPair: TypeAlias = tuple[str, str]
+
+EXTRA: dict[str, LabelPair] = {
     "catalog": ("Katalog ryb", "Fish catalog"),
     "eyebrow": ("TRŽNÍ PŘEHLED", "MARKET OVERVIEW"),
     "detail_eyebrow": ("CENOVÁ HISTORIE", "PRICE HISTORY"),
@@ -208,12 +221,13 @@ EXTRA = {
 }
 
 
-def strings(language):
+def strings(language: Language) -> dict[str, str]:
+    """Return every UI word for ``language`` as one flat mapping."""
     english = language == "en"
     return {key: pair[english] for key, pair in (TEXT | EXTRA).items()}
 
 
-BAIT_LABELS = {
+BAIT_LABELS: dict[str, LabelPair] = {
     "fish": ("Ryba", "Fish"),
     "insects": ("Hmyz", "Insects"),
     "dough": ("Těsto", "Dough"),
@@ -233,14 +247,15 @@ BAIT_LABELS = {
 }
 
 
-def bait_label(key, lang):
+def bait_label(key: str, lang: Language) -> str:
+    """Localize a bait key, falling back to a readable form for unknown keys."""
     pair = BAIT_LABELS.get(key)
     if pair is not None:
         return pair[lang == "en"]
     return key.replace("_", " ").title()
 
 
-def number(value, lang):
+def number(value: int | float, lang: Language) -> str:
     """Format a number for the current UI language without a unit."""
     if isinstance(value, int) or value == int(value):
         text = str(int(value))
@@ -249,7 +264,8 @@ def number(value, lang):
     return text.replace(".", ",") if lang == "cs" else text
 
 
-def price(value, lang):
+def price(value: int | float | tuple[int, int] | None, lang: Language) -> str:
+    """Format a price or an estimated ``(low, high)`` range with its unit."""
     if value is None:
         return "—"
     if isinstance(value, tuple):
@@ -257,7 +273,8 @@ def price(value, lang):
     return number(value, lang) + " FB"
 
 
-def percent(value, lang):
+def percent(value: float | None, lang: Language) -> str:
+    """Format a signed percentage, keeping ``−`` as a non-colour cue."""
     if value is None:
         return "—"
     if abs(value) < 0.05:
@@ -268,7 +285,8 @@ def percent(value, lang):
     return ("+" if value > 0 else "−") + number + " %"
 
 
-def sale_score_text(fish, offer, lang):
+def sale_score_text(fish: Fish, offer: float | None, lang: Language) -> str:
+    """Format today's sale value as a percentage of the fish's target."""
     score = fish.sale_score(offer)
     if score is None:
         return "—"
@@ -281,10 +299,10 @@ def sale_score_text(fish, offer, lang):
     return f"{prefix}{number} %"
 
 
-SALE_HIGH_THRESHOLD = 90.0
+SALE_HIGH_THRESHOLD: float = 90.0
 
 
-def sale_score_tone(fish, offer, threshold=SALE_HIGH_THRESHOLD):
+def sale_score_tone(fish: Fish | None, offer: float | None, threshold: float = SALE_HIGH_THRESHOLD) -> str:
     """Highlight sale values from 90 % in green."""
     score = fish.sale_score(offer) if fish is not None else None
     if score is None or score < threshold:

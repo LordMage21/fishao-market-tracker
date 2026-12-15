@@ -1,42 +1,73 @@
 """A virtual list with stable fish IDs. Delegates exist only for rows on screen."""
 
-from PySide6.QtCore import QAbstractListModel, QModelIndex, Property, Qt, Signal, Slot
+from __future__ import annotations
+
+from typing import ClassVar, TypeAlias, cast
+
+from PySide6.QtCore import (
+    QAbstractListModel, QByteArray, QModelIndex, QObject, QPersistentModelIndex, Property, Qt,
+    Signal, Slot,
+)
 
 from ..estimate import (
     BUILTIN_EXCEPTIONS, default_config, effective_exception, estimate, shiny_estimate,
 )
-from ..store import normalize
+from ..store import Fish, normalize
+from ..types import (
+    EstimateConfig, ExceptionMap, FishBaits, FishFactors, FishMeta, Language, PriceRange,
+)
 from .strings import EXTRA, percent, price, sale_score_text, sale_score_tone
+
+# Values the table can sort by. ``None`` means "no value" and always sorts last.
+SortValue: TypeAlias = int | float | str | PriceRange
 
 
 class Catalog(QAbstractListModel):
+    """Sorted, filtered and localized view of the fish catalog."""
+
     countsChanged = Signal()
     sortChanged = Signal()
     # Preserve the top fish and its pixel offset when a refresh reorders a sorted list.
     reordering = Signal()
     reordered = Signal()
-    _roles = {int(Qt.ItemDataRole.UserRole) + i: name for i, name in enumerate(
-        ("fishId", "fishName", "otherName", "observedText", "typicalText", "estimateText",
-         "customText", "days", "latest", "todayText", "changeText", "todayTone", "changeTone",
-         "rarity", "saleText", "saleHint", "saleTone"), 1
-    )}
+    _roles: ClassVar[dict[int, str]] = {
+        int(Qt.ItemDataRole.UserRole) + i: name for i, name in enumerate(
+            ("fishId", "fishName", "otherName", "observedText", "typicalText", "estimateText",
+             "customText", "days", "latest", "todayText", "changeText", "todayTone", "changeTone",
+             "rarity", "saleText", "saleHint", "saleTone"), 1
+        )
+    }
 
-    def __init__(self, parent=None):
+    def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
-        self.rows, self.keys, self.visible, self.positions = {}, {}, [], {}
-        self.meta, self.factors, self.baits, self.custom_values = {}, {}, {}, {}
-        self.exceptions = {}
-        self.custom_config = default_config()
-        self.lang, self.query, self.key, self.desc = "cs", "", "name", False
-        self.variant = 0
+        self.rows: dict[int, Fish] = {}
+        self.keys: dict[int, tuple[str, str, str]] = {}
+        self.visible: list[int] = []
+        self.positions: dict[int, int] = {}
+        self.meta: FishMeta = {}
+        self.factors: FishFactors = {}
+        self.baits: FishBaits = {}
+        self.custom_values: dict[int, PriceRange] = {}
+        self.exceptions: ExceptionMap = {}
+        self.custom_config: EstimateConfig = default_config()
+        self.lang: Language = "cs"
+        self.query: str = ""
+        self.key: str = "name"
+        self.desc: bool = False
+        self.variant: int = 0
 
-    def roleNames(self):
-        return {role: name.encode("ascii") for role, name in self._roles.items()}
+    def roleNames(self) -> dict[int, QByteArray]:
+        """Expose the stable role names that the QML delegates reference."""
+        return {role: QByteArray(name.encode("ascii")) for role, name in self._roles.items()}
 
-    def rowCount(self, parent=QModelIndex()):
+    def rowCount(self, parent: QModelIndex | QPersistentModelIndex = QModelIndex()) -> int:
+        """Rows are flat, so a valid parent never has children of its own."""
         return 0 if parent.isValid() else len(self.visible)
 
-    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
+    def data(
+        self, index: QModelIndex | QPersistentModelIndex, role: int = Qt.ItemDataRole.DisplayRole,
+    ) -> object | None:
+        """Return one formatted cell; Qt's model boundary is intentionally untyped."""
         if not index.isValid() or not 0 <= index.row() < len(self.visible):
             return None
         row = self.rows[self.visible[index.row()]]
@@ -84,7 +115,8 @@ class Catalog(QAbstractListModel):
         return None
 
     @staticmethod
-    def _tone(value, reference):
+    def _tone(value: int | float | None, reference: int | float | None) -> str:
+        """Return up/down/empty for a value compared with its reference."""
         if value is None or reference is None:
             return ""
         return "up" if value > reference else "down" if value < reference else ""
@@ -95,22 +127,26 @@ class Catalog(QAbstractListModel):
     descending = Property(bool, lambda self: self.desc, notify=sortChanged)
 
     @Slot(int, result=int)
-    def idAt(self, index):
+    def idAt(self, index: int) -> int:
+        """Stable fish ID at a visible row, or ``-1``."""
         return self.visible[index] if 0 <= index < len(self.visible) else -1
 
     @Slot(int, result=int)
-    def indexOf(self, fish):
+    def indexOf(self, fish: int) -> int:
+        """Visible row of a fish, or ``-1`` when it is filtered out."""
         return self.positions.get(fish, -1)
 
     @Slot(str)
-    def filter(self, text):
+    def filter(self, text: str) -> None:
+        """Filter by a normalized Czech/English name or a ``#ID`` query."""
         query = normalize(text).strip().lstrip("#")
         if query != self.query:
             self.query = query
             self._update(set(), preserve=False)
 
     @Slot(str)
-    def sortBy(self, key):
+    def sortBy(self, key: str) -> None:
+        """Toggle the sort direction of a supported column."""
         if key not in ("name", "typical", "observed", "estimate", "custom", "days", "latest",
                        "today", "change", "rarity", "sale"):
             return
@@ -120,7 +156,8 @@ class Catalog(QAbstractListModel):
         self._update(set(), preserve=False)
         self.sortChanged.emit()
 
-    def set_meta(self, meta):
+    def set_meta(self, meta: FishMeta) -> None:
+        """Replace rarity metadata and refresh the affected columns."""
         self.meta = dict(meta)
         self._compute_custom()
         if self.key in ("custom", "rarity"):
@@ -131,7 +168,8 @@ class Catalog(QAbstractListModel):
         elif self.visible:
             self.dataChanged.emit(self.index(0), self.index(len(self.visible) - 1), [])
 
-    def set_custom(self, config):
+    def set_custom(self, config: EstimateConfig) -> None:
+        """Replace the custom estimate configuration."""
         self.custom_config = config
         self._compute_custom()
         if self.key == "custom":
@@ -142,7 +180,8 @@ class Catalog(QAbstractListModel):
         elif self.visible:
             self.dataChanged.emit(self.index(0), self.index(len(self.visible) - 1), [])
 
-    def set_factors(self, factors):
+    def set_factors(self, factors: FishFactors) -> None:
+        """Replace within-rarity factors used by the custom estimate."""
         self.factors = dict(factors)
         self._compute_custom()
         if self.key == "custom":
@@ -153,20 +192,23 @@ class Catalog(QAbstractListModel):
         elif self.visible:
             self.dataChanged.emit(self.index(0), self.index(len(self.visible) - 1), [])
 
-    def set_baits(self, baits):
+    def set_baits(self, baits: FishBaits) -> None:
+        """Replace the baits known per fish."""
         self.baits = dict(baits)
         self._compute_custom()
         if self.visible:
             self.dataChanged.emit(self.index(0), self.index(len(self.visible) - 1), [])
 
-    def set_exceptions(self, exceptions):
-        self.exceptions = dict(exceptions or {})
+    def set_exceptions(self, exceptions: ExceptionMap | None) -> None:
+        """Replace the user estimate exceptions that override the custom estimate."""
+        self.exceptions = dict(exceptions) if exceptions is not None else {}
         self._compute_custom()
         if self.visible:
             self.dataChanged.emit(self.index(0), self.index(len(self.visible) - 1), [])
 
-    def _compute_custom(self):
-        values = {}
+    def _compute_custom(self) -> None:
+        """Recompute the custom estimate column, user exceptions included."""
+        values: dict[int, PriceRange] = {}
         for fish_id in self.rows:
             meta = self.meta.get(fish_id)
             if meta is None:
@@ -193,7 +235,8 @@ class Catalog(QAbstractListModel):
             )
         self.custom_values = values
 
-    def replace(self, rows, lang, variant=None):
+    def replace(self, rows: list[Fish], lang: Language, variant: int | None = None) -> None:
+        """Replace all rows, keeping the current sort and filter applied."""
         if variant is not None:
             self.variant = variant
         new = {row.id: row for row in rows}
@@ -210,15 +253,22 @@ class Catalog(QAbstractListModel):
         if old_count != len(new):
             self.countsChanged.emit()
 
-    def _update(self, changed, *, preserve):
+    def _update(self, changed: set[int], *, preserve: bool) -> None:
+        """Rebuild the visible order and notify delegates about changed rows."""
         q = self.query
         ids = [k for k, (cs, en, number) in self.keys.items() if q in cs or q in en or q == number]
         ids.sort(key=lambda k: (self.keys[k][self.lang == "en"], k), reverse=self.desc and self.key == "name")
         if self.key != "name":
-            present, absent = [], []
+            present: list[int] = []
+            absent: list[int] = []
             for k in ids:
                 (absent if self._sort_value(k) is None else present).append(k)
-            ids = sorted(present, key=self._sort_value, reverse=self.desc) + absent
+
+            def sort_value(fish_id: int) -> SortValue:
+                # ``present`` only holds IDs whose sort value is not None.
+                return cast(SortValue, self._sort_value(fish_id))
+
+            ids = sorted(present, key=sort_value, reverse=self.desc) + absent
         if ids != self.visible:
             if preserve:
                 self.reordering.emit()
@@ -230,17 +280,20 @@ class Catalog(QAbstractListModel):
                 self.reordered.emit()
         elif changed:
             indices = sorted(self.positions[k] for k in changed if k in self.positions)
-            start = previous = None
+            start: int | None = None
+            previous: int | None = None
             for index in indices:
                 if previous is not None and index != previous + 1:
-                    self.dataChanged.emit(self.index(start), self.index(previous), [])
+                    if start is not None:
+                        self.dataChanged.emit(self.index(start), self.index(previous), [])
                     start = None
                 start = index if start is None else start
                 previous = index
-            if start is not None:
+            if start is not None and previous is not None:
                 self.dataChanged.emit(self.index(start), self.index(previous), [])
 
-    def _sort_value(self, fish_id):
+    def _sort_value(self, fish_id: int) -> SortValue | None:
+        """Comparable value of the active sort column, or ``None`` if missing."""
         if self.key == "sale":
             row = self.rows[fish_id]
             return row.sale_score(row.today)

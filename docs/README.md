@@ -78,7 +78,8 @@ podle názvu uvedeného v [mapě kódu](code-map.md).
 3. U změn dat, záloh nebo zdrojů projdi [data a zdroje](data-and-sources.md).
 4. U změn UI projdi [UI](ui.md) a příslušné QML.
 5. Doplň test a aktualizuj dokumentaci na správné vrstvě.
-6. Spusť testy a při změně startu nebo UI i `main.py --check`.
+6. Spusť testy, `mypy`, `tests.test_typing` a při změně startu nebo UI i
+   `main.py --check`.
 
 ## Poznámka k údržbě
 

@@ -1,57 +1,69 @@
 """Local catalog and daily observations, with versioned JSON backups."""
 
+from __future__ import annotations
+
 import json
 import os
 import sqlite3
 import sys
 import unicodedata
 from collections import defaultdict
-from collections.abc import Collection
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from statistics import median
 from tempfile import NamedTemporaryFile
-from typing import Sequence
+from typing import TypeAlias, cast
 
 from .estimate import (
     EXCEPTIONS_FORMAT, EXCEPTIONS_KIND, EstimateError, default_config, load_baits,
     load_exception_file, load_factors, load_meta, normalize_config, normalize_exception,
     scale_price, shiny_price,
 )
-from .sources import Estimates, MarketSnapshot, TrackerHistory, utc_stamp
+from .sources import Estimates, FishNames, MarketSnapshot, TrackerHistory, utc_stamp
+from .types import (
+    BackupData, CatalogRow, EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishFactors,
+    FishMeta, ObservationRow, SourceName,
+)
 
-SEED_PATH = Path(__file__).with_name("seed.json")
-MAX_BACKUP = 128 * 1024 * 1024
-MAX_EXCEPTIONS = 4 * 1024 * 1024
-MAX_PRICE = 1_000_000_000
-FORMAT = 2
-TRACKER_MONTH_PREFIX = "tracker-month:"
-CUSTOM_ESTIMATE_KEY = "custom_estimate"
-CATALOG_ADDED_KEY = "catalog_added"
-FISH_META_EXTRA_KEY = "fish_meta_extra"
-FISH_FACTOR_EXTRA_KEY = "fish_factor_extra"
-FISH_BAIT_EXTRA_KEY = "fish_bait_extra"
-ESTIMATE_EXCEPTIONS_KEY = "estimate_exceptions"
-RARITY_PRICE_START = "2026-12-01"  # First market day with within-rarity pricing.
-RARITY_PRICE_KEY = "rarity_prices_v1"
-THEMES = ("deep_ocean", "dark_wood", "alpine_lake")
-DEFAULT_THEME = "alpine_lake"
-HUD_STYLES = ("inline_pills", "corner_gauge", "floating_tabs", "side_panel")
-DEFAULT_HUD_STYLE = "side_panel"
-DEFAULT_HUD_OPACITY = 100
-MIN_HUD_OPACITY = 30
-MAX_HUD_OPACITY = 100
-DEFAULT_HUD_AUTO_ARM = False
+SEED_PATH: Path = Path(__file__).with_name("seed.json")
+MAX_BACKUP: int = 128 * 1024 * 1024
+MAX_EXCEPTIONS: int = 4 * 1024 * 1024
+MAX_PRICE: int = 1_000_000_000
+FORMAT: int = 2
+TRACKER_MONTH_PREFIX: str = "tracker-month:"
+CUSTOM_ESTIMATE_KEY: str = "custom_estimate"
+CATALOG_ADDED_KEY: str = "catalog_added"
+FISH_META_EXTRA_KEY: str = "fish_meta_extra"
+FISH_FACTOR_EXTRA_KEY: str = "fish_factor_extra"
+FISH_BAIT_EXTRA_KEY: str = "fish_bait_extra"
+ESTIMATE_EXCEPTIONS_KEY: str = "estimate_exceptions"
+RARITY_PRICE_START: str = "2026-12-01"  # First market day with within-rarity pricing.
+RARITY_PRICE_KEY: str = "rarity_prices_v1"
+THEMES: tuple[str, ...] = ("deep_ocean", "dark_wood", "alpine_lake")
+DEFAULT_THEME: str = "alpine_lake"
+HUD_STYLES: tuple[str, ...] = ("inline_pills", "corner_gauge", "floating_tabs", "side_panel")
+DEFAULT_HUD_STYLE: str = "side_panel"
+DEFAULT_HUD_OPACITY: int = 100
+MIN_HUD_OPACITY: int = 30
+MAX_HUD_OPACITY: int = 100
+DEFAULT_HUD_AUTO_ARM: bool = False
 
-TABLES = {
+TABLES: dict[str, tuple[str, ...]] = {
     "catalog": ("id", "name_cs", "name_en"),
     "estimates": ("fish_id", "low", "high"),
     "wiki_days": ("day", "recorded_at"),
     "observations": ("fish_id", "day", "shiny", "price", "source", "recorded_at"),
 }
 
-OBSERVATIONS_SCHEMA = """
+# One row of each backup table, in ``TABLES`` column order.
+EstimateRow: TypeAlias = tuple[int, int, int]
+SettingsRow: TypeAlias = tuple[str, str]
+# ``observations`` rows read back from SQLite: day, price and source.
+ObservationDetail: TypeAlias = tuple[str, int, str]
+
+OBSERVATIONS_SCHEMA: str = """
 CREATE TABLE IF NOT EXISTS observations(
     fish_id INTEGER NOT NULL REFERENCES catalog(id),
     day TEXT NOT NULL, shiny INTEGER NOT NULL CHECK(shiny IN (0,1)),
@@ -60,7 +72,7 @@ CREATE TABLE IF NOT EXISTS observations(
     PRIMARY KEY(fish_id, day, shiny));
 """
 
-SCHEMA = """
+SCHEMA: str = """
 CREATE TABLE IF NOT EXISTS catalog(
     id INTEGER PRIMARY KEY CHECK(id > 0), name_cs TEXT NOT NULL, name_en TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS estimates(
@@ -74,11 +86,13 @@ CREATE TABLE IF NOT EXISTS source_assets(
 
 
 class StoreError(ValueError):
-    pass
+    """Invalid local data or a rejected backup/exception document."""
 
 
 @dataclass(frozen=True)
 class Fish:
+    """One catalog row enriched with prices for the table view."""
+
     id: int
     name_cs: str
     name_en: str
@@ -92,7 +106,7 @@ class Fish:
     change: float | None = None
 
     @property
-    def sale_observed_high(self):
+    def sale_observed_high(self) -> int | None:
         if self.observed:
             return self.observed[1]
         # A single earlier day is a reference for a live offer. Today's first
@@ -100,7 +114,7 @@ class Fish:
         return self.previous if self.days == 1 and self.today is None else None
 
     @property
-    def sale_target(self):
+    def sale_target(self) -> float | None:
         observed = self.sale_observed_high
         tracker = self.estimate[1] if self.estimate else None
         if observed is None:
@@ -109,7 +123,8 @@ class Fish:
             return observed
         return (observed + max(observed, tracker)) / 2
 
-    def sale_score(self, offer):
+    def sale_score(self, offer: float | None) -> float | None:
+        """How good a live offer is against the sale target, clamped to 0..100."""
         target = self.sale_target
         if offer is None or not target:
             return None
@@ -118,25 +133,33 @@ class Fish:
 
 @dataclass(frozen=True)
 class Observation:
+    """One dated price and its provenance."""
+
     day: str
     price: int
-    source: str
+    source: SourceName
 
 
 @dataclass(frozen=True)
 class FishHistory:
+    """Observations and the stored estimate for one fish variant."""
+
     observations: tuple[Observation, ...]
     estimate: tuple[int, int] | None
 
 
 @dataclass(frozen=True)
 class TrackerImport:
+    """Counts produced by one Tracker history import."""
+
     added: int
     conflicts: int
 
 
 @dataclass(frozen=True)
 class ExceptionImport:
+    """Outcome of merging a user-exception export."""
+
     added: int = 0
     replaced: int = 0
     kept: int = 0
@@ -146,6 +169,7 @@ class ExceptionImport:
 
 
 def price_stats(prices: Sequence[int]) -> tuple[tuple[int, int] | None, int | float | None]:
+    """Observed range (needs two days) and the median typical price."""
     observed = (min(prices), max(prices)) if len(prices) >= 2 else None
     typical = median(prices) if prices else None
     return observed, typical
@@ -158,6 +182,7 @@ def market_day(now: datetime | None = None) -> date:
 
 
 def data_dir() -> Path:
+    """Per-user writable directory for the database and logs."""
     fallback = Path.home() / ".local" / "share"
     if sys.platform == "win32":
         base = Path(os.environ.get("LOCALAPPDATA") or fallback)
@@ -168,6 +193,7 @@ def data_dir() -> Path:
 
 
 def normalize(text: str) -> str:
+    """Fold case and diacritics so catalog search ignores them."""
     return "".join(
         letter for letter in unicodedata.normalize("NFKD", text.casefold())
         if not unicodedata.combining(letter)
@@ -175,6 +201,7 @@ def normalize(text: str) -> str:
 
 
 def iso_day(value: str) -> date:
+    """Parse a strict ``YYYY-MM-DD`` date, rejecting ambiguous spellings."""
     try:
         result = date.fromisoformat(value)
         if result.isoformat() == value:
@@ -211,8 +238,19 @@ def _name(value: str) -> None:
         raise StoreError("Invalid fish name.")
 
 
-def atomic_json(path: Path, data: dict) -> None:
-    temp = None
+def _encode_list(value: object) -> object:
+    """Encode a validated sequence override as a JSON list."""
+    return list(cast(Sequence[object], value))
+
+
+def _encode_float(value: object) -> object:
+    """Encode a validated numeric override as a JSON number."""
+    return float(cast(float, value))
+
+
+def atomic_json(path: Path, data: BackupData) -> None:
+    """Write one JSON backup atomically, with tables formatted one row per line."""
+    temp: Path | None = None
     try:
         with NamedTemporaryFile(
             mode="w", encoding="utf-8", newline="\n", dir=path.parent, delete=False
@@ -239,7 +277,8 @@ def atomic_json(path: Path, data: dict) -> None:
             temp.unlink(missing_ok=True)
 
 
-def read_backup(path: Path) -> dict:
+def read_backup(path: Path) -> BackupData:
+    """Read and fully validate a backup before any table is touched."""
     try:
         with path.open("rb") as handle:
             raw = handle.read(MAX_BACKUP + 1)
@@ -251,10 +290,11 @@ def read_backup(path: Path) -> dict:
             raise
         raise StoreError("The backup is not valid JSON.") from exc
     validate_backup(data)
-    return data
+    return cast(BackupData, data)
 
 
-def validate_backup(data: dict) -> None:
+def validate_backup(data: BackupData) -> None:
+    """Reject an incomplete or inconsistent backup without modifying anything."""
     if (
         not isinstance(data, dict)
         or type(data.get("format")) is not int
@@ -296,8 +336,8 @@ def validate_backup(data: dict) -> None:
         except (ValueError, TypeError) as exc:
             raise StoreError("Invalid custom estimate settings.") from exc
 
-    ids = set()
-    for fish_id, cs, en in data["catalog"]:
+    ids: set[int] = set()
+    for fish_id, cs, en in cast(list[CatalogRow], data["catalog"]):
         _integer(fish_id)
         _name(cs)
         _name(en)
@@ -307,7 +347,7 @@ def validate_backup(data: dict) -> None:
     if not ids:
         raise StoreError("The backup catalog is empty.")
 
-    added_dates = {}
+    added_dates: dict[int, date] = {}
     if settings.get(CATALOG_ADDED_KEY):
         try:
             raw_added = json.loads(settings[CATALOG_ADDED_KEY])
@@ -380,8 +420,8 @@ def validate_backup(data: dict) -> None:
         except (ValueError, TypeError, json.JSONDecodeError) as exc:
             raise StoreError("Invalid estimate exceptions.") from exc
 
-    seen = set()
-    for fish_id, low, high in data["estimates"]:
+    seen: set[int | tuple[int, str, int]] = set()
+    for fish_id, low, high in cast(list[EstimateRow], data["estimates"]):
         _integer(fish_id)
         _integer(low)
         _integer(high, low)
@@ -389,16 +429,18 @@ def validate_backup(data: dict) -> None:
             raise StoreError("Unknown or duplicate estimate.")
         seen.add(fish_id)
 
-    wiki_days = {}
-    for day, stamp in data["wiki_days"]:
-        market_day = _trade_day(day)
-        if day in wiki_days or _stamp(stamp).date() != market_day:
+    wiki_days: dict[str, str] = {}
+    for day, stamp in cast(list[SettingsRow], data["wiki_days"]):
+        market_day_value = _trade_day(day)
+        if day in wiki_days or _stamp(stamp).date() != market_day_value:
             raise StoreError("Invalid wiki snapshot date.")
         wiki_days[day] = stamp
-    wiki_counts = defaultdict(int)
-    sources = ("wiki", "manual", "tracker") if data["format"] >= 2 else ("wiki", "manual")
+    wiki_counts: defaultdict[str, int] = defaultdict(int)
+    sources = (
+        ("wiki", "manual", "tracker") if cast(int, data["format"]) >= 2 else ("wiki", "manual")
+    )
     seen.clear()
-    for fish_id, day, shiny, price, source, stamp in data["observations"]:
+    for fish_id, day, shiny, price, source, stamp in cast(list[ObservationRow], data["observations"]):
         _integer(fish_id)
         _integer(shiny, 0, 1)
         _integer(price)
@@ -421,7 +463,7 @@ def validate_backup(data: dict) -> None:
             raise StoreError("Incomplete wiki snapshot.")
 
 
-def read_exception_export(path: Path) -> dict[int, dict]:
+def read_exception_export(path: Path) -> ExceptionMap:
     """Read a standalone user-exception export without touching local data."""
     try:
         return load_exception_file(path, max_bytes=MAX_EXCEPTIONS)
@@ -430,7 +472,12 @@ def read_exception_export(path: Path) -> dict[int, dict]:
 
 
 class Store:
-    def __init__(self, path: Path, seed: Path = SEED_PATH, *, read_only: bool = False):
+    """The local SQLite database: catalog, daily prices and versioned backups."""
+
+    path: Path
+    connection: sqlite3.Connection
+
+    def __init__(self, path: Path, seed: Path = SEED_PATH, *, read_only: bool = False) -> None:
         self.path = path
         if read_only:
             self.connection = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
@@ -448,7 +495,9 @@ class Store:
             raise
 
     def _upgrade(self) -> None:
-        version = self.connection.execute("PRAGMA user_version").fetchone()[0]
+        version_row = self.connection.execute("PRAGMA user_version").fetchone()
+        assert version_row is not None
+        version = cast(int, version_row[0])
         if version > FORMAT:
             raise StoreError("This database requires a newer version of FISHAO Market.")
         exists = self.connection.execute(
@@ -563,7 +612,7 @@ class Store:
             self._set("hud_auto_arm", "1" if enabled else "0")
         return enabled
 
-    def custom_estimate_config(self):
+    def custom_estimate_config(self) -> EstimateConfig:
         raw = self.setting(CUSTOM_ESTIMATE_KEY)
         if not raw:
             return default_config()
@@ -573,18 +622,18 @@ class Store:
             # A damaged setting must not prevent the catalog from opening.
             return default_config()
 
-    def set_custom_estimate(self, value):
+    def set_custom_estimate(self, value: object) -> EstimateConfig:
         config = normalize_config(value)
         with self.connection:
             self._set(CUSTOM_ESTIMATE_KEY, json.dumps(config, separators=(",", ":"), sort_keys=True))
         return config
 
-    def reset_custom_estimate(self):
+    def reset_custom_estimate(self) -> EstimateConfig:
         with self.connection:
             self.connection.execute("DELETE FROM settings WHERE key=?", (CUSTOM_ESTIMATE_KEY,))
         return default_config()
 
-    def estimate_exceptions(self):
+    def estimate_exceptions(self) -> ExceptionMap:
         raw = self.setting(ESTIMATE_EXCEPTIONS_KEY)
         if not raw:
             return {}
@@ -592,7 +641,7 @@ class Store:
             data = json.loads(raw)
             if not isinstance(data, dict):
                 return {}
-            result = {}
+            result: ExceptionMap = {}
             for fish_id, value in data.items():
                 if int(fish_id) in self.ids():
                     result[int(fish_id)] = normalize_exception(value)
@@ -600,7 +649,7 @@ class Store:
         except (ValueError, TypeError):
             return {}
 
-    def _save_exceptions(self, current):
+    def _save_exceptions(self, current: ExceptionMap) -> None:
         if current:
             self._set(ESTIMATE_EXCEPTIONS_KEY, json.dumps(
                 {str(key): item for key, item in sorted(current.items())},
@@ -609,7 +658,7 @@ class Store:
         else:
             self.connection.execute("DELETE FROM settings WHERE key=?", (ESTIMATE_EXCEPTIONS_KEY,))
 
-    def set_estimate_exception(self, fish_id, value):
+    def set_estimate_exception(self, fish_id: int, value: object) -> ExceptionMap:
         fish_id = int(fish_id)
         if fish_id not in self.ids():
             raise StoreError("Unknown fish for an estimate exception.")
@@ -623,7 +672,7 @@ class Store:
             self._save_exceptions(current)
         return current
 
-    def delete_estimate_exception(self, fish_id):
+    def delete_estimate_exception(self, fish_id: int) -> ExceptionMap:
         current = self.estimate_exceptions()
         current.pop(int(fish_id), None)
         with self.connection:
@@ -633,7 +682,7 @@ class Store:
     def export_exceptions(self, path: Path) -> None:
         if path.resolve() == self.path.resolve():
             raise StoreError("An exceptions export cannot overwrite the active database.")
-        data = {
+        data: BackupData = {
             "format": EXCEPTIONS_FORMAT,
             "kind": EXCEPTIONS_KIND,
             "exported_at": utc_stamp(datetime.now(UTC)),
@@ -644,7 +693,7 @@ class Store:
         }
         atomic_json(path, data)
 
-    def import_exceptions(self, path: Path, overwrite_conflicts=None) -> ExceptionImport:
+    def import_exceptions(self, path: Path, overwrite_conflicts: bool | None = None) -> ExceptionImport:
         """Merge a standalone export; ask about conflicts when not resolved yet."""
         incoming = read_exception_export(path)
         known_ids = self.ids()
@@ -678,7 +727,8 @@ class Store:
                 self._save_exceptions(updated)
         return ExceptionImport(added, replaced, kept, unknown, conflicts)
 
-    def fish_meta(self):
+    def fish_meta(self) -> FishMeta:
+        """Catalog rarity and location level, with synchronized overrides."""
         meta = load_meta()
         raw = self.setting(FISH_META_EXTRA_KEY)
         if raw:
@@ -692,7 +742,7 @@ class Store:
                 pass
         return meta
 
-    def fish_factors(self):
+    def fish_factors(self) -> FishFactors:
         """Within-rarity spawn factors; a lower factor means a rarer fish."""
         factors = load_factors()
         raw = self.setting(FISH_FACTOR_EXTRA_KEY)
@@ -712,7 +762,7 @@ class Store:
                 pass
         return factors
 
-    def fish_baits(self):
+    def fish_baits(self) -> FishBaits:
         """Bait keys per fish, from the bundle with synchronized overrides."""
         baits = load_baits()
         raw = self.setting(FISH_BAIT_EXTRA_KEY)
@@ -729,9 +779,17 @@ class Store:
                 pass
         return baits
 
-    def _merge_overrides(self, key, values, bundled, ids, encode):
+    def _merge_overrides(
+        self,
+        key: str,
+        values: Mapping[int, object],
+        bundled: Mapping[int, object],
+        ids: Collection[int],
+        encode: Callable[[object], object],
+    ) -> None:
+        """Store only the values that differ from the bundled defaults."""
         raw = self.setting(key)
-        overrides = {}
+        overrides: dict[str, object] = {}
         if raw:
             try:
                 loaded = json.loads(raw)
@@ -750,14 +808,21 @@ class Store:
         else:
             self.connection.execute("DELETE FROM settings WHERE key=?", (key,))
 
-    def update_catalog_fish(self, names, meta, factors, baits, ids):
+    def update_catalog_fish(
+        self,
+        names: FishNames,
+        meta: FishMeta,
+        factors: FishFactors,
+        baits: FishBaits,
+        ids: Collection[int],
+    ) -> int:
         """Refresh names and metadata for existing fish without touching history."""
-        ids = set(ids)
-        if not ids:
+        wanted = set(ids)
+        if not wanted:
             return 0
-        if not ids <= self.ids() or not ids <= names.keys() or not ids <= meta.keys():
+        if not wanted <= self.ids() or not wanted <= names.keys() or not wanted <= meta.keys():
             raise StoreError("Invalid fish to update.")
-        for fish_id in ids:
+        for fish_id in wanted:
             _name(names[fish_id][0])
             _name(names[fish_id][1])
             rating, level = meta[fish_id]
@@ -765,7 +830,7 @@ class Store:
                 raise StoreError("Invalid rarity for an existing fish.")
             if type(level) is not int or level < 0:
                 raise StoreError("Invalid location level for an existing fish.")
-        for fish_id in ids:
+        for fish_id in wanted:
             factor = factors.get(fish_id, 1.0)
             if isinstance(factor, bool) or not isinstance(factor, (int, float)) or not 0 < factor <= 1:
                 raise StoreError("Invalid rarity factor for an existing fish.")
@@ -774,20 +839,20 @@ class Store:
                 not isinstance(item, str) or not item.strip() or len(item) > 40 for item in value
             ):
                 raise StoreError("Invalid baits for an existing fish.")
-        meta_values = {fish_id: tuple(meta[fish_id]) for fish_id in ids}
-        factor_values = {fish_id: factors.get(fish_id, 1.0) for fish_id in ids}
-        bait_values = {fish_id: tuple(baits.get(fish_id, ())) for fish_id in ids}
+        meta_values = {fish_id: tuple(meta[fish_id]) for fish_id in wanted}
+        factor_values = {fish_id: factors.get(fish_id, 1.0) for fish_id in wanted}
+        bait_values = {fish_id: tuple(baits.get(fish_id, ())) for fish_id in wanted}
         with self.connection:
             self.connection.executemany(
                 "UPDATE catalog SET name_cs=?,name_en=? WHERE id=?",
-                [(names[fish_id][0], names[fish_id][1], fish_id) for fish_id in ids],
+                [(names[fish_id][0], names[fish_id][1], fish_id) for fish_id in wanted],
             )
-            self._merge_overrides(FISH_META_EXTRA_KEY, meta_values, load_meta(), ids, list)
-            self._merge_overrides(FISH_FACTOR_EXTRA_KEY, factor_values, load_factors(), ids, float)
-            self._merge_overrides(FISH_BAIT_EXTRA_KEY, bait_values, load_baits(), ids, list)
-        return len(ids)
+            self._merge_overrides(FISH_META_EXTRA_KEY, meta_values, load_meta(), wanted, _encode_list)
+            self._merge_overrides(FISH_FACTOR_EXTRA_KEY, factor_values, load_factors(), wanted, _encode_float)
+            self._merge_overrides(FISH_BAIT_EXTRA_KEY, bait_values, load_baits(), wanted, _encode_list)
+        return len(wanted)
 
-    def _factor_overrides(self, factors, ids):
+    def _factor_overrides(self, factors: FishFactors, ids: Collection[int]) -> dict[str, float]:
         bundled = load_factors()
         return {
             str(fish_id): factors.get(fish_id, 1.0)
@@ -795,7 +860,7 @@ class Store:
             if factors.get(fish_id, 1.0) != bundled.get(fish_id, 1.0)
         }
 
-    def set_fish_factors(self, factors) -> None:
+    def set_fish_factors(self, factors: FishFactors) -> None:
         """Refresh overrides for the current catalog after a wiki synchronization."""
         for fish_id, factor in factors.items():
             if type(fish_id) is not int or isinstance(factor, bool) or not isinstance(factor, (int, float)):
@@ -817,7 +882,7 @@ class Store:
         factors = {fish_id: factor for fish_id, factor in self.fish_factors().items() if factor < 1}
         with self.connection:
             for fish_id, factor in factors.items():
-                rows = self.connection.execute(
+                rows: list[tuple[int, int, int]] = self.connection.execute(
                     "SELECT day,shiny,price FROM observations WHERE fish_id=? AND day<?",
                     (fish_id, RARITY_PRICE_START),
                 ).fetchall()
@@ -852,14 +917,16 @@ class Store:
         return {row[0] for row in self.connection.execute("SELECT id FROM catalog")}
 
     def last_wiki_day(self) -> str | None:
-        return self.connection.execute("SELECT MAX(day) FROM wiki_days").fetchone()[0]
+        row = self.connection.execute("SELECT MAX(day) FROM wiki_days").fetchone()
+        assert row is not None
+        return row[0]
 
     def has_wiki_day(self, day: str) -> bool:
         return self.connection.execute("SELECT 1 FROM wiki_days WHERE day=?", (day,)).fetchone() is not None
 
     def _write_market(self, snapshot: MarketSnapshot) -> None:
-        rows = []
-        factors = self.fish_factors() if snapshot.day < RARITY_PRICE_START else {}
+        rows: list[ObservationRow] = []
+        factors: FishFactors = self.fish_factors() if snapshot.day < RARITY_PRICE_START else {}
         for fish_id, prices in snapshot.prices.items():
             if len(prices) != 2:
                 raise StoreError("Expected a regular and shiny price.")
@@ -891,7 +958,7 @@ class Store:
             added = json.loads(raw)
             if not isinstance(added, dict):
                 return
-            changed = {key: day for key, value in added.items() if value > day}
+            changed: dict[str, str] = {key: day for key, value in added.items() if value > day}
         except (ValueError, TypeError, json.JSONDecodeError):
             return
         if changed:
@@ -907,12 +974,20 @@ class Store:
             self._write_market(snapshot)
         return True
 
-    def add_catalog_fish(self, rows, meta, added_day, snapshot=None, factors=None, baits=None):
+    def add_catalog_fish(
+        self,
+        rows: Sequence[CatalogRow],
+        meta: FishMeta,
+        added_day: str,
+        snapshot: MarketSnapshot | None = None,
+        factors: FishFactors | None = None,
+        baits: FishBaits | None = None,
+    ) -> int:
         """Add newly discovered fish and optionally refresh today's wiki prices."""
         added = iso_day(added_day)
         new_ids = {row[0] for row in rows}
-        factors = factors or {}
-        baits = baits or {}
+        factor_values: FishFactors = dict(factors or {})
+        bait_values: FishBaits = dict(baits or {})
         if not new_ids or len(new_ids) != len(rows):
             raise StoreError("Invalid new fish rows.")
         existing = self.ids()
@@ -920,7 +995,7 @@ class Store:
             raise StoreError("The new fish are already in the catalog.")
         if set(meta) != new_ids:
             raise StoreError("Missing metadata for new fish.")
-        if not set(factors) <= new_ids or not set(baits) <= new_ids:
+        if not set(factor_values) <= new_ids or not set(bait_values) <= new_ids:
             raise StoreError("Unexpected metadata for a fish.")
         for fish_id, name_cs, name_en in rows:
             _integer(fish_id)
@@ -931,10 +1006,10 @@ class Store:
                 raise StoreError("Invalid rarity for a new fish.")
             if type(level) is not int or level < 0:
                 raise StoreError("Invalid location level for a new fish.")
-        for fish_id, factor in factors.items():
+        for fish_id, factor in factor_values.items():
             if isinstance(factor, bool) or not isinstance(factor, (int, float)) or not 0 < factor <= 1:
                 raise StoreError("Invalid rarity factor for a new fish.")
-        for fish_id, value in baits.items():
+        for fish_id, value in bait_values.items():
             if not isinstance(value, (list, tuple)) or any(
                 not isinstance(item, str) or not item.strip() or len(item) > 40 for item in value
             ):
@@ -945,19 +1020,19 @@ class Store:
             if (existing | new_ids) != snapshot.prices.keys():
                 raise StoreError("Incomplete wiki snapshot.")
 
-        added_map = {}
+        added_map: dict[str, str] = {}
         raw_added = self.setting(CATALOG_ADDED_KEY)
         if raw_added:
             added_map = json.loads(raw_added)
-        meta_map = {}
+        meta_map: dict[str, list[int]] = {}
         raw_meta = self.setting(FISH_META_EXTRA_KEY)
         if raw_meta:
             meta_map = json.loads(raw_meta)
-        factor_map = {}
+        factor_map: dict[str, float] = {}
         raw_factors = self.setting(FISH_FACTOR_EXTRA_KEY)
         if raw_factors:
             factor_map = json.loads(raw_factors)
-        bait_map = {}
+        bait_map: dict[str, list[str]] = {}
         raw_baits = self.setting(FISH_BAIT_EXTRA_KEY)
         if raw_baits:
             bait_map = json.loads(raw_baits)
@@ -966,10 +1041,10 @@ class Store:
         for fish_id in new_ids:
             added_map[str(fish_id)] = added.isoformat()
             meta_map[str(fish_id)] = list(meta[fish_id])
-            factor = factors.get(fish_id, 1.0)
+            factor = factor_values.get(fish_id, 1.0)
             if factor != bundled.get(fish_id, 1.0):
                 factor_map[str(fish_id)] = factor
-            bait = tuple(baits.get(fish_id, ()))
+            bait = tuple(bait_values.get(fish_id, ()))
             if bait != bundled_baits.get(fish_id, ()):
                 bait_map[str(fish_id)] = list(bait)
         with self.connection:
@@ -990,7 +1065,7 @@ class Store:
         _stamp(snapshot.recorded_at)
         if not snapshot.prices or not snapshot.prices.keys() <= self.ids():
             raise StoreError("Incomplete Tracker snapshot.")
-        rows = []
+        rows: list[EstimateRow] = []
         for fish_id, (low, high) in snapshot.prices.items():
             _integer(low)
             _integer(high, low)
@@ -1014,7 +1089,7 @@ class Store:
         for month in snapshot.archived_months:
             if iso_day(month + "-01") >= captured.replace(day=1):
                 raise StoreError("Cannot mark the current or a future archive month as finished.")
-        prices = {}
+        prices: dict[tuple[int, str], int] = {}
         for (fish_id, day), price in snapshot.prices.items():
             _integer(fish_id)
             _integer(price)
@@ -1034,21 +1109,27 @@ class Store:
                     (fish_id, day, price, snapshot.recorded_at),
                 ).rowcount
                 added += changed
-                if not changed and self.observation(fish_id, day, 0)[0] != price:
-                    conflicts += 1
+                if not changed:
+                    # A missed insert means the row already existed. A missing
+                    # row here can only mean an inconsistent database, so skip
+                    # it instead of crashing on an index error.
+                    existing = self.observation(fish_id, day, 0)
+                    if existing is not None and existing[0] != price:
+                        conflicts += 1
             for month in snapshot.archived_months:
                 self._set(TRACKER_MONTH_PREFIX + month, "1")
         return TrackerImport(added, conflicts)
 
     def observation(self, fish_id: int, day: str, shiny: int) -> tuple[int, str] | None:
-        return self.connection.execute(
+        row = self.connection.execute(
             "SELECT price,source FROM observations WHERE fish_id=? AND day=? AND shiny=?",
             (fish_id, day, shiny),
         ).fetchone()
+        return cast(tuple[int, str], row) if row is not None else None
 
     def fish_history(self, fish_id: int, shiny: int) -> FishHistory:
+        merged: dict[str, Observation] = {}
         if shiny:
-            merged = {}
             for day, price in self.connection.execute(
                 "SELECT day,price FROM observations WHERE fish_id=? AND shiny=0",
                 (fish_id,),
@@ -1067,11 +1148,14 @@ class Store:
             )
             observations = tuple(Observation(*row) for row in rows)
 
-        estimate = self.connection.execute(
+        row = self.connection.execute(
             "SELECT low,high FROM estimates WHERE fish_id=?", (fish_id,)
         ).fetchone()
-        if estimate is not None and shiny:
-            estimate = (shiny_price(estimate[0]), shiny_price(estimate[1]))
+        estimate: tuple[int, int] | None = None
+        if row is not None:
+            estimate = (cast(int, row[0]), cast(int, row[1]))
+            if shiny:
+                estimate = (shiny_price(estimate[0]), shiny_price(estimate[1]))
         return FishHistory(observations, estimate)
 
     def add_manual(self, fish_id: int, day: str, shiny: int, price: int) -> bool:
@@ -1095,9 +1179,10 @@ class Store:
             ).rowcount)
 
     def summaries(self, shiny: int, today: str | None = None) -> list[Fish]:
+        """Catalog rows with per-day prices, ranges and today's change."""
         today = today or market_day().isoformat()
-        normal = defaultdict(dict)
-        exact = defaultdict(dict)
+        normal: defaultdict[int, dict[str, int]] = defaultdict(dict)
+        exact: defaultdict[int, dict[str, int]] = defaultdict(dict)
         query = (
             "SELECT fish_id,day,price,shiny FROM observations WHERE shiny IN (0,1)"
             if shiny else
@@ -1106,7 +1191,7 @@ class Store:
         for fish_id, day, price, variant in self.connection.execute(query):
             (exact if variant else normal)[fish_id][day] = price
 
-        result = []
+        result: list[Fish] = []
         for fish_id, cs, en, low, high in self.connection.execute(
             "SELECT catalog.id,name_cs,name_en,low,high FROM catalog LEFT JOIN estimates"
             " ON estimates.fish_id=catalog.id"
@@ -1129,7 +1214,7 @@ class Store:
             observed, typical = price_stats(prices)
             current = next((price for day, price in obs if day == today), None)
             earlier = max(((day, price) for day, price in obs if day < today), default=None)
-            change = None
+            change: float | None = None
             if current is not None and typical:
                 change = (current - typical) / typical * 100
             result.append(Fish(
@@ -1145,7 +1230,7 @@ class Store:
         # Hold a consistent SQLite read snapshot across every table.
         with self.connection:
             self.connection.execute("BEGIN")
-            data = {"format": FORMAT}
+            data: BackupData = {"format": FORMAT}
             for table, columns in TABLES.items():
                 order = "1,2,3" if table == "observations" else "1"
                 data[table] = list(self.connection.execute(
@@ -1157,14 +1242,16 @@ class Store:
     def restore(self, path: Path) -> None:
         self._replace(read_backup(path))
 
-    def _replace(self, data: dict) -> None:
+    def _replace(self, data: BackupData) -> None:
         with self.connection:
             for table in reversed(TABLES):
                 self.connection.execute(f"DELETE FROM {table}")
             self.connection.execute("DELETE FROM settings")
             for table, columns in TABLES.items():
+                rows = cast(Sequence[Sequence[object]], data[table])
                 self.connection.executemany(
-                    f"INSERT INTO {table} VALUES ({','.join('?' for _ in columns)})", data[table]
+                    f"INSERT INTO {table} VALUES ({','.join('?' for _ in columns)})", rows
                 )
-            self.connection.executemany("INSERT INTO settings VALUES (?,?)", data["settings"].items())
+            settings = cast(dict[str, str], data["settings"])
+            self.connection.executemany("INSERT INTO settings VALUES (?,?)", settings.items())
         self._apply_rarity_prices()

@@ -1,11 +1,14 @@
 """Offline unit tests for Fishmarket shop detection, OCR matching, HUD layout and OS adapters."""
 
+from __future__ import annotations
+
 import io
 import os
 import tempfile
 import threading
 import time
 import unittest
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from ctypes import wintypes
 from pathlib import Path
@@ -13,7 +16,7 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 
-from fishao_market.shop.analyzer import build_hud_rows
+from fishao_market.shop.analyzer import HudRow, build_hud_rows
 from fishao_market.shop.detector import (
     DetectedRow,
     Rect,
@@ -84,21 +87,22 @@ from fishao_market.shop.platform.windows import (
     window_dpi_scale,
 )
 from fishao_market.store import Fish
+from fishao_market.types import ImageArray
 from fishao_market.ui.strings import strings
 
 try:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtCore import QEvent, QObject, QUrl
-    from PySide6.QtGui import QGuiApplication
+    from PySide6.QtGui import QColor, QGuiApplication, QImage
     from PySide6.QtQml import QQmlApplicationEngine
 
     from fishao_market.shop.renderer import render_hud_image
     from fishao_market.shop.service import ShopHudService, _TickOutcome, physical_to_logical
     from fishao_market.ui.controller import Market
 
-    HAS_QT = True
+    HAS_QT: bool = True
 except Exception:
-    HAS_QT = False
+    HAS_QT: bool = False
 
 
 def _make_synthetic_shop_frame(
@@ -106,7 +110,7 @@ def _make_synthetic_shop_frame(
     height: int = 1080,
     shift_fish: int = 0,
     row_count: int = 7,
-) -> np.ndarray:
+) -> ImageArray:
     """Build a synthetic RGB frame matching the 7-row FISHAO Fishmarket dialog."""
     arr = np.full((height, width, 3), (18, 1, 1), dtype=np.uint8)
 
@@ -243,19 +247,21 @@ def _sample_catalog() -> list[Fish]:
 
 
 class FakeOcrEngine:
-    def __init__(self, responses: list[list[OcrBox]], line_responses: list[str] | None = None):
+    def __init__(
+        self, responses: list[list[OcrBox]], line_responses: list[str] | None = None
+    ) -> None:
         self._responses = list(responses)
         self._line_responses = list(line_responses or [])
         self.calls = 0
         self.line_calls = 0
 
-    def read(self, rgb) -> list[OcrBox]:
+    def read(self, rgb: ImageArray) -> list[OcrBox]:
         self.calls += 1
         if not self._responses:
             return []
         return self._responses.pop(0)
 
-    def read_line(self, rgb) -> str:
+    def read_line(self, rgb: ImageArray) -> str:
         self.line_calls += 1
         if not self._line_responses:
             return ""
@@ -263,16 +269,18 @@ class FakeOcrEngine:
 
 
 class FakeHotkeyBackend:
-    def __init__(self, ok: bool = True, error: str = ""):
+    def __init__(self, ok: bool = True, error: str = "") -> None:
         self.text = DEFAULT_HOTKEY
         self.error = error
         self.available = True
         self.ok = ok
         self.registered = False
-        self.callback = None
-        self.on_error = None
+        self.callback: Callable[[], None] | None = None
+        self.on_error: Callable[[str], None] | None = None
 
-    def register(self, callback, on_error=None):
+    def register(
+        self, callback: Callable[[], None], on_error: Callable[[str], None] | None = None
+    ) -> bool:
         self.callback = callback
         self.on_error = on_error
         if not self.ok:
@@ -280,17 +288,17 @@ class FakeHotkeyBackend:
         self.registered = True
         return True
 
-    def unregister(self):
+    def unregister(self) -> None:
         self.registered = False
         self.callback = None
 
-    def press(self):
+    def press(self) -> None:
         if self.callback is not None:
             self.callback()
 
 
 class DetectorAndLayoutTests(unittest.TestCase):
-    def test_detects_shop_across_resolutions_and_rejects_gameplay(self):
+    def test_detects_shop_across_resolutions_and_rejects_gameplay(self) -> None:
         for w, h in ((1920, 1080), (1280, 720), (2560, 1440)):
             frame = _make_synthetic_shop_frame(w, h)
             geom = detect_shop_geometry(frame)
@@ -304,7 +312,7 @@ class DetectorAndLayoutTests(unittest.TestCase):
         dark_gameplay = np.full((1080, 1920, 3), (30, 60, 80), dtype=np.uint8)
         self.assertIsNone(detect_shop_geometry(dark_gameplay))
 
-    def test_title_matching_new_shop(self):
+    def test_title_matching_new_shop(self) -> None:
         self.assertTrue(is_shop_title("NAŠE DNEŠNÍ CENY"))
         self.assertTrue(is_shop_title("OUR TODAY'S PRICES"))
         self.assertTrue(is_shop_title("OUR DAILY PRICES"))
@@ -312,7 +320,7 @@ class DetectorAndLayoutTests(unittest.TestCase):
         self.assertFalse(is_shop_title("World Map"))
         self.assertFalse(is_shop_title(""))
 
-    def test_row_segmentation_and_hash_change_detection(self):
+    def test_row_segmentation_and_hash_change_detection(self) -> None:
         frame_a = _make_synthetic_shop_frame(1920, 1080, shift_fish=0)
         frame_b = _make_synthetic_shop_frame(1920, 1080, shift_fish=25)
         geom = detect_shop_geometry(frame_a)
@@ -335,7 +343,7 @@ class DetectorAndLayoutTests(unittest.TestCase):
         rows_3 = segment_shop_rows(frame_3, geom_3)
         self.assertEqual(len(rows_3), 3)
 
-    def test_overlay_footprint_rects_geometry_and_masking(self):
+    def test_overlay_footprint_rects_geometry_and_masking(self) -> None:
         frame = _make_synthetic_shop_frame(1920, 1080)
         geom = detect_shop_geometry(frame)
         assert geom is not None
@@ -372,7 +380,7 @@ class DetectorAndLayoutTests(unittest.TestCase):
             list_content_hash(painted, geom, ignore_rects=pills),
         )
 
-    def test_list_value_edges_icon_zone_and_badge_masking(self):
+    def test_list_value_edges_icon_zone_and_badge_masking(self) -> None:
         frame = _make_synthetic_shop_frame(1920, 1080)
         geom = detect_shop_geometry(frame)
         assert geom is not None
@@ -404,7 +412,7 @@ class DetectorAndLayoutTests(unittest.TestCase):
         masked_changed = list_value_edges(badge_changed, geom, rows, ignore_rects=gauge)
         self.assertFalse(edge_signatures_changed(masked_changed, masked_base))
 
-    def test_cached_geometry_survives_hud_overlay_next_to_shop(self):
+    def test_cached_geometry_survives_hud_overlay_next_to_shop(self) -> None:
         for w, h in ((1920, 1080), (1280, 720)):
             frame = _make_synthetic_shop_frame(w, h, row_count=7)
             geom = detect_shop_geometry(frame)
@@ -421,7 +429,7 @@ class DetectorAndLayoutTests(unittest.TestCase):
             dark = np.full((h, w, 3), (25, 10, 6), dtype=np.uint8)
             self.assertFalse(geometry_still_valid(dark, geom))
 
-    def test_hud_rect_flush_right_and_row_aligned_across_resolutions_and_dpi(self):
+    def test_hud_rect_flush_right_and_row_aligned_across_resolutions_and_dpi(self) -> None:
         resolutions = (
             (1280, 720),
             (1366, 768),
@@ -478,7 +486,7 @@ class DetectorAndLayoutTests(unittest.TestCase):
         self.assertLess(rect_1080.width, geom_1080.frame.width)
         self.assertLess(rect_1080.height, geom_1080.frame.height)
 
-    def test_hud_rect_overlay_styles_align_across_resolutions_and_dpi(self):
+    def test_hud_rect_overlay_styles_align_across_resolutions_and_dpi(self) -> None:
         styles = ("inline_pills", "corner_gauge", "floating_tabs", "side_panel")
         for w, h in ((1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)):
             frame = _make_synthetic_shop_frame(w, h, row_count=7)
@@ -533,7 +541,7 @@ class DetectorAndLayoutTests(unittest.TestCase):
                 compute_hud_rect(0, 0, geom, 7, style="side_panel"),
             )
 
-    def test_grid_frame_diff_helpers(self):
+    def test_grid_frame_diff_helpers(self) -> None:
         shop_a = _make_synthetic_shop_frame(1920, 1080, shift_fish=0)
         shop_b = _make_synthetic_shop_frame(1920, 1080, shift_fish=25)
         dark_frame = np.full((1080, 1920, 3), (20, 20, 20), dtype=np.uint8)
@@ -592,7 +600,7 @@ class DetectorAndLayoutTests(unittest.TestCase):
 
 
 class OcrAndValuationTests(unittest.TestCase):
-    def test_shiny_hud_uses_the_scaled_tracker_estimate(self):
+    def test_shiny_hud_uses_the_scaled_tracker_estimate(self) -> None:
         row = DetectedRow(Rect(0, 0, 400, 120), b"", None)
         shiny = Fish(17, "Hořavka duhová", "Bitterling", (24, 60), None, None, 0, None)
         hud = build_hud_rows(
@@ -606,7 +614,7 @@ class OcrAndValuationTests(unittest.TestCase):
         self.assertEqual(hud[0].min_text, "~24 FB")
         self.assertEqual(hud[0].max_text, "~60 FB")
 
-    def test_sale_score_turns_green_from_90_percent(self):
+    def test_sale_score_turns_green_from_90_percent(self) -> None:
         from fishao_market.ui.strings import sale_score_tone
 
         # target = 100 (observed_high=100, tracker_high=100)
@@ -635,13 +643,13 @@ class OcrAndValuationTests(unittest.TestCase):
             self.assertEqual(cat.data(cat.index(cat.indexOf(2)), tone_role), "")
             self.assertEqual(cat.data(cat.index(cat.indexOf(3)), tone_role), "up")
 
-    def test_parse_name_count_and_shiny(self):
+    def test_parse_name_count_and_shiny(self) -> None:
         self.assertEqual(parse_name_and_count("Barbel (3)"), ("Barbel", 3, False))
         self.assertEqual(parse_name_and_count("Shiny Barbel (2)"), ("Barbel", 2, True))
         self.assertEqual(parse_name_and_count("Zářivá Parma obecná (4)"), ("Parma obecná", 4, True))
         self.assertEqual(parse_name_and_count("Blackfin Dartfish"), ("Blackfin Dartfish", None, False))
 
-    def test_bilingual_and_fuzzy_fish_matching(self):
+    def test_bilingual_and_fuzzy_fish_matching(self) -> None:
         matcher = FishMatcher(_sample_catalog())
         self.assertEqual(matcher.match("Barbel"), 16)
         self.assertEqual(matcher.match("Parma obecna"), 16)
@@ -653,7 +661,7 @@ class OcrAndValuationTests(unittest.TestCase):
         self.assertEqual(matcher.match("Hlavacovec Cernoplouty"), 1116)
         self.assertIsNone(matcher.match("Completely Unknown Fish"))
 
-    def test_extract_rows_and_build_hud_valuation(self):
+    def test_extract_rows_and_build_hud_valuation(self) -> None:
         frame = _make_synthetic_shop_frame(1920, 1080)
         geom = detect_shop_geometry(frame)
         assert geom is not None
@@ -725,19 +733,19 @@ class OcrAndValuationTests(unittest.TestCase):
         unknown = build_hud_rows([shiny_offer], normal, {}, "en")[0]
         self.assertEqual((unknown.min_text, unknown.score_text, unknown.max_text), ("—", "—", "—"))
 
-    def test_batched_read_lines_fast_path(self):
+    def test_batched_read_lines_fast_path(self) -> None:
         class BatchedFakeOcrEngine:
-            def __init__(self, texts: list[str]):
+            def __init__(self, texts: list[str]) -> None:
                 self._texts = texts
                 self.batched_calls = 0
                 self.batch_sizes: list[int] = []
                 self.read_calls = 0
 
-            def read(self, rgb) -> list[OcrBox]:
+            def read(self, rgb: ImageArray) -> list[OcrBox]:
                 self.read_calls += 1
                 return []
 
-            def read_lines(self, images: list) -> list[str]:
+            def read_lines(self, images: list[ImageArray]) -> list[str]:
                 self.batched_calls += 1
                 self.batch_sizes.append(len(images))
                 return list(self._texts)
@@ -777,7 +785,7 @@ class OcrAndValuationTests(unittest.TestCase):
             ],
         )
 
-    def test_single_digit_price_uses_recognition_only_fallback(self):
+    def test_single_digit_price_uses_recognition_only_fallback(self) -> None:
         frame = _make_synthetic_shop_frame(1920, 1080)
         geom = detect_shop_geometry(frame)
         assert geom is not None
@@ -806,13 +814,20 @@ class OcrAndValuationTests(unittest.TestCase):
 
 class PlatformAdapterTests(unittest.TestCase):
     @staticmethod
-    def _mock_window_geometry(fake_u32, *, x: int = 100, y: int = 50, width: int = 1920, height: int = 1080):
-        def fake_get_client_rect(_hwnd, rect_ptr):
+    def _mock_window_geometry(
+        fake_u32: MagicMock,
+        *,
+        x: int = 100,
+        y: int = 50,
+        width: int = 1920,
+        height: int = 1080,
+    ) -> None:
+        def fake_get_client_rect(_hwnd: object, rect_ptr: object) -> int:
             rect = rect_ptr._obj
             rect.left, rect.top, rect.right, rect.bottom = 0, 0, width, height
             return 1
 
-        def fake_client_to_screen(_hwnd, pt_ptr):
+        def fake_client_to_screen(_hwnd: object, pt_ptr: object) -> int:
             pt = pt_ptr._obj
             pt.x, pt.y = x, y
             return 1
@@ -820,7 +835,7 @@ class PlatformAdapterTests(unittest.TestCase):
         fake_u32.GetClientRect.side_effect = fake_get_client_rect
         fake_u32.ClientToScreen.side_effect = fake_client_to_screen
 
-    def test_windows_find_window_click_through_and_capture_mocked(self):
+    def test_windows_find_window_click_through_and_capture_mocked(self) -> None:
         fake_u32 = MagicMock()
         fake_u32.FindWindowW.return_value = 4242
         fake_u32.IsWindowVisible.return_value = 1
@@ -864,7 +879,7 @@ class PlatformAdapterTests(unittest.TestCase):
         self.assertEqual(tuple(captured.rgb[0, 0]), (30, 20, 10))
         backend.stop()
 
-    def test_linux_proc_detection_and_ppm_stream_parser(self):
+    def test_linux_proc_detection_and_ppm_stream_parser(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             proc = Path(tmp)
             (proc / "123").mkdir()
@@ -887,7 +902,7 @@ class PlatformAdapterTests(unittest.TestCase):
         self.assertEqual(tuple(f1[0, 1]), (4, 5, 6))
         self.assertEqual(tuple(f2[0, 0]), (9, 8, 7))
 
-    def test_windows_dpi_scale_and_capture_exclusion(self):
+    def test_windows_dpi_scale_and_capture_exclusion(self) -> None:
         fake_u32 = MagicMock()
         fake_u32.GetDpiForWindow.return_value = 144
         # Force the shcore fallback instead of loading the real DLL with a fake
@@ -906,14 +921,16 @@ class PlatformAdapterTests(unittest.TestCase):
         self.assertTrue(exclude_from_capture(4242, user32=fake_u32))
         fake_u32.SetWindowDisplayAffinity.assert_called_once_with(4242, WDA_EXCLUDEFROMCAPTURE)
 
-    def test_windows_dpi_scale_prefers_effective_monitor_dpi_over_window_dpi(self):
+    def test_windows_dpi_scale_prefers_effective_monitor_dpi_over_window_dpi(self) -> None:
         fake_u32 = MagicMock()
         fake_u32.MonitorFromWindow.return_value = 777
         fake_u32.GetDpiForWindow.return_value = 96  # DPI-unaware client reports 96
 
         fake_shcore = MagicMock()
 
-        def fake_get_dpi_for_monitor(_hmon, _dpi_type, dpi_x_ptr, dpi_y_ptr):
+        def fake_get_dpi_for_monitor(
+            _hmon: int, _dpi_type: int, dpi_x_ptr: object, dpi_y_ptr: object
+        ) -> int:
             dpi_x_ptr._obj.value = 144
             dpi_y_ptr._obj.value = 144
             return 0
@@ -927,7 +944,7 @@ class PlatformAdapterTests(unittest.TestCase):
         self.assertEqual(call_args[:2], (777, MDT_EFFECTIVE_DPI))
         fake_u32.GetDpiForWindow.assert_not_called()
 
-    def test_windows_dpi_scale_fallbacks_to_window_dpi_and_gdi_dc(self):
+    def test_windows_dpi_scale_fallbacks_to_window_dpi_and_gdi_dc(self) -> None:
         # Fallback to GetDpiForWindow when shcore is unavailable or fails.
         fake_u32 = MagicMock()
         fake_u32.MonitorFromWindow.return_value = 777
@@ -952,7 +969,7 @@ class PlatformAdapterTests(unittest.TestCase):
         fake_gdi32.GetDeviceCaps.assert_called_once_with(555, LOGPIXELSX)
         legacy_u32.ReleaseDC.assert_called_once_with(0, 555)
 
-    def test_windows_find_game_window_skips_hidden_and_non_game_windows(self):
+    def test_windows_find_game_window_skips_hidden_and_non_game_windows(self) -> None:
         fake_u32 = MagicMock()
         # FindWindowW returns a hidden match that must be skipped.
         fake_u32.FindWindowW.return_value = 100
@@ -968,18 +985,18 @@ class PlatformAdapterTests(unittest.TestCase):
         fake_u32.GetForegroundWindow.return_value = 300
         fake_u32.GetWindowTextLengthW.side_effect = lambda hwnd: len(windows[hwnd][1])
 
-        def fake_get_window_text(hwnd, buf, _max_len):
+        def fake_get_window_text(hwnd: int, buf: object, _max_len: int) -> int:
             title = windows[hwnd][1]
             buf.value = title
             return len(title)
 
-        def fake_enum_windows(cb, lparam):
+        def fake_enum_windows(cb: Callable[[int, int], int], lparam: int) -> int:
             for candidate in (100, 201, 202, 300, 400):
                 if not cb(candidate, lparam):
                     break
             return 1
 
-        def fake_get_monitor_info(_hmon, info_ptr):
+        def fake_get_monitor_info(_hmon: int, info_ptr: object) -> int:
             mon = info_ptr._obj
             mon.rcMonitor.left = 1920
             mon.rcMonitor.top = 0
@@ -1004,7 +1021,7 @@ class PlatformAdapterTests(unittest.TestCase):
         visited = [call.args[0] for call in fake_u32.IsWindowVisible.call_args_list]
         self.assertNotIn(400, visited)
 
-    def test_windows_find_game_window_returns_not_running_when_client_to_screen_fails(self):
+    def test_windows_find_game_window_returns_not_running_when_client_to_screen_fails(self) -> None:
         fake_u32 = MagicMock()
         fake_u32.FindWindowW.return_value = 4242
         fake_u32.IsWindowVisible.return_value = 1
@@ -1018,7 +1035,7 @@ class PlatformAdapterTests(unittest.TestCase):
         self.assertIsNone(hwnd)
         self.assertFalse(info.running)
 
-    def test_windows_assert_topmost_no_activate(self):
+    def test_windows_assert_topmost_no_activate(self) -> None:
         fake_u32 = MagicMock()
         fake_u32.SetWindowPos.return_value = 1
 
@@ -1037,7 +1054,7 @@ class PlatformAdapterTests(unittest.TestCase):
         fake_u32.SetWindowPos.side_effect = OSError("SetWindowPos failed")
         self.assertFalse(assert_topmost_no_activate(9999, user32=fake_u32))
 
-    def test_windows_capture_backend_defers_mss_close_to_owning_worker_thread(self):
+    def test_windows_capture_backend_defers_mss_close_to_owning_worker_thread(self) -> None:
         fake_u32 = MagicMock()
         fake_u32.FindWindowW.return_value = 4242
         fake_u32.IsWindowVisible.return_value = 1
@@ -1082,29 +1099,31 @@ class PlatformAdapterTests(unittest.TestCase):
             self.assertIsNone(backend._sct_thread_id)
             self.assertFalse(backend._close_pending)
 
-    def test_windows_hotkey_registers_only_the_hud_combination(self):
+    def test_windows_hotkey_registers_only_the_hud_combination(self) -> None:
         class FakeUser32:
-            def __init__(self, result=1):
+            def __init__(self, result: int = 1) -> None:
                 self.result = result
-                self.registered = []
-                self.unregistered = []
+                self.registered: list[tuple[int | None, int, int, int]] = []
+                self.unregistered: list[tuple[int | None, int]] = []
 
-            def RegisterHotKey(self, hwnd, hotkey_id, modifiers, key):
+            def RegisterHotKey(
+                self, hwnd: int | None, hotkey_id: int, modifiers: int, key: int
+            ) -> int:
                 self.registered.append((hwnd, hotkey_id, modifiers, key))
                 return self.result
 
-            def UnregisterHotKey(self, hwnd, hotkey_id):
+            def UnregisterHotKey(self, hwnd: int | None, hotkey_id: int) -> int:
                 self.unregistered.append((hwnd, hotkey_id))
                 return 1
 
         class FakeApp:
-            def __init__(self):
-                self.filters = []
+            def __init__(self) -> None:
+                self.filters: list[object] = []
 
-            def installNativeEventFilter(self, event_filter):
+            def installNativeEventFilter(self, event_filter: object) -> None:
                 self.filters.append(event_filter)
 
-            def removeNativeEventFilter(self, event_filter):
+            def removeNativeEventFilter(self, event_filter: object) -> None:
                 self.filters.remove(event_filter)
 
         user32 = FakeUser32()
@@ -1128,19 +1147,19 @@ class PlatformAdapterTests(unittest.TestCase):
         self.assertEqual(app.filters, [])
         self.assertEqual(user32.unregistered, [(None, WindowsHotkeyBackend.HOTKEY_ID)])
 
-    def test_windows_hotkey_reports_a_conflict(self):
+    def test_windows_hotkey_reports_a_conflict(self) -> None:
         class FailingUser32:
-            def RegisterHotKey(self, *_args):
+            def RegisterHotKey(self, *_args: object) -> int:
                 return 0
 
-            def UnregisterHotKey(self, *_args):
+            def UnregisterHotKey(self, *_args: object) -> int:
                 return 1
 
         backend = WindowsHotkeyBackend(user32=FailingUser32(), app=MagicMock())
         self.assertFalse(backend.register(lambda: None))
         self.assertIn("RegisterHotKey failed", backend.error)
 
-    def test_gst_pipeline_cmd_leaky_queues_and_fps_env(self):
+    def test_gst_pipeline_cmd_leaky_queues_and_fps_env(self) -> None:
         cmd = _gst_pipeline_cmd(7, 42)
         self.assertEqual(cmd[0], "gst-launch-1.0")
         self.assertIn("keepalive-time=1000", cmd)
@@ -1165,7 +1184,7 @@ class PlatformAdapterTests(unittest.TestCase):
         with patch.dict(os.environ, {"FISHAO_HUD_CAPTURE_FPS": "bogus"}):
             self.assertTrue(any("framerate=60/1" in part for part in _gst_pipeline_cmd(7, 42)))
 
-    def test_linux_read_stream_loop_assigns_seq_and_fires_callback(self):
+    def test_linux_read_stream_loop_assigns_seq_and_fires_callback(self) -> None:
         backend = LinuxCaptureBackend()
         payload = b"P6\n# c\n2 1\n255\n" + bytes([1, 2, 3, 4, 5, 6]) + b"P6\n1 1\n255\n" + bytes([9, 8, 7])
         backend._stopping.clear()
@@ -1173,7 +1192,7 @@ class PlatformAdapterTests(unittest.TestCase):
         backend.set_frame_callback(lambda: fired.append(backend.latest_seq()))
 
         class FakeProc:
-            stdout = io.BytesIO(payload)
+            stdout: io.BytesIO = io.BytesIO(payload)
 
         backend._read_stream_loop(FakeProc(), 0, 0)
         self.assertEqual(backend.latest_seq(), 2)
@@ -1187,15 +1206,15 @@ class PlatformAdapterTests(unittest.TestCase):
         backend.stop()
         self.assertEqual(backend.latest_seq(), 0)
 
-    def test_linux_ppm_parser_handles_partial_reads(self):
+    def test_linux_ppm_parser_handles_partial_reads(self) -> None:
         class SlowStream:
-            def __init__(self, data):
+            def __init__(self, data: bytes) -> None:
                 self._buf = io.BytesIO(data)
 
-            def read(self, n=-1):
+            def read(self, n: int = -1) -> bytes:
                 return self._buf.read(min(n, 3) if n and n > 0 else 3)
 
-            def readline(self):
+            def readline(self) -> bytes:
                 return self._buf.readline()
 
         stream = SlowStream(b"P6\n# c\n2 1\n255\n" + bytes([1, 2, 3, 4, 5, 6]))
@@ -1204,7 +1223,7 @@ class PlatformAdapterTests(unittest.TestCase):
         assert frame is not None
         self.assertEqual(tuple(frame[0, 1]), (4, 5, 6))
 
-    def test_linux_clear_saved_selection_removes_token(self):
+    def test_linux_clear_saved_selection_removes_token(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             backend = LinuxCaptureBackend(Path(tmp))
             self.assertTrue(backend.clear_saved_selection())
@@ -1214,7 +1233,7 @@ class PlatformAdapterTests(unittest.TestCase):
             self.assertFalse(token.exists())
         self.assertFalse(LinuxCaptureBackend(None).clear_saved_selection())
 
-    def test_windows_grab_frame_reuses_recent_game_state_and_caches_dpi(self):
+    def test_windows_grab_frame_reuses_recent_game_state_and_caches_dpi(self) -> None:
         fake_u32 = MagicMock()
         fake_u32.FindWindowW.return_value = 4242
         fake_u32.IsWindowVisible.return_value = 1
@@ -1252,7 +1271,7 @@ class PlatformAdapterTests(unittest.TestCase):
             self.assertEqual(dpi_spy.call_count, 1)
             self.assertEqual(first.dpr, 1.25)
 
-            def fake_get_monitor_info(_hmon, info_ptr):
+            def fake_get_monitor_info(_hmon: int, info_ptr: object) -> int:
                 mon = info_ptr._obj
                 mon.rcMonitor.left = 1920
                 mon.rcMonitor.top = 0
@@ -1273,7 +1292,7 @@ class PlatformAdapterTests(unittest.TestCase):
         finally:
             backend.stop()
 
-    def test_wayland_overlay_show_and_hide_pump_nonblocking(self):
+    def test_wayland_overlay_show_and_hide_pump_nonblocking(self) -> None:
         from fishao_market.shop.platform.wayland_overlay import WaylandLayerShellOverlay
 
         overlay = WaylandLayerShellOverlay()
@@ -1295,7 +1314,7 @@ class PlatformAdapterTests(unittest.TestCase):
         overlay.hide()
         self.assertEqual(pumps, [0.0])
 
-    def test_wayland_overlay_hide_keeps_surface_alive(self):
+    def test_wayland_overlay_hide_keeps_surface_alive(self) -> None:
         from fishao_market.shop.platform.wayland_overlay import WaylandLayerShellOverlay
 
         overlay = WaylandLayerShellOverlay()
@@ -1340,7 +1359,7 @@ class PlatformAdapterTests(unittest.TestCase):
         self.assertFalse(overlay._hidden)
         self.assertEqual(overlay.last_surface_created_at, 0.0)
 
-    def test_wayland_overlay_created_at_set_once_and_reused_after_hide(self):
+    def test_wayland_overlay_created_at_set_once_and_reused_after_hide(self) -> None:
         from fishao_market.shop.platform.wayland_overlay import WaylandLayerShellOverlay
 
         overlay = WaylandLayerShellOverlay()
@@ -1348,7 +1367,7 @@ class PlatformAdapterTests(unittest.TestCase):
         overlay._available = True
         overlay._send = MagicMock()
 
-        def fake_pump(timeout=0.0):
+        def fake_pump(timeout: float = 0.0) -> list[object]:
             overlay._configured = True
             return []
 
@@ -1366,7 +1385,7 @@ class PlatformAdapterTests(unittest.TestCase):
         self.assertEqual(overlay.last_surface_created_at, 0.0)
         self.assertEqual(overlay._surface_id, 0)
 
-    def test_x11_monitor_for_point(self):
+    def test_x11_monitor_for_point(self) -> None:
         monitors = [
             {"left": 0, "top": 0, "width": 3840, "height": 1080},
             {"left": 0, "top": 0, "width": 1920, "height": 1080},
@@ -1376,7 +1395,7 @@ class PlatformAdapterTests(unittest.TestCase):
         self.assertIs(monitor_for_point(monitors, 2000, 600), monitors[2])
         self.assertIsNone(monitor_for_point(monitors, 9000, 9000))
 
-    def test_x11_active_window_name_controls_focus_pause(self):
+    def test_x11_active_window_name_controls_focus_pause(self) -> None:
         process = MagicMock()
         process.returncode = 0
         process.stdout = "FISHAO - Reborn\n"
@@ -1395,14 +1414,17 @@ class PlatformAdapterTests(unittest.TestCase):
 @unittest.skipUnless(HAS_QT, "PySide6 is not installed")
 class ShopHudQtTests(unittest.TestCase):
     @classmethod
-    def setUpClass(cls):
+    def setUpClass(cls) -> None:
         # Keep the QML warnings test independent of the host's native Qt style.
         from PySide6.QtQuickControls2 import QQuickStyle
 
         QQuickStyle.setStyle("Fusion")
         cls.app = QGuiApplication.instance() or QGuiApplication([])
+        from fishao_market.ui.app import register_qml_types
 
-    def test_two_stage_service_skips_ocr_when_closed_or_unchanged_and_debounces_close(self):
+        register_qml_types()
+
+    def test_two_stage_service_skips_ocr_when_closed_or_unchanged_and_debounces_close(self) -> None:
         shop_frame = _make_synthetic_shop_frame(1920, 1080)
         dark_frame = np.full((1080, 1920, 3), (20, 20, 20), dtype=np.uint8)
         geom = detect_shop_geometry(shop_frame)
@@ -1461,7 +1483,9 @@ class ShopHudQtTests(unittest.TestCase):
             svc.shutdown()
 
     @staticmethod
-    def _make_shop_fixture(width: int = 1920, height: int = 1080):
+    def _make_shop_fixture(
+        width: int = 1920, height: int = 1080
+    ) -> tuple[ImageArray, ShopGeometry, FakeOcrEngine, FishMatcher]:
         shop_frame = _make_synthetic_shop_frame(width, height)
         geom = detect_shop_geometry(shop_frame)
         assert geom is not None
@@ -1486,7 +1510,7 @@ class ShopHudQtTests(unittest.TestCase):
         ])
         return shop_frame, geom, ocr, FishMatcher(_sample_catalog())
 
-    def test_identical_frame_buffer_skips_all_detection_and_ocr(self):
+    def test_identical_frame_buffer_skips_all_detection_and_ocr(self) -> None:
         shop_frame, _geom, ocr, matcher = self._make_shop_fixture()
         dark_frame = np.full((1080, 1920, 3), (20, 20, 20), dtype=np.uint8)
         svc = ShopHudService(ocr_engine=ocr)
@@ -1525,7 +1549,7 @@ class ShopHudQtTests(unittest.TestCase):
         finally:
             svc.shutdown()
 
-    def test_closed_state_identical_pixel_copy_skips_detector(self):
+    def test_closed_state_identical_pixel_copy_skips_detector(self) -> None:
         dark_frame = np.full((1080, 1920, 3), (20, 20, 20), dtype=np.uint8)
         svc = ShopHudService(ocr_engine=FakeOcrEngine([]))
         matcher = FishMatcher(_sample_catalog())
@@ -1544,7 +1568,7 @@ class ShopHudQtTests(unittest.TestCase):
         finally:
             svc.shutdown()
 
-    def test_open_state_unchanged_and_right_side_hover_skip_segmentation_and_ocr(self):
+    def test_open_state_unchanged_and_right_side_hover_skip_segmentation_and_ocr(self) -> None:
         shop_frame, geom, ocr, matcher = self._make_shop_fixture()
         svc = ShopHudService(ocr_engine=ocr)
         try:
@@ -1583,7 +1607,7 @@ class ShopHudQtTests(unittest.TestCase):
         finally:
             svc.shutdown()
 
-    def test_close_debounce_completes_on_repeated_closed_frames(self):
+    def test_close_debounce_completes_on_repeated_closed_frames(self) -> None:
         dark_frame = np.full((1080, 1920, 3), (20, 20, 20), dtype=np.uint8)
         for copy_repeat in (False, True):
             shop_frame, _geom, ocr, matcher = self._make_shop_fixture()
@@ -1604,7 +1628,7 @@ class ShopHudQtTests(unittest.TestCase):
             finally:
                 svc.shutdown()
 
-    def test_origin_or_dpr_change_invalidates_skip_cache_and_updates_hud_rect(self):
+    def test_origin_or_dpr_change_invalidates_skip_cache_and_updates_hud_rect(self) -> None:
         shop_frame, geom, ocr, matcher = self._make_shop_fixture()
         svc = ShopHudService(ocr_engine=ocr)
         try:
@@ -1626,7 +1650,7 @@ class ShopHudQtTests(unittest.TestCase):
         finally:
             svc.shutdown()
 
-    def test_open_shop_survives_hud_self_capture(self):
+    def test_open_shop_survives_hud_self_capture(self) -> None:
         frame = _make_synthetic_shop_frame(1920, 1080)
         geom = detect_shop_geometry(frame)
         assert geom is not None
@@ -1673,7 +1697,7 @@ class ShopHudQtTests(unittest.TestCase):
         finally:
             svc.shutdown()
 
-    def test_error_backoff_keeps_polling_and_recovers(self):
+    def test_error_backoff_keeps_polling_and_recovers(self) -> None:
         svc = ShopHudService(ocr_engine=FakeOcrEngine([]))
         try:
             svc._enabled = True
@@ -1697,7 +1721,7 @@ class ShopHudQtTests(unittest.TestCase):
         finally:
             svc.shutdown()
 
-    def test_shortcut_starts_and_stops_capture(self):
+    def test_shortcut_starts_and_stops_capture(self) -> None:
         capture = MagicMock()
         capture.is_ready.return_value = True
         capture.game_state.return_value = GameWindowInfo(running=True, visible=True, focused=True)
@@ -1730,7 +1754,7 @@ class ShopHudQtTests(unittest.TestCase):
         finally:
             svc.shutdown()
 
-    def test_hotkey_registration_failure_keeps_hud_off(self):
+    def test_hotkey_registration_failure_keeps_hud_off(self) -> None:
         hotkey = FakeHotkeyBackend(ok=False, error="already registered")
         svc = ShopHudService(ocr_engine=FakeOcrEngine([]), hotkey_backend=hotkey)
         svc.set_language("cs", strings("cs"))
@@ -1743,7 +1767,7 @@ class ShopHudQtTests(unittest.TestCase):
         finally:
             svc.shutdown()
 
-    def test_async_hotkey_failure_disables_the_feature(self):
+    def test_async_hotkey_failure_disables_the_feature(self) -> None:
         hotkey = FakeHotkeyBackend()
         svc = ShopHudService(ocr_engine=FakeOcrEngine([]), hotkey_backend=hotkey)
         svc.set_language("cs", strings("cs"))
@@ -1758,7 +1782,7 @@ class ShopHudQtTests(unittest.TestCase):
         finally:
             svc.shutdown()
 
-    def test_game_exit_stops_capture_but_keeps_feature_ready(self):
+    def test_game_exit_stops_capture_but_keeps_feature_ready(self) -> None:
         capture = MagicMock()
         hotkey = FakeHotkeyBackend()
         svc = ShopHudService(
@@ -1780,7 +1804,7 @@ class ShopHudQtTests(unittest.TestCase):
         finally:
             svc.shutdown()
 
-    def test_focus_loss_pauses_without_hiding_the_armed_state(self):
+    def test_focus_loss_pauses_without_hiding_the_armed_state(self) -> None:
         capture = MagicMock()
         hotkey = FakeHotkeyBackend()
         svc = ShopHudService(
@@ -1802,7 +1826,7 @@ class ShopHudQtTests(unittest.TestCase):
         finally:
             svc.shutdown()
 
-    def test_unfocused_game_never_grabs_a_frame(self):
+    def test_unfocused_game_never_grabs_a_frame(self) -> None:
         capture = MagicMock()
         capture.game_state.return_value = GameWindowInfo(running=True, visible=True, focused=False)
         svc = ShopHudService(
@@ -1818,7 +1842,7 @@ class ShopHudQtTests(unittest.TestCase):
         finally:
             svc.shutdown()
 
-    def test_recropped_thumbnails_do_not_rebuild_the_qml_row_model(self):
+    def test_recropped_thumbnails_do_not_rebuild_the_qml_row_model(self) -> None:
         normal = {f.id: f for f in _sample_catalog()}
         svc = ShopHudService(ocr_engine=FakeOcrEngine([]))
         try:
@@ -1855,13 +1879,13 @@ class ShopHudQtTests(unittest.TestCase):
         finally:
             svc.shutdown()
 
-    def test_hud_rect_is_converted_from_physical_to_logical_pixels(self):
+    def test_hud_rect_is_converted_from_physical_to_logical_pixels(self) -> None:
         physical = Rect(200, 300, 400, 200)
         self.assertEqual(physical_to_logical(physical, 1.0), physical)
         self.assertEqual(physical_to_logical(physical, 1.5), Rect(133, 200, 267, 133))
         self.assertEqual(physical_to_logical(physical, 2.0), Rect(100, 150, 200, 100))
 
-    def test_physical_to_logical_mixed_dpi_multi_monitor_and_negative_coords(self):
+    def test_physical_to_logical_mixed_dpi_multi_monitor_and_negative_coords(self) -> None:
         # Primary 1920x1080 @ 100% + Secondary right 3840x2160 @ 200%
         self.assertEqual(
             physical_to_logical(
@@ -1928,7 +1952,7 @@ class ShopHudQtTests(unittest.TestCase):
             Rect(200, 300, 400, 200),
         )
 
-    def test_offscreen_renderer_and_qml_hud_load_without_warnings(self):
+    def test_offscreen_renderer_and_qml_hud_load_without_warnings(self) -> None:
         # Verify QPainter renderer produces crisp non-empty ARGB32 images (7-row and 3-row HUDs, including dpr=1.5).
         normal = {f.id: f for f in _sample_catalog()}
         dummy_row = DetectedRow(Rect(0, 0, 400, 50), b"", None)
@@ -1978,7 +2002,7 @@ class ShopHudQtTests(unittest.TestCase):
                 market.shutdown()
                 self.app.processEvents()
 
-    def test_qml_passes_hud_window_object_to_native_attach(self):
+    def test_qml_passes_hud_window_object_to_native_attach(self) -> None:
         # Regression: QML has no winId property, so passing hudWindow.winId was
         # undefined and the Windows anti-capture affinity was never applied.
         from PySide6.QtCore import Property, Slot
@@ -1986,9 +2010,9 @@ class ShopHudQtTests(unittest.TestCase):
         from PySide6.QtQml import QQmlComponent, QQmlEngine
 
         class FakeHud(QObject):
-            def __init__(self):
+            def __init__(self) -> None:
                 super().__init__()
-                self.windows = []
+                self.windows: list[QObject] = []
 
             enabled = Property(bool, lambda self: True, constant=True)
             shopOpen = Property(bool, lambda self: True, constant=True)
@@ -2005,11 +2029,11 @@ class ShopHudQtTests(unittest.TestCase):
             )
 
             @Slot(QObject)
-            def attachNativeWindow(self, window):
+            def attachNativeWindow(self, window: QObject) -> None:
                 self.windows.append(window)
 
         class FakeMarket(QObject):
-            def __init__(self):
+            def __init__(self) -> None:
                 super().__init__()
                 self._hud = FakeHud()
 
@@ -2046,7 +2070,7 @@ class ShopHudQtTests(unittest.TestCase):
 
 
     @staticmethod
-    def _make_overlay_rows():
+    def _make_overlay_rows() -> list[HudRow]:
         normal = {f.id: f for f in _sample_catalog()}
         dummy_row = DetectedRow(Rect(0, 0, 400, 50), b"", None)
         recognized = [
@@ -2059,7 +2083,7 @@ class ShopHudQtTests(unittest.TestCase):
         ]
         return build_hud_rows(recognized, normal, {}, "cs", row_count=7)
 
-    def test_overlay_renderer_styles_transparent_outside_badges(self):
+    def test_overlay_renderer_styles_transparent_outside_badges(self) -> None:
         rows = self._make_overlay_rows()
         self.assertEqual(len(rows), 7)
         self.assertEqual(rows[-1].fish_id, 0)  # placeholder keeps the 7-row rhythm
@@ -2069,7 +2093,7 @@ class ShopHudQtTests(unittest.TestCase):
             self.assertIn(row.overlay_tier, ("high", "mid", "low"))
         headers = {"fish": "Ryba", "min": "Min", "score": "Výhodnost", "max": "Max"}
 
-        def painted_points(img):
+        def painted_points(img: QImage) -> int:
             return sum(
                 1
                 for y in range(0, img.height(), 4)
@@ -2108,7 +2132,7 @@ class ShopHudQtTests(unittest.TestCase):
         self.assertEqual(panel.pixelColor(0, 0).alpha(), 255)
         self.assertGreater(painted_points(panel), 50)
 
-    def test_qml_hud_window_loads_all_styles_with_and_without_rows(self):
+    def test_qml_hud_window_loads_all_styles_with_and_without_rows(self) -> None:
         from PySide6.QtQml import QQmlComponent, QQmlEngine
 
         rows7 = [row.to_qml_dict() for row in self._make_overlay_rows()]
@@ -2157,7 +2181,7 @@ class ShopHudQtTests(unittest.TestCase):
                         self.app.processEvents()
 
 
-    def test_set_hud_style_updates_live_geometry_and_rejects_invalid(self):
+    def test_set_hud_style_updates_live_geometry_and_rejects_invalid(self) -> None:
         geom = detect_shop_geometry(_make_synthetic_shop_frame(1920, 1080))
         assert geom is not None
         svc = ShopHudService(ocr_engine=FakeOcrEngine([]))
@@ -2193,11 +2217,11 @@ class ShopHudQtTests(unittest.TestCase):
         finally:
             svc.shutdown()
 
-    def test_attach_native_window_applies_windows_click_through_and_exclusion(self):
+    def test_attach_native_window_applies_windows_click_through_and_exclusion(self) -> None:
         import sys
 
         class FakeWindow:
-            def winId(self):
+            def winId(self) -> int:
                 return 4242
 
         svc = ShopHudService(ocr_engine=FakeOcrEngine([]))
@@ -2220,19 +2244,19 @@ class ShopHudQtTests(unittest.TestCase):
         finally:
             svc.shutdown()
 
-    def test_push_detection_is_class_level_not_magicmock(self):
+    def test_push_detection_is_class_level_not_magicmock(self) -> None:
         self.assertFalse(ShopHudService._supports_push(MagicMock()))
         self.assertFalse(ShopHudService._supports_push(None))
 
         class PullCapture:
-            def grab_frame(self):
+            def grab_frame(self) -> CapturedFrame | None:
                 return None
 
         class PushCapture:
-            def set_frame_callback(self, callback):
+            def set_frame_callback(self, callback: Callable[[], None]) -> None:
                 pass
 
-            def latest_seq(self):
+            def latest_seq(self) -> int:
                 return 0
 
         class InstanceAttrCapture:
@@ -2246,35 +2270,39 @@ class ShopHudQtTests(unittest.TestCase):
         self.assertTrue(ShopHudService._supports_push(PushCapture()))
         self.assertFalse(ShopHudService._supports_push(instance_fake))
 
-    def test_frame_arrival_during_busy_tick_resubmits_immediately(self):
+    def test_frame_arrival_during_busy_tick_resubmits_immediately(self) -> None:
         shop_frame, _geom, ocr, matcher = self._make_shop_fixture()
         dark = np.full((1080, 1920, 3), (20, 20, 20), dtype=np.uint8)
 
         class FakePushCapture:
-            def __init__(self):
-                self.callback = None
-                self.callback_at_start = "unset"
+            def __init__(self) -> None:
+                self.callback: Callable[[], None] | None = None
+                self.callback_at_start: object = "unset"
                 self.seq = 0
 
-            def set_frame_callback(self, callback):
+            def set_frame_callback(self, callback: Callable[[], None]) -> None:
                 self.callback = callback
 
-            def latest_seq(self):
+            def latest_seq(self) -> int:
                 return self.seq
 
-            def start(self, on_ready=None, on_error=None):
+            def start(
+                self,
+                on_ready: Callable[[], None] | None = None,
+                on_error: Callable[[str], None] | None = None,
+            ) -> None:
                 self.callback_at_start = self.callback
 
-            def stop(self):
+            def stop(self) -> None:
                 pass
 
-            def is_ready(self):
+            def is_ready(self) -> bool:
                 return True
 
-            def game_state(self):
+            def game_state(self) -> GameWindowInfo:
                 return GameWindowInfo(running=True, visible=True, focused=True)
 
-            def grab_frame(self):
+            def grab_frame(self) -> CapturedFrame:
                 self.seq += 1
                 return CapturedFrame(dark, frame_seq=self.seq)
 
@@ -2316,7 +2344,7 @@ class ShopHudQtTests(unittest.TestCase):
             svc.shutdown()
             self.assertIsNone(capture.callback)
 
-    def test_adaptive_poll_rates_and_push_watchdog(self):
+    def test_adaptive_poll_rates_and_push_watchdog(self) -> None:
         shop_frame, geom, ocr, matcher = self._make_shop_fixture()
         svc = ShopHudService(ocr_engine=ocr, hotkey_backend=FakeHotkeyBackend())
         try:
@@ -2356,7 +2384,7 @@ class ShopHudQtTests(unittest.TestCase):
         finally:
             svc.shutdown()
 
-    def test_sequence_dedup_skips_and_preserves_close_debounce(self):
+    def test_sequence_dedup_skips_and_preserves_close_debounce(self) -> None:
         shop_frame, geom, ocr, matcher = self._make_shop_fixture()
         dark = np.full((1080, 1920, 3), (20, 20, 20), dtype=np.uint8)
         svc = ShopHudService(ocr_engine=ocr)
@@ -2381,7 +2409,7 @@ class ShopHudQtTests(unittest.TestCase):
         finally:
             svc.shutdown()
 
-    def test_clean_capture_watermark_ignores_stale_seq(self):
+    def test_clean_capture_watermark_ignores_stale_seq(self) -> None:
         shop_frame, geom, ocr, matcher = self._make_shop_fixture()
         svc = ShopHudService(ocr_engine=ocr)
         try:
@@ -2400,7 +2428,7 @@ class ShopHudQtTests(unittest.TestCase):
         finally:
             svc.shutdown()
 
-    def test_qml_clean_capture_suppresses_overlay_without_closing(self):
+    def test_qml_clean_capture_suppresses_overlay_without_closing(self) -> None:
         shop_frame, geom, ocr, matcher = self._make_shop_fixture()
         rows = segment_shop_rows(shop_frame, geom)
         rr0 = rows[0].row_rect
@@ -2448,7 +2476,7 @@ class ShopHudQtTests(unittest.TestCase):
         finally:
             svc.shutdown()
 
-    def test_thumbnails_skipped_for_overlay_and_restored_on_side_panel(self):
+    def test_thumbnails_skipped_for_overlay_and_restored_on_side_panel(self) -> None:
         shop_frame, geom, ocr, matcher = self._make_shop_fixture()
         rows = segment_shop_rows(shop_frame, geom)
         rr0 = rows[0].row_rect
@@ -2482,7 +2510,7 @@ class ShopHudQtTests(unittest.TestCase):
         finally:
             svc.shutdown()
 
-    def test_windows_topmost_heartbeat_on_unchanged_ticks(self):
+    def test_windows_topmost_heartbeat_on_unchanged_ticks(self) -> None:
         shop_frame, geom, ocr, matcher = self._make_shop_fixture()
         svc = ShopHudService(ocr_engine=ocr, hotkey_backend=FakeHotkeyBackend())
         try:
@@ -2492,7 +2520,7 @@ class ShopHudQtTests(unittest.TestCase):
             svc._last_topmost_at = 0.0
             calls = []
 
-            def fake_reassert():
+            def fake_reassert() -> None:
                 calls.append(1)
                 svc._last_topmost_at = time.monotonic()
 
@@ -2511,7 +2539,7 @@ class ShopHudQtTests(unittest.TestCase):
         finally:
             svc.shutdown()
 
-    def test_clean_capture_settle_retry_blocks_immediate_poll(self):
+    def test_clean_capture_settle_retry_blocks_immediate_poll(self) -> None:
         svc = ShopHudService(
             ocr_engine=FakeOcrEngine([]), hotkey_backend=FakeHotkeyBackend()
         )
@@ -2540,21 +2568,30 @@ class ShopHudQtTests(unittest.TestCase):
         finally:
             svc.shutdown()
 
-    def test_wayland_redundant_present_is_skipped(self):
+    def test_wayland_redundant_present_is_skipped(self) -> None:
         class FakeOverlay:
-            available = True
+            available: bool = True
 
-            def __init__(self):
+            def __init__(self) -> None:
                 self.shown = 0
 
-            def show_argb(self, raw, x, y, w, h, monitor_x=None, monitor_y=None):
+            def show_argb(
+                self,
+                raw: bytes,
+                x: int,
+                y: int,
+                w: int,
+                h: int,
+                monitor_x: int | None = None,
+                monitor_y: int | None = None,
+            ) -> bool:
                 self.shown += 1
                 return True
 
-            def hide(self):
+            def hide(self) -> None:
                 pass
 
-            def close(self):
+            def close(self) -> None:
                 pass
 
         overlay = FakeOverlay()
@@ -2569,7 +2606,7 @@ class ShopHudQtTests(unittest.TestCase):
         finally:
             svc.shutdown()
 
-    def test_hud_opacity_clamping_and_live_update(self):
+    def test_hud_opacity_clamping_and_live_update(self) -> None:
         svc = ShopHudService(ocr_engine=FakeOcrEngine([]), hotkey_backend=FakeHotkeyBackend())
         try:
             self.assertEqual(svc.hudOpacity, 100)
@@ -2588,7 +2625,7 @@ class ShopHudQtTests(unittest.TestCase):
         finally:
             svc.shutdown()
 
-    def test_renderer_opacity_reduces_alpha_and_clamps(self):
+    def test_renderer_opacity_reduces_alpha_and_clamps(self) -> None:
         from fishao_market.shop.analyzer import HudRow
 
         row = HudRow(16, "Barbel", 1, False, 28, 10, 54, False, "10 FB", "95 %", "54 FB", b"",
@@ -2608,12 +2645,12 @@ class ShopHudQtTests(unittest.TestCase):
                                         style="inline_pills", opacity=0.5)
         overlay_full = render_hud_image([row], 480, 120, headers,
                                         style="inline_pills", opacity=1.0)
-        def max_alpha(img):
+        def max_alpha(img: QImage) -> int:
             return max(img.pixelColor(x, y).alpha()
                        for y in range(0, img.height(), 3) for x in range(0, img.width(), 3))
         self.assertLess(max_alpha(overlay_half), max_alpha(overlay_full))
 
-    def test_overlay_tier_threshold_90_shiny_prefix_and_corner_badge_color(self):
+    def test_overlay_tier_threshold_90_shiny_prefix_and_corner_badge_color(self) -> None:
         from fishao_market.shop.analyzer import HudRow
         from fishao_market.shop.renderer import _format_overlay_pct, _tier_for_score
 
@@ -2657,11 +2694,17 @@ class ShopHudQtTests(unittest.TestCase):
         self.assertEqual(badge_color.name(), "#e89f28")
         self.assertNotEqual(badge_color.name(), "#e5b34c")
 
-    def test_overlay_redesign_pill_arrows_geometry_and_colors(self):
+    def test_overlay_redesign_pill_arrows_geometry_and_colors(self) -> None:
         from fishao_market.shop.analyzer import HudRow
         from fishao_market.shop.renderer import _format_pill_pct, _format_overlay_pct
 
-        def make(score, tier, shiny=False, live_price=39, rng="22–54"):
+        def make(
+            score: float,
+            tier: str,
+            shiny: bool = False,
+            live_price: int = 39,
+            rng: str = "22–54",
+        ) -> HudRow:
             return HudRow(16, "Barbel", 1, shiny, live_price, 22, 54, tier == "high" and False,
                           "22 FB", "x", "54 FB", b"", score_value=score,
                           compact_range_text=rng, overlay_tier=tier)
@@ -2708,13 +2751,19 @@ class ShopHudQtTests(unittest.TestCase):
         # than the digit glyphs; the mid pill has no triangle group.
         big = render_hud_image(rows, 960, 294, headers, style="inline_pills")
 
-        def _fg_groups(image, row_idx, fg_hex, width=960, row_h=98):
+        def _fg_groups(
+            image: QImage,
+            row_idx: int,
+            fg_hex: str,
+            width: int = 960,
+            row_h: int = 98,
+        ) -> list[tuple[int, int]]:
             ry = row_idx * row_h
             x0 = round(width * 0.507)
             x1 = round(width * 0.586)
             fr, fg_c, fb = (int(fg_hex[i:i + 2], 16) for i in (1, 3, 5))
 
-            def _is_fg(color):
+            def _is_fg(color: QColor) -> bool:
                 return (
                     color.alpha() > 200
                     and abs(color.red() - fr) + abs(color.green() - fg_c)
@@ -2811,7 +2860,7 @@ class ShopHudQtTests(unittest.TestCase):
             self.assertIn(token, qml)
         self.assertNotIn("0.492", qml)
 
-    def test_shop_hud_service_wires_row_ocr_cache(self):
+    def test_shop_hud_service_wires_row_ocr_cache(self) -> None:
         from fishao_market.shop.ocr import RowOcrCache
 
         svc = ShopHudService(ocr_engine=FakeOcrEngine([]), hotkey_backend=FakeHotkeyBackend())
@@ -2825,7 +2874,7 @@ class ShopHudQtTests(unittest.TestCase):
         finally:
             svc.shutdown()
 
-    def test_reset_capture_selection_and_diagnostics_text(self):
+    def test_reset_capture_selection_and_diagnostics_text(self) -> None:
         from fishao_market.shop.analyzer import HudRow
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -2859,7 +2908,7 @@ class ShopHudQtTests(unittest.TestCase):
             finally:
                 svc.shutdown()
 
-    def test_wayland_overlay_footprint_masking_then_clean_capture_repaints(self):
+    def test_wayland_overlay_footprint_masking_then_clean_capture_repaints(self) -> None:
         shop_frame, geom, ocr, matcher = self._make_shop_fixture()
         rows = segment_shop_rows(shop_frame, geom)
         rr = rows[0].row_rect
@@ -2873,20 +2922,29 @@ class ShopHudQtTests(unittest.TestCase):
         ocr._responses.append(list_boxes)  # clean re-OCR after the overlay hides
 
         class FakeWaylandOverlay:
-            available = True
+            available: bool = True
 
-            def __init__(self):
-                self.shown = []
+            def __init__(self) -> None:
+                self.shown: list[tuple[bytes, int, int, int, int]] = []
                 self.hide_calls = 0
 
-            def show_argb(self, raw, x, y, w, h, monitor_x=None, monitor_y=None):
+            def show_argb(
+                self,
+                raw: bytes,
+                x: int,
+                y: int,
+                w: int,
+                h: int,
+                monitor_x: int | None = None,
+                monitor_y: int | None = None,
+            ) -> bool:
                 self.shown.append((bytes(raw), x, y, w, h))
                 return True
 
-            def hide(self):
+            def hide(self) -> None:
                 self.hide_calls += 1
 
-            def close(self):
+            def close(self) -> None:
                 pass
 
         overlay = FakeWaylandOverlay()
@@ -2965,7 +3023,7 @@ class ShopHudQtTests(unittest.TestCase):
 
 
 class WaylandPortalAppIdTests(unittest.TestCase):
-    def test_ensure_portal_desktop_entry_creates_once_and_preserves_existing(self):
+    def test_ensure_portal_desktop_entry_creates_once_and_preserves_existing(self) -> None:
         from fishao_market.shop.platform.hotkey import ensure_portal_desktop_entry
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -2992,7 +3050,7 @@ class WaylandPortalAppIdTests(unittest.TestCase):
             self.assertEqual(reused, created)
             self.assertEqual(created.read_text(encoding="utf-8"), "[Desktop Entry]\nName=Custom\n")
 
-    def test_bound_shortcut_trigger_extraction(self):
+    def test_bound_shortcut_trigger_extraction(self) -> None:
         from fishao_market.shop.platform.hotkey import _bound_shortcut_trigger
 
         empty = {"shortcuts": ("a(sa{sv})", [])}
@@ -3009,7 +3067,7 @@ class WaylandPortalAppIdTests(unittest.TestCase):
         }
         self.assertEqual(_bound_shortcut_trigger(bound, "toggle-hud"), "Ctrl+Alt+H")
 
-    def test_wayland_hotkey_always_binds_shortcuts_and_delivers_activated(self):
+    def test_wayland_hotkey_always_binds_shortcuts_and_delivers_activated(self) -> None:
         import sys
         import types
         from unittest import mock
@@ -3021,40 +3079,42 @@ class WaylandPortalAppIdTests(unittest.TestCase):
         session_path = "/org/freedesktop/portal/desktop/session/1_1/s_test"
 
         class FakeHeader:
-            def __init__(self, msg_type, fields):
+            def __init__(self, msg_type: str, fields: dict[int, str]) -> None:
                 self.message_type = msg_type
                 self.fields = fields
 
         class FakeMsg:
-            def __init__(self, msg_type, fields, body):
+            def __init__(
+                self, msg_type: str, fields: dict[int, str], body: tuple[object, ...]
+            ) -> None:
                 self.header = FakeHeader(msg_type, fields)
                 self.body = body
 
         class FakeMessageType:
-            method_return = "method_return"
-            signal = "signal"
+            method_return: str = "method_return"
+            signal: str = "signal"
 
         class FakeMatchRule:
-            def __init__(self, **kwargs):
+            def __init__(self, **kwargs: object) -> None:
                 self.kwargs = kwargs
 
-            def serialise(self):
+            def serialise(self) -> str:
                 return ",".join(f"{k}={v}" for k, v in sorted(self.kwargs.items()))
 
         class FakeConn:
-            unique_name = ":1.1"
+            unique_name: str = ":1.1"
 
-            def __init__(self):
+            def __init__(self) -> None:
                 self.closed = False
                 self._delivered = False
 
-            def send_and_get_reply(self, msg):
+            def send_and_get_reply(self, msg: object) -> FakeMsg:
                 return FakeMsg(FakeMessageType.method_return, {}, ())
 
-            def send(self, msg):
+            def send(self, msg: object) -> None:
                 return None
 
-            def receive(self, timeout=0.5):
+            def receive(self, timeout: float = 0.5) -> FakeMsg:
                 if not self._delivered:
                     self._delivered = True
                     return FakeMsg(
@@ -3064,7 +3124,7 @@ class WaylandPortalAppIdTests(unittest.TestCase):
                     )
                 raise TimeoutError
 
-            def close(self):
+            def close(self) -> None:
                 self.closed = True
 
         fake_jeepney = types.ModuleType("jeepney")
@@ -3078,7 +3138,16 @@ class WaylandPortalAppIdTests(unittest.TestCase):
 
         backend = hotkey.WaylandHotkeyBackend()
 
-        def fake_portal_request(conn, portal, dbus_daemon, method, signature, body, token, timeout=90.0):
+        def fake_portal_request(
+            conn: object,
+            portal: object,
+            dbus_daemon: object,
+            method: str,
+            signature: str,
+            body: tuple[object, ...],
+            token: str,
+            timeout: float = 90.0,
+        ) -> tuple[int, dict[str, object]]:
             calls.append(method)
             if method == "CreateSession":
                 return 0, {"session_handle": ("s", session_path)}
@@ -3091,7 +3160,7 @@ class WaylandPortalAppIdTests(unittest.TestCase):
                 }
             raise AssertionError(f"Unexpected portal method: {method}")
 
-        def on_activated():
+        def on_activated() -> None:
             fired.append(True)
             backend._stop.set()
 
@@ -3116,7 +3185,7 @@ class WaylandPortalAppIdTests(unittest.TestCase):
 
 
 class ReviewRegressionTests(unittest.TestCase):
-    def test_clean_settle_max_deadline_prevents_60fps_starvation(self):
+    def test_clean_settle_max_deadline_prevents_60fps_starvation(self) -> None:
         import time
 
         from fishao_market.shop.service import ShopHudService
@@ -3136,7 +3205,7 @@ class ReviewRegressionTests(unittest.TestCase):
         finally:
             svc.shutdown()
 
-    def test_clean_watermark_timeout_recovers_overlay(self):
+    def test_clean_watermark_timeout_recovers_overlay(self) -> None:
         import time
 
         from fishao_market.shop.detector import Rect, ShopGeometry
@@ -3165,22 +3234,22 @@ class ReviewRegressionTests(unittest.TestCase):
         finally:
             svc.shutdown()
 
-    def test_clean_capture_watermark_hides_before_reading_latest_seq(self):
+    def test_clean_capture_watermark_hides_before_reading_latest_seq(self) -> None:
         from fishao_market.shop.service import ShopHudService, _TickOutcome
 
         order = []
 
         class FakeOverlay:
-            available = False
+            available: bool = False
 
-            def hide(self):
+            def hide(self) -> None:
                 order.append("hide")
 
-            def close(self):
+            def close(self) -> None:
                 pass
 
         class FakeCapture:
-            def latest_seq(self):
+            def latest_seq(self) -> int:
                 order.append("latest")
                 return 50
 
@@ -3208,30 +3277,39 @@ class ReviewRegressionTests(unittest.TestCase):
         finally:
             svc.shutdown()
 
-    def test_present_wayland_tracks_surface_creation_for_map_grace(self):
+    def test_present_wayland_tracks_surface_creation_for_map_grace(self) -> None:
         import time as _time
 
         from fishao_market.shop.service import ShopHudService
 
         class FakeOverlay:
-            available = True
+            available: bool = True
 
-            def __init__(self):
+            def __init__(self) -> None:
                 self.created = _time.monotonic()
                 self.shown = 0
 
             @property
-            def last_surface_created_at(self):
+            def last_surface_created_at(self) -> float:
                 return self.created
 
-            def show_argb(self, raw, x, y, w, h, monitor_x=None, monitor_y=None):
+            def show_argb(
+                self,
+                raw: bytes,
+                x: int,
+                y: int,
+                w: int,
+                h: int,
+                monitor_x: int | None = None,
+                monitor_y: int | None = None,
+            ) -> bool:
                 self.shown += 1
                 return True
 
-            def hide(self):
+            def hide(self) -> None:
                 pass
 
-            def close(self):
+            def close(self) -> None:
                 pass
 
         overlay = FakeOverlay()
@@ -3257,7 +3335,7 @@ class ReviewRegressionTests(unittest.TestCase):
         finally:
             svc.shutdown()
 
-    def test_x11_linux_backend_is_not_classified_as_push_streaming(self):
+    def test_x11_linux_backend_is_not_classified_as_push_streaming(self) -> None:
         from fishao_market.shop.platform.linux import LinuxCaptureBackend
         from fishao_market.shop.service import ShopHudService
 
@@ -3267,7 +3345,7 @@ class ReviewRegressionTests(unittest.TestCase):
         backend._use_x11 = True
         self.assertFalse(ShopHudService._supports_push(backend))
 
-    def test_windows_wda_monitor_fallback_keeps_overlay_marked_captured(self):
+    def test_windows_wda_monitor_fallback_keeps_overlay_marked_captured(self) -> None:
         from unittest import mock
 
         from fishao_market.shop.platform import windows as win_platform
@@ -3293,26 +3371,30 @@ class ReviewRegressionTests(unittest.TestCase):
         finally:
             svc.shutdown()
 
-    def test_reset_capture_selection_does_not_report_reset_when_clear_fails(self):
+    def test_reset_capture_selection_does_not_report_reset_when_clear_fails(self) -> None:
         from fishao_market.shop.service import ShopHudService
 
         class NoopCapture:
-            def start(self, on_ready=None, on_error=None):
+            def start(
+                self,
+                on_ready: Callable[[], None] | None = None,
+                on_error: Callable[[str], None] | None = None,
+            ) -> None:
                 pass
 
-            def stop(self):
+            def stop(self) -> None:
                 pass
 
-            def is_ready(self):
+            def is_ready(self) -> bool:
                 return False
 
-            def game_state(self):
+            def game_state(self) -> GameWindowInfo | None:
                 return None
 
-            def grab_frame(self):
+            def grab_frame(self) -> CapturedFrame | None:
                 return None
 
-            def clear_saved_selection(self):
+            def clear_saved_selection(self) -> bool:
                 return False
 
         svc = ShopHudService(capture_backend=NoopCapture(), hotkey_backend=FakeHotkeyBackend())
