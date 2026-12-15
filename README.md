@@ -6,8 +6,11 @@ Rozhraní je postavené na **PySide6 + Qt Quick (QML)**.
 
 ## Dokumentace
 
-Dokumentace pro vývojáře a přispěvatele je ve složce [`docs/`](docs/README.md):
-architektura, datový model a zdroje, UI, vývoj a pravidla pro přispívání.
+Dokumentace pro vývojáře, maintainery a další agenty je ve složce [`docs/`](docs/README.md):
+trvalá rozhodnutí a směr projektu, mapa kódu, architektura, datový model a
+zdroje, UI, vývoj a pravidla pro přispívání. Pro orientaci v souborech a
+funkcích začni v [mapě kódu](docs/code-map.md), důvody rozhodnutí najdeš v
+[dokumentu rozhodnutí](docs/decisions.md).
 
 ## Spuštění
 
@@ -107,14 +110,20 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   ceny (výchozí `3`) a násobek Monster Baitu (výchozí `2`). **Obnovit výchozí**
   vrátí konstanty aplikace a nechá dialog otevřený s vyplněnými hodnotami.
   Nastavení se ukládá i do JSON zálohy.
-- **Vlastní odhad → Spravovat výjimky…** umožní pro jednu rybu změnit jen
-  vybrané složky výpočtu: hvězdičky a základ, vzácnost v kategorii, nejnižší
-  level, návnady, horní násobek a násobek zářivé ceny. U každé položky lze
-  zvolit **Výchozí (aktuální hodnota)**, která se mění s Vlastním odhadem, nebo
-  pevnou hodnotu. Pevná hodnota se uloží i tehdy, když se právě rovná výchozí.
-  Vestavěná výjimka `#184 Flying Fish` vynechává příplatek za level lokace podle
-  pravidla z 3. 12. 2026; platí pro Výchozí i Vlastní odhad a uživatelská
-  výjimka ji může přepsat. Výjimky mění jen výpočet, ne katalog ani historii.
+- **Spravovat výjimky…** na hlavní stránce vedle **Vlastní odhad** umožní pro
+  jednu rybu změnit jen vybrané složky výpočtu: hvězdičky a základ, vzácnost
+  v kategorii, nejnižší level, návnady, horní násobek a násobek zářivé ceny.
+  U každé položky lze ponechat zděděnou hodnotu, nebo zadat pevnou hodnotu.
+  Hodnota, která se rovná zděděné, se nepovažuje za změnu a neukládá se.
+  Systémová pravidla jsou v `fishao_market/fish_exceptions.json` a používají
+  stejný JSON formát jako export uživatelských výjimek. Vestavěná výjimka
+  `#184 Flying Fish` vynechává příplatek za level lokace podle pravidla
+  z 3. 12. 2026; platí pro Výchozí i Vlastní odhad a uživatelská výjimka ji může
+  přepsat. Editor zobrazuje celkový stav **Systémová**, **Vlastní**, nebo
+  **Systémová · Vlastní**. Reset u jednotlivé veličiny vrátí její skutečnou
+  výchozí hodnotu (u Flying Fishe `60`) a potom se vypne; žádné přepínání mezi
+  `0` a `60`. Celkové tlačítko **Obnovit** odstraní uživatelskou úpravu a vrátí
+  systémovou hodnotu (`0`). Výjimky mění jen výpočet, ne katalog ani historii.
 - **Herní HUD (Fishmarket):** tlačítko **Herní HUD** v horní liště HUD připraví,
   ale obrazovku ještě nesnímá. Snímání spustíš a zastavíš globální zkratkou
   **`Ctrl+Alt+H`**: přijdeš k Johnovi, stiskneš zkratku a jakmile otevřeš obchod
@@ -197,11 +206,20 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   první synchronizace nebo změna verze wiki znamená čtyři požadavky, opakování
   při stejné verzi jen jeden (vstupní stránka). Uložená verze nikdy nevynechá
   zvolenou akci, jen se znovu nepřenáší její obsah.
-- **Data a zálohy → Exportovat zálohu** uloží celý katalog, odhady, jednotlivé denní
-  ceny i nastavení do JSON. **Obnovit ze zálohy** nahradí data až po potvrzení
-  a ověření zálohy. Databáze se jmenuje `fishao.sqlite3`; starší databázi
-  `quick.sqlite3` aplikace při prvním spuštění bezpečně převezme (přes SQLite
-  backup API) a původní soubor ponechá jako zálohu. Databáze z původní Tk verze
+- **Data a zálohy → Exportovat…** otevře volbu, co uložit. **Ceny a nastavení**
+  uloží celý katalog, odhady, jednotlivé denní ceny i nastavení do JSON.
+  **Výjimky odhadu** uloží jen uživatelské výjimky; systémová pravidla zůstávají
+  součástí aplikace. Stejný verzovaný JSON formát používá
+  `fishao_market/fish_exceptions.json`, takže soubor vytvořený správcem lze
+  použít jako systémová pravidla i importovat jako uživatelské výjimky.
+  **Importovat…** otevře volbu, co načíst. **Ceny a
+  nastavení** obnoví úplnou zálohu až po potvrzení a ověření. **Výjimky
+  odhadu** načtou samostatný soubor s výjimkami: nové výjimky přidají, neznámé
+  ryby přeskočí a u konfliktu se zeptají, zda přepsat stávající výjimky
+  importovanými, nebo je ponechat. Databáze se jmenuje
+  `fishao.sqlite3`; starší databázi `quick.sqlite3` aplikace při prvním spuštění
+  bezpečně převezme (přes SQLite backup API) a původní soubor ponechá jako
+  zálohu. Databáze z původní Tk verze
   (`market.sqlite3`) zůstává nedotčená a použije se jen tehdy, když ještě
   neexistuje žádná data této aplikace.
 
@@ -231,6 +249,10 @@ komprimované (gzip); limit 4 MB platí i po rozbalení.
 
 ## Vývoj
 
+Build se dělá vždy jen pro platformu, na které aplikaci používáš nebo vydáváš.
+Není nutné sestavovat Windows i Linux současně; linuxový build je určený pro
+linuxové uživatele.
+
 ```powershell
 py -3 -m unittest discover -s tests
 py -3 main.py --check
@@ -255,7 +277,9 @@ pod WSL lze nastavit `FISHAO_BUILD_VENV` na cestu k virtuálnímu prostředí na
 linuxovém disku.
 
 Podrobnější vývojářský průvodce, architektura, datový model a pravidla pro
-přispívání jsou v [`docs/`](docs/README.md).
+přispívání jsou v [`docs/`](docs/README.md). Rozhodnutí a směr projektu shrnuje
+[dokument rozhodnutí](docs/decisions.md), orientaci v souborech a funkcích dává
+[mapa kódu](docs/code-map.md).
 
 Zdrojové soubory rozhraní jsou v `fishao_market/ui/`; QML komponenty v
 `fishao_market/ui/qml/`. Testy rozhraní (`tests/test_ui.py`) běží bez displeje
