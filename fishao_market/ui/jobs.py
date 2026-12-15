@@ -32,6 +32,7 @@ class Result:
     factors: dict | None = None
     baits: dict | None = None
     exceptions: dict | None = None
+    exception_conflicts: tuple[int, ...] | None = None
 
     def note(self, key, **values):
         self.messages.append((key, values))
@@ -219,6 +220,26 @@ def run_job(path: Path, action: str, args: tuple) -> Result:
             store.export(Path(args[0]))
             result.note("export_done", name=Path(args[0]).name)
             return result
+        if action == "export_exceptions":
+            store.export_exceptions(Path(args[0]))
+            result.note("exception_export_done", name=Path(args[0]).name)
+            return result
+        if action == "import_exceptions":
+            path, overwrite = args
+            report = store.import_exceptions(Path(path), overwrite)
+            result.exception_conflicts = report.conflicts if not report.applied else None
+            if not report.applied:
+                result.note("exception_import_conflict", count=len(report.conflicts))
+                return result
+            result.exceptions = store.estimate_exceptions()
+            result.note(
+                "exception_import_done",
+                added=report.added,
+                replaced=report.replaced,
+                kept=report.kept,
+                unknown=report.unknown,
+            )
+            return refresh(store, result)
         if action == "restore":
             store.restore(Path(args[0]))
             result.note("restore_done")

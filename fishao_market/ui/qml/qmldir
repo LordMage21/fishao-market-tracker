@@ -1,4 +1,5 @@
 singleton Theme 1.0 Theme.qml
+StateBadge 1.0 StateBadge.qml
 ActionButton 1.0 ActionButton.qml
 VariantSwitch 1.0 VariantSwitch.qml
 RarityStars 1.0 RarityStars.qml
@@ -9,3 +10,5 @@ ShopHudWindow 1.0 ShopHudWindow.qml
 SettingsDialog 1.0 SettingsDialog.qml
 EditableStars 1.0 EditableStars.qml
 EstimateValueField 1.0 EstimateValueField.qml
+BaitPickerField 1.0 BaitPickerField.qml
+BaitPickerDialog 1.0 BaitPickerDialog.qml

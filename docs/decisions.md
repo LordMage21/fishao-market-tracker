@@ -1,0 +1,310 @@
+# Rozhodnutí projektu
+
+Tento dokument zachycuje trvalá rozhodnutí, která určují směr FISHAO Marketu.
+Není to changelog ani seznam všech implementačních detailů. Pokud nová změna
+některé rozhodnutí mění, uprav tento dokument společně s kódem a testy.
+
+Každé rozhodnutí má **kontext**, **rozhodnutí**, **důsledky** a odkazy do kódu.
+Symboly hledej v [mapě kódu](code-map.md); odkazy na soubory jsou záměrně bez
+čísel řádků.
+
+Rozhodnutí popisují cílový stav. Pokud se kód ještě rozchází, je to dluh, který
+se má dokončit, ne alternativní směr.
+
+## 1. Offline-first a síť jen na vyžádání
+
+**Kontext:** Aplikace má fungovat bez účtu, bez internetu a bez překvapení na
+pozadí.
+
+**Rozhodnutí:** Start, hledání, historie, odhady i zálohy fungují lokálně.
+Veřejné zdroje se čtou pouze po výslovné akci uživatele. Aplikace sama
+neaktualizuje ceny, neopakuje požadavky a nestahuje nic při startu.
+
+**Důsledky:** Data mohou být starší než zdroj; uživatel to vidí v UI. Každá
+síťová akce musí být ruční, viditelná a ideálně chráněná cooldownem.
+
+**Kód:** [ui/app.py](../fishao_market/ui/app.py) (`main`, `_check`),
+[ui/jobs.py](../fishao_market/ui/jobs.py) (`prepare`, `run_job`),
+[sources.py](../fishao_market/sources.py).
+
+## 2. Malý síťový rozpočet a žádné dotazy na jednotlivé ryby
+
+**Kontext:** Veřejné zdroje jsou cizí servery a aplikace je fanouškovský nástroj,
+ne scraper.
+
+**Rozhodnutí:** Wiki trh se stahuje jedním požadavkem, katalog z verzovaných
+assetů a Tracker po měsících. Nikdy se nedotazuje jednotlivá ryba. Při chybě se
+automaticky neopakuje; při `429` se další archivní požadavky v dané aktualizaci
+přeskočí. Odpověď je omezená na 4 MB i po rozbalení gzipu.
+
+**Důsledky:** Některé funkce musí počkat na dávkové načtení. Nový zdroj nebo
+parser musí respektovat stejný rozpočet a mít test počtu požadavků.
+
+**Kód:** [sources.py](../fishao_market/sources.py) (`fetch_market`,
+`fetch_estimates`, `fetch_tracker_history`, `fetch_catalog_details`),
+[ui/jobs.py](../fishao_market/ui/jobs.py) (`tracker`, `sync_catalog`).
+
+## 3. Data se při chybě nikdy nezničí
+
+**Kontext:** Uživatelská historie je cennější než pohodlí automatické opravy.
+
+**Rozhodnutí:** Chyba sítě, změna formátu nebo neplatný import nesmí změnit
+uložená data. Zápisy jsou transakční. Záloha se před obnovou nejdřív celá ověří
+a teprve potom nahradí tabulky. Neúplný wiki snímek se odmítne.
+
+**Důsledky:** Operace mohou selhat viditelně a nechat data beze změny. Nová
+operace musí být transakční a musí mít test, že po chybě zůstala původní data.
+
+**Kód:** [store.py](../fishao_market/store.py) (`StoreError`,
+`read_backup`, `validate_backup`, `Store._replace`),
+[sources.py](../fishao_market/sources.py) (`SourceError`, `MarketClosed`,
+`CatalogChanged`, `SourceHttpError`).
+
+## 4. Jeden lokální SQLite model a přenosná JSON záloha
+
+**Kontext:** Aplikace potřebuje rychlé lokální dotazy a současně přenositelná
+data mezi počítači i verzemi.
+
+**Rozhodnutí:** Kanonická data jsou v `fishao.sqlite3`. Uživatelská záloha je
+verzovaný JSON (`format: 2`), který obsahuje katalog, odhady, denní ceny i
+nastavení. Starší databáze se při startu bezpečně převezmou, původní soubory
+zůstávají jako záložní.
+
+**Důsledky:** Změna schématu nebo formátu zálohy vyžaduje migraci, zvýšení
+`FORMAT`, zachování načtení starších verzí, pokud je to možné, a test exportu
+i obnovy.
+
+**Kód:** [store.py](../fishao_market/store.py) (`SCHEMA`, `TABLES`,
+`Store._upgrade`, `Store.export`, `Store.restore`),
+[ui/app.py](../fishao_market/ui/app.py) (`_paths`),
+[ui/jobs.py](../fishao_market/ui/jobs.py) (`prepare`).
+
+## 5. Katalog je append-only a staré snímky musí zůstat validní
+
+**Kontext:** Wiki může přidávat ryby, ale staré denní snímky nesmí zpětně
+ztratit platnost.
+
+**Rozhodnutí:** Katalog se nikdy nemaže. Nové ryby dostanou `catalog_added` a
+do starších snímků se nepromítají. Pokud se dnes přidávají nové ryby a dnešní
+wiki snímek už existuje, aplikace se ho pokusí doplnit; když to selže, nové ryby
+začnou až dalším tržním dnem.
+
+**Důsledky:** Synchronizace nesmí „opravovat“ historii ani doplňovat ceny za
+dny, kdy ryba v katalogu ještě nebyla. Validace zálohy kontroluje úplnost
+každého wiki snímku.
+
+**Kód:** [store.py](../fishao_market/store.py) (`Store.add_catalog_fish`,
+`Store._advance_catalog_added`, `validate_backup`),
+[ui/jobs.py](../fishao_market/ui/jobs.py) (`sync_catalog`).
+
+## 6. Cenový model: výchozí odhad, vlastní odhad a vzácnost
+
+**Kontext:** Tracker je hlavní reference, ale aplikace musí umět spočítat odhad
+i bez něj a vysvětlit, odkud čísla jsou.
+
+**Rozhodnutí:** Výchozí odhad používá pevné konstanty aplikace. Vlastní odhad
+používá uživatelskou konfiguraci. Oba používají vzácnost, nejnižší level
+lokace, faktor vzácnosti v kategorii a návnady. Zářivá cena se při čtení
+odvozuje jako `round(3 × běžná cena)`, pokud pro daný den není přesný záznam;
+odhady používají `shiny_factor` (výchozí 3). Přesná data mají přednost a
+odvozené hodnoty se do databáze neukládají. Monster Bait má vlastní násobek.
+Přepočet historie na model vzácnosti je jednorázový a řídí se příznakem
+`rarity_prices_v1`.
+
+**Důsledky:** Změna konstanty nesmí přepsat historii. Odhad je pomůcka, ne
+předpověď ani garance herních hranic. Metadata zůstávají v přibalených JSON
+souborech a synchronizace je ukládá jako override mapy.
+
+**Kód:** [estimate.py](../fishao_market/estimate.py) (`DEFAULT_CONFIG`,
+`estimate`, `shiny_estimate`, `load_meta`, `load_factors`, `load_baits`),
+[store.py](../fishao_market/store.py) (`Store._apply_rarity_prices`,
+`Store.fish_meta`, `Store.fish_factors`, `Store.fish_baits`).
+
+## 7. Výjimky mění jen výpočet a mají tři vrstvy
+
+**Kontext:** Některé ryby se ve hře chovají jinak než standardní vzorec a
+uživatel může chtít konkrétní rybu doladit. Zároveň se nesmí plést „výchozí
+hodnota ryby“ se „systémovou úpravou“.
+
+**Rozhodnutí:** Platí tři vrstvy:
+
+1. **Default** – hodnota z katalogu a konfigurace (např. Flying Fish level 60).
+2. **Systémová výjimka** – pravidlo hry uložené v aplikaci, u Flying Fish
+   `level: 0`.
+3. **Uživatelská výjimka** – volitelná úprava, která má přednost před systémovou.
+
+Výjimky mění pouze výpočet, nikdy katalog ani historii. Reset u jednotlivého
+pole vrátí jeho skutečnou výchozí hodnotu (u Flying Fish `60`); potom se tlačítko
+vypne a nedochází k přepínání mezi systémovou a výchozí hodnotou. Celkové tlačítko
+**Obnovit** u výjimky odstraní uživatelskou vrstvu a vrátí systémovou hodnotu
+(`0`). Systémové pravidlo se tedy nemaže, jen se nad něj položí uživatelská
+vrstva. Export/import výjimek se týká jen uživatelských výjimek; systémová
+pravidla jsou součástí aplikace. Hodnota, která se rovná zděděné, se nepovažuje
+za změnu a neukládá se jako pevná.
+
+Ve správci výjimek, v nabídce ryb i v editoru se celkový stav zobrazuje jednotně:
+**Systémová**, **Vlastní**, nebo **Systémová · Vlastní**, když existují obě
+vrstvy. Po obnovení uživatelské vrstvy se výjimka vrátí na **Systémová**.
+Systémové pravidlo samo o sobě smazat nelze.
+
+Jednotlivá pole nemají vlastní stavové popisky ani souhrny s výchozími hodnotami.
+Pole obsahuje jen název, hodnotu a reset; stav výjimky nese celkový badge.
+Logika hodnot a souhrnu ve správci je v `EXCEPTION_FIELDS`.
+
+Návnady se v editoru nevybírají volným textem, ale z nabídky známých typů
+v samostatném modálním dialogu. Ukládají se nadále klíče, takže formát exportu
+a importu zůstává kompatibilní; neznámé klíče z importu se zachovají. Cenu
+zatím ovlivňuje pouze `monster`. Kombinace násobičů dalších návnad zůstává
+otevřená pro chvíli, kdy se do vlastního odhadu přidají jejich násobiče; do té
+doby se žádné pravidlo „nejvyšší/nejnižší násobek“ nezavádí.
+
+**Důsledky:** Přidání systémové výjimky znamená zapsat jen skutečně změněné
+hodnoty. Defaulty se nekopírují do uložené výjimky, protože je už zná katalog a
+konfigurace. Controller rozlišuje vrstvy `default`, `builtin` a `fixed` pro
+výpočet a reset; pole v QML zobrazují jen hodnotu a reset. Stav výjimky a
+souhrn ve správci se počítají na jednom místě v controlleru.
+
+**Kód:** [fish_exceptions.json](../fishao_market/fish_exceptions.json),
+[estimate.py](../fishao_market/estimate.py) (`load_builtin_exceptions`,
+`normalize_exception`, `effective_exception`),
+[ui/controller.py](../fishao_market/ui/controller.py) (`EXCEPTION_FIELDS`,
+`exceptionFor`, `exceptionPreview`, `saveEstimateException`,
+`deleteEstimateException`, `baitOptions`),
+[ui/qml/BaitPickerField.qml](../fishao_market/ui/qml/BaitPickerField.qml),
+[ui/qml/BaitPickerDialog.qml](../fishao_market/ui/qml/BaitPickerDialog.qml),
+[store.py](../fishao_market/store.py) (`Store.estimate_exceptions`,
+`Store.set_estimate_exception`),
+[ui/qml/main.qml](../fishao_market/ui/qml/main.qml),
+[ui/qml/EstimateValueField.qml](../fishao_market/ui/qml/EstimateValueField.qml),
+[ui/qml/StateBadge.qml](../fishao_market/ui/qml/StateBadge.qml).
+
+## 8. Samostatný export a import výjimek
+
+**Kontext:** Výjimky jsou uživatelská konfigurace, kterou chce uživatel přenést
+mezi instalacemi, aniž by musel obnovovat celou databázi.
+
+**Rozhodnutí:** Export i import mají jednu vstupní akci, která nabídne volbu
+mezi úplnou zálohou (ceny, katalog, nastavení) a samostatnými uživatelskými
+výjimkami. Výjimky mají malý verzovaný JSON s `format`, `kind` a mapou
+`exceptions`. Systémová pravidla se neexportují. Import nové výjimky přidá a
+existující výjimky ponechá; pokud dojde ke konfliktu u stejné ryby, zeptá se, zda
+konfliktní výjimky přepsat importovanými, nebo ponechat stávající. Neznámé ryby
+přeskočí a nahlásí; neplatný soubor odmítne ještě před zápisem. Popisky voleb
+jsou v dialozích nad tlačítky, aby bylo jasné, co které tlačítko dělá.
+
+**Důsledky:** Formát výjimek je nezávislý na formátu plné zálohy. Stejný
+verzovaný formát používá i přibalený `fish_exceptions.json`, takže soubor
+vytvořený správcem lze ověřit a použít jako systémová pravidla nebo importovat
+jako uživatelské výjimky. Import musí být transakční a nesmí změnit katalog ani
+historii. Export nesmí zahrnout systémová pravidla, protože ta patří k verzi
+aplikace.
+
+**Kód:** [store.py](../fishao_market/store.py) (`read_exception_export`,
+`Store.export_exceptions`, `Store.import_exceptions`),
+[ui/jobs.py](../fishao_market/ui/jobs.py) (`run_job`),
+[ui/controller.py](../fishao_market/ui/controller.py) (`fileAction`,
+`importExceptions`, `resolveExceptionImport`),
+[ui/qml/main.qml](../fishao_market/ui/qml/main.qml).
+
+## 9. UI je PySide6/QML a QML mluví jen s objektem `Market`
+
+**Kontext:** Je potřeba oddělit deklarativní rozhraní od datové a síťové logiky.
+
+**Rozhodnutí:** QML nikdy nevolá SQLite ani síť přímo. Vidí pouze kontextovou
+proměnnou `market`, tedy instanci `Market` z controlleru. `Market` drží stav,
+fronty úloh a cooldowny; `jobs.py` provádí disk a síť; `store.py` a `sources.py`
+jsou datová a síťová vrstva. Model tabulky je `Catalog`, data grafu `History`.
+
+**Důsledky:** Nová UI akce jde přes slot nebo property na `Market`. Nová datová
+operace patří do `Store`, nový síťový požadavek do `sources.py`. UI testy běží
+headless s `QT_QPA_PLATFORM=offscreen`.
+
+**Kód:** [ui/app.py](../fishao_market/ui/app.py) (`_engine`),
+[ui/controller.py](../fishao_market/ui/controller.py) (`Market`),
+[ui/jobs.py](../fishao_market/ui/jobs.py) (`run_job`),
+[ui/catalog.py](../fishao_market/ui/catalog.py) (`Catalog`),
+[ui/history.py](../fishao_market/ui/history.py) (`History`),
+[ui/qml/main.qml](../fishao_market/ui/qml/main.qml).
+
+## 10. Dvojjazyčné UI a barva není jediný nositel informace
+
+**Kontext:** Uživatelé jsou čeští i angličtí a někteří nerozlišují barvy.
+
+**Rozhodnutí:** Všechny viditelné texty mají českou i anglickou variantu a patří
+do `text.py` nebo `ui/strings.py`. Změny cen a směr pohybu nesou i šipku nebo
+znaménko, ne jen barvu. Přístupnost a testovatelnost zajišťují `objectName` a
+`Accessible.name`.
+
+**Důsledky:** Každá nová textová položka musí mít oba překlady. Nové ovládací
+prvky musí mít stabilní `objectName` pro headless testy.
+
+**Kód:** [text.py](../fishao_market/text.py),
+[ui/strings.py](../fishao_market/ui/strings.py),
+[ui/qml/CatalogPane.qml](../fishao_market/ui/qml/CatalogPane.qml),
+[ui/qml/DetailPane.qml](../fishao_market/ui/qml/DetailPane.qml).
+
+## 11. Herní HUD je pasivní a spouští se jen explicitně
+
+**Kontext:** HUD má pomáhat u Johna, ale nesmí zasahovat do hry ani běžet bez
+vědomí uživatele.
+
+**Rozhodnutí:** Snímání se spouští globální zkratkou, funguje pouze pasivně ze
+snímku okna a nikdy nečte paměť, neposílá vstupy do hry ani nepoužívá síť.
+Na Windows a X11 se při ztrátě fokusu pauzne; na Waylandu jsou známá omezení
+portálu a overlay. HUD je volitelná část, základní aplikace funguje bez něj.
+
+**Důsledky:** HUD vyžaduje platformní adaptéry a může se chovat odlišně podle
+prostředí. Změny musí respektovat, že aplikace nedostává ostatní klávesy, jen
+oznámení o registrované zkratce.
+
+**Kód:** [shop/service.py](../fishao_market/shop/service.py)
+(`ShopHudService`), [shop/analyzer.py](../fishao_market/shop/analyzer.py),
+[shop/detector.py](../fishao_market/shop/detector.py),
+[shop/ocr.py](../fishao_market/shop/ocr.py),
+[shop/renderer.py](../fishao_market/shop/renderer.py),
+[shop/platform/](../fishao_market/shop/platform),
+[ui/qml/ShopHudWindow.qml](../fishao_market/ui/qml/ShopHudWindow.qml).
+
+## 12. Dokumentace popisuje rozhodnutí a kontrakty, ne každý detail
+
+**Kontext:** Dokumentace snadno zastará, pokud opisuje každý pixel nebo každou
+implementační větev.
+
+**Rozhodnutí:** Trvalá rozhodnutí patří sem. Architektura, data a UI popisují
+kontrakty a hranice. Vývoj obsahuje příkazy a release postup. Uživatelské
+chování patří do README. Implementační detaily patří do kódu, docstringů a testů.
+Odkazy do kódu mají být na soubory a symboly, ne na pomíjivá čísla řádků.
+
+**Důsledky:** Při změně chování se aktualizuje jen relevantní vrstva dokumentace.
+Dokumentace nesmí opisovat kód do posledního detailu; musí ale vždy umožnit najít
+správné místo a pochopit důvod rozhodnutí.
+
+## 13. Pravidla a výjimky jsou data, ne kód
+
+**Kontext:** Hra se mění a aplikace má dlouhodobě odolat změnám bez velkých
+updatů. Správce chce umět vytvořit nebo importovat výjimku jako JSON a uživatel
+si má moci přizpůsobit odhad bez čekání na novou verzi aplikace.
+
+**Rozhodnutí:** Cenová pravidla a výjimky jsou datový formát. Systémová pravidla
+jsou v přibaleném `fish_exceptions.json` a načítají se při startu. Uživatelské
+výjimky se ukládají do databáze a importují/exportují jako stejný verzovaný JSON.
+Validace dokumentu je společná (`load_exception_document`, `load_exception_file`),
+takže soubor vytvořený správcem lze použít jako systémová pravidla i jako import
+uživatelských výjimek. Logika hodnot a souhrnu ve správci je v
+`EXCEPTION_FIELDS`; QML obsahuje jen konkrétní vstupy, ne ruční popisky
+změněných hodnot. Nová herní změna má být záznam v JSON, ne nová větev v Pythonu
+nebo QML.
+
+**Důsledky:** Systémové pravidlo se nikdy nekopíruje do uživatelské výjimky;
+uživatelský import ho jen překryje uživatelskou vrstvou. Změna schématu zvyšuje
+`format` a musí zachovat načtení starších souborů, pokud je to možné. Validace
+musí odmítnout neplatný soubor ještě před zápisem. Přibalený JSON musí být
+součástí balíčku a testů.
+
+**Kód:** [fishao_market/fish_exceptions.json](../fishao_market/fish_exceptions.json),
+[estimate.py](../fishao_market/estimate.py) (`EXCEPTIONS_PATH`,
+`load_exception_document`, `load_exception_file`, `load_builtin_exceptions`),
+[store.py](../fishao_market/store.py) (`read_exception_export`,
+`Store.export_exceptions`, `Store.import_exceptions`),
+[ui/controller.py](../fishao_market/ui/controller.py) (`EXCEPTION_FIELDS`,
+`exceptionFor`, `exceptionPreview`).

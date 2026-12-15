@@ -53,6 +53,7 @@ ApplicationWindow {
     readonly property int marketTrackerCooldown: ctrl ? ctrl.trackerCooldown : 0
     readonly property var marketExceptions: ctrl ? ctrl.estimateExceptions : []
     readonly property var marketExceptionOptions: ctrl ? ctrl.exceptionFishOptions : []
+    readonly property var marketBaitOptions: ctrl ? ctrl.baitOptions : []
     readonly property var marketCustomConfig: ctrl ? ctrl.customConfig : ({})
     readonly property var marketCustomDefaults: ctrl ? ctrl.customDefaults : ({})
     width: Screen.desktopAvailableWidth > 0 ? Math.min(1180, Math.max(640, Screen.desktopAvailableWidth - 16)) : 1180
@@ -95,8 +96,8 @@ ApplicationWindow {
     }
     function anyModalDialogOpen() {
         return settingsDialog.visible || manualDialog.visible || customDialog.visible
-            || exceptionsDialog.visible || exceptionEditor.visible || syncDialog.visible
-            || trackerDialog.visible || confirmRestore.visible
+            || exceptionsDialog.visible || exceptionEditor.visible || baitPicker.visible
+            || syncDialog.visible || trackerDialog.visible || confirmRestore.visible
     }
     function handleEscape() {
         if (window.anyModalDialogOpen())
@@ -131,6 +132,10 @@ ApplicationWindow {
             catalog.restoreAnchor(catalog.returnAnchor)
             catalog.returnAnchor = null
             catalog.focusList()
+        }
+        function onExceptionImportReady(count) {
+            exceptionImportConflictDialog.conflictCount = count
+            exceptionImportConflictDialog.open()
         }
     }
 
@@ -211,8 +216,13 @@ ApplicationWindow {
             Menu {
                 id: dataMenu
                 y: window.header.height
-                MenuItem { text: window.w.export; onTriggered: exportDialog.open() }
-                MenuItem { text: window.w.restore; onTriggered: restoreDialog.open() }
+                MenuItem { text: window.w.export; onTriggered: exportChoice.open() }
+                MenuItem {
+                    objectName: "importChoiceOpen"
+                    text: window.w.import_data
+                    enabled: window.marketReady && !window.marketBusy
+                    onTriggered: importChoice.open()
+                }
                 MenuSeparator {}
                 MenuItem { text: window.w.tracker_csv; onTriggered: csvDialog.open() }
                 MenuItem {
@@ -296,7 +306,7 @@ ApplicationWindow {
                 onActivated: index => {
                     if (index === 0)
                         return
-                    market.setLanguage(window.marketLanguage === "en" ? "cs" : "en")
+                    window.ctrl.setLanguage(window.marketLanguage === "en" ? "cs" : "en")
                 }
             }
         }
@@ -315,6 +325,7 @@ ApplicationWindow {
                 visible: window.marketDetailId < 0
                 market: window.ctrl
                 onCustomEstimateRequested: customDialog.open()
+                onExceptionsRequested: exceptionsDialog.open()
             }
             // The fish detail is a page in this window, not a separate popup.
             DetailPane {
@@ -367,7 +378,22 @@ ApplicationWindow {
         fileMode: FileDialog.SaveFile
         defaultSuffix: ".json"
         nameFilters: [window.w.backups + " (*.json)"]
-        onAccepted: market.fileAction("export", selectedFile)
+        onAccepted: window.ctrl.fileAction("export", selectedFile)
+    }
+    FileDialog {
+        id: exceptionsExportDialog
+        objectName: "exceptionsExportDialog"
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: ".json"
+        nameFilters: [window.w.exception_backup + " (*.json)"]
+        onAccepted: window.ctrl.fileAction("export_exceptions", selectedFile)
+    }
+    FileDialog {
+        id: exceptionsImportDialog
+        objectName: "exceptionsImportDialog"
+        fileMode: FileDialog.OpenFile
+        nameFilters: [window.w.exception_backup + " (*.json)"]
+        onAccepted: window.ctrl.importExceptions(selectedFile)
     }
     FileDialog {
         id: restoreDialog
@@ -380,7 +406,133 @@ ApplicationWindow {
         id: csvDialog
         fileMode: FileDialog.OpenFile
         nameFilters: [window.w.tracker_csv_type + " (*.csv)"]
-        onAccepted: market.fileAction("csv", selectedFile)
+        onAccepted: window.ctrl.fileAction("csv", selectedFile)
+    }
+
+    Dialog {
+        id: exportChoice
+        objectName: "exportChoice"
+        title: window.w.export_choice_title
+        modal: true
+        width: 460
+        anchors.centerIn: Overlay.overlay
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 10
+            Label {
+                Layout.fillWidth: true
+                text: window.w.export_choice_note
+                color: Theme.muted
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+            Label {
+                objectName: "exportPricesNote"
+                Layout.fillWidth: true
+                text: window.w.export_choice_prices_note
+                color: Theme.muted
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+            ActionButton {
+                objectName: "exportPricesChoice"
+                Layout.fillWidth: true
+                text: window.w.export_choice_prices
+                primary: true
+                onClicked: {
+                    exportChoice.close()
+                    exportDialog.open()
+                }
+            }
+            Label {
+                objectName: "exportExceptionsNote"
+                Layout.fillWidth: true
+                text: window.w.export_choice_exceptions_note
+                color: Theme.muted
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+            ActionButton {
+                objectName: "exportExceptionsChoice"
+                Layout.fillWidth: true
+                text: window.w.export_choice_exceptions
+                onClicked: {
+                    exportChoice.close()
+                    exceptionsExportDialog.open()
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                ActionButton {
+                    text: window.w.cancel
+                    onClicked: exportChoice.close()
+                }
+            }
+        }
+    }
+
+    Dialog {
+        id: importChoice
+        objectName: "importChoice"
+        title: window.w.import_choice_title
+        modal: true
+        width: 460
+        anchors.centerIn: Overlay.overlay
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 10
+            Label {
+                Layout.fillWidth: true
+                text: window.w.import_choice_note
+                color: Theme.muted
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+            Label {
+                objectName: "importPricesNote"
+                Layout.fillWidth: true
+                text: window.w.import_choice_prices_note
+                color: Theme.muted
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+            ActionButton {
+                objectName: "importPricesChoice"
+                Layout.fillWidth: true
+                text: window.w.import_choice_prices
+                primary: true
+                onClicked: {
+                    importChoice.close()
+                    restoreDialog.open()
+                }
+            }
+            Label {
+                objectName: "importExceptionsNote"
+                Layout.fillWidth: true
+                text: window.w.import_choice_exceptions_note
+                color: Theme.muted
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+            ActionButton {
+                objectName: "importExceptionsChoice"
+                Layout.fillWidth: true
+                text: window.w.import_choice_exceptions
+                onClicked: {
+                    importChoice.close()
+                    exceptionsImportDialog.open()
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                ActionButton {
+                    text: window.w.cancel
+                    onClicked: importChoice.close()
+                }
+            }
+        }
     }
 
     Dialog {
@@ -390,8 +542,55 @@ ApplicationWindow {
         width: 400
         anchors.centerIn: Overlay.overlay
         standardButtons: Dialog.Yes | Dialog.No
-        onAccepted: market.fileAction("restore", restoreDialog.chosen)
+        onAccepted: window.ctrl.fileAction("restore", restoreDialog.chosen)
         Label { text: window.w.restore_confirm; wrapMode: Text.Wrap; width: 360 }
+    }
+
+    Dialog {
+        id: exceptionImportConflictDialog
+        objectName: "exceptionImportConflictDialog"
+        title: window.w.exception_import_conflict_title
+        modal: true
+        width: 500
+        anchors.centerIn: Overlay.overlay
+        property int conflictCount: 0
+        onClosed: window.ctrl.cancelExceptionImport()
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 12
+            Label {
+                Layout.fillWidth: true
+                text: window.w.exception_import_conflict_text.replace(
+                    "{count}", exceptionImportConflictDialog.conflictCount)
+                wrapMode: Text.Wrap
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                ActionButton {
+                    objectName: "exceptionImportOverwrite"
+                    text: window.w.exception_import_overwrite
+                    primary: true
+                    onClicked: {
+                        window.ctrl.resolveExceptionImport(true)
+                        exceptionImportConflictDialog.close()
+                    }
+                }
+                ActionButton {
+                    objectName: "exceptionImportKeep"
+                    text: window.w.exception_import_keep
+                    onClicked: {
+                        window.ctrl.resolveExceptionImport(false)
+                        exceptionImportConflictDialog.close()
+                    }
+                }
+                Item { Layout.fillWidth: true }
+                ActionButton {
+                    text: window.w.cancel
+                    onClicked: exceptionImportConflictDialog.close()
+                }
+            }
+        }
     }
 
     Dialog {
@@ -401,7 +600,7 @@ ApplicationWindow {
         width: 400
         anchors.centerIn: Overlay.overlay
         onOpened: {
-            dayField.text = market.tradeDay()
+            dayField.text = window.ctrl.tradeDay()
             priceField.text = ""
             replaceBox.checked = false
             priceField.forceActiveFocus()
@@ -427,7 +626,7 @@ ApplicationWindow {
                 Item { Layout.fillWidth: true }
                 ActionButton {
                     text: window.w.save; primary: true
-                    onClicked: { market.manual(dayField.text, priceField.text, replaceBox.checked); manualDialog.close() }
+                    onClicked: { window.ctrl.manual(dayField.text, priceField.text, replaceBox.checked); manualDialog.close() }
                 }
                 ActionButton {
                     text: window.w.cancel
@@ -544,15 +743,10 @@ ApplicationWindow {
                     objectName: "customReset"
                     text: window.w.reset_default
                     onClicked: {
-                        market.resetCustomEstimate()
+                        window.ctrl.resetCustomEstimate()
                         customDialog.load(window.marketCustomDefaults)
                         resetNote.visible = true
                     }
-                }
-                ActionButton {
-                    objectName: "exceptionsManage"
-                    text: window.w.exception_manage
-                    onClicked: exceptionsDialog.open()
                 }
                 Item { Layout.fillWidth: true }
                 ActionButton {
@@ -562,7 +756,7 @@ ApplicationWindow {
                 ActionButton {
                     text: window.w.save; primary: true
                     onClicked: {
-                        if (market.saveCustomEstimate(
+                        if (window.ctrl.saveCustomEstimate(
                                 customDialog.number(factorField),
                                 customDialog.number(base1Field),
                                 customDialog.number(base2Field),
@@ -647,21 +841,18 @@ ApplicationWindow {
                                 wrapMode: Text.Wrap
                             }
                         }
-                        Label {
-                            text: modelData.custom ? window.w.exception_custom
-                                  : modelData.builtin ? window.w.exception_system : ""
-                            color: modelData.custom ? Theme.blue : Theme.violet
-                            font.pixelSize: 11
-                            font.weight: Font.DemiBold
-                        }
-                        ActionButton {
-                            text: window.w.exception_edit
-                            onClicked: exceptionEditor.openFor(modelData.fishId)
+                        StateBadge {
+                            state: modelData.state
+                            words: window.w
                         }
                         ActionButton {
                             text: modelData.builtin ? window.w.exception_reset : window.w.exception_delete
                             visible: modelData.custom
-                            onClicked: market.deleteEstimateException(modelData.fishId)
+                            onClicked: window.ctrl.deleteEstimateException(modelData.fishId)
+                        }
+                        ActionButton {
+                            text: window.w.exception_edit
+                            onClicked: exceptionEditor.openFor(modelData.fishId)
                         }
                     }
                 }
@@ -701,6 +892,11 @@ ApplicationWindow {
         property string selectedLabel: ""
         property int ratingValue: 0
         property bool ratingInherited: true
+        readonly property bool ratingCanReset: info.ratingDefault !== undefined
+            && ratingValue !== info.ratingDefault
+        readonly property string ratingResetLabel: info.ratingDefault !== undefined
+            ? words.exception_default.replace("{value}", fmt(info.ratingDefault) + "\u2605")
+            : ""
 
         function number(field) {
             return Number(field.text.replace(",", "."))
@@ -711,9 +907,6 @@ ApplicationWindow {
         function norm(text) {
             return text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
         }
-        function defaultText(value, suffix) {
-            return words.exception_default.replace("{value}", value + (suffix || ""))
-        }
         function draft() {
             var d = {}
             d.description = exDescriptionField.text
@@ -721,40 +914,48 @@ ApplicationWindow {
             if (!exBaseField.inherited) d.base = exBaseField.number()
             if (!exFactorField.inherited) d.factor = exFactorField.number()
             if (!exLevelField.inherited) d.level = parseInt(exLevelField.text())
-            if (!exBaitsField.inherited) d.baits = exBaitsField.text()
+            if (!exBaitsField.inherited) d.baits = exBaitsField.keys()
             if (!exRangeField.inherited) d.range = exRangeField.number()
             if (!exShinyField.inherited) d.shiny = exShinyField.number()
             return d
         }
         function changed() {
             if (loading || fishId < 0) return
-            var preview = market.exceptionPreview(fishId, draft())
+            var preview = window.ctrl.exceptionPreview(fishId, draft())
             if (!preview.after) {
+                exPreviewDefaultRegular.text = ""
+                exPreviewDefaultShiny.text = ""
                 exPreviewBeforeRegular.text = ""
                 exPreviewBeforeShiny.text = ""
                 exPreviewAfterRegular.text = ""
                 exPreviewAfterShiny.text = ""
+                exBadge.state = ""
                 return
             }
+            exPreviewDefaultRegular.text = words.regular + ": " + preview.default
+            exPreviewDefaultShiny.text = words.shiny + ": " + preview.shinyDefault
             exPreviewBeforeRegular.text = words.regular + ": " + preview.before
             exPreviewBeforeShiny.text = words.shiny + ": " + preview.shinyBefore
             exPreviewAfterRegular.text = words.regular + ": " + preview.after
             exPreviewAfterShiny.text = words.shiny + ": " + preview.shinyAfter
+            exBadge.state = preview.state
         }
         function setBaseDefault() {
-            var base = window.marketCustomConfig.base[ratingValue - 1]
-            exBaseField.setDefault(fmt(base), defaultText(fmt(base)))
+            var defaultBase = fmt(window.marketCustomConfig.base[ratingValue - 1])
+            var resetBase = info.baseResetMode === "builtin" ? fmt(info.baseReset) : defaultBase
+            exBaseField.setDefault(resetBase, defaultBase)
         }
         function chooseRating(value) {
             ratingValue = value
-            ratingInherited = false
+            ratingInherited = value === info.ratingReset
             setBaseDefault()
-            exBaseField.resetToDefault()
+            exBaseField.resetToInherited()
             changed()
         }
         function resetRating() {
-            ratingInherited = true
             ratingValue = info.ratingDefault
+            ratingInherited = !(info.ratingResetMode === "builtin"
+                                && info.ratingDefault !== info.ratingReset)
             setBaseDefault()
             changed()
         }
@@ -771,9 +972,10 @@ ApplicationWindow {
                 exForm.visible = false
                 exBuiltinNote.text = ""
                 exBuiltinNote.visible = false
-                exBadge.text = ""
-                exBadge.visible = false
                 exDeleteUser.visible = false
+                exBadge.state = ""
+                exPreviewDefaultRegular.text = ""
+                exPreviewDefaultShiny.text = ""
                 exPreviewBeforeRegular.text = ""
                 exPreviewBeforeShiny.text = ""
                 exPreviewAfterRegular.text = ""
@@ -781,32 +983,29 @@ ApplicationWindow {
                 loading = false
                 return
             }
-            info = market.exceptionFor(id)
+            info = window.ctrl.exceptionFor(id)
             exForm.visible = true
             selectedLabel = info.name + "  #" + id
             exFishField.text = selectedLabel
-            ratingInherited = info.ratingMode === "default"
-            ratingValue = ratingInherited ? info.ratingDefault : info.rating
-            exBaseField.setState(info.baseMode === "default", fmt(info.base),
-                                 defaultText(fmt(info.baseDefault)))
-            exFactorField.setState(info.factorMode === "default", fmt(info.factor),
-                                   defaultText(fmt(info.factorDefault), "\u00d7"))
-            exLevelField.setState(info.levelMode === "default", fmt(info.level),
-                                  defaultText(fmt(info.levelDefault)))
-            exBaitsField.setState(info.baitsMode === "default", info.baits,
-                                  defaultText(info.baitsDefault.length ? info.baitsDefault : words.exception_none))
-            exRangeField.setState(info.rangeMode === "default", fmt(info.range),
-                                  defaultText(fmt(info.rangeDefault), "\u00d7"))
-            exShinyField.setState(info.shinyMode === "default", fmt(info.shiny),
-                                  defaultText(fmt(info.shinyDefault), "\u00d7"))
+            ratingInherited = info.ratingMode !== "fixed"
+            ratingValue = info.rating
+            exBaseField.setState(
+                info.baseMode !== "fixed", fmt(info.base), fmt(info.baseReset), fmt(info.baseDefault))
+            exFactorField.setState(
+                info.factorMode !== "fixed", fmt(info.factor), fmt(info.factorReset), fmt(info.factorDefault))
+            exLevelField.setState(
+                info.levelMode !== "fixed", fmt(info.level), fmt(info.levelReset), fmt(info.levelDefault))
+            exBaitsField.setState(
+                info.baitsMode !== "fixed", info.baits, info.baitsReset, info.baitsDefault)
+            exRangeField.setState(
+                info.rangeMode !== "fixed", fmt(info.range), fmt(info.rangeReset), fmt(info.rangeDefault))
+            exShinyField.setState(
+                info.shinyMode !== "fixed", fmt(info.shiny), fmt(info.shinyReset), fmt(info.shinyDefault))
             exDescriptionField.text = info.description
             exBuiltinNote.text = info.builtinDescription
             exBuiltinNote.visible = info.builtinDescription.length > 0
             exDeleteUser.visible = info.hasUser
             exDeleteUser.text = info.builtin ? words.exception_reset : words.exception_delete
-            exBadge.text = info.hasUser ? words.exception_custom
-                        : info.builtin ? words.exception_system : ""
-            exBadge.visible = exBadge.text.length > 0
             loading = false
             changed()
         }
@@ -827,6 +1026,9 @@ ApplicationWindow {
         }
         onOpened: {
             if (fishId < 0) beginChange()
+        }
+        onClosed: {
+            if (baitPicker.visible) baitPicker.close()
         }
         ColumnLayout {
             anchors.fill: parent
@@ -861,12 +1063,10 @@ ApplicationWindow {
                         onTapped: exceptionEditor.beginChange()
                     }
                 }
-                Label {
+                StateBadge {
                     id: exBadge
-                    visible: false
-                    color: Theme.violet
-                    font.pixelSize: 12
-                    font.weight: Font.DemiBold
+                    objectName: "exceptionBadge"
+                    words: window.w
                 }
             }
             Popup {
@@ -912,12 +1112,9 @@ ApplicationWindow {
                                 font.pixelSize: 14
                                 elide: Text.ElideRight
                             }
-                            Label {
-                                text: modelData.builtin ? window.w.exception_system
-                                      : modelData.custom ? window.w.exception_custom : ""
-                                color: modelData.builtin ? Theme.violet : Theme.blue
-                                font.pixelSize: 11
-                                font.weight: Font.DemiBold
+                            StateBadge {
+                                state: modelData.state
+                                words: window.w
                             }
                         }
                         MouseArea {
@@ -949,8 +1146,12 @@ ApplicationWindow {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 14
+                    // Fixed widths keep the asymmetric editor layout stable when values grow.
                     ColumnLayout {
-                        Layout.fillWidth: true
+                        Layout.fillWidth: false
+                        Layout.minimumWidth: 196
+                        Layout.maximumWidth: 196
+                        Layout.preferredWidth: 196
                         spacing: 4
                         Label { text: window.w.exception_rating; color: Theme.muted; font.pixelSize: 13 }
                         RowLayout {
@@ -968,10 +1169,9 @@ ApplicationWindow {
                                 implicitHeight: 32
                                 text: "\u21BA"
                                 font.pixelSize: 16
-                                enabled: !exceptionEditor.ratingInherited
+                                enabled: exceptionEditor.ratingCanReset
                                 ToolTip.visible: hovered
-                                ToolTip.text: exceptionEditor.defaultText(
-                                    exceptionEditor.fmt(exceptionEditor.info.ratingDefault), "\u2605")
+                                ToolTip.text: exceptionEditor.ratingResetLabel
                                 onClicked: exceptionEditor.resetRating()
                                 background: Rectangle {
                                     radius: width / 2
@@ -984,13 +1184,17 @@ ApplicationWindow {
                         }
                     }
                     ColumnLayout {
-                        Layout.fillWidth: true
+                        Layout.fillWidth: false
+                        Layout.minimumWidth: 618
+                        Layout.maximumWidth: 618
+                        Layout.preferredWidth: 618
                         spacing: 4
                         Label { text: window.w.exception_base_field; color: Theme.muted; font.pixelSize: 13 }
                         EstimateValueField {
                             id: exBaseField
                             Layout.fillWidth: true
                             objectName: "exceptionBase"
+                            words: window.w
                             onChanged: exceptionEditor.changed()
                         }
                     }
@@ -1008,36 +1212,51 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     spacing: 14
                     ColumnLayout {
-                        Layout.fillWidth: true
+                        Layout.fillWidth: false
+                        Layout.minimumWidth: 268
+                        Layout.maximumWidth: 268
+                        Layout.preferredWidth: 268
                         spacing: 4
                         Label { text: window.w.exception_factor; color: Theme.muted; font.pixelSize: 13 }
                         EstimateValueField {
                             id: exFactorField
                             Layout.fillWidth: true
                             objectName: "exceptionFactor"
+                            words: window.w
+                            suffix: "\u00d7"
                             onChanged: exceptionEditor.changed()
                         }
                     }
                     ColumnLayout {
-                        Layout.fillWidth: true
+                        Layout.fillWidth: false
+                        Layout.minimumWidth: 281
+                        Layout.maximumWidth: 281
+                        Layout.preferredWidth: 281
                         spacing: 4
                         Label { text: window.w.exception_level_field; color: Theme.muted; font.pixelSize: 13 }
                         EstimateValueField {
                             id: exLevelField
                             Layout.fillWidth: true
                             objectName: "exceptionLevel"
+                            words: window.w
                             onChanged: exceptionEditor.changed()
                         }
                     }
                     ColumnLayout {
-                        Layout.fillWidth: true
+                        Layout.fillWidth: false
+                        Layout.minimumWidth: 251
+                        Layout.maximumWidth: 251
+                        Layout.preferredWidth: 251
                         spacing: 4
                         Label { text: window.w.exception_baits; color: Theme.muted; font.pixelSize: 13 }
-                        EstimateValueField {
+                        BaitPickerField {
                             id: exBaitsField
                             Layout.fillWidth: true
                             objectName: "exceptionBaits"
+                            words: window.w
+                            options: window.marketBaitOptions
                             onChanged: exceptionEditor.changed()
+                            onPickerRequested: baitPicker.openFor(exBaitsField.keys())
                         }
                     }
                 }
@@ -1045,24 +1264,34 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     spacing: 14
                     ColumnLayout {
-                        Layout.fillWidth: true
+                        Layout.fillWidth: false
+                        Layout.minimumWidth: 427
+                        Layout.maximumWidth: 427
+                        Layout.preferredWidth: 427
                         spacing: 4
                         Label { text: window.w.exception_range_field; color: Theme.muted; font.pixelSize: 13 }
                         EstimateValueField {
                             id: exRangeField
                             Layout.fillWidth: true
                             objectName: "exceptionRange"
+                            words: window.w
+                            suffix: "\u00d7"
                             onChanged: exceptionEditor.changed()
                         }
                     }
                     ColumnLayout {
-                        Layout.fillWidth: true
+                        Layout.fillWidth: false
+                        Layout.minimumWidth: 387
+                        Layout.maximumWidth: 387
+                        Layout.preferredWidth: 387
                         spacing: 4
                         Label { text: window.w.exception_shiny_field; color: Theme.muted; font.pixelSize: 13 }
                         EstimateValueField {
                             id: exShinyField
                             Layout.fillWidth: true
                             objectName: "exceptionShiny"
+                            words: window.w
+                            suffix: "\u00d7"
                             onChanged: exceptionEditor.changed()
                         }
                     }
@@ -1084,6 +1313,37 @@ ApplicationWindow {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 12
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 96
+                        radius: 8
+                        color: Theme.surface
+                        border.color: Theme.line
+                        border.width: 1
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 10
+                            spacing: 2
+                            Label {
+                                text: window.w.exception_preview_none
+                                color: Theme.muted
+                                font.pixelSize: 12
+                                font.weight: Font.DemiBold
+                            }
+                            Label {
+                                id: exPreviewDefaultRegular
+                                objectName: "exceptionPreviewDefault"
+                                color: Theme.ink
+                                font.pixelSize: 16
+                                font.weight: Font.DemiBold
+                            }
+                            Label {
+                                id: exPreviewDefaultShiny
+                                color: Theme.muted
+                                font.pixelSize: 13
+                            }
+                        }
+                    }
                     Rectangle {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 96
@@ -1156,7 +1416,7 @@ ApplicationWindow {
                     text: window.w.exception_delete
                     visible: false
                     onClicked: {
-                        market.deleteEstimateException(exceptionEditor.fishId)
+                        window.ctrl.deleteEstimateException(exceptionEditor.fishId)
                         exceptionEditor.close()
                     }
                 }
@@ -1171,12 +1431,21 @@ ApplicationWindow {
                     primary: true
                     enabled: exceptionEditor.fishId >= 0
                     onClicked: {
-                        if (market.saveEstimateException(exceptionEditor.fishId, exceptionEditor.draft()))
+                        if (window.ctrl.saveEstimateException(exceptionEditor.fishId, exceptionEditor.draft()))
                             exceptionEditor.close()
                     }
                 }
             }
         }
+    }
+
+    BaitPickerDialog {
+        id: baitPicker
+        objectName: "baitPickerDialog"
+        words: window.w
+        options: window.marketBaitOptions
+        defaultKeys: exBaitsField.defaultKeys
+        onApplied: keys => exBaitsField.setSelection(keys)
     }
 
     Dialog {
@@ -1226,7 +1495,7 @@ ApplicationWindow {
                     enabled: (syncNewFish.checked || syncUpdateFish.checked) && window.marketReady
                              && !window.marketBusy && window.marketWikiCooldown === 0
                     onClicked: {
-                        market.syncCatalog(syncNewFish.checked, syncUpdateFish.checked)
+                        window.ctrl.syncCatalog(syncNewFish.checked, syncUpdateFish.checked)
                         syncDialog.close()
                     }
                 }
@@ -1281,7 +1550,7 @@ ApplicationWindow {
                     enabled: (trackerHistory.checked || trackerEstimates.checked) && window.marketReady
                              && !window.marketBusy && window.marketTrackerCooldown === 0
                     onClicked: {
-                        market.loadTracker(trackerHistory.checked, trackerEstimates.checked)
+                        window.ctrl.loadTracker(trackerHistory.checked, trackerEstimates.checked)
                         trackerDialog.close()
                     }
                 }

@@ -7,6 +7,9 @@ from pathlib import Path
 META_PATH = Path(__file__).with_name("fish_meta.json")
 FACTORS_PATH = Path(__file__).with_name("fish_factors.json")
 BAITS_PATH = Path(__file__).with_name("fish_baits.json")
+EXCEPTIONS_PATH = Path(__file__).with_name("fish_exceptions.json")
+EXCEPTIONS_FORMAT = 1
+EXCEPTIONS_KIND = "fishao-market-exceptions"
 SHINY_FACTOR = 3.0
 DEFAULT_CONFIG = {
     "global": 0.9,
@@ -17,14 +20,6 @@ DEFAULT_CONFIG = {
     "monster_factor": 2.0,
 }
 MONSTER_BAIT = "monster"
-# The game sells the Flying Fish at the normal two-star price, ignoring its
-# high-level location. This is a game rule, not a user override.
-BUILTIN_EXCEPTIONS = {
-    184: {
-        "level": 0,
-        "description": "Flying Fish se od 3. 12. 2026 prodává za cenu běžné 2★ ryby.",
-    },
-}
 
 
 class EstimateError(ValueError):
@@ -98,7 +93,8 @@ def normalize_exception(value):
     """Validate the optional price-model overrides for one fish.
 
     A missing key means "inherit the catalog/custom value". A stored number is
-    a fixed override, even when it happens to equal the inherited value.
+    a fixed override; the controller drops values equal to the inherited one
+    before saving.
     """
     if not isinstance(value, dict):
         raise EstimateError("The estimate exception must be an object.")
@@ -137,6 +133,55 @@ def normalize_exception(value):
         if description.strip():
             result["description"] = description.strip()
     return result
+
+
+def load_exception_document(data):
+    """Validate one versioned exceptions document and return its rules."""
+    if (
+        not isinstance(data, dict)
+        or type(data.get("format")) is not int
+        or data["format"] != EXCEPTIONS_FORMAT
+        or data.get("kind") != EXCEPTIONS_KIND
+    ):
+        raise EstimateError("This is not a FISHAO estimate exceptions document.")
+    raw_exceptions = data.get("exceptions")
+    if not isinstance(raw_exceptions, dict):
+        raise EstimateError("The exceptions document has no exceptions.")
+    result = {}
+    for raw_id, value in raw_exceptions.items():
+        if not isinstance(raw_id, str) or not raw_id.isdecimal():
+            raise EstimateError("Invalid fish ID in the exceptions document.")
+        fish_id = int(raw_id)
+        if fish_id <= 0 or fish_id in result:
+            raise EstimateError("Invalid or duplicate fish in the exceptions document.")
+        try:
+            rule = normalize_exception(value)
+        except (ValueError, TypeError) as exc:
+            raise EstimateError("Invalid exception in the exceptions document.") from exc
+        if not rule:
+            raise EstimateError("An exception in the exceptions document is empty.")
+        result[fish_id] = rule
+    return result
+
+
+def load_exception_file(path, max_bytes=None):
+    """Read and validate a versioned exceptions document from disk."""
+    try:
+        with Path(path).open("rb") as handle:
+            raw = handle.read(max_bytes + 1) if max_bytes is not None else handle.read()
+        if max_bytes is not None and len(raw) > max_bytes:
+            raise EstimateError("The exceptions file is too large.")
+        data = json.loads(raw)
+    except EstimateError:
+        raise
+    except (OSError, ValueError, UnicodeError) as exc:
+        raise EstimateError("The exceptions file could not be read.") from exc
+    return load_exception_document(data)
+
+
+def load_builtin_exceptions(path=EXCEPTIONS_PATH):
+    """Load the bundled game rules; defaults are never copied into them."""
+    return load_exception_file(path)
 
 
 def effective_exception(fish_id, user_exceptions=None):
@@ -243,3 +288,7 @@ def load_baits(path=BAITS_PATH):
             raise EstimateError("Invalid fish bait.")
         result[int(raw_id)] = tuple(value)
     return result
+
+
+# Bundled game rules are data, not code: edit fish_exceptions.json instead.
+BUILTIN_EXCEPTIONS = load_builtin_exceptions()

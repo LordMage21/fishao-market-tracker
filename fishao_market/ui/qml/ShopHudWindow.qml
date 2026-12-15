@@ -109,7 +109,7 @@ Window {
 
                         Label {
                             Layout.fillWidth: true
-                            text: (hud && hud.headers.fish) || (hudWindow.w.hud_col_fish || "")
+                            text: (hud && hud.headers && hud.headers.fish) || (hudWindow.w.hud_col_fish || "")
                             color: "#5e3610"
                             font.pixelSize: headerBar.headerFontSize
                             font.bold: true
@@ -118,7 +118,7 @@ Window {
                         Label {
                             Layout.preferredWidth: innerPanel.minColWidth
                             horizontalAlignment: Text.AlignRight
-                            text: (hud && hud.headers.min) || (hudWindow.w.hud_col_min || "")
+                            text: (hud && hud.headers && hud.headers.min) || (hudWindow.w.hud_col_min || "")
                             color: "#5e3610"
                             font.pixelSize: headerBar.headerFontSize
                             font.bold: true
@@ -127,7 +127,7 @@ Window {
                         Label {
                             Layout.preferredWidth: innerPanel.scoreColWidth
                             horizontalAlignment: Text.AlignHCenter
-                            text: (hud && hud.headers.score) || (hudWindow.w.hud_col_score || "")
+                            text: (hud && hud.headers && hud.headers.score) || (hudWindow.w.hud_col_score || "")
                             color: "#5e3610"
                             font.pixelSize: headerBar.headerFontSize
                             font.bold: true
@@ -136,7 +136,7 @@ Window {
                         Label {
                             Layout.preferredWidth: innerPanel.maxColWidth
                             horizontalAlignment: Text.AlignRight
-                            text: (hud && hud.headers.max) || (hudWindow.w.hud_col_max || "")
+                            text: (hud && hud.headers && hud.headers.max) || (hudWindow.w.hud_col_max || "")
                             color: "#5e3610"
                             font.pixelSize: headerBar.headerFontSize
                             font.bold: true
