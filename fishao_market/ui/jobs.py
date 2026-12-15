@@ -10,7 +10,8 @@ from tempfile import TemporaryDirectory
 
 from .. import sources
 from ..store import (
-    DEFAULT_HUD_STYLE, DEFAULT_THEME, HUD_STYLES, THEMES, Fish, Store, StoreError, market_day,
+    DEFAULT_HUD_AUTO_ARM, DEFAULT_HUD_OPACITY, DEFAULT_HUD_STYLE, DEFAULT_THEME, HUD_STYLES,
+    THEMES, Fish, Store, StoreError, market_day,
 )
 
 
@@ -22,6 +23,8 @@ class Result:
     language: str = ""
     theme: str = ""
     hud_style: str = ""
+    hud_opacity: int = DEFAULT_HUD_OPACITY
+    hud_auto_arm: bool = DEFAULT_HUD_AUTO_ARM
     wiki: str = ""
     tracker: str = ""
     custom_config: dict | None = None
@@ -74,6 +77,8 @@ def refresh(store, result, *, language=False):
         result.theme = theme_val if theme_val in THEMES else DEFAULT_THEME
         style_val = store.setting("hud_style", DEFAULT_HUD_STYLE)
         result.hud_style = style_val if style_val in HUD_STYLES else DEFAULT_HUD_STYLE
+    result.hud_opacity = store.hud_opacity()
+    result.hud_auto_arm = store.hud_auto_arm()
     return result
 
 
@@ -183,6 +188,12 @@ def run_job(path: Path, action: str, args: tuple) -> Result:
             return result
         if action == "hud_style":
             store.set_hud_style(args[0])
+            return result
+        if action == "hud_opacity":
+            store.set_hud_opacity(args[0])
+            return result
+        if action == "hud_auto_arm":
+            store.set_hud_auto_arm(args[0])
             return result
         if action == "custom_estimate":
             if args and args[0] is not None:

@@ -4,6 +4,10 @@ import QtQuick.Controls
 Item {
     id: chart
     required property var history
+    readonly property var hist: history ? history : null
+    Accessible.role: Accessible.Graphic
+    Accessible.name: chart.accessibleText
+    property string accessibleText: ""
     property string emptyText: ""
     property string sparseText: ""
     property int dayWidth: 68
@@ -11,7 +15,7 @@ Item {
     readonly property int gutterRight: 190
     readonly property int plotTop: 18
     readonly property int plotBottom: height - 46
-    readonly property real plotWidth: Math.max(1, chart.history.totalDays * chart.dayWidth)
+    readonly property real plotWidth: Math.max(1, (chart.hist ? chart.hist.totalDays : 0) * chart.dayWidth)
     readonly property real contentWidth: Math.max(chart.plotWidth, scroller.width)
     property var frame: ({})
     property var hover: ({})
@@ -23,6 +27,7 @@ Item {
     onDayWidthChanged: refresh()
 
     function refresh() {
+        if (!history) { frame = ({}); return }
         frame = history.frame(plotWidth)
         hover = {}
         Qt.callLater(scrollToEnd)
@@ -64,7 +69,7 @@ Item {
         }
     }
     Connections {
-        target: chart.history
+        target: chart.hist
         function onChanged() { chart.refresh() }
     }
     Connections {
@@ -258,6 +263,8 @@ Item {
             const value = f.high - (mouse.y - chart.plotTop) / plotHeight * (f.high - f.low)
             const tolerance = 6 / plotHeight * (f.high - f.low)
             const fx = (mouse.x + scroller.contentX) / chart.plotWidth
+            chart.hover = {}
+            if (!chart.history) return
             const band = chart.history.band_hover(value, tolerance)
             if (band && Object.keys(band).length) {
                 band.x = fx
@@ -327,7 +334,7 @@ Item {
 
     Label {
         anchors.centerIn: parent
-        visible: chart.history.pointCount === 0
+        visible: !chart.hist || chart.hist.pointCount === 0
         text: chart.emptyText
         color: Theme.muted
         font.pixelSize: 13
@@ -338,7 +345,7 @@ Item {
         anchors.top: parent.top
         anchors.leftMargin: chart.axisLeft + 10
         anchors.topMargin: chart.plotTop + 8
-        visible: chart.history.pointCount > 0 && chart.history.pointCount < 3
+        visible: chart.hist && chart.hist.pointCount > 0 && chart.hist.pointCount < 3
         text: chart.sparseText
         color: Theme.muted
         font.pixelSize: 11

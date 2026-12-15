@@ -12,6 +12,13 @@ for filename in ("seed.json", "fish_meta.json", "fish_factors.json", "fish_baits
 datas.append((str(package / "ui" / "qml"), "fishao_market/ui/qml"))
 datas.append((str(package / "ui" / "assets"), "fishao_market/ui/assets"))
 
+# RapidFuzz is imported lazily in fishao_market/shop/ocr.py. Its C++
+# extension variants (fuzz_cpp/process_cpp_impl, AVX2/SSE2) are referenced by
+# static imports inside rapidfuzz.fuzz / rapidfuzz.process, so PyInstaller
+# collects them from these hiddenimports without needing collect_all (which
+# would also bundle the C headers and packaging tests).
+hiddenimports.extend(["rapidfuzz", "rapidfuzz.fuzz", "rapidfuzz.process"])
+
 # Standard Qt hooks collect the plugins and QML runtime for the imported modules.
 hiddenimports.append("PySide6.QtQuick")
 excludes = ["shapely.tests", "shapely.plotting", "onnxruntime.tools",

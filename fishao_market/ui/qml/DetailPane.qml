@@ -6,11 +6,20 @@ Rectangle {
     id: detail
     objectName: "detailPage"
     required property var market
-    readonly property var w: market.words
-    readonly property var stats: market.detailStats
+    property var cachedWords: ({})
+    readonly property var w: market ? market.words : cachedWords
+    onMarketChanged: { if (market && market.words) cachedWords = market.words }
+    Component.onCompleted: { if (market && market.words) cachedWords = market.words }
+    readonly property var stats: market ? market.detailStats : ({})
+    readonly property var hist: market ? market.history : null
+    readonly property bool loading: market ? market.historyLoading : false
     color: Theme.paper; radius: 12; border.color: Theme.line
     Accessible.name: w.detail_eyebrow
 
+    Connections {
+        target: detail.market
+        function onLanguageChanged() { if (detail.market && detail.market.words) detail.cachedWords = detail.market.words }
+    }
     function toneColor(tone) {
         return tone === "up" ? Theme.up : tone === "down" ? Theme.down : Theme.muted
     }
@@ -63,18 +72,18 @@ Rectangle {
                 }
                 Label {
                     Layout.fillWidth: true
-                    text: "#" + detail.market.detailId + "  " + detail.market.fishName
-                        + (detail.market.otherName && detail.market.otherName !== detail.market.fishName
+                    text: "#" + (detail.market ? detail.market.detailId : -1) + "  " + (detail.market ? detail.market.fishName : "")
+                        + (detail.market && detail.market.otherName && detail.market.otherName !== detail.market.fishName
                            ? "  /  " + detail.market.otherName : "")
                     color: Theme.ink; font.pixelSize: 21; font.weight: Font.DemiBold
                     elide: Text.ElideRight
                 }
             }
             ActionButton {
-                text: "×"; hint: detail.w.close
+                text: "×"; hint: detail.w.close || ""
                 font.pixelSize: 20; implicitWidth: 42; implicitHeight: 38
                 Accessible.name: detail.w.close
-                onClicked: detail.market.closeDetail()
+                onClicked: if (detail.market) detail.market.closeDetail()
             }
         }
         RowLayout {
@@ -82,8 +91,8 @@ Rectangle {
             Layout.leftMargin: 16; Layout.rightMargin: 16; Layout.bottomMargin: 8
             spacing: 8
             VariantSwitch {
-                words: detail.w; variant: detail.market.detailVariant
-                onChosen: value => detail.market.setDetailVariant(value)
+                words: detail.w; variant: detail.market ? detail.market.detailVariant : 0
+                onChosen: value => { if (detail.market) detail.market.setDetailVariant(value) }
             }
             Rectangle {
                 objectName: "detailRarityChip"
@@ -91,7 +100,7 @@ Rectangle {
                 implicitWidth: rarityRow.implicitWidth + 16
                 implicitHeight: 28
                 radius: 6; color: Theme.mint; border.color: Theme.line
-                Accessible.name: detail.w.rarity + " " + detail.market.detailRating + " / 5"
+                Accessible.name: (detail.w.rarity || "") + " " + (detail.market ? detail.market.detailRating : 0) + " / 5"
                 RowLayout {
                     id: rarityRow
                     anchors.centerIn: parent
@@ -102,12 +111,12 @@ Rectangle {
                     }
                     RarityStars {
                         objectName: "detailRarity"
-                        rating: detail.market.detailRating
+                        rating: detail.market ? detail.market.detailRating : 0
                         starSize: 13
-                        visible: detail.market.detailRating > 0
+                        visible: detail.market && detail.market.detailRating > 0
                     }
                     Label {
-                        visible: detail.market.detailRating === 0
+                        visible: !detail.market || detail.market.detailRating === 0
                         text: "—"; color: Theme.muted; font.pixelSize: 12
                     }
                 }
@@ -118,23 +127,23 @@ Rectangle {
                 implicitWidth: categoryRow.implicitWidth + 16
                 implicitHeight: 28
                 radius: 6
-                color: detail.market.detailFactor < 1 ? Theme.badgeAltBg : Theme.mint
+                color: detail.market && detail.market.detailFactor < 1 ? Theme.badgeAltBg : Theme.mint
                 border.color: Theme.line
-                Accessible.name: detail.market.detailRarityNote
+                Accessible.name: detail.market ? detail.market.detailRarityNote : ""
                 RowLayout {
                     id: categoryRow
                     anchors.centerIn: parent
                     spacing: 6
                     Label {
                         objectName: "detailCategoryLabel"
-                        visible: detail.market.detailFactor < 1
+                        visible: detail.market && detail.market.detailFactor < 1
                         text: detail.w.rarity_category; color: Theme.muted
                         font.pixelSize: 11; font.bold: true
                     }
                     Label {
                         objectName: "detailCategoryRarity"
-                        text: detail.market.detailRarityNote
-                        color: detail.market.detailFactor < 1 ? Theme.blue : Theme.muted
+                        text: detail.market ? detail.market.detailRarityNote : ""
+                        color: detail.market && detail.market.detailFactor < 1 ? Theme.blue : Theme.muted
                         font.pixelSize: 11; font.bold: true
                     }
                 }
@@ -146,7 +155,7 @@ Rectangle {
                 implicitWidth: Math.min(baitRow.implicitWidth + 16, 300)
                 implicitHeight: 28
                 radius: 6; color: Theme.mint; border.color: Theme.line
-                Accessible.name: detail.w.baits + " " + detail.market.detailBaits
+                Accessible.name: (detail.w.baits || "") + " " + (detail.market ? detail.market.detailBaits : "")
                 RowLayout {
                     id: baitRow
                     anchors.centerIn: parent
@@ -157,7 +166,7 @@ Rectangle {
                     }
                     Label {
                         objectName: "detailBaits"
-                        text: detail.market.detailBaits
+                        text: detail.market ? detail.market.detailBaits : ""
                         color: Theme.ink
                         font.pixelSize: 11
                         elide: Text.ElideRight
@@ -167,7 +176,7 @@ Rectangle {
             }
             Label {
                 Layout.fillWidth: true
-                text: detail.market.history.period
+                text: detail.hist ? detail.hist.period : ""
                 color: Theme.muted; font.pixelSize: 12
                 elide: Text.ElideRight; horizontalAlignment: Text.AlignRight
             }
@@ -180,47 +189,48 @@ Rectangle {
                 objectName: "detailStatToday"
                 Layout.fillWidth: true
                 title: detail.w.today
-                value: detail.stats.todayText
+                value: detail.stats.todayText || ""
                 valueColor: detail.toneColor(detail.stats.todayTone)
             }
             MetricCard {
                 objectName: "detailStatChange"
                 Layout.fillWidth: true
                 title: detail.w.detail_change
-                value: detail.stats.changeText
+                value: detail.stats.changeText || ""
                 valueColor: detail.toneColor(detail.stats.changeTone)
             }
             MetricCard {
                 objectName: "detailStatTypical"
                 Layout.fillWidth: true
                 title: detail.w.typical
-                value: detail.stats.typicalText
+                value: detail.stats.typicalText || ""
             }
             MetricCard {
                 objectName: "detailStatDays"
                 Layout.fillWidth: true
                 title: detail.w.days_short
-                value: String(detail.stats.days)
+                value: String(detail.stats.days || 0)
             }
         }
         HistoryChart {
             objectName: "historyChart"
             Layout.fillWidth: true; Layout.fillHeight: true
             Layout.leftMargin: 8; Layout.rightMargin: 8; Layout.bottomMargin: 4
-            history: detail.market.history
-            emptyText: detail.w.chart_empty
-            sparseText: detail.w.chart_sparse
+            history: detail.hist
+            accessibleText: detail.w.chart_accessible || ""
+            emptyText: detail.w.chart_empty || ""
+            sparseText: detail.w.chart_sparse || ""
         }
         Label {
             Layout.fillWidth: true
             Layout.margins: 12; Layout.bottomMargin: 10
-            text: detail.w.chart_hint + (detail.market.historyLoading ? "  ·  " + detail.w.history_loading : "")
+            text: (detail.w.chart_hint || "") + (detail.loading ? "  ·  " + (detail.w.history_loading || "") : "")
             color: Theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap
         }
     }
 
     Rectangle {
-        visible: detail.market.historyLoading
+        visible: detail.loading
         anchors.fill: parent; radius: 12; color: Theme.overlayBackdrop
         BusyIndicator { anchors.centerIn: parent; running: parent.visible }
     }

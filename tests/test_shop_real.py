@@ -395,6 +395,123 @@ class RealShopServiceTests(unittest.TestCase):
         finally:
             service.shutdown()
 
+    def test_icon_only_change_not_swallowed(self) -> None:
+        from fishao_market.shop.detector import (
+            edge_signatures_changed,
+            list_value_edges,
+        )
+
+        by_id = {fish.id: fish for fish in self.catalog}
+        names = [by_id[fish_id].name_en for fish_id in EXPECTED_IDS]
+        ocr = ScriptedShopOcr(names, [str(price) for price in EXPECTED_PRICES])
+        service = self._service(ocr)
+        try:
+            first = service.process_frame(CapturedFrame(self.rgb, origin_x=0, origin_y=0), self.matcher)
+            self.assertTrue(first.shop_open)
+            self.assertEqual(ocr.line_calls, 1)
+
+            changed = self.rgb.copy()
+            lb = self.geom.list_box
+            rr = self.rows[1].row_rect
+            changed[
+                lb.y + rr.y + int(rr.height * 0.20):lb.y + rr.y + int(rr.height * 0.80),
+                lb.x + rr.x + int(rr.width * 0.05):lb.x + rr.x + int(rr.width * 0.18),
+            ] = (5, 5, 5)
+            self.assertTrue(edge_signatures_changed(
+                list_value_edges(changed, self.geom, self.rows),
+                list_value_edges(self.rgb, self.geom, self.rows),
+            ))
+
+            second = service.process_frame(CapturedFrame(changed, origin_x=0, origin_y=0), self.matcher)
+            self.assertTrue(second.shop_open)
+            self.assertFalse(second.skipped_unchanged)  # detector did not swallow the icon-only change
+            # Icon-crop digest is folded into the RowOcrCache name key so a
+            # shiny-star icon toggle triggers fresh OCR instead of stale cache.
+            self.assertEqual(ocr.line_calls, 2)
+        finally:
+            service.shutdown()
+
+    def test_count_region_change_invalidates_skip(self) -> None:
+        by_id = {fish.id: fish for fish in self.catalog}
+        names = [by_id[fish_id].name_en for fish_id in EXPECTED_IDS]
+        ocr = ScriptedShopOcr(names, [str(price) for price in EXPECTED_PRICES])
+        service = self._service(ocr)
+        try:
+            first = service.process_frame(CapturedFrame(self.rgb, origin_x=0, origin_y=0), self.matcher)
+            self.assertTrue(first.shop_open)
+            self.assertEqual(ocr.line_calls, 1)
+
+            changed = self.rgb.copy()
+            lb = self.geom.list_box
+            rr = self.rows[0].row_rect
+            changed[
+                lb.y + rr.y + int(rr.height * 0.10):lb.y + rr.y + int(rr.height * 0.50),
+                lb.x + rr.x + int(rr.width * 0.50):lb.x + rr.x + int(rr.width * 0.59),
+            ] = (30, 30, 30)
+
+            second = service.process_frame(CapturedFrame(changed, origin_x=0, origin_y=0), self.matcher)
+            self.assertTrue(second.shop_open)
+            self.assertFalse(second.skipped_unchanged)
+            self.assertEqual(ocr.line_calls, 2)
+        finally:
+            service.shutdown()
+
+    def test_price_change_left_of_pill_triggers_clean_capture(self) -> None:
+        by_id = {fish.id: fish for fish in self.catalog}
+        names = [by_id[fish_id].name_en for fish_id in EXPECTED_IDS]
+        ocr = ScriptedShopOcr(names, [str(price) for price in EXPECTED_PRICES])
+        service = self._service(ocr)
+        try:
+            service.set_hud_style("inline_pills")
+            first = service.process_frame(CapturedFrame(self.rgb, origin_x=0, origin_y=0), self.matcher)
+            self.assertTrue(first.shop_open)
+            self.assertEqual(ocr.line_calls, 1)
+
+            service._overlay_present_in_capture = True
+            changed = self.rgb.copy()
+            lb = self.geom.list_box
+            rr = self.rows[0].row_rect
+            changed[
+                lb.y + rr.y + int(rr.height * 0.55):lb.y + rr.y + int(rr.height * 0.90),
+                lb.x + rr.x + int(rr.width * 0.40):lb.x + rr.x + int(rr.width * 0.465),
+            ] = (30, 30, 30)
+
+            second = service.process_frame(CapturedFrame(changed, origin_x=0, origin_y=0), self.matcher)
+            self.assertTrue(second.shop_open)
+            self.assertTrue(second.needs_clean_capture)
+            self.assertEqual(ocr.line_calls, 1)
+        finally:
+            service.shutdown()
+
+    def test_small_window_shift_updates_geometry_not_skipped(self) -> None:
+        by_id = {fish.id: fish for fish in self.catalog}
+        names = [by_id[fish_id].name_en for fish_id in EXPECTED_IDS]
+        ocr = ScriptedShopOcr(names, [str(price) for price in EXPECTED_PRICES])
+        service = self._service(ocr)
+        try:
+            first = service.process_frame(CapturedFrame(self.rgb, origin_x=0, origin_y=0), self.matcher)
+            self.assertTrue(first.shop_open)
+            self.assertEqual(ocr.line_calls, 1)
+
+            canvas = np.full(
+                (self.rgb.shape[0] + 20, self.rgb.shape[1] + 20, 3),
+                (30, 40, 80), dtype=np.uint8,
+            )
+            canvas[10:10 + self.rgb.shape[0], 8:8 + self.rgb.shape[1]] = self.rgb
+            second = service.process_frame(CapturedFrame(canvas, origin_x=0, origin_y=0), self.matcher)
+            self.assertTrue(second.shop_open)
+            self.assertFalse(second.skipped_unchanged)
+            self.assertIsNotNone(second.hud_rect)
+            assert second.hud_rect is not None and first.hud_rect is not None
+            # Characterization: an 8 px shift stays within the cached-geometry
+            # tolerance (geometry_still_valid), so the HUD rect is kept while
+            # OCR still re-runs on the shifted pixels.
+            self.assertEqual(second.hud_rect.x, first.hud_rect.x)
+            self.assertEqual(ocr.line_calls, 2)
+        finally:
+            service.shutdown()
+
+
 
 if __name__ == "__main__":
     unittest.main()
