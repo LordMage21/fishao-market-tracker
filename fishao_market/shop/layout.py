@@ -9,6 +9,24 @@ HUD_HEADER_HEIGHT = 28
 HUD_MAX_VISIBLE_ROWS = 8
 HUD_VERTICAL_PADDING = 0
 
+HUD_STYLE_INLINE_PILLS = "inline_pills"
+HUD_STYLE_CORNER_GAUGE = "corner_gauge"
+HUD_STYLE_FLOATING_TABS = "floating_tabs"
+HUD_STYLE_SIDE_PANEL = "side_panel"
+HUD_STYLES = (
+    HUD_STYLE_INLINE_PILLS,
+    HUD_STYLE_CORNER_GAUGE,
+    HUD_STYLE_FLOATING_TABS,
+    HUD_STYLE_SIDE_PANEL,
+)
+
+
+def _body_height(list_box: Rect, row_count: int) -> int:
+    count = max(1, min(row_count, HUD_MAX_VISIBLE_ROWS))
+    if count == 7:
+        return list_box.height
+    return round(list_box.height * (count / 7.0))
+
 
 def compute_hud_rect(
     origin_x: int,
@@ -16,15 +34,19 @@ def compute_hud_rect(
     geom: ShopGeometry,
     row_count: int,
     dpr: float = 1.0,
+    style: str = HUD_STYLE_SIDE_PANEL,
 ) -> Rect:
     """Place a compact HUD panel flush against the shop dialog's outer right edge.
 
     All returned coordinates are in physical pixels relative to ``(origin_x, origin_y)``:
-    - ``x`` attaches flush at ``geom.frame.right`` (0 px gap) while staying left of
+    - ``side_panel``: ``x`` attaches flush at ``geom.frame.right`` (0 px gap) while staying left of
       the right-side game HUD icons (``0.942 * frame_width``), falling back cleanly
-      on tight or narrow frames.
-    - ``y`` and ``height`` align HUD rows 1-to-1 horizontally with ``geom.list_box``
-      across arbitrary monitor resolutions and Windows DPI scales.
+      on tight or narrow frames; ``y`` and ``height`` align HUD rows 1-to-1 with
+      ``geom.list_box``.
+    - ``inline_pills`` / ``corner_gauge``: the transparent overlay canvas sits
+      directly over ``geom.list_box`` and rows distribute across its height.
+    - ``floating_tabs``: docked flush at ``geom.frame.right`` (0 px gap) with no
+      header or border, vertically aligned 1:1 with the visible fish rows.
     """
     frame = geom.frame
     list_box = geom.list_box
@@ -32,6 +54,54 @@ def compute_hud_rect(
     fh = geom.frame_height
     scale = max(1.0, float(dpr or 1.0))
 
+    if style in (HUD_STYLE_INLINE_PILLS, HUD_STYLE_CORNER_GAUGE):
+        body_px = _body_height(list_box, row_count)
+        return Rect(
+            origin_x + list_box.x,
+            origin_y + list_box.y,
+            list_box.width,
+            max(24, body_px),
+        )
+
+    if style == HUD_STYLE_FLOATING_TABS:
+        rel_x = frame.right
+        right_safe = int(fw * 0.942)
+        avail_right = max(0, right_safe - rel_x)
+        preferred_w = max(
+            round(136 * scale),
+            min(round(210 * scale), int(frame.width * 0.34)),
+        )
+        min_safe_w = round(100 * scale)
+        if avail_right >= min_safe_w:
+            hud_w = min(preferred_w, avail_right)
+        else:
+            tight_right = max(rel_x, fw - max(8, round(8 * scale)))
+            tight_avail = tight_right - rel_x
+            if tight_avail >= min_safe_w:
+                hud_w = min(preferred_w, tight_avail)
+            else:
+                max_avail = max(0, (fw - 4) - rel_x)
+                if max_avail >= 80:
+                    hud_w = min(preferred_w, max_avail)
+                else:
+                    hud_w = min(preferred_w, max(80, fw - 8))
+                    rel_x = max(4, fw - hud_w - 4)
+
+        hud_h = max(24, _body_height(list_box, row_count))
+        rel_y = list_box.y
+
+        margin_y = 4
+        max_h = max(24, fh - margin_y * 2)
+        if hud_h > max_h:
+            hud_h = max_h
+        if rel_y < margin_y:
+            rel_y = margin_y
+        elif rel_y + hud_h > fh - margin_y:
+            rel_y = max(margin_y, fh - hud_h - margin_y)
+
+        return Rect(origin_x + rel_x, origin_y + rel_y, hud_w, hud_h)
+
+    # side_panel (default): exact existing geometry.
     border_px = round(HUD_FRAME_BORDER * scale)
     header_px = round(HUD_HEADER_HEIGHT * scale)
 
@@ -59,11 +129,7 @@ def compute_hud_rect(
                 hud_w = min(preferred_w, max(160, fw - 8))
                 rel_x = max(4, fw - hud_w - 4)
 
-    count = max(1, min(row_count, HUD_MAX_VISIBLE_ROWS))
-    if count == 7:
-        body_px = list_box.height
-    else:
-        body_px = round(list_box.height * (count / 7.0))
+    body_px = _body_height(list_box, row_count)
 
     hud_h = body_px + border_px * 2 + header_px
     rel_y = list_box.y - border_px - header_px

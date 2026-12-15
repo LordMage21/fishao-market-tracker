@@ -293,9 +293,18 @@ def apply_click_through(hwnd: int, user32=None) -> bool:
     get_long = getattr(u32, "GetWindowLongPtrW", None) or u32.GetWindowLongW
     set_long = getattr(u32, "SetWindowLongPtrW", None) or u32.SetWindowLongW
     ex_style = int(get_long(hwnd, GWL_EXSTYLE))
-    desired = ex_style | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST
-    set_long(hwnd, GWL_EXSTYLE, desired)
-    u32.SetWindowPos(
+    # Do not OR WS_EX_LAYERED onto a Qt 6 D3D11/QRhi transparent window without
+    # layered attributes: leave WS_EX_LAYERED exactly as Qt set (or did not set).
+    desired = ex_style | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
+    set_last_error = getattr(ctypes, "set_last_error", None)
+    if callable(set_last_error):
+        set_last_error(0)
+    res = set_long(hwnd, GWL_EXSTYLE, desired)
+    get_last_error = getattr(ctypes, "get_last_error", None)
+    err = int(get_last_error()) if callable(get_last_error) else 0
+    if res == 0 and err != 0:
+        return False
+    pos_ok = u32.SetWindowPos(
         hwnd,
         wintypes.HWND(HWND_TOPMOST),
         0,
@@ -304,6 +313,8 @@ def apply_click_through(hwnd: int, user32=None) -> bool:
         0,
         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
     )
+    if not pos_ok:
+        return False
     return True
 
 

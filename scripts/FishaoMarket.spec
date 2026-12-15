@@ -10,6 +10,7 @@ datas, binaries, hiddenimports = collect_all("rapidocr_onnxruntime")
 for filename in ("seed.json", "fish_meta.json", "fish_factors.json", "fish_baits.json"):
     datas.append((str(package / filename), "fishao_market"))
 datas.append((str(package / "ui" / "qml"), "fishao_market/ui/qml"))
+datas.append((str(package / "ui" / "assets"), "fishao_market/ui/assets"))
 
 # Standard Qt hooks collect the plugins and QML runtime for the imported modules.
 hiddenimports.append("PySide6.QtQuick")
@@ -26,5 +27,8 @@ if sys.platform == "win32":
                          if not Path(item[0]).match("opencv_videoio_ffmpeg*.dll")]
 
 pyz = PYZ(analysis.pure)
-exe = EXE(pyz, analysis.scripts, [], exclude_binaries=True, name="FishaoMarket", console=False)
+exe_kwargs = {"exclude_binaries": True, "name": "FishaoMarket", "console": False}
+if sys.platform == "win32":
+    exe_kwargs["icon"] = str(package / "ui" / "assets" / "app-icon.ico")
+exe = EXE(pyz, analysis.scripts, [], **exe_kwargs)
 app = COLLECT(exe, analysis.binaries, analysis.datas, name="FishaoMarket")
