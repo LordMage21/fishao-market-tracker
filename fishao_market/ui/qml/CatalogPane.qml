@@ -19,7 +19,7 @@ Rectangle {
     property alias searchText: search.text
     readonly property bool rangeColumn: width >= 1180
     readonly property bool daysColumn: width >= 1260
-    readonly property bool estimateColumn: width >= 820
+    readonly property bool estimateColumn: width >= 820 && (market ? market.showDefaultEstimate : true)
     readonly property bool customColumn: width >= 920
     readonly property bool todayColumn: width >= 560
     readonly property bool changeColumn: width >= 660
@@ -208,7 +208,7 @@ Rectangle {
                     }
                     ActionButton {
                         objectName: "customAction"
-                        text: (pane.w.custom_estimate || "") + (pane.market && pane.market.customModified ? " •" : "")
+                        text: (pane.w.custom_pricing || "") + (pane.market && pane.market.customModified ? " •" : "")
                         font.pixelSize: 13
                         Layout.preferredWidth: 130
                         Layout.minimumWidth: 100

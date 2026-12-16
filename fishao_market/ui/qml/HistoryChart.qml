@@ -189,6 +189,20 @@ Item {
                 ctx.beginPath(); ctx.moveTo(L, chart.py(level[0])); ctx.lineTo(R, chart.py(level[0])); ctx.stroke()
                 ctx.setLineDash([])
             }
+            // Statistics start marker; the full price history stays visible.
+            if (f.statsLine && f.statsLine.x !== undefined) {
+                const sx = chart.px(f.statsLine.x)
+                if (sx >= L && sx <= R) {
+                    ctx.strokeStyle = Theme.gold; ctx.lineWidth = 1; ctx.setLineDash([4, 4])
+                    ctx.beginPath(); ctx.moveTo(sx, T); ctx.lineTo(sx, B); ctx.stroke()
+                    ctx.setLineDash([])
+                    ctx.fillStyle = Theme.gold
+                    ctx.font = "10px sans-serif"
+                    ctx.textAlign = sx > width - 90 ? "right" : "left"
+                    ctx.textBaseline = "top"
+                    ctx.fillText(f.statsLine.label, sx + (ctx.textAlign === "right" ? -4 : 4), T + 2)
+                }
+            }
             // Price runs; clip to the viewport so off-screen parts do not matter.
             ctx.save()
             ctx.beginPath(); ctx.rect(L, T, R - L, B - T); ctx.clip()
