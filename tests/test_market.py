@@ -577,9 +577,10 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(default["bait_factors"]["monster"], 2.0)
         changed = {
             "global": 1.0,
-            "base": [3, 9, 24, 72, 240],
+            "base": [5, 15, 40, 120, 400],
             "level_step": 40,
-            "range": 2.5,
+            "range_low": 0.6,
+            "range_high": 1.5,
             "shiny_factor": 2.5,
             "bait_factors": {"monster": 1.5, "fish": 1.2},
         }
@@ -602,9 +603,10 @@ class StoreTests(unittest.TestCase):
     def test_legacy_monster_factor_is_migrated(self) -> None:
         self.store.set_custom_estimate({
             "global": 0.9,
-            "base": [3, 9, 24, 72, 240],
+            "base": [5, 15, 40, 120, 400],
             "level_step": 40,
-            "range": 2.5,
+            "range_low": 0.6,
+            "range_high": 1.5,
             "shiny_factor": 3.0,
             "monster_factor": 1.5,
         })
