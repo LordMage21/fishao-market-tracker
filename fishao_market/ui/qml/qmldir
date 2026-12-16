@@ -12,3 +12,6 @@ EditableStars 1.0 EditableStars.qml
 EstimateValueField 1.0 EstimateValueField.qml
 BaitPickerField 1.0 BaitPickerField.qml
 BaitPickerDialog 1.0 BaitPickerDialog.qml
+BaitFactorsDialog 1.0 BaitFactorsDialog.qml
+EstimateFormulaDialog 1.0 EstimateFormulaDialog.qml
+StatsStartField 1.0 StatsStartField.qml

@@ -52,6 +52,8 @@ class History(QObject):
         self.custom_estimate: PriceRange | None = None
         self.observed: PriceRange | None = None
         self.typical: int | float | None = None
+        self.stats_start: str = ""
+        self.show_default_estimate: bool = True
         self.load(FishHistory((), None))
 
     def language(self, lang: Language) -> None:
@@ -68,8 +70,27 @@ class History(QObject):
         self.total = max(1, days[-1] - self.origin + 1) if days else 1
         self.offsets = tuple(day - self.origin + .5 for day in days)
         self.prices = tuple(row.price for row in data.observations)
-        self.observed, self.typical = price_stats(self.prices)
+        self._recompute_stats()
         self.changed.emit()
+
+    def _recompute_stats(self) -> None:
+        stats_prices = [
+            row.price for row in self.data.observations
+            if not self.stats_start or row.day >= self.stats_start
+        ]
+        self.observed, self.typical = price_stats(stats_prices)
+
+    def set_stats_start(self, day: str) -> None:
+        """Limit observed/typical statistics while keeping the chart history intact."""
+        self.stats_start = day
+        self._recompute_stats()
+        self.changed.emit()
+
+    def set_default_estimate_visible(self, visible: bool) -> None:
+        """Show or hide the default estimate band and hover without changing calculations."""
+        if self.show_default_estimate != visible:
+            self.show_default_estimate = visible
+            self.changed.emit()
 
     def set_custom_estimate(self, custom: PriceRange | None) -> None:
         """Replace the custom-estimate band drawn behind the price line."""
@@ -106,7 +127,7 @@ class History(QObject):
     def band_hover(self, value: float, tolerance: float) -> QmlMap:
         """Describe the estimate band edge nearest to ``value``, if any."""
         hits: list[BandHit] = []
-        if self.data.estimate:
+        if self.show_default_estimate and self.data.estimate:
             self._band_hits(hits, self.data.estimate, "estimate", value, tolerance)
         if self.custom_estimate:
             self._band_hits(hits, self.custom_estimate, "custom", value, tolerance)
@@ -134,7 +155,7 @@ class History(QObject):
         """Build the complete chart frame for a viewport of ``pixels`` width."""
         pixels = max(1, pixels)
         values = list(self.observed or self.prices)
-        estimate = self.data.estimate
+        estimate = self.data.estimate if self.show_default_estimate else None
         custom = self.custom_estimate
         if estimate:
             values.extend(estimate)
@@ -167,10 +188,25 @@ class History(QObject):
             center = sum(custom) / 2
             level(center, "custom", center)
         runs = sample_runs(self.offsets, self.prices, 0, self.total, pixels)
+        stats_line: dict[str, object] = {}
+        if self.stats_start:
+            try:
+                stats_day = date.fromisoformat(self.stats_start)
+            except ValueError:
+                stats_day = None
+            if stats_day is not None:
+                x = self.x(stats_day.toordinal() - self.origin + .5)
+                if 0 <= x <= 1:
+                    stats_line = {
+                        "x": x,
+                        "label": self.words["chart_stats_start"].format(
+                            day=display_day(self.stats_start)),
+                    }
         return {"low": low, "high": high, "band": list(estimate or ()),
                 "customBand": list(custom or ()), "levels": levels,
                 "yTicks": list(range(ceil(low / yt) * yt, floor(high / yt) * yt + 1, yt)),
                 "xTicks": [[self.x(d + .5), short_day(date.fromordinal(self.origin + d).isoformat())] for d in dates]
                 if self.prices else [],
                 "runs": [[[self.x(self.offsets[i]), self.prices[i]] for i in run] for run in runs],
+                "statsLine": stats_line,
                 "markers": self.total / pixels <= .22}

@@ -5,10 +5,13 @@ from __future__ import annotations
 import base64
 from dataclasses import dataclass
 
+from ..estimate import effective_exception
 from ..estimate import estimate as compute_custom_estimate
 from ..estimate import shiny_estimate as compute_shiny_estimate
 from ..store import Fish
-from ..types import EstimateConfig, HudRowDict, Language
+from ..types import (
+    EstimateConfig, ExceptionMap, FishBaits, HudRowDict, Language, PriceRange,
+)
 from ..ui.strings import SALE_HIGH_THRESHOLD, sale_score_text, sale_score_tone
 from ..ui.strings import price as format_price
 from .ocr import RecognizedRow
@@ -115,6 +118,26 @@ def _row_slots(
     return slots
 
 
+def _custom_estimate(
+    fish_id: int,
+    shiny: bool,
+    meta: dict[int, tuple[int, int]] | None,
+    factors: dict[int, float] | None,
+    baits: FishBaits | None,
+    custom_config: EstimateConfig | None,
+    exceptions: ExceptionMap | None,
+) -> PriceRange | None:
+    """Compute the user's estimate for one HUD row, including exceptions and baits."""
+    if custom_config is None or not meta or fish_id not in meta:
+        return None
+    rating, level = meta[fish_id]
+    factor = factors.get(fish_id, 1.0) if factors else 1.0
+    fish_baits = baits.get(fish_id, ()) if baits else ()
+    exception = effective_exception(fish_id, exceptions)
+    calculator = compute_shiny_estimate if shiny else compute_custom_estimate
+    return calculator(rating, level, custom_config, factor, fish_baits, exception)
+
+
 def build_hud_rows(
     recognized: list[RecognizedRow],
     normal_rows: dict[int, Fish],
@@ -123,6 +146,8 @@ def build_hud_rows(
     meta: dict[int, tuple[int, int]] | None = None,
     factors: dict[int, float] | None = None,
     custom_config: EstimateConfig | None = None,
+    baits: FishBaits | None = None,
+    exceptions: ExceptionMap | None = None,
     row_count: int | None = None,
 ) -> list[HudRow]:
     """Combine live recognized shop rows with local database statistics.
@@ -157,8 +182,11 @@ def build_hud_rows(
         name = catalog_fish.name_en if lang == "en" else catalog_fish.name_cs
         live_price = item.live_price
         typical = fish.typical if fish else None
+        custom = _custom_estimate(
+            item.fish_id, item.shiny, meta, factors, baits, custom_config, exceptions,
+        )
 
-        # Prefer observed min/max; fall back to Tracker or custom estimate when <2 days.
+        # Prefer observed min/max; fall back to the user's estimate for short histories.
         range_is_estimate = False
         min_price: int | None
         max_price: int | None
@@ -166,18 +194,11 @@ def build_hud_rows(
             min_price, max_price = None, None
         elif fish.observed is not None:
             min_price, max_price = fish.observed
+        elif custom is not None:
+            min_price, max_price = custom
+            range_is_estimate = True
         elif fish.estimate is not None:
             min_price, max_price = fish.estimate
-            range_is_estimate = True
-        elif item.fish_id in meta:
-            rating, level = meta[item.fish_id]
-            factor = factors.get(item.fish_id, 1.0)
-            est = (
-                compute_shiny_estimate(rating, level, custom_config, factor)
-                if item.shiny
-                else compute_custom_estimate(rating, level, custom_config, factor)
-            )
-            min_price, max_price = est
             range_is_estimate = True
         elif typical is not None:
             rounded = int(round(typical))
@@ -185,7 +206,7 @@ def build_hud_rows(
         else:
             min_price, max_price = None, None
 
-        score_value = fish.sale_score(live_price) if fish else None
+        score_value = fish.sale_score(live_price, custom) if fish else None
         if score_value is None:
             overlay_tier = ""
         elif score_value >= SALE_HIGH_THRESHOLD:
@@ -211,10 +232,10 @@ def build_hud_rows(
                 max_price=max_price,
                 range_is_estimate=range_is_estimate,
                 min_text=_short_price(min_price, lang, range_is_estimate),
-                score_text=sale_score_text(fish, live_price, lang) if fish else "—",
+                score_text=sale_score_text(fish, live_price, lang, custom) if fish else "—",
                 max_text=_short_price(max_price, lang, range_is_estimate),
                 thumbnail_png=item.row.fish_png,
-                score_tone=sale_score_tone(fish, live_price),
+                score_tone=sale_score_tone(fish, live_price, estimate=custom),
                 score_value=score_value,
                 compact_range_text=compact_range_text,
                 overlay_tier=overlay_tier,
