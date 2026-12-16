@@ -1,0 +1,211 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+Item {
+    id: root
+    objectName: "statsStartField"
+    implicitWidth: 180
+    implicitHeight: 36
+    // ISO day (YYYY-MM-DD) or an empty string for the complete history.
+    property string value: ""
+    // Qt boundary: QVariantMap of localized strings (Market.words).
+    property var words: ({})
+    signal picked(string day)
+    signal cleared()
+
+    readonly property string displayText: value.length > 0
+        ? formatDay(value)
+        : (words.stats_all_days || "Všechny dny")
+    property int shownYear: new Date().getFullYear()
+    property int shownMonth: new Date().getMonth()
+
+    function dateValue(day) {
+        var parts = String(day).split("-")
+        if (parts.length !== 3)
+            return new Date()
+        return new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]))
+    }
+
+    function formatDay(day) {
+        return Qt.formatDate(dateValue(day), "dd-MM-yyyy")
+    }
+
+    function openPicker() {
+        var selected = value.length > 0 ? dateValue(value) : new Date()
+        shownYear = selected.getFullYear()
+        shownMonth = selected.getMonth()
+        calendarDialog.open()
+    }
+
+    function shiftMonth(delta) {
+        var next = new Date(shownYear, shownMonth + delta, 1)
+        shownYear = next.getFullYear()
+        shownMonth = next.getMonth()
+    }
+
+    function chooseDate(day) {
+        var today = new Date()
+        today.setHours(23, 59, 59, 999)
+        if (day > today)
+            return
+        root.picked(Qt.formatDate(day, "yyyy-MM-dd"))
+        calendarDialog.close()
+    }
+
+    RowLayout {
+        anchors.fill: parent
+        spacing: 4
+
+        Button {
+            id: dateButton
+            objectName: "statsStartButton"
+            Layout.fillWidth: true
+            implicitHeight: 36
+        padding: 0
+        hoverEnabled: true
+        focusPolicy: Qt.StrongFocus
+        onClicked: root.openPicker()
+        Accessible.name: (root.words.stats_from || "Počítat od") + ": " + root.displayText
+        contentItem: RowLayout {
+            spacing: 6
+            Text {
+                Layout.fillWidth: true
+                Layout.leftMargin: 12
+                Layout.rightMargin: 4
+                text: root.displayText
+                color: root.value.length > 0 ? Theme.ink : Theme.muted
+                font.pixelSize: 14
+                elide: Text.ElideRight
+                verticalAlignment: Text.AlignVCenter
+            }
+            Item {
+                Layout.preferredWidth: 28
+                Layout.fillHeight: true
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 15
+                    height: 14
+                    radius: 2
+                    color: "transparent"
+                    border.color: dateButton.hovered ? Theme.accent : Theme.muted
+                    border.width: 1
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        height: 4
+                        radius: 1
+                        color: dateButton.hovered ? Theme.accent : Theme.muted
+                    }
+                    Rectangle {
+                        x: 3; y: -1; width: 2; height: 3; radius: 1
+                        color: dateButton.hovered ? Theme.accent : Theme.muted
+                    }
+                    Rectangle {
+                        x: 10; y: -1; width: 2; height: 3; radius: 1
+                        color: dateButton.hovered ? Theme.accent : Theme.muted
+                    }
+                }
+            }
+        }
+        background: Rectangle {
+            color: Theme.inputBg
+            radius: 7
+            border.color: dateButton.activeFocus ? Theme.accent
+                          : dateButton.hovered ? Theme.accent : Theme.inputBorder
+            border.width: dateButton.activeFocus ? 2 : 1
+        }
+    }
+
+    ToolButton {
+        id: clearButton
+        visible: root.value.length > 0
+        implicitWidth: 32
+        implicitHeight: 32
+        text: "\u00d7"
+        font.pixelSize: 16
+        ToolTip.visible: hovered
+        ToolTip.text: root.words.stats_all_days || "Všechny dny"
+        onClicked: root.cleared()
+        background: Rectangle {
+            radius: width / 2
+            color: clearButton.hovered ? Theme.mint : Theme.paper
+            border.color: Theme.accent
+            border.width: 1
+        }
+    }
+    }
+
+    Dialog {
+        id: calendarDialog
+        objectName: "statsStartDialog"
+        title: root.words.stats_pick_day || "Vybrat datum"
+        modal: true
+        width: 360
+        height: 430
+        anchors.centerIn: Overlay.overlay
+        padding: 12
+        background: Rectangle {
+            color: Theme.paper
+            border.color: Theme.line
+            radius: 10
+        }
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 8
+            RowLayout {
+                Layout.fillWidth: true
+                ToolButton {
+                    text: "\u2039"
+                    font.pixelSize: 20
+                    onClicked: root.shiftMonth(-1)
+                }
+                Label {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignHCenter
+                    text: Qt.formatDate(new Date(root.shownYear, root.shownMonth, 1), "MMMM yyyy")
+                    color: Theme.ink
+                    font.pixelSize: 14
+                    font.weight: Font.DemiBold
+                }
+                ToolButton {
+                    text: "\u203a"
+                    font.pixelSize: 20
+                    onClicked: root.shiftMonth(1)
+                }
+            }
+            DayOfWeekRow {
+                Layout.fillWidth: true
+            }
+            MonthGrid {
+                id: monthGrid
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                month: root.shownMonth
+                year: root.shownYear
+                onClicked: date => {
+                    if (date.getFullYear() === monthGrid.year
+                            && date.getMonth() === monthGrid.month)
+                        root.chooseDate(date)
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                ActionButton {
+                    text: root.words.stats_all_days || "Všechny dny"
+                    onClicked: {
+                        root.cleared()
+                        calendarDialog.close()
+                    }
+                }
+                Item { Layout.fillWidth: true }
+                ActionButton {
+                    text: root.words.custom_close || "Zavřít"
+                    onClicked: calendarDialog.close()
+                }
+            }
+        }
+    }
+}

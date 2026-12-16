@@ -24,7 +24,7 @@ from .estimate import (
 from .sources import Estimates, FishNames, MarketSnapshot, TrackerHistory, utc_stamp
 from .types import (
     BackupData, CatalogRow, EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishFactors,
-    FishMeta, ObservationRow, SourceName,
+    FishMeta, ObservationRow, PriceRange, SourceName,
 )
 
 SEED_PATH: Path = Path(__file__).with_name("seed.json")
@@ -34,6 +34,8 @@ MAX_PRICE: int = 1_000_000_000
 FORMAT: int = 2
 TRACKER_MONTH_PREFIX: str = "tracker-month:"
 CUSTOM_ESTIMATE_KEY: str = "custom_estimate"
+STATS_START_KEY: str = "stats_start"
+SHOW_DEFAULT_ESTIMATE_KEY: str = "show_default_estimate"
 CATALOG_ADDED_KEY: str = "catalog_added"
 FISH_META_EXTRA_KEY: str = "fish_meta_extra"
 FISH_FACTOR_EXTRA_KEY: str = "fish_factor_extra"
@@ -113,19 +115,25 @@ class Fish:
         # observation alone cannot tell us how good today's price is.
         return self.previous if self.days == 1 and self.today is None else None
 
+    def sale_target_for(self, estimate: PriceRange | None = None) -> float | None:
+        """Blend the observed high with the chosen estimate's upper bound."""
+        observed = self.sale_observed_high
+        upper = (estimate if estimate is not None else self.estimate)
+        bound = upper[1] if upper else None
+        if observed is None:
+            return bound
+        if bound is None:
+            return observed
+        return (observed + max(observed, bound)) / 2
+
     @property
     def sale_target(self) -> float | None:
-        observed = self.sale_observed_high
-        tracker = self.estimate[1] if self.estimate else None
-        if observed is None:
-            return tracker
-        if tracker is None:
-            return observed
-        return (observed + max(observed, tracker)) / 2
+        """The target using the catalog estimate; callers with a custom estimate use ``sale_target_for``."""
+        return self.sale_target_for()
 
-    def sale_score(self, offer: float | None) -> float | None:
-        """How good a live offer is against the sale target, clamped to 0..100."""
-        target = self.sale_target
+    def sale_score(self, offer: float | None, estimate: PriceRange | None = None) -> float | None:
+        """How good a live offer is against the chosen estimate's sale target."""
+        target = self.sale_target_for(estimate)
         if offer is None or not target:
             return None
         return max(0, min(100, 100 * offer / target))
@@ -330,6 +338,10 @@ def validate_backup(data: BackupData) -> None:
         iso_day(settings["market_start"])
     if settings.get("estimates_at"):
         _stamp(settings["estimates_at"])
+    if settings.get(STATS_START_KEY):
+        iso_day(settings[STATS_START_KEY])
+    if SHOW_DEFAULT_ESTIMATE_KEY in settings and settings[SHOW_DEFAULT_ESTIMATE_KEY] not in ("0", "1"):
+        raise StoreError("Invalid settings.")
     if settings.get("custom_estimate"):
         try:
             normalize_config(json.loads(settings["custom_estimate"]))
@@ -610,6 +622,37 @@ class Store:
             raise StoreError(f"Unsupported HUD auto-arm value: {enabled!r}.")
         with self.connection:
             self._set("hud_auto_arm", "1" if enabled else "0")
+        return enabled
+
+    def stats_start(self) -> str:
+        """First day included in observed/typical statistics, or empty for all history."""
+        raw = self.setting(STATS_START_KEY)
+        if not raw:
+            return ""
+        try:
+            return iso_day(raw).isoformat()
+        except StoreError:
+            return ""
+
+    def set_stats_start(self, day: str) -> str:
+        value = day.strip()
+        if value:
+            value = iso_day(value).isoformat()
+        with self.connection:
+            if value:
+                self._set(STATS_START_KEY, value)
+            else:
+                self.connection.execute("DELETE FROM settings WHERE key=?", (STATS_START_KEY,))
+        return value
+
+    def show_default_estimate(self) -> bool:
+        return self.setting(SHOW_DEFAULT_ESTIMATE_KEY, "0") == "1"
+
+    def set_show_default_estimate(self, enabled: bool) -> bool:
+        if type(enabled) is not bool:
+            raise StoreError(f"Unsupported default estimate visibility: {enabled!r}.")
+        with self.connection:
+            self._set(SHOW_DEFAULT_ESTIMATE_KEY, "1" if enabled else "0")
         return enabled
 
     def custom_estimate_config(self) -> EstimateConfig:
@@ -1178,8 +1221,14 @@ class Store:
                 (fish_id, day, shiny, price, "manual", utc_stamp(now)),
             ).rowcount)
 
-    def summaries(self, shiny: int, today: str | None = None) -> list[Fish]:
-        """Catalog rows with per-day prices, ranges and today's change."""
+    def summaries(
+        self, shiny: int, today: str | None = None, stats_start: str = "",
+    ) -> list[Fish]:
+        """Catalog rows with per-day prices, ranges and today's change.
+
+        ``stats_start`` only limits observed/typical statistics; the stored
+        observation count and the full graph history remain unchanged.
+        """
         today = today or market_day().isoformat()
         normal: defaultdict[int, dict[str, int]] = defaultdict(dict)
         exact: defaultdict[int, dict[str, int]] = defaultdict(dict)
@@ -1211,7 +1260,10 @@ class Store:
                 estimate = (low, high) if low is not None else None
 
             prices = [price for _, price in obs]
-            observed, typical = price_stats(prices)
+            stats_prices = [
+                price for day, price in obs if not stats_start or day >= stats_start
+            ]
+            observed, typical = price_stats(stats_prices)
             current = next((price for day, price in obs if day == today), None)
             earlier = max(((day, price) for day, price in obs if day < today), default=None)
             change: float | None = None

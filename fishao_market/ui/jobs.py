@@ -35,6 +35,8 @@ class Result:
     hud_auto_arm: bool = DEFAULT_HUD_AUTO_ARM
     wiki: str = ""
     tracker: str = ""
+    stats_start: str | None = None
+    show_default_estimate: bool | None = None
     custom_config: EstimateConfig | None = None
     meta: FishMeta | None = None
     factors: FishFactors | None = None
@@ -79,7 +81,13 @@ def prepare(path: Path, classic: Path) -> Result:
 def refresh(store: Store, result: Result, *, language: bool = False) -> Result:
     """Reload every catalog value the UI shows from the local database."""
     today = market_day().isoformat()
-    result.rows = store.summaries(0, today), store.summaries(1, today)
+    stats_start = store.stats_start()
+    result.rows = (
+        store.summaries(0, today, stats_start),
+        store.summaries(1, today, stats_start),
+    )
+    result.stats_start = stats_start
+    result.show_default_estimate = store.show_default_estimate()
     result.wiki = store.last_wiki_day() or ""
     result.tracker = store.setting("estimates_at")[:10]
     result.custom_config = store.custom_estimate_config()
@@ -220,6 +228,12 @@ def run_job(path: Path, action: str, args: tuple[object, ...]) -> Result:
             return result
         if action == "hud_auto_arm":
             store.set_hud_auto_arm(cast(bool, args[0]))
+            return result
+        if action == "stats_start":
+            store.set_stats_start(cast(str, args[0]))
+            return refresh(store, result)
+        if action == "show_default_estimate":
+            result.show_default_estimate = store.set_show_default_estimate(cast(bool, args[0]))
             return result
         if action == "custom_estimate":
             if args and args[0] is not None:

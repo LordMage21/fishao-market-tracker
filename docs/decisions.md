@@ -107,18 +107,22 @@ používá uživatelskou konfiguraci. Oba používají vzácnost, nejnižší le
 lokace, faktor vzácnosti v kategorii a návnady. Zářivá cena se při čtení
 odvozuje jako `round(3 × běžná cena)`, pokud pro daný den není přesný záznam;
 odhady používají `shiny_factor` (výchozí 3). Přesná data mají přednost a
-odvozené hodnoty se do databáze neukládají. Návnada Monstrum má vlastní násobek.
-Přepočet historie na model vzácnosti je jednorázový a řídí se příznakem
-`rarity_prices_v1`.
+odvozené hodnoty se do databáze neukládají. Násobky návnad jsou uložené v mapě
+`bait_factors`; výchozí je `{"monster": 2}`. U ryby s více návnadami se použije
+nejnižší násobek a chybějící násobek se bere jako `1`. Hodnoty jsou kladná čísla,
+takže násobek pod `1` cenu snižuje. Přepočet historie na model vzácnosti je
+jednorázový a řídí se příznakem `rarity_prices_v1`.
 
 **Důsledky:** Změna konstanty nesmí přepsat historii. Odhad je pomůcka, ne
 předpověď ani garance herních hranic. Metadata zůstávají v přibalených JSON
-souborech a synchronizace je ukládá jako override mapy.
+souborech a synchronizace je ukládá jako override mapy. Staré konfigurace
+s `monster_factor` se při načtení převedou na `bait_factors`.
 
 **Kód:** [estimate.py](../fishao_market/estimate.py) (`DEFAULT_CONFIG`,
-`estimate`, `shiny_estimate`, `load_meta`, `load_factors`, `load_baits`),
-[store.py](../fishao_market/store.py) (`Store._apply_rarity_prices`,
-`Store.fish_meta`, `Store.fish_factors`, `Store.fish_baits`).
+`normalize_config`, `estimate`, `shiny_estimate`, `load_meta`, `load_factors`,
+`load_baits`), [store.py](../fishao_market/store.py)
+(`Store._apply_rarity_prices`, `Store.fish_meta`, `Store.fish_factors`,
+`Store.fish_baits`).
 
 ## 7. Výjimky mění jen výpočet a mají tři vrstvy
 
@@ -153,10 +157,11 @@ Logika hodnot a souhrnu ve správci je v `EXCEPTION_FIELDS`.
 
 Návnady se v editoru nevybírají volným textem, ale z nabídky známých typů
 v samostatném modálním dialogu. Ukládají se nadále klíče, takže formát exportu
-a importu zůstává kompatibilní; neznámé klíče z importu se zachovají. Cenu
-zatím ovlivňuje pouze `monster`. Kombinace násobičů dalších návnad zůstává
-otevřená pro chvíli, kdy se do vlastního odhadu přidají jejich násobiče; do té
-doby se žádné pravidlo „nejvyšší/nejnižší násobek“ nezavádí.
+a importu zůstává kompatibilní; neznámé klíče z importu se zachovají.
+Nastavení **Výpočet cen** (dříve Vlastní odhad) používá mapu násobků
+`bait_factors`; násobky se zadávají v dialogu **Násobky návnad**. U ryby
+s více návnadami platí nejnižší násobek, včetně neupravených návnad s hodnotou
+`1`. Výsledný sloupec se dál jmenuje **Vlastní odhad**.
 
 **Důsledky:** Přidání systémové výjimky znamená zapsat jen skutečně změněné
 hodnoty. Defaulty se nekopírují do uložené výjimky, protože je už zná katalog a
@@ -169,9 +174,10 @@ souhrn ve správci se počítají na jednom místě v controlleru.
 `normalize_exception`, `effective_exception`),
 [ui/controller.py](../fishao_market/ui/controller.py) (`EXCEPTION_FIELDS`,
 `exceptionFor`, `exceptionPreview`, `saveEstimateException`,
-`deleteEstimateException`, `baitOptions`),
+`deleteEstimateException`, `baitOptions`, `saveCustomEstimate`),
 [ui/qml/BaitPickerField.qml](../fishao_market/ui/qml/BaitPickerField.qml),
 [ui/qml/BaitPickerDialog.qml](../fishao_market/ui/qml/BaitPickerDialog.qml),
+[ui/qml/BaitFactorsDialog.qml](../fishao_market/ui/qml/BaitFactorsDialog.qml),
 [store.py](../fishao_market/store.py) (`Store.estimate_exceptions`,
 `Store.set_estimate_exception`),
 [ui/qml/main.qml](../fishao_market/ui/qml/main.qml),
@@ -343,3 +349,34 @@ platformní ctypes nebo Qt stuby.
 [requirements-dev.txt](../requirements-dev.txt),
 [test_typing.py](../tests/test_typing.py), [ui/app.py](../fishao_market/ui/app.py)
 (`register_qml_types`), [docs/development.md](development.md).
+
+## 15. Statistiky od data a skrytý výchozí odhad
+
+**Kontext:** Po zásadní změně cen nesmí stará historie zkreslovat Pozorované
+rozpětí a Typickou cenu. Zároveň je výchozí odhad užitečný jako referenční
+vrstva, ale nemá zaplňovat tabulku a graf, pokud ho uživatel nechce vidět.
+
+**Rozhodnutí:** `stats_start` je volitelný ISO den, od kterého se včetně počítají
+Pozorované rozpětí a Typická cena. Omezuje jen statistiky a hodnoty z nich
+odvozené (změna vs typická, ziskovost); počet záznamů a celá čára historie
+zůstávají. V grafu se datum vyznačí svislou čarou. Prázdná hodnota znamená celou
+historii.
+
+`show_default_estimate` je ve výchozím stavu `0`. Řídí pouze zobrazení výchozího
+odhadu v tabulce a grafu; výpočty výchozí odhad nepoužívají. Ziskovost a ostatní
+cenové výpočty používají horní hranici vlastního odhadu, včetně násobků návnad
+a výjimek. Výchozí odhad se proto nemaže, jen skrývá.
+
+**Důsledky:** Statistiky a zobrazení se ukládají do settings a JSON zálohy.
+Skrytí výchozího odhadu je vratné a nesmí změnit výsledky výpočtů. Kalendář musí
+umožnit návrat k celé historii. Testy pokrývají filtr statistik, svislou čáru,
+výchozí skrytí i použití vlastního odhadu v ziskovosti.
+
+**Kód:** [store.py](../fishao_market/store.py) (`STATS_START_KEY`,
+`SHOW_DEFAULT_ESTIMATE_KEY`, `Store.summaries`, `Store.stats_start`,
+`Store.show_default_estimate`), [ui/history.py](../fishao_market/ui/history.py)
+(`set_stats_start`, `set_default_estimate_visible`, `frame`),
+[ui/controller.py](../fishao_market/ui/controller.py) (`statsStart`,
+`showDefaultEstimate`, `setStatsStart`, `setShowDefaultEstimate`),
+[ui/qml/StatsStartField.qml](../fishao_market/ui/qml/StatsStartField.qml),
+[ui/qml/EstimateFormulaDialog.qml](../fishao_market/ui/qml/EstimateFormulaDialog.qml).
