@@ -47,7 +47,7 @@ pro QML. Drží stav, fronty úloh a cooldowny; samotnou práci předává do
 | `detailRating` | Vzácnost otevřené ryby (1–5, `0` = neznámá). |
 | `detailFactor` | Faktor vzácnosti v kategorii (`1` = běžná, `0,01` = 100× vzácnější). |
 | `detailRarityNote` | Lokalizovaný text do políčka „V kategorii“, např. `100× vzácnější`. |
-| `detailBaits` | Lokalizovaný seznam návnad otevřené ryby, např. `Ryba, Hmyz`; bez dat `—`. |
+| `detailBaits` | Lokalizovaný seznam návnad otevřené ryby, např. `Ryby, Hmyz`; bez dat `—`. |
 | `customConfig`, `customDefaults`, `customModified` | Stav vlastního odhadu. |
 | `estimateExceptions`, `exceptionFishOptions` | Řádky správce výjimek a nabídka ryb. |
 | `baitOptions` | Lokalizovaný seznam všech známých typů návnad (`key`, `label`) pro dialog výběru. |

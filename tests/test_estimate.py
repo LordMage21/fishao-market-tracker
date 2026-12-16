@@ -13,6 +13,7 @@ from fishao_market.estimate import (
     rarity_multiplier, shiny_estimate, shiny_price,
 )
 from fishao_market.store import SEED_PATH, read_exception_export
+from fishao_market.ui.strings import BAIT_LABELS
 
 MONSTER_IDS: set[int] = {1000, 1001, 1002}
 
@@ -163,6 +164,26 @@ class EstimateTests(unittest.TestCase):
         self.assertEqual(baits[606], ("fish", "insects"))
         self.assertEqual(baits[1000], ("monster",))
         self.assertTrue(Path(SEED_PATH).with_name("fish_baits.json").is_file())
+
+    def test_bait_labels_use_the_game_names(self) -> None:
+        self.assertEqual(BAIT_LABELS, {
+            "fish": ("Ryby", "Fish"),
+            "insects": ("Hmyz", "Insects"),
+            "dough": ("Těsta", "Dough"),
+            "meat": ("Masné", "Meat"),
+            "vegetal": ("Rostlinné", "Vegetal"),
+            "lures": ("Nástrahy", "Lures"),
+            "hook": ("Háčky", "Hook"),
+            "barracuda": ("Návnada na soltýny", "Barracuda Lure"),
+            "marlin": ("Návnada na marlíny", "Marlin Lure"),
+            "monkfish": ("Ďasí návnada", "Monkfish Lure"),
+            "monster": ("Monstrum", "Monster"),
+            "pelican": ("Šírotlamčí návnada", "Pelican Lure"),
+            "prehistoric": ("Prehistorické", "Prehistoric"),
+            "shark": ("Žraločí", "Shark Bait"),
+            "star": ("Svítivčí návnada", "Star Lure"),
+            "tuna": ("Návnada na tuňáky", "Tuna Lure"),
+        })
 
 
 if __name__ == "__main__":
