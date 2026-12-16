@@ -119,7 +119,7 @@ v modulu `FishaoMarket`, takže je komponenty mohou deklarovat přes
   do databáze neukládají. Výchozí i vlastní odhad se pro zářivou variantu
   násobí (výchozí 3×; vlastní odhad používá konfigurovatelný `shiny_factor`).
   Výchozí i vlastní odhad používají `monster_factor` (výchozí 2) pro ryby
-  s Monster Baitem.
+  s návnadou Monstrum.
 - Katalog se nikdy nemaže; nové ryby se přidávají s datem `catalog_added`,
   aby zůstaly staré snímky validní.
 - Vzácnost v rámci hvězdičkové kategorie je uložená jako `factor` (běžná ryba

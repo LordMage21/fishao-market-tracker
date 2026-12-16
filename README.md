@@ -46,7 +46,7 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   řadit. Stejné hvězdy se zobrazují i v detailu nad grafem. Vedle nich je
   políčko **V kategorii**, které u vzácnějších ryb ukáže např. `100× vzácnější`;
   u běžné ryby jen `Běžná v kategorii`. Vedle je políčko **Návnady** s návnadami
-  dané ryby, např. `Ryba, Hmyz`; data jsou přibalená a fungují offline.
+  dané ryby, např. `Ryby, Hmyz`; data jsou přibalená a fungují offline.
 - **Jedno kliknutí na rybu** otevře její detail s grafem jako stránku v hlavním
   okně. Křížek **×** nebo **Esc** vrátí seznam na stejnou pozici a ryba zůstane
   označená. Při změně řazení se seznam vrátí na začátek, takže neskáče za
@@ -92,7 +92,7 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   high = round_half_up(2,5 × raw)
   nízká = round_half_up(low / factor)
   vysoká = round_half_up(high / factor)
-  pokud má ryba Monster Bait:
+  pokud má ryba návnadu Monstrum:
       nízká  = round_half_up(monster_factor × nízká)
       vysoká = round_half_up(monster_factor × vysoká)
   shiny = round_half_up(shiny_factor × nízká/vysoká)
@@ -102,12 +102,12 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   lokace jsou přibalené z wiki, takže výpočet funguje offline. `factor` je
   vzácnost v rámci hvězdičkové kategorie z wiki: `1` pro běžnou rybu, `0,01`
   pro stokrát vzácnější. Pro 47 takových ryb se obě hranice vynásobí
-  `1 / factor`. Pro tři ryby s **Monster Baitem** (`#1000`–`#1002`) se od
+  `1 / factor`. Pro tři ryby s **návnadou Monstrum** (`#1000`–`#1002`) se od
   1. 12. 2026 navíc obě hranice násobí `monster_factor` (výchozí `2`), protože
   je Tracker sám nezahrnuje. Pro ostatní ryby výchozí vzorec reprodukuje
   odhady Trackeru. Tlačítkem **Vlastní odhad** můžeš změnit globální koeficient
   (výchozí `0,9`), základy, krok levelu, násobek horní hranice, násobek zářivé
-  ceny (výchozí `3`) a násobek Monster Baitu (výchozí `2`). **Obnovit výchozí**
+  ceny (výchozí `3`) a násobek návnady Monstrum (výchozí `2`). **Obnovit výchozí**
   vrátí konstanty aplikace a nechá dialog otevřený s vyplněnými hodnotami.
   Nastavení se ukládá i do JSON zálohy.
 - **Spravovat výjimky…** na hlavní stránce vedle **Vlastní odhad** umožní pro
