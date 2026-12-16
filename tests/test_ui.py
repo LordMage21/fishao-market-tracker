@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Fusion")
+os.environ.setdefault("FISHAO_SYNC_URL", "off")
 
 from fishao_market.ui.app import _prefer_portal_file_dialogs
 
@@ -32,7 +33,9 @@ if PY_SIDE:
     from fishao_market.ui.catalog import Catalog
     from fishao_market.ui.controller import Market
     from fishao_market.ui.strings import percent
-    from fishao_market.sources import CatalogChanged, Estimates, MarketSnapshot, SourceError, TrackerHistory
+    from fishao_market.sources import (
+        CatalogChanged, Estimates, MarketSnapshot, ServerSyncPayload, SourceError, TrackerHistory,
+    )
     from fishao_market.store import (
         DEFAULT_HUD_STYLE, DEFAULT_THEME, HUD_STYLES, THEMES, Fish, Store, StoreError,
         price_stats, read_exception_export, validate_backup,
@@ -2333,6 +2336,381 @@ class UiTests(unittest.TestCase):
                 APP.processEvents()
                 time.sleep(0.01)
             self.assertEqual(problems, [])
+
+    def test_auto_startup_sync_applies_updates_and_handles_offline(self) -> None:
+        import gzip
+        import json
+        import socket
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        payload_body = gzip.compress(json.dumps({
+            "format": 1,
+            "mode": "delta",
+            "revision": 4,
+            "generated_at": "2026-12-16T12:00:00+00:00",
+            "estimates_at": "2026-12-16T12:00:00+00:00",
+            "catalog": [],
+            "estimates": [],
+            "wiki_days": [["2026-12-16", "2026-12-16T12:00:00+00:00"]],
+            "observations": [
+                [17, "2026-12-16", 0, 77, "wiki", "2026-12-16T12:00:00+00:00"],
+                [17, "2026-12-16", 1, 231, "wiki", "2026-12-16T12:00:00+00:00"],
+            ],
+        }).encode("utf-8"))
+        requests_seen: list[str] = []
+
+        class MockSyncHandler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+            def do_GET(self) -> None:
+                requests_seen.append(self.path)
+                if self.headers.get("If-None-Match") == '"rev-4"' or "since=4" in self.path:
+                    self.send_response(304)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("ETag", '"rev-4"')
+                self.send_header("Content-Length", str(len(payload_body)))
+                self.end_headers()
+                self.wfile.write(payload_body)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), MockSyncHandler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                base = Path(folder)
+                ctrl = Market(
+                    base / "fishao.sqlite3",
+                    base / "market.sqlite3",
+                    sync_url=f"http://127.0.0.1:{port}",
+                    auto_sync=True,
+                )
+                try:
+                    ctrl.start()
+                    pump(lambda: ctrl.ready and ctrl.syncState == "synced")
+                    self.assertFalse(ctrl.failed)
+                    self.assertIn("2026-12-16", ctrl.sourceLine)
+                    self.assertEqual(len(requests_seen), 1)
+                    # Manual sync now gets 304 Not Modified without altering local data.
+                    ctrl.syncServer()
+                    pump(lambda: not ctrl.syncing)
+                    self.assertEqual(ctrl.syncState, "synced")
+                    self.assertEqual(len(requests_seen), 2)
+                finally:
+                    ctrl.shutdown()
+        finally:
+            server.shutdown()
+            server.server_close()
+
+        # Offline fallback: find an unused closed localhost port.
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        closed_port = sock.getsockname()[1]
+        sock.close()
+
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            offline = Market(
+                base / "fishao.sqlite3",
+                base / "market.sqlite3",
+                sync_url=f"http://127.0.0.1:{closed_port}",
+                auto_sync=True,
+            )
+            try:
+                offline.start()
+                pump(lambda: offline.ready and offline.syncState == "offline")
+                # Automatic startup offline fallback must stay silent (no red error state).
+                self.assertFalse(offline.failed)
+                self.assertGreaterEqual(offline.catalog.rowCount(), 600)
+                # Explicit manual sync against unreachable server DOES surface an error.
+                offline.syncServer()
+                pump(lambda: not offline.syncing)
+                self.assertEqual(offline.syncState, "error")
+                self.assertTrue(offline.failed)
+            finally:
+                offline.shutdown()
+
+    def test_auto_sync_offline_leaves_database_unchanged_and_wiki_still_works(self) -> None:
+        import socket
+
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        closed_port = sock.getsockname()[1]
+        sock.close()
+
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            db_path = base / "fishao.sqlite3"
+            classic_path = base / "market.sqlite3"
+            jobs.prepare(db_path, classic_path)
+            with closing(Store(db_path)) as store:
+                store.add_manual(17, "2026-11-11", 0, 42)
+                ids = store.ids()
+
+            ctrl = Market(db_path, classic_path, sync_url=f"http://127.0.0.1:{closed_port}")
+            try:
+                ctrl.start()
+                pump(lambda: ctrl.ready and ctrl.syncState == "offline")
+                self.assertFalse(ctrl.failed)
+                with closing(Store(db_path, read_only=True)) as store:
+                    self.assertEqual(store.observation(17, "2026-11-11", 0), (42, "manual"))
+                    self.assertEqual(store.server_sync_revision(), 0)
+
+                snap = MarketSnapshot("2026-11-27", "2026-11-27T12:00:00+00:00", {i: (11, 33) for i in ids})
+                with patch("fishao_market.ui.jobs.datetime", FridayDatetime), \
+                     patch("fishao_market.sources.fetch_market", return_value=snap):
+                    ctrl.updateFrom("wiki")
+                    pump(lambda: not ctrl.busy)
+                self.assertFalse(ctrl.failed)
+                with closing(Store(db_path, read_only=True)) as store:
+                    self.assertEqual(store.observation(17, "2026-11-27", 0), (11, "wiki"))
+                    self.assertEqual(store.observation(17, "2026-11-11", 0), (42, "manual"))
+            finally:
+                ctrl.shutdown()
+
+    def test_auto_sync_invalid_payload_rolls_back(self) -> None:
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        bad_body = b'{"format": 1, "mode": "delta", "revision": 9, "observations": [[17, "2026-01-04", 0, 10, "wiki", "2026-01-04T12:00:00+00:00"]]}'
+
+        class BadSyncHandler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+            def do_GET(self) -> None:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(bad_body)))
+                self.end_headers()
+                self.wfile.write(bad_body)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), BadSyncHandler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                base = Path(folder)
+                db_path = base / "fishao.sqlite3"
+                classic_path = base / "market.sqlite3"
+                jobs.prepare(db_path, classic_path)
+                with closing(Store(db_path)) as store:
+                    store.add_manual(17, "2026-11-11", 0, 55)
+                ctrl = Market(db_path, classic_path, sync_url=f"http://127.0.0.1:{port}")
+                try:
+                    ctrl.start()
+                    pump(lambda: ctrl.ready and ctrl.syncState == "offline")
+                    self.assertFalse(ctrl.failed)
+                    with closing(Store(db_path, read_only=True)) as store:
+                        self.assertEqual(store.server_sync_revision(), 0)
+                        self.assertEqual(store.observation(17, "2026-11-11", 0), (55, "manual"))
+                        self.assertIsNone(store.observation(17, "2026-01-04", 0))
+                finally:
+                    ctrl.shutdown()
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_auto_sync_ignores_stale_revision(self) -> None:
+        import json
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        stale_body = json.dumps({
+            "format": 1,
+            "mode": "delta",
+            "revision": 3,
+            "generated_at": "2026-12-15T12:00:00+00:00",
+            "estimates_at": "",
+            "catalog": [],
+            "estimates": [],
+            "wiki_days": [["2026-12-15", "2026-12-15T12:00:00+00:00"]],
+            "observations": [[17, "2026-12-15", 0, 999, "wiki", "2026-12-15T12:00:00+00:00"]],
+        }).encode("utf-8")
+
+        class StaleHandler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+            def do_GET(self) -> None:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(stale_body)))
+                self.end_headers()
+                self.wfile.write(stale_body)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), StaleHandler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                base = Path(folder)
+                db_path = base / "fishao.sqlite3"
+                classic_path = base / "market.sqlite3"
+                jobs.prepare(db_path, classic_path)
+                with closing(Store(db_path)) as store:
+                    store.apply_server_sync(ServerSyncPayload(
+                        revision=6,
+                        mode="delta",
+                        generated_at="2026-12-16T12:00:00+00:00",
+                        estimates_at="",
+                        catalog=(),
+                        estimates=(),
+                        wiki_days=(("2026-12-15", "2026-12-15T12:00:00+00:00"),),
+                        observations=((17, "2026-12-15", 0, 44, "wiki", "2026-12-15T12:00:00+00:00"),),
+                    ))
+                ctrl = Market(db_path, classic_path, sync_url=f"http://127.0.0.1:{port}")
+                try:
+                    ctrl.start()
+                    pump(lambda: ctrl.ready and ctrl.syncState == "synced")
+                    with closing(Store(db_path, read_only=True)) as store:
+                        self.assertEqual(store.server_sync_revision(), 6)
+                        self.assertEqual(store.observation(17, "2026-12-15", 0), (44, "wiki"))
+                finally:
+                    ctrl.shutdown()
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_auto_sync_respects_disabled_setting(self) -> None:
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        requests_seen: list[str] = []
+
+        class CountingHandler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+            def do_GET(self) -> None:
+                requests_seen.append(self.path)
+                self.send_response(304)
+                self.end_headers()
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), CountingHandler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                base = Path(folder)
+                db_path = base / "fishao.sqlite3"
+                classic_path = base / "market.sqlite3"
+                jobs.prepare(db_path, classic_path)
+                with closing(Store(db_path)) as store:
+                    store.set_server_sync_auto(False)
+
+                ctrl = Market(db_path, classic_path, sync_url=f"http://127.0.0.1:{port}")
+                try:
+                    ctrl.start()
+                    pump(lambda: ctrl.ready)
+                    self.assertFalse(ctrl.serverSyncAuto)
+                    self.assertFalse(ctrl.syncing)
+                    self.assertEqual(ctrl.syncState, "idle")
+                    self.assertEqual(requests_seen, [])
+                    # Direct automatic trigger is also blocked when disabled.
+                    self.assertFalse(ctrl._start_server_sync(manual=False))
+                    self.assertEqual(requests_seen, [])
+                    # Toggling via SettingsDialog QML persists to SQLite.
+                    engine = QQmlApplicationEngine()
+                    engine.rootContext().setContextProperty("market", ctrl)
+                    qml = Path(__file__).parent.parent / "fishao_market" / "ui" / "qml" / "main.qml"
+                    engine.load(QUrl.fromLocalFile(str(qml)))
+                    try:
+                        self.assertTrue(engine.rootObjects())
+                        root = engine.rootObjects()[0]
+                        box = root.findChild(QObject, "serverSyncAuto")
+                        self.assertIsNotNone(box)
+                        assert box is not None
+                        self.assertFalse(box.property("checked"))
+                        ctrl.setServerSyncAuto(True)
+                        pump(lambda: ctrl.serverSyncAuto)
+                        self.assertTrue(box.property("checked"))
+                    finally:
+                        del engine
+                        pump(lambda: True)
+                finally:
+                    ctrl.shutdown()
+                with closing(Store(db_path, read_only=True)) as store:
+                    self.assertTrue(store.server_sync_auto())
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_auto_sync_does_not_overwrite_user_messages(self) -> None:
+        import json
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        release = threading.Event()
+        fetched = threading.Event()
+        payload_body = json.dumps({
+            "format": 1,
+            "mode": "delta",
+            "revision": 2,
+            "generated_at": "2026-12-16T12:00:00+00:00",
+            "estimates_at": "",
+            "catalog": [],
+            "estimates": [],
+            "wiki_days": [["2026-12-16", "2026-12-16T12:00:00+00:00"]],
+            "observations": [[17, "2026-12-16", 0, 77, "wiki", "2026-12-16T12:00:00+00:00"]],
+        }).encode("utf-8")
+
+        class DelayedHandler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+            def do_GET(self) -> None:
+                fetched.set()
+                release.wait(5)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload_body)))
+                self.end_headers()
+                self.wfile.write(payload_body)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), DelayedHandler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                base = Path(folder)
+                ctrl = Market(
+                    base / "fishao.sqlite3",
+                    base / "market.sqlite3",
+                    sync_url=f"http://127.0.0.1:{port}",
+                )
+                try:
+                    ctrl.start()
+                    pump(lambda: ctrl.ready)
+                    self.assertTrue(fetched.wait(5))
+                    # User runs an action while background auto-sync is in flight.
+                    ctrl.openFish(17)
+                    pump(lambda: not ctrl.historyLoading)
+                    ctrl.manual("2026-11-11", "33", False)
+                    pump(lambda: not ctrl.busy)
+                    user_status = ctrl.status
+                    self.assertTrue(user_status)
+                    # Now let the automatic sync finish and apply new data.
+                    release.set()
+                    pump(lambda: ctrl.syncState == "synced")
+                    self.assertEqual(ctrl.status, user_status)
+                    self.assertFalse(ctrl.failed)
+                finally:
+                    release.set()
+                    ctrl.shutdown()
+        finally:
+            server.shutdown()
+            server.server_close()
 
     def test_app_icon_assets(self) -> None:
         from PIL import Image

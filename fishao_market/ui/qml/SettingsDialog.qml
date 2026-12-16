@@ -532,6 +532,32 @@ Dialog {
                     font.weight: Font.DemiBold
                 }
             }
+
+            Item { Layout.fillWidth: true; Layout.preferredHeight: 10 }
+
+            Label {
+                Layout.fillWidth: true
+                text: settingsDialogRoot.w("settings_sync_section", "Price synchronization")
+                color: Theme.ink
+                font.pixelSize: 16
+                font.weight: Font.DemiBold
+            }
+            CheckBox {
+                id: serverSyncAuto
+                objectName: "serverSyncAuto"
+                Layout.fillWidth: true
+                text: settingsDialogRoot.w("settings_server_sync_auto", "Automatically sync prices from the server at startup")
+                Accessible.name: settingsDialogRoot.w("settings_server_sync_auto", "Automatically sync prices from the server at startup")
+                checked: settingsDialogRoot.ctrl ? settingsDialogRoot.ctrl.serverSyncAuto : true
+                onToggled: { if (settingsDialogRoot.ctrl) settingsDialogRoot.ctrl.setServerSyncAuto(checked) }
+            }
+            Label {
+                Layout.fillWidth: true
+                text: settingsDialogRoot.w("settings_server_sync_auto_desc", "Fetches new prices in the background from the central HTTPS server at startup. When turned off, the app never contacts the server automatically; manual updates remain available.")
+                color: Theme.muted
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
         }
     }
 }

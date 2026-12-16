@@ -58,6 +58,11 @@ ApplicationWindow {
     readonly property string marketLanguage: ctrl ? ctrl.language : "cs"
     readonly property int marketWikiCooldown: ctrl ? ctrl.wikiCooldown : 0
     readonly property int marketTrackerCooldown: ctrl ? ctrl.trackerCooldown : 0
+    readonly property int marketServerSyncCooldown: ctrl ? ctrl.serverSyncCooldown : 0
+    readonly property bool marketServerSyncAvailable: ctrl ? ctrl.serverSyncAvailable : false
+    readonly property bool marketSyncing: ctrl ? ctrl.syncing : false
+    readonly property string marketSyncState: ctrl ? ctrl.syncState : "idle"
+    readonly property string marketSyncLabel: ctrl ? ctrl.syncLabel : ""
     // Qt boundary: QVariantList of QVariantMap rows from Market.estimateExceptions.
     readonly property var marketExceptions: ctrl ? ctrl.estimateExceptions : []
     // Qt boundary: QVariantList of QVariantMap fish options from Market.exceptionFishOptions.
@@ -246,6 +251,20 @@ ApplicationWindow {
             Menu {
                 id: dataMenu
                 y: window.header.height
+                MenuItem {
+                    objectName: "serverSyncAction"
+                    visible: window.marketServerSyncAvailable
+                    height: visible ? implicitHeight : 0
+                    text: window.marketServerSyncCooldown > 0
+                          ? (window.w.server_sync_wait || "").replace("{seconds}", window.marketServerSyncCooldown)
+                          : (window.w.server_sync || "")
+                    enabled: window.marketReady && !window.marketSyncing && window.marketServerSyncCooldown === 0
+                    onTriggered: if (window.ctrl) window.ctrl.syncServer()
+                }
+                MenuSeparator {
+                    visible: window.marketServerSyncAvailable
+                    height: visible ? implicitHeight : 0
+                }
                 MenuItem { text: window.w.export; onTriggered: exportChoice.open() }
                 MenuItem {
                     objectName: "importChoiceOpen"
@@ -392,6 +411,16 @@ ApplicationWindow {
                 color: window.hud.shopOpen ? Theme.up
                      : window.hud.scanning ? Theme.teal : Theme.muted
                 Accessible.name: window.w.hud_status_label || "Game HUD status"
+                font.pixelSize: 12
+                font.weight: Font.Medium
+            }
+            Label {
+                objectName: "syncStatusLabel"
+                visible: window.marketSyncLabel.length > 0
+                text: window.marketSyncLabel
+                color: window.marketSyncState === "synced" ? Theme.up
+                     : window.marketSyncState === "syncing" ? Theme.teal
+                     : window.marketSyncState === "error" ? Theme.danger : Theme.muted
                 font.pixelSize: 12
                 font.weight: Font.Medium
             }

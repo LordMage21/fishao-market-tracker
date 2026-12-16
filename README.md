@@ -2,10 +2,12 @@
 
 **English** | [Čeština](README.cs.md)
 
-Offline buyback price overview for the fan-made FISHAO remake. The app does not
-need an internet connection to start, requires no account, and never downloads
-anything in the background. The interface is built with **PySide6 + Qt Quick
-(QML)**.
+Offline-first buyback price overview for the fan-made FISHAO remake. The app
+opens immediately from your local database without requiring an account or
+internet connection; when online, it automatically checks the central sync
+server in the background on startup to pull the latest daily prices and catalog
+updates (and silently stays offline when disconnected). The interface is built
+with **PySide6 + Qt Quick (QML)**.
 
 ![FISHAO Market – Fish catalog](docs/images/readme-catalog-en.png)
 
@@ -275,6 +277,7 @@ or catalog, saved data remains accessible, though the parser may need an update.
 
 | Action | Request count |
 |---|---:|
+| Automatic startup / manual server sync | **1** (`304 Not Modified` when up to date, or compact gzipped delta/snapshot from the [C++20 sync server](server/README.md)) |
 | Update wiki prices | **1** (entire market) |
 | Catalog synchronization | **4** assets, **1** if wiki version is unchanged (+1 for today's prices if today's snapshot already exists), manual only |
 | Tracker – estimates | **2** (page + one data file) |

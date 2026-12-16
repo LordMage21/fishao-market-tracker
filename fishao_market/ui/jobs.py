@@ -13,8 +13,8 @@ from typing import Literal, cast
 
 from .. import sources
 from ..store import (
-    DEFAULT_HUD_AUTO_ARM, DEFAULT_HUD_OPACITY, DEFAULT_HUD_STYLE, DEFAULT_THEME, HUD_STYLES,
-    THEMES, Fish, FishHistory, Store, StoreError, market_day,
+    DEFAULT_HUD_AUTO_ARM, DEFAULT_HUD_OPACITY, DEFAULT_HUD_STYLE, DEFAULT_SERVER_SYNC_AUTO,
+    DEFAULT_THEME, HUD_STYLES, THEMES, Fish, FishHistory, Store, StoreError, market_day,
 )
 from ..types import (
     EstimateConfig, ExceptionMap, FishBaits, FishFactors, FishMeta, Language, Message,
@@ -43,6 +43,9 @@ class Result:
     baits: FishBaits | None = None
     exceptions: ExceptionMap | None = None
     exception_conflicts: tuple[int, ...] | None = None
+    server_sync_revision: int = 0
+    server_sync_at: str = ""
+    server_sync_auto: bool = DEFAULT_SERVER_SYNC_AUTO
 
     def note(self, key: str, **values: object) -> None:
         """Append one localized status line for the UI thread to render."""
@@ -104,6 +107,9 @@ def refresh(store: Store, result: Result, *, language: bool = False) -> Result:
         result.hud_style = style_val if style_val in HUD_STYLES else DEFAULT_HUD_STYLE
     result.hud_opacity = store.hud_opacity()
     result.hud_auto_arm = store.hud_auto_arm()
+    result.server_sync_revision = store.server_sync_revision()
+    result.server_sync_at = store.server_sync_at()
+    result.server_sync_auto = store.server_sync_auto()
     return result
 
 
@@ -229,6 +235,9 @@ def run_job(path: Path, action: str, args: tuple[object, ...]) -> Result:
         if action == "hud_auto_arm":
             store.set_hud_auto_arm(cast(bool, args[0]))
             return result
+        if action == "server_sync_auto":
+            result.server_sync_auto = store.set_server_sync_auto(cast(bool, args[0]))
+            return result
         if action == "stats_start":
             store.set_stats_start(cast(str, args[0]))
             return refresh(store, result)
@@ -323,9 +332,26 @@ def run_job(path: Path, action: str, args: tuple[object, ...]) -> Result:
                 result.note("manual_exists")
                 return result
             result.note("manual_done")
+        elif action == "server_sync_apply":
+            sync_payload = cast(sources.ServerSyncPayload, args[0])
+            sync_report = store.apply_server_sync(sync_payload)
+            total_prices = sync_report.added_prices + sync_report.updated_prices
+            if total_prices > 0 and sync_report.added_fish > 0:
+                result.note("server_sync_done", prices=total_prices, fish=sync_report.added_fish)
+            elif total_prices > 0:
+                result.note("server_sync_prices_done", prices=total_prices)
+            elif sync_report.added_fish > 0 or sync_report.updated_fish > 0 or sync_report.estimates_updated:
+                result.note("server_sync_updated_done")
+            else:
+                result.note("server_sync_current")
         else:
             raise ValueError(f"Unknown job: {action}")
         return refresh(store, result, language=action == "restore")
+
+
+def fetch_server_sync(base_url: str, since_revision: int) -> sources.ServerSyncPayload | None:
+    """Fetch full or incremental updates from the sync server without touching SQLite."""
+    return sources.fetch_server_sync(base_url, since_revision)
 
 
 def load_history(path: Path, fish_id: int, shiny: int) -> FishHistory:

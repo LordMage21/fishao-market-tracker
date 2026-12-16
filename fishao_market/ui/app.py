@@ -212,7 +212,7 @@ def _check() -> int:
     outcome: _CheckOutcome = {"code": 1, "error": None}
     with TemporaryDirectory() as folder:
         base = Path(folder)
-        market = Market(base / "fishao.sqlite3", base / "market.sqlite3")
+        market = Market(base / "fishao.sqlite3", base / "market.sqlite3", auto_sync=False)
         engine = _engine(market)
         if engine is None:
             return 1

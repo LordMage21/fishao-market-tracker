@@ -17,6 +17,7 @@ venv/
 
 # Build & packaging
 build/
+server/build/
 dist/
 *.spec
 !scripts/FishaoMarket.spec

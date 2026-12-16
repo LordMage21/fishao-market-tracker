@@ -25,16 +25,16 @@ main.py
 | Vstupní bod aplikace | [main.py](../main.py) | `main` |
 | Start, cesty, `--check`, logování | [ui/app.py](../fishao_market/ui/app.py) | `main`, `_paths`, `_prefer_portal_file_dialogs`, `_engine`, `_check`, `_StartupLog`, `register_qml_types` |
 | Sdílené typy a datové kontrakty | [types.py](../fishao_market/types.py) | `EstimateConfig`, `ExceptionRule`, `FishMeta`, `FishFactors`, `FishBaits`, `BaitFactors`, `ImageArray`, `QmlMap`, `HudRowDict` |
-| Stav UI a API pro QML | [ui/controller.py](../fishao_market/ui/controller.py) | `Market`, `_receive`, `_job`, `pickFile`, `fileDialogFallbackRequested`, `restoreChosen`, `fileAction`, `importExceptions`, `resolveExceptionImport`, `statsStart`, `showDefaultEstimate` |
+| Stav UI a API pro QML | [ui/controller.py](../fishao_market/ui/controller.py) | `Market`, `_receive`, `_job`, `syncServer`, `_start_server_sync`, `syncState`, `syncLabel`, `serverSyncAuto`, `setServerSyncAuto`, `pickFile`, `fileDialogFallbackRequested`, `restoreChosen`, `fileAction`, `importExceptions`, `resolveExceptionImport`, `statsStart`, `showDefaultEstimate` |
 | Nativní KDE souborový dialog | [ui/kde_dialog.py](../fishao_market/ui/kde_dialog.py) | `is_kde_session`, `is_available`, `THEME_PALETTES`, `render_colors`, `write_theme_colors_file`, `write_theme_config_dir`, `build_command`, `build_child_env`, `normalize_selected_path` |
-| Fronty, start a datové úlohy | [ui/jobs.py](../fishao_market/ui/jobs.py) | `prepare`, `refresh`, `run_job`, `tracker`, `sync_catalog`, `load_history` |
+| Fronty, start a datové úlohy | [ui/jobs.py](../fishao_market/ui/jobs.py) | `prepare`, `refresh`, `run_job`, `fetch_server_sync`, `tracker`, `sync_catalog`, `load_history` |
 | SQLite schéma a migrace | [store.py](../fishao_market/store.py) | `SCHEMA`, `TABLES`, `Store._upgrade`, `Store._replace` |
 | Zálohy a validace | [store.py](../fishao_market/store.py) | `read_backup`, `validate_backup`, `Store.export`, `Store.restore` |
 | Export/import výjimek | [store.py](../fishao_market/store.py), [ui/jobs.py](../fishao_market/ui/jobs.py) | `read_exception_export`, `Store.export_exceptions`, `Store.import_exceptions`, `run_job` |
-| Denní ceny a statistiky | [store.py](../fishao_market/store.py) | `Store.add_market`, `Store.add_manual`, `Store.add_tracker_history`, `Store.summaries`, `Store.fish_history` |
+| Denní ceny a statistiky | [store.py](../fishao_market/store.py) | `Store.add_market`, `Store.add_manual`, `Store.add_tracker_history`, `Store.apply_server_sync`, `Store.server_sync_auto`, `Store.set_server_sync_auto`, `Store.summaries`, `Store.fish_history` |
 | Katalog a synchronizace | [store.py](../fishao_market/store.py), [ui/jobs.py](../fishao_market/ui/jobs.py) | `Store.add_catalog_fish`, `Store.update_catalog_fish`, `sync_catalog` |
-| Wiki a Tracker klienti | [sources.py](../fishao_market/sources.py) | `fetch_market`, `fetch_estimates`, `fetch_tracker_history`, `fetch_catalog_details`, `read_tracker_csv` |
-| Parsery a chybové typy | [sources.py](../fishao_market/sources.py) | `parse_market`, `parse_estimates`, `parse_tracker_month`, `SourceError`, `MarketClosed`, `CatalogChanged` |
+| Wiki, Tracker a Sync klienti | [sources.py](../fishao_market/sources.py) | `fetch_market`, `fetch_estimates`, `fetch_tracker_history`, `fetch_catalog_details`, `fetch_server_sync`, `resolve_sync_url`, `read_tracker_csv` |
+| Parsery a chybové typy | [sources.py](../fishao_market/sources.py) | `parse_market`, `parse_estimates`, `parse_tracker_month`, `parse_server_sync`, `SourceError`, `MarketClosed`, `CatalogChanged` |
 | Vzorec odhadu a metadata | [estimate.py](../fishao_market/estimate.py) | `estimate`, `shiny_estimate`, `default_config`, `load_meta`, `load_factors`, `load_baits` |
 | Výjimky odhadu | [fish_exceptions.json](../fishao_market/fish_exceptions.json), [estimate.py](../fishao_market/estimate.py), [ui/controller.py](../fishao_market/ui/controller.py) | `load_exception_document`, `load_exception_file`, `load_builtin_exceptions`, `BUILTIN_EXCEPTIONS`, `normalize_exception`, `effective_exception`, `EXCEPTION_FIELDS`, `exceptionFor`, `exceptionPreview` |
 | Uložení výjimek | [store.py](../fishao_market/store.py) | `read_exception_export`, `Store.estimate_exceptions`, `Store.set_estimate_exception`, `Store.delete_estimate_exception` |
@@ -56,6 +56,7 @@ main.py
 | Headless UI testy | [tests/test_ui.py](../tests/test_ui.py) | `UiTests`, `PortalFileDialogPreferenceTests` |
 | Testy KDE dialog adaptéru | [tests/test_kde_dialog.py](../tests/test_kde_dialog.py) | `KdeSessionTests`, `KdeDialogCommandTests`, `KdeThemeRenderTests` (bez PySide6) |
 | Testy HUDu | [tests/test_shop.py](../tests/test_shop.py) | testy detekce, OCR, layoutu a adaptérů |
+| Centrální C++20 sync server | [server/](../server/README.md) | `Store` (`server/src/store.cpp`), `HttpServer` (`server/src/http_server.cpp`), `SyncScheduler` (`server/src/scheduler.cpp`), `upstream` (`server/src/upstream.cpp`), `deploy/fishao-sync.service`, `tests/test_server.cpp` |
 | Typová kontrola | [tests/test_typing.py](../tests/test_typing.py), [pyproject.toml](../pyproject.toml) | `TypingTests`, konfigurace `mypy` |
 
 ## Typické změny
