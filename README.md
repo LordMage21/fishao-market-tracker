@@ -1,269 +1,293 @@
 # FISHAO Market
 
-Offline přehled výkupních cen pro fanouškovský remake FISHAO. Aplikace při
-spuštění internet nepotřebuje, nevyžaduje účet a nic sama nestahuje na pozadí.
-Rozhraní je postavené na **PySide6 + Qt Quick (QML)**.
+**English** | [Čeština](README.cs.md)
 
-## Dokumentace
+Offline buyback price overview for the fan-made FISHAO remake. The app does not
+need an internet connection to start, requires no account, and never downloads
+anything in the background. The interface is built with **PySide6 + Qt Quick
+(QML)**.
 
-Dokumentace pro vývojáře, maintainery a další agenty je ve složce [`docs/`](docs/README.md):
-trvalá rozhodnutí a směr projektu, mapa kódu, architektura, datový model a
-zdroje, UI, vývoj a pravidla pro přispívání. Pro orientaci v souborech a
-funkcích začni v [mapě kódu](docs/code-map.md), důvody rozhodnutí najdeš v
-[dokumentu rozhodnutí](docs/decisions.md).
+![FISHAO Market – Fish catalog](docs/images/readme-catalog-en.png)
 
-## Spuštění
+## Documentation
+
+Documentation for developers, maintainers, and agents is in [`docs/`](docs/README.md)
+(written in Czech): lasting architectural decisions and project direction, code
+map, architecture, data model and sources, UI, development, and contribution
+guidelines. To find files and symbols quickly, start with the
+[code map](docs/code-map.md); for the rationale behind design choices, see
+[project decisions](docs/decisions.md).
+
+## Running the App
 
 **Windows**
 
-- **Bez Pythonu:** spusť `dist\windows\FishaoMarket\FishaoMarket.exe`.
-  Přenosná je celá složka `FishaoMarket`, ne jediný soubor. Pokud běží stará
-  verze, nejprve ji zavři.
-- **Ze zdrojů:** s Pythonem 3.11+ spusť `run.cmd`, nebo po instalaci závislostí
-  `py -3 -m pip install -r requirements.txt` přímo `py -3 main.py`.
+- **Without Python:** run `dist\windows\FishaoMarket\FishaoMarket.exe`.
+  The entire `FishaoMarket` folder is portable, not just a single file. If an
+  older version is running, close it first.
+- **From source:** with Python 3.11+, run `run.cmd`, or after installing
+  dependencies with `py -3 -m pip install -r requirements.txt`, run
+  `py -3 main.py`.
 
 **Linux**
 
-- **Binárka:** spusť `./dist/linux/FishaoMarket/FishaoMarket`. Pokud při
-  kopírování zmizelo právo ke spuštění, nastav ho příkazem
+- **Binary:** run `./dist/linux/FishaoMarket/FishaoMarket`. If the executable
+  bit was lost while copying, restore it with
   `chmod +x dist/linux/FishaoMarket/FishaoMarket`.
-- **Ze zdrojů:** s Pythonem 3.11+ spusť `sh run.sh`, nebo po instalaci
-  závislostí `python3 -m pip install -r requirements.txt` přímo
+- **From source:** with Python 3.11+, run `sh run.sh`, or after installing
+  dependencies with `python3 -m pip install -r requirements.txt`, run
   `python3 main.py`.
 
-Data jsou v `$XDG_DATA_HOME/FishaoMarket` (výchozí je
-`~/.local/share/FishaoMarket`), na Windows v `%LOCALAPPDATA%\FishaoMarket`.
-Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
+User data is stored in `$XDG_DATA_HOME/FishaoMarket` (defaults to
+`~/.local/share/FishaoMarket`) on Linux and `%LOCALAPPDATA%\FishaoMarket` on
+Windows. Moving history between Windows and Linux works via JSON backups.
 
-## Jak aplikaci používat
+## How to Use the App
 
-- Vyhledávej podle českého či anglického názvu (i bez diakritiky) nebo ID ryby.
-  Jazyk rozhraní i tabulky přepínáš vpravo nahoře. Běžné a zářivé ryby mají
-  samostatnou historii. Zářivá cena se odvozuje z běžné ceny trojnásobkem;
-  přesná zářivá cena z wiki má přednost. Výchozí i vlastní odhad se pro zářivou
-  variantu násobí třemi, vlastní odhad volitelným násobkem (výchozí `3`).
-- Vedle názvu ryby je sloupec **Vzácnost** s pěti hvězdami a lze podle něj
-  řadit. Stejné hvězdy se zobrazují i v detailu nad grafem. Vedle nich je
-  políčko **V kategorii**, které u vzácnějších ryb ukáže např. `100× vzácnější`;
-  u běžné ryby jen `Běžná v kategorii`. Vedle je políčko **Návnady** s návnadami
-  dané ryby, např. `Ryby, Hmyz`; data jsou přibalená a fungují offline.
-- **Jedno kliknutí na rybu** otevře její detail s grafem jako stránku v hlavním
-  okně. Křížek **×** nebo **Esc** vrátí seznam na stejnou pozici a ryba zůstane
-  označená. Při změně řazení se seznam vrátí na začátek, takže neskáče za
-  označenou rybou.
-  Graf zobrazuje celou uloženou historii; delší historii posouváš vodorovně,
-  bez přibližování.
-  Nad grafem jsou čtyři karty: **Dnešní cena**, **Proti typické**, **Typická
-  cena** a **Počet záznamů**.
-  Najetím na bod zobrazíš datum ve formátu `DD-MM-YYYY`, cenu, zdroj a vodorovnou
-  čáru s hodnotou; chybějící dny zůstávají mezerami. Modrý **Vlastní odhad**
-  je v grafu vždy; fialový **Výchozí odhad** se zobrazí jen po zapnutí
-  v **Výpočtu cen**. Hover na okraj pásu ukáže horní nebo spodní hranici odhadu.
-- **Pozorované rozpětí** je minimum až maximum od dvou zaznamenaných tržních
-  dnů. **Typická cena** je medián ze záznamů od data **Počítat od** (výchozí
-  celá historie). Nejde o předpověď dnešní ceny ani o garantované hranice hry.
-  V grafu se min., max. a medián zobrazují jako vodorovné čáry, zvolené datum
-  jako svislá čára a odhad jako samostatný pás. Čára historie zůstává celá;
-  statistiky se počítají jen od zvoleného dne a odhad se do nich nezapočítává.
-  **Počet záznamů** zůstává celkový.
-- **Dnešní cena** je cena aktuálního tržního dne pro zvolenou variantu; v neděli
-  se drží sobota, protože trh je zavřený. Zeleně se šipkou nahoru se zobrazí,
-  když je vyšší než poslední předchozí záznam, červeně se šipkou dolů, když je
-  nižší. **Změna vs typická** počítá `(dnešní − typická) / typická × 100`
-  a stejně se barví: zeleně při navýšení, červeně při snížení. Bez dnešní ceny
-  nebo typické ceny je ve sloupci `—`. Nové sloupce jde řadit stejně jako
-  ostatní a nevyžadují žádný další požadavek na síť.
-- **Dnešní ziskovost** ukazuje, kolik procent cílové ceny dnešní nabídka dosahuje.
-  Cíl vychází z **Vlastního odhadu** nastaveného uživatelem. Při pozorovaném
-  maximu 100 FB a horním vlastním odhadu 120 FB je cíl 110 FB: nabídka 99 FB
-  dostane **90 %**. Nižší odhad už dosažené maximum nesnižuje. Bez odhadu se
-  používá pozorované maximum; bez srovnatelné historie jen odhad (značka `~`).
-  Zářivé ryby používají odvozenou cenu z běžné historie, pokud pro ně nemáme
-  přesný záznam. Samotný první dnešní záznam nestačí jako reference. Chybějící
-  cena nebo cíl se zobrazí jako `—`. Hodnoty od 90 % se zvýrazní zeleně.
-  Kliknutím na záhlaví se nabídky seřadí, najetím na hodnotu se zobrazí výpočet.
-  **100 % znamená dosažení cíle**, nikoli jistotu, že příště nebude lepší nabídka.
-- **Výchozí odhad** je fialový sloupec a pás v grafu. Počítá se stejným
-  vzorcem jako **Vlastní odhad**, ale vždy s výchozími konstantami aplikace.
-  Ve výchozím stavu je skrytý; zapneš ho zaškrtávacím políčkem
-  **Zobrazit výchozí odhad** ve **Výpočtu cen**. Skrytí nemění výpočty.
-  **Vlastní odhad** je samostatný sloupec vedle něj:
+- Search by English or Czech name (diacritics optional) or by fish ID. You can
+  switch both the UI and table language in the top right. Regular and shiny fish
+  keep separate price histories. A shiny price is derived as three times the
+  regular price, with exact wiki shiny prices taking precedence. Both the
+  default and custom estimates are multiplied for shiny variants (by `3` by
+  default, configurable in the custom estimate).
+- Next to the fish name is a sortable **Rarity** column with five stars. The
+  same stars appear in the detail view above the chart, alongside an
+  **In its tier** badge showing e.g. `100× rarer` for rarer fish or
+  `Common in its tier` for regular ones, and a **Baits** badge listing the
+  fish's baits (e.g. `Fish, Insects`). This metadata is bundled and works
+  offline.
+- **Clicking a fish** opens its detail page and price history chart inside the
+  main window. Clicking **×** or pressing **Esc** returns to the same scroll
+  position with the fish still selected. Changing the sort order resets scroll
+  to the top so the list does not jump after the selected fish.
+  The chart displays the full saved history; scroll horizontally for longer
+  histories (no zoom). Above the chart are four summary cards: **Today's price**,
+  **Against typical (%)**, **Typical price**, and **Records**.
+  Hovering over a point shows the date (`DD-MM-YYYY`), price, source, and a
+  horizontal value line; missing days remain gaps. The blue **Custom estimate**
+  band is always shown on the chart; the purple **Default estimate** band
+  appears only when enabled in **Price calculation**. Hovering over a band edge
+  shows its upper or lower bound.
+
+![FISHAO Market – Fish detail and price history chart](docs/images/readme-detail-en.png)
+
+- **Observed range** shows the minimum to maximum once at least two market days
+  have been recorded. **Typical price** is the median of records starting from
+  the **Calculate from** date (the entire history by default). Neither is a
+  forecast of today's price nor a guaranteed in-game limit. On the chart, min,
+  max, and median are shown as horizontal lines, the selected start date as a
+  vertical line, and the estimate as a separate shaded band. The full history
+  line remains visible; statistics are computed only from the chosen date
+  onward, and estimates are not counted in them. **Records** always shows the
+  total count.
+- **Today's price** is the current market day's price for the selected variant;
+  on Sundays, Saturday's price is held because the market is closed. It is
+  highlighted green with an upward arrow when higher than the previous record,
+  and red with a downward arrow when lower. **Change vs typical** calculates
+  `(today − typical) / typical × 100` using the same color coding. When either
+  price is missing, the column shows `—`. Both columns are sortable and require
+  no extra network requests.
+- **Today's sale value** shows what percentage of the target price today's offer
+  reaches. The target is based on the user's **Custom estimate**. For example,
+  with an observed maximum of 100 FB and an upper custom estimate of 120 FB, the
+  target is 110 FB, so an offer of 99 FB scores **90%**. A lower estimate never
+  pulls down an already observed maximum. Without an estimate, the observed
+  maximum is used; without comparable history, only the estimate is used (marked
+  with `~`). Shiny fish fall back to the price derived from regular history when
+  no exact shiny record exists. A single first-day record is not enough as a
+  reference. Missing prices or targets show `—`. Values from 90% upward are
+  highlighted in green. Click the column header to sort offers, and hover over a
+  value to inspect the calculation. **100% means reaching the target**, not a
+  guarantee that a better offer cannot appear later.
+- **Default estimate** is the purple column and chart band. It uses the same
+  formula as **Custom estimate**, but always with the app's built-in default
+  constants. It is hidden by default and can be toggled with **Show default
+  estimate** inside **Price calculation**; hiding it does not change any
+  calculations. **Custom estimate** is a separate column next to it:
 
   ```text
-  raw  = 0,9 × základ[vzácnost] × (1 + nejnižší_level_lokace / 40)
+  raw  = 0.9 × base[rarity] × (1 + lowest_location_level / 40)
   low  = round_half_up(raw)
-  high = round_half_up(2,5 × raw)
-  nízká = round_half_up(low / factor)
-  vysoká = round_half_up(high / factor)
-  pokud má ryba nějaké návnady:
-      bait = min(násobek[n] pro každou n v návnadách ryby, chybějící = 1)
-      nízká  = round_half_up(bait × nízká)
-      vysoká = round_half_up(bait × vysoká)
-  shiny = round_half_up(shiny_factor × nízká/vysoká)
+  high = round_half_up(2.5 × raw)
+  low_final  = round_half_up(low / factor)
+  high_final = round_half_up(high / factor)
+  if the fish has any baits:
+      bait = min(multiplier[b] for each b in fish baits, missing = 1)
+      low_final  = round_half_up(bait × low_final)
+      high_final = round_half_up(bait × high_final)
+  shiny = round_half_up(shiny_factor × low_final/high_final)
   ```
 
-  Základy jsou `3, 9, 24, 72, 240` pro 1★–5★. Vzácnost a nejnižší level
-  lokace jsou přibalené z wiki, takže výpočet funguje offline. `factor` je
-  vzácnost v rámci hvězdičkové kategorie z wiki: `1` pro běžnou rybu, `0,01`
-  pro stokrát vzácnější. Pro 47 takových ryb se obě hranice vynásobí
-  `1 / factor`. Pro tři ryby s **návnadou Monstrum** (`#1000`–`#1002`) se od
-  1. 12. 2026 navíc obě hranice násobí výchozím násobkem `2`, protože je
-  Tracker sám nezahrnuje. Pro ostatní ryby výchozí vzorec reprodukuje odhady
-  Trackeru. Tlačítko **Výpočet cen** otevře menu se dvěma volbami:
-  **Vlastní odhad** mění globální koeficient (výchozí `0,9`), základy, krok
-  levelu, násobek horní hranice a násobek zářivé ceny (výchozí `3`);
-  **Násobky návnad** mění násobek každé návnady (výchozí `1`, u Monstra `2`).
-  Hodnoty pod `1` cenu snižují; u ryby s více návnadami se použije nejnižší
-  násobek, včetně neupravených návnad s hodnotou `1`. Každý poddialog má vlastní
-  **Obnovit výchozí**, **Zrušit** a **Uložit**; menu samo má jen **Zavřít**.
-  Nastavení se ukládá i do JSON zálohy. Výsledný sloupec se dál jmenuje
-  **Vlastní odhad**.
-- **Spravovat výjimky…** na hlavní stránce vedle **Výpočet cen** umožní pro
-  jednu rybu změnit jen vybrané složky výpočtu: hvězdičky a základ, vzácnost
-  v kategorii, nejnižší level, návnady, horní násobek a násobek zářivé ceny.
-  U každé položky lze ponechat zděděnou hodnotu, nebo zadat pevnou hodnotu.
-  Hodnota, která se rovná zděděné, se nepovažuje za změnu a neukládá se.
-  Návnady se nevyplňují ručně: políčko zobrazuje jejich názvy a kliknutím
-  otevře zaškrtávací seznam všech známých typů; **Obnovit** v dialogu vrátí
-  výchozí návnady ryby a výběr se propíše do výjimky až po potvrzení a uloží
-  se spolu s ní.
-  Systémová pravidla jsou v `fishao_market/fish_exceptions.json` a používají
-  stejný JSON formát jako export uživatelských výjimek. Vestavěná výjimka
-  `#184 Flying Fish` vynechává příplatek za level lokace podle pravidla
-  z 3. 12. 2026; platí pro Výchozí i Vlastní odhad a uživatelská výjimka ji může
-  přepsat. Editor zobrazuje celkový stav **Systémová**, **Vlastní**, nebo
-  **Systémová · Vlastní**. Reset u jednotlivé veličiny vrátí její skutečnou
-  výchozí hodnotu (u Flying Fishe `60`) a potom se vypne; žádné přepínání mezi
-  `0` a `60`. Celkové tlačítko **Obnovit** odstraní uživatelskou úpravu a vrátí
-  systémovou hodnotu (`0`). Výjimky mění jen výpočet, ne katalog ani historii.
-- **Herní HUD (Fishmarket):** tlačítko **Herní HUD** v horní liště HUD připraví,
-  ale obrazovku ještě nesnímá. Snímání spustíš a zastavíš globální zkratkou
-  **`Ctrl+Alt+H`**: přijdeš k Johnovi, stiskneš zkratku a jakmile otevřeš obchod
-  (`NAŠE DNEŠNÍ CENY` / `OUR TODAY'S PRICES`), objeví se napravo kompaktní
-  click-through panel se sedmi řádky: **obrázek ryby → jméno → minimum →
-  výhodnost → maximum**. Výhodnost používá jednotkovou cenu u zelené bankovky
-  (hodnoty od 90 % se zvýrazní zeleně); při nečitelné ceně ukáže `—`.
-  Po zavření obchodu panel zmizí, snímání ale běží dál; druhé
-  stisknutí zkratky ho zastaví. Na Windows a X11 se snímání pauzne, když hra
-  ztratí fokus nebo se minimalizuje; po ukončení hry se samo zastaví a HUD
-  zůstane připravený. Wayland neumí portabilně zjistit aktivní okno, takže tam
-  snímání zastaví až zkratka nebo ukončení hry.
-  - Zkratka je registrovaná nativně (`RegisterHotKey` na Windows, `XGrabKey` na
-    X11, `GlobalShortcuts` portál na Waylandu). Aplikace **neinstaluje globální
-    keyboard hook** a nedostává ostatní klávesy, jen oznámení o této zkratce.
-  - Funguje 100 % pasivně ze snímku okna (nezasahuje do hry, paměti ani sítě) a
-    offline OCR (`rapidocr-onnxruntime`) se spouští jen při otevřeném obchodě a
-    při změně seznamu.
-  - **Windows:** automaticky najde okno `FISHAO - Reborn` a zobrazí průhledné
-    click-through okno (`ShopHudWindow.qml`). Souřadnice se přepočítávají podle
-    DPI monitoru (125 %, 150 %, … se nepomíchají) a HUD je vyloučený ze snímání
-    obrazovky (`WDA_EXCLUDEFROMCAPTURE`), takže se detektor nevidí sám.
-  - **Linux (Wayland / X11):** na Waylandu používá nativní `xdg-desktop-portal`
-    (jednorázový výběr monitoru/okna hry + `gst-launch-1.0` PipeWire stream) a
-    `zwlr_layer_shell_v1` overlay; na X11 používá `mss` a Qt okno. Globální
-    zkratka na Waylandu jde přes `org.freedesktop.portal.GlobalShortcuts` (při
-    spuštění mimo sandbox si aplikace zaregistruje `app_id` `net.fishao.Market`
-    přes `org.freedesktop.host.portal.Registry` a skrytý `.desktop` záznam);
-    pokud ji portál nebo kompozitor nepodporuje, aplikace to oznámí a HUD nepustí.
-    - Wayland overlay vyžaduje kompozitor s `zwlr_layer_shell_v1` (KDE Plasma,
-      Hyprland, Sway, …). Na GNOME se HUD zobrazí jako běžné Qt okno a nad
-      fullscreen hrou nemusí zůstat navrchu.
-    - Na X11 se snímá monitor, na kterém leží okno hry (hledá se přes `xdotool`,
-      pokud je nainstalovaný). Monitor lze vynutit proměnnou
-      `FISHAO_X11_MONITOR` s indexem podle `mss` (`1` = první monitor, `0` =
-      všechny dohromady); bez `xdotool` se použije primární monitor.
-- **Aktualizovat ceny z wiki** načte celý trh jedním požadavkem a uloží ceny
-  za aktuální tržní den v UTC. Opakované kliknutí ve stejný den dnešní snímek
-  nahradí novějšími cenami. Zavřený trh, chybějící ryby a stará odpověď historii
-  nezmění. Pokud wiki přidá novou rybu, cenová aktualizace se zastaví a nabídne
-  **Synchronizaci**.
-- **Data a zálohy → Načíst data z Trackeru…** otevře dialog, kde lze nezávisle
-  vybrat **Chybějící ceny z historie** a **Odhady cen ryb**. Historie doplní
-  dostupné datované ceny od resetu **10. 11. 2026** a existující záznamy
-  nepřepisuje. Živý archiv čte po měsících: jeden dotaz načítá celý měsíc pro
-  všechny ryby. Úspěšně načtené uzavřené měsíce nemusí při další aktualizaci
-  stahovat znovu. Při limitu `429` se další požadavky na archiv v dané
-  aktualizaci přeskočí. Odhady se stahují jen při zaškrtnuté volbě a nahradí
-  tabulku odhadů Trackeru.
-- **Aktualizovat ceny z wiki** má po odeslání požadavku 60sekundovou ochranu
-  proti opakovanému klikání. Načítání z Trackeru má vlastní limit. Po dobu
-  ochrany je tlačítko neaktivní a dialog ukazuje odpočet; stav se po restartu
-  aplikace resetuje.
-- Aplikace nepřibaluje archiv Trackeru. Všechna stažená data zůstávají v místní
-  databázi a pro dlouhodobé uchování slouží JSON záloha; datované exporty jsou
-  v [adresáři `data/`](data/README.md).
-- Jedna ryba a varianta může mít za den jen jednu cenu. Pokud pro tentýž den
-  Tracker uvádí více různých cen, aplikace mezi nimi nehádá. Import Trackeru
-  nepřepisuje existující záznamy. Záznam z wiki má přednost a při pozdějším
-  stažení záznam Trackeru pro stejný den nahradí.
-- Pokud Tracker vyčerpá limit nebo přestane odpovídat, pořád můžeš ceny zadat
-  jako zálohu přes **Data a zálohy → Zadat cenu ze hry** (nejdřív vyber rybu) nebo
-  použít **Data a zálohy → Importovat historii z CSV**. Soubor musí být v UTF-8 a
-  obsahovat datum tržního dne, herní ID a cenu v FB:
+  The base values are `3, 9, 24, 72, 240` for 1★–5★. Rarity and lowest location
+  level are bundled from the wiki so calculations work offline. `factor` is the
+  within-tier rarity from the wiki: `1` for a common fish, `0.01` for a 100×
+  rarer fish. For 47 such fish, both bounds are multiplied by `1 / factor`. For
+  the three **Monster** bait fish (`#1000`–`#1002`), since December 1, 2026 both
+  bounds are additionally multiplied by a default factor of `2` because Tracker
+  does not include them. For all other fish, the default formula reproduces
+  Tracker's estimates. The **Price calculation** button opens a menu with two
+  options: **Custom estimate** edits the global coefficient (default `0.9`),
+  star bases, level step, upper range multiplier, and shiny price multiplier
+  (default `3`); **Bait multipliers** edits the multiplier for each bait
+  (default `1`, `2` for Monster). Values below `1` lower the price; for fish
+  with multiple baits, the lowest multiplier applies, including unmodified baits
+  with value `1`. Each sub-dialog has its own **Reset to default**, **Cancel**,
+  and **Save** buttons; the menu itself only has **Close**. Settings are also
+  included in JSON backups. The resulting column remains named **Custom
+  estimate**.
+- **Manage exceptions…** next to **Price calculation** lets you override
+  selected calculation inputs for a single fish: stars and price base,
+  within-tier rarity, lowest location level, baits, upper range multiplier, and
+  shiny price multiplier. Each field can either inherit its default value or use
+  a fixed override; a value equal to the inherited one is not treated as a
+  change and is not saved. Baits are selected via a checkbox dialog of all known
+  bait types rather than free text; **Default baits** restores the fish's
+  default baits, and changes are written only after confirming and saving the
+  exception.
+  Built-in rules live in `fishao_market/fish_exceptions.json` and use the same
+  JSON format as user exception exports. The built-in `#184 Flying Fish`
+  exception omits the location level bonus per the December 3, 2026 game rule;
+  it applies to both Default and Custom estimates and can be overridden by a
+  user exception. The editor displays the combined status as **Built-in**,
+  **Custom**, or **Built-in · Custom**. Resetting an individual field restores
+  its true catalog default (`60` for Flying Fish) and disables the reset button
+  (no toggling between `0` and `60`). The overall **Reset** button removes the
+  user override and restores the built-in value (`0`). Exceptions affect only
+  price calculation, never the catalog or price history.
+- **Game HUD (Fishmarket):** the **Game HUD** button in the top bar arms the HUD
+  without capturing the screen yet. Start and stop capturing with the global
+  shortcut **`Ctrl+Alt+H`**: walk up to John, press the shortcut, and as soon as
+  you open the shop (`OUR TODAY'S PRICES` / `NAŠE DNEŠNÍ CENY`), a compact
+  click-through overlay appears on the right with seven rows: **fish icon →
+  name → min → sale value → max**. Sale value uses the unit price next to the
+  green banknote (values from 90% are highlighted green) and shows `—` if a
+  price cannot be read. When the shop closes, the overlay disappears while
+  capture keeps running; pressing the shortcut again stops capture. On Windows
+  and X11, capture pauses when the game loses focus or is minimized, and stops
+  automatically when the game exits while leaving the HUD armed. Wayland cannot
+  portably detect the active window, so capture stops only via the shortcut or
+  when the game exits.
+
+![FISHAO Market – In-game Fishmarket HUD overlay](docs/images/shop-hud-ingame.png)
+
+  - The shortcut is registered natively (`RegisterHotKey` on Windows, `XGrabKey`
+    on X11, `GlobalShortcuts` portal on Wayland). The app **does not install a
+    global keyboard hook** and never receives other keystrokes—only
+    notifications for this shortcut.
+  - It works 100% passively from window/screen captures (never touches game
+    memory, files, or network), and offline OCR (`rapidocr-onnxruntime`) runs
+    only while the shop is open and its list changes.
+  - **Windows:** automatically finds the `FISHAO - Reborn` window and shows a
+    transparent click-through overlay (`ShopHudWindow.qml`). Coordinates scale
+    with monitor DPI (125%, 150%, etc.), and the HUD is excluded from screen
+    capture (`WDA_EXCLUDEFROMCAPTURE`) so the detector never sees itself.
+  - **Linux (Wayland / X11):** on Wayland, uses the native `xdg-desktop-portal`
+    (one-time monitor/window picker + `gst-launch-1.0` PipeWire stream) and a
+    `zwlr_layer_shell_v1` overlay; on X11, uses `mss` and a Qt window. Global
+    shortcuts on Wayland go through `org.freedesktop.portal.GlobalShortcuts`
+    (when run outside a sandbox, the app registers `app_id` `net.fishao.Market`
+    via `org.freedesktop.host.portal.Registry` and a hidden `.desktop` entry);
+    if the portal or compositor does not support it, the app notifies you and
+    does not start the HUD.
+    - The Wayland overlay requires a compositor supporting `zwlr_layer_shell_v1`
+      (KDE Plasma, Hyprland, Sway, …). On GNOME, the HUD falls back to a regular
+      Qt window and may not stay above a fullscreen game.
+    - On X11, the app captures the monitor containing the game window (located
+      via `xdotool` if installed). You can force a monitor with
+      `FISHAO_X11_MONITOR` using the `mss` index (`1` = first monitor, `0` = all
+      combined); without `xdotool`, the primary monitor is used.
+- **Update wiki prices** loads the entire market in a single request and saves
+  prices for the current UTC market day. Clicking again on the same day replaces
+  today's snapshot with newer prices. A closed market, missing fish, or stale
+  response leaves your history unchanged. If the wiki adds a new fish, the price
+  update stops and offers **Synchronize…**.
+- **Data & backups → Load data from Tracker…** opens a dialog where you can
+  independently select **Missing history prices** and **Fish price estimates**.
+  History fills in available dated prices since the **November 10, 2026** reset
+  without overwriting existing records. The live archive is read one month per
+  request for all fish; already fetched closed months are not downloaded again.
+  On HTTP `429` rate limits, remaining archive requests in that run are skipped.
+  Estimates are downloaded only when checked and replace the Tracker estimates
+  table.
+- **Update wiki prices** has a 60-second cooldown after each request to prevent
+  repeated clicks. Loading from Tracker has its own cooldown. During cooldown
+  the button is disabled and the dialog shows a countdown; the state resets on
+  app restart.
+- The app does not bundle the Tracker archive. All fetched data stays in the
+  local database, and JSON backups provide long-term storage; dated exports are
+  kept in [`data/`](data/README.md).
+- Each fish and variant can have only one price per day. If Tracker lists
+  multiple conflicting prices for the same day, the app does not guess between
+  them. Tracker imports never overwrite existing records. Wiki prices take
+  precedence and replace a Tracker price for the same day if fetched later.
+- If Tracker hits its rate limit or is unavailable, you can still enter prices
+  manually via **Data & backups → Enter in-game price…** (select a fish first)
+  or use **Data & backups → Import history from CSV…**. The CSV file must be
+  UTF-8 encoded with market day date, fish ID, and price in FB:
 
   ```csv
   date,fish_id,price
   2026-11-25,310,14
   ```
 
-- **Data a zálohy → Synchronizace…** otevře dialog pro ruční obnovu katalogu.
-  Volba **Přidat nové ryby z wiki** zapíše jen dosud neznámá ID. Volba
-  **Aktualizovat stávající ryby** obnoví u známých ID český i anglický název,
-  hvězdičky, vzácnost v kategorii, návnady a nejnižší level lokace. Obě volby
-  jdou kombinovat a katalog se přitom stáhne jen jednou. Historie cen zůstane
-  zachována. Pokud dnes existuje wiki snímek a přidávají se nové ryby,
-  synchronizace rovnou doplní i dnešní ceny, aby snímek zůstal úplný. Ryby,
-  které Tracker ještě nezná, dostanou vlastní odhad a neblokují aktualizaci
-  odhadů Trackeru. Verzované soubory katalogu se ukládají podle přesné URL:
-  první synchronizace nebo změna verze wiki znamená čtyři požadavky, opakování
-  při stejné verzi jen jeden (vstupní stránka). Uložená verze nikdy nevynechá
-  zvolenou akci, jen se znovu nepřenáší její obsah.
-- **Data a zálohy → Exportovat…** otevře volbu, co uložit. **Ceny a nastavení**
-  uloží celý katalog, odhady, jednotlivé denní ceny i nastavení do JSON.
-  **Výjimky odhadu** uloží jen uživatelské výjimky; systémová pravidla zůstávají
-  součástí aplikace. Stejný verzovaný JSON formát používá
-  `fishao_market/fish_exceptions.json`, takže soubor vytvořený správcem lze
-  použít jako systémová pravidla i importovat jako uživatelské výjimky.
-  **Importovat…** otevře volbu, co načíst. **Ceny a
-  nastavení** obnoví úplnou zálohu až po potvrzení a ověření. **Výjimky
-  odhadu** načtou samostatný soubor s výjimkami: nové výjimky přidají, neznámé
-  ryby přeskočí a u konfliktu se zeptají, zda přepsat stávající výjimky
-  importovanými, nebo je ponechat. Databáze se jmenuje
-  `fishao.sqlite3`; starší databázi `quick.sqlite3` aplikace při prvním spuštění
-  bezpečně převezme (přes SQLite backup API) a původní soubor ponechá jako
-  zálohu. Databáze z původní Tk verze
-  (`market.sqlite3`) zůstává nedotčená a použije se jen tehdy, když ještě
-  neexistuje žádná data této aplikace.
+- **Data & backups → Synchronize…** opens the manual catalog refresh dialog.
+  **Add new fish from the wiki** inserts only previously unknown IDs. **Update
+  existing fish** refreshes Czech and English names, stars, within-tier rarity,
+  baits, and lowest location level for known IDs. Both options can be combined
+  while fetching the catalog only once, and price history is preserved. If
+  today's wiki snapshot already exists when new fish are added, synchronization
+  also fetches today's prices so the snapshot stays complete. Fish not yet known
+  to Tracker receive a custom estimate and do not block Tracker estimate
+  updates. Versioned catalog assets are cached by their exact URL: the first
+  sync or a wiki version bump makes four requests, while repeating on the same
+  version makes only one (the entry page). A cached version never skips the
+  chosen action—it simply avoids re-downloading the asset.
+- **Data & backups → Export…** lets you choose what to save. **Prices &
+  settings** exports the full catalog, estimates, daily prices, and settings as
+  JSON. **Estimate exceptions** exports only user exceptions; built-in rules
+  remain part of the app. The same versioned JSON format is used by
+  `fishao_market/fish_exceptions.json`, so a file created by a maintainer can be
+  used both as built-in rules and imported as user exceptions. **Import…** lets
+  you choose what to load: **Prices & settings** restores a full backup after
+  validation and confirmation; **Estimate exceptions** adds new exceptions,
+  skips unknown fish, and asks whether to overwrite or keep existing ones on
+  conflict. The database file is `fishao.sqlite3`; an older `quick.sqlite3` is
+  safely migrated on first launch (via the SQLite backup API) while keeping the
+  original file as a backup. The legacy Tk database (`market.sqlite3`) is left
+  untouched and used only when no data for this app exists yet.
 
-Základ aplikace obsahuje 615 názvů z [wiki remaku](https://www.fishao.net/wiki/fish),
-615 odhadů z [FISHAO Trackeru](https://fishao-tracker.cz/), přibalená metadata
-vzácnosti a lokací pro vlastní odhad, 47 faktorů vzácnějších ryb a jeden snímek
-[Marketu remaku](https://www.fishao.net/wiki/market) z 26. 11. 2026. Při prvním
-otevření starší databáze aplikace jednorázově přepočítá ceny a odhady těchto
-47 ryb do 30. 11. 2026 včetně; od 1. 12. 2026 už trh používá nový model a uložené
-ceny se dál nemění. Úplná historie se buduje místně; minulá data se nedopočítávají
-ze změny v procentech. Pokud některý web změní formát nebo katalog, uložená data
-zůstávají dostupná, ale čtečku může být potřeba upravit.
+The bundled baseline includes 615 fish names from the
+[remake wiki](https://www.fishao.net/wiki/fish), 615 estimates from
+[FISHAO Tracker](https://fishao-tracker.cz/), bundled rarity and location
+metadata for custom estimates, 47 rarer-fish factors, and one snapshot of the
+[remake Market](https://www.fishao.net/wiki/market) from November 26, 2026. On
+first open of an older database, the app performs a one-time recalculation of
+prices and estimates for those 47 fish through November 30, 2026 inclusive; from
+December 1, 2026 onward the market uses the new model and saved prices are not
+altered further. Full history is built locally—past prices are never
+back-calculated from percentage changes. If an upstream site changes its format
+or catalog, saved data remains accessible, though the parser may need an update.
 
-## Požadavky na veřejné zdroje
+## Public Source Requests
 
-| Akce | Počet požadavků |
+| Action | Request count |
 |---|---:|
-| Aktualizovat ceny z wiki | **1** (celý trh) |
-| Synchronizace katalogu | **4** assety, **1** při nezměněné verzi wiki (+1 pro dnešní ceny, pokud dnes už snímek existuje), jen ručně |
-| Tracker – odhady | **2** (stránka + jeden soubor) |
-| Tracker – historie | **1 na neuzavřený měsíc** |
+| Update wiki prices | **1** (entire market) |
+| Catalog synchronization | **4** assets, **1** if wiki version is unchanged (+1 for today's prices if today's snapshot already exists), manual only |
+| Tracker – estimates | **2** (page + one data file) |
+| Tracker – history | **1 per unclosed month** |
 
-Aplikace nikdy nedotazuje jednotlivé ryby. Verzované assety katalogu se znovu
-nestahují, dokud se nezmění jejich přesná URL. Uzavřené měsíce Trackeru se dál
-nestahují a selhání se automaticky neopakuje. Wiki odpovědi se přenášejí
-komprimované (gzip); limit 4 MB platí i po rozbalení.
+The app never queries individual fish. Versioned catalog assets are not
+re-downloaded until their exact URL changes. Closed Tracker months are not
+fetched again, and failed requests are never retried automatically. Wiki
+responses use gzip compression, and a 4 MB limit applies after decompression.
 
-## Vývoj
+## Development
 
-Build se dělá vždy jen pro platformu, na které aplikaci používáš nebo vydáváš.
-Není nutné sestavovat Windows i Linux současně; linuxový build je určený pro
-linuxové uživatele.
+Build only for the platform you run or release on—you do not need to build
+Windows and Linux simultaneously.
+
+**Windows:**
 
 ```powershell
 py -3 -m unittest discover -s tests
@@ -272,8 +296,10 @@ py -3 main.py --check
 dist\windows\FishaoMarket\FishaoMarket.exe --check
 ```
 
-`build.cmd` používá PyInstaller v lokálním `.venv` a vytvoří přenosnou složku
-`dist\windows\FishaoMarket\`. Na Linuxu:
+`build.cmd` uses PyInstaller in a local `.venv` and creates the portable folder
+`dist\windows\FishaoMarket\`.
+
+**Linux:**
 
 ```sh
 python3 -m unittest discover -s tests
@@ -282,25 +308,27 @@ sh build.sh
 dist/linux/FishaoMarket/FishaoMarket --check
 ```
 
-`build.sh` potřebuje dostupný modul `venv` (na Debianu a Ubuntu balíček
-`python3-venv`) a vytvoří `dist/linux/FishaoMarket/` pro danou architekturu a
-distribuci; pro jiné distribuce doporučujeme spuštění ze zdrojů. Při sestavování
-pod WSL lze nastavit `FISHAO_BUILD_VENV` na cestu k virtuálnímu prostředí na
-linuxovém disku.
+`build.sh` requires the `venv` module (`python3-venv` on Debian/Ubuntu) and
+creates `dist/linux/FishaoMarket/` for the current architecture and
+distribution; on other distributions, running from source is recommended. When
+building under WSL, you can set `FISHAO_BUILD_VENV` to a virtual environment
+path on the Linux filesystem.
 
-Podrobnější vývojářský průvodce, architektura, datový model a pravidla pro
-přispívání jsou v [`docs/`](docs/README.md). Rozhodnutí a směr projektu shrnuje
-[dokument rozhodnutí](docs/decisions.md), orientaci v souborech a funkcích dává
-[mapa kódu](docs/code-map.md).
+More detailed developer guides, architecture, data model, and contribution rules
+are in [`docs/`](docs/README.md) (in Czech). Project direction and decisions are
+summarized in [project decisions](docs/decisions.md), and files/symbols are
+indexed in the [code map](docs/code-map.md).
 
-Zdrojové soubory rozhraní jsou v `fishao_market/ui/`; QML komponenty v
-`fishao_market/ui/qml/`. Testy rozhraní (`tests/test_ui.py`) běží bez displeje
-a přeskočí se, když PySide6 není nainstalovaný.
+UI source files live in `fishao_market/ui/` and QML components in
+`fishao_market/ui/qml/`. UI tests (`tests/test_ui.py`) run headless and are
+skipped if PySide6 is not installed.
 
-Pro diagnostiku startu nastav proměnnou prostředí `FISHAO_LOG=<soubor>`.
-Aplikace do něj zapíše každý krok startu, Qt zprávy i výjimky.
+To diagnose startup issues, set the environment variable `FISHAO_LOG=<file>`.
+The app logs each startup step, Qt messages, and unhandled exceptions to that
+file.
 
-Udržovací příkaz `py -3 -m scripts.capture_seed` načte výchozí data z obou
-veřejných zdrojů (pouze pokud je trh otevřený) a aktualizuje zabalený
-`seed.json`. `py -3 -m scripts.capture_meta` obnoví přibalená metadata
-vzácnosti a lokací z wiki. Existující uživatelské databáze tím nepřepíše.
+The maintenance command `py -3 -m scripts.capture_seed` fetches baseline data
+from both public sources (only while the market is open) and updates the bundled
+`seed.json`. `py -3 -m scripts.capture_meta` refreshes bundled rarity and
+location metadata from the wiki. Neither command overwrites existing user
+databases.
