@@ -83,6 +83,9 @@ RowLayout {
         id: field
         objectName: root.objectName.length ? root.objectName + "Input" : ""
         Layout.fillWidth: true
+        // Narrow fields (the two price-range bounds) must be allowed to shrink
+        // below the style's implicit text-field width.
+        Layout.minimumWidth: 0
         implicitHeight: 36
         font.pixelSize: 14
         selectByMouse: true

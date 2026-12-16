@@ -270,9 +270,10 @@ Nastavení **Výpočet cen** (dříve Vlastní odhad) je menu se dvěma poddialo
 
 ```text
 global       = 0.9
-base         = [3, 9, 24, 72, 240]   # 1★–5★
+base         = [5, 15, 40, 120, 400] # 1★–5★
 level_step   = 40
-range        = 2.5
+range_low    = 0.6
+range_high   = 1.5
 shiny_factor = 3                     # násobek zářivé ceny
 bait_factors = {monster: 2}           # výchozí násobek; 1 = bez vlivu
 ```
@@ -281,8 +282,8 @@ Výpočet:
 
 ```text
 raw   = global × base[rating] × (1 + level / level_step)
-low   = round_half_up(raw)
-high  = round_half_up(range × raw)
+low   = round_half_up(range_low × raw)
+high  = round_half_up(range_high × raw)
 low  *= 1 / factor
 high *= 1 / factor
 pokud baits není prázdné:
@@ -291,6 +292,12 @@ pokud baits není prázdné:
     high = round_half_up(bait × high)
 shiny = round_half_up(shiny_factor × low/high)
 ```
+
+`raw` je očekávaná cena ryby; hra z ní losuje uniformně mezi `range_low` a
+`range_high`. Rozmezí `0.6–1.5` ověřuje archiv 615 ryb z wiki i Trackeru.
+Od 14. 12. 2026 vývojář rozsah zúžil na `0.8–1.3`; uživatel si proto obě
+hranice může ve **Výpočtu cen** změnit, výchozí hodnoty zůstávají širší
+`0.6` a `1.5`.
 
 Metadata vzácnosti a nejnižšího levelu jsou v `fish_meta.json`; faktory
 vzácných ryb v `fish_factors.json`, návnady v `fish_baits.json` a systémová
@@ -321,7 +328,7 @@ Kód: [estimate.py](../fishao_market/estimate.py) (`DEFAULT_CONFIG`,
 
 **Spravovat výjimky…** na hlavní stránce vedle **Výpočet cen** umožňuje pro
 jednu rybu změnit jen vybrané složky výpočtu: hvězdičky a základ, vzácnost
-v kategorii, nejnižší level, návnady, horní násobek a násobek zářivé ceny.
+v kategorii, nejnižší level, návnady, spodní a horní násobek a násobek zářivé ceny.
 U každé položky lze ponechat zděděnou hodnotu, nebo zadat pevnou hodnotu.
 Hodnota, která se rovná zděděné, se nepovažuje za změnu a neukládá se.
 

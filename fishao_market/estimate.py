@@ -20,11 +20,16 @@ EXCEPTIONS_FORMAT: int = 1
 EXCEPTIONS_KIND: str = "fishao-market-exceptions"
 SHINY_FACTOR: float = 3.0
 MONSTER_BAIT: str = "monster"
+# ``base`` is the fish's expected price before the random price roll: the
+# market price is uniform between ``range_low`` and ``range_high`` times it.
+# The 615-fish market archive confirms both bounds; since 14 Dec 2026 the game
+# uses 0.8-1.3, but the wider 0.6-1.5 stays the app default.
 DEFAULT_CONFIG: EstimateConfig = {
     "global": 0.9,
-    "base": [3, 9, 24, 72, 240],
+    "base": [5, 15, 40, 120, 400],
     "level_step": 40,
-    "range": 2.5,
+    "range_low": 0.6,
+    "range_high": 1.5,
     "shiny_factor": SHINY_FACTOR,
     "bait_factors": {MONSTER_BAIT: 2.0},
 }
@@ -40,7 +45,8 @@ def default_config() -> EstimateConfig:
         "global": DEFAULT_CONFIG["global"],
         "base": list(DEFAULT_CONFIG["base"]),
         "level_step": DEFAULT_CONFIG["level_step"],
-        "range": DEFAULT_CONFIG["range"],
+        "range_low": DEFAULT_CONFIG["range_low"],
+        "range_high": DEFAULT_CONFIG["range_high"],
         "shiny_factor": DEFAULT_CONFIG["shiny_factor"],
         "bait_factors": dict(DEFAULT_CONFIG["bait_factors"]),
     }
@@ -106,15 +112,16 @@ def normalize_config(value: object) -> EstimateConfig:
         "global": _number(raw.get("global"), "The global coefficient"),
         "base": [_number(item, f"The rarity {index + 1} base") for index, item in enumerate(base)],
         "level_step": _number(raw.get("level_step"), "The level step"),
-        "range": _number(raw.get("range"), "The upper range multiplier"),
+        "range_low": _number(raw.get("range_low"), "The lower range multiplier"),
+        "range_high": _number(raw.get("range_high"), "The upper range multiplier"),
         "shiny_factor": _number(
             raw.get("shiny_factor", SHINY_FACTOR),
             "The shiny price multiplier",
         ),
         "bait_factors": bait_factors,
     }
-    if config["range"] < 1:
-        raise EstimateError("The upper range multiplier must be at least 1.")
+    if config["range_high"] < config["range_low"]:
+        raise EstimateError("The upper range multiplier must be at least the lower one.")
     if config["shiny_factor"] < 1:
         raise EstimateError("The shiny price multiplier must be at least 1.")
     return config
@@ -144,11 +151,16 @@ def normalize_exception(value: object) -> ExceptionRule:
         if number <= 0:
             raise EstimateError("Invalid exception base.")
         result["base"] = number
-    if "range" in raw:
-        number = _number(raw["range"], "The exception range")
-        if number < 1:
-            raise EstimateError("Invalid exception range.")
-        result["range"] = number
+    if "range_low" in raw:
+        result["range_low"] = _number(raw["range_low"], "The exception lower range")
+    if "range_high" in raw:
+        result["range_high"] = _number(raw["range_high"], "The exception upper range")
+    if (
+        "range_low" in result
+        and "range_high" in result
+        and result["range_high"] < result["range_low"]
+    ):
+        raise EstimateError("Invalid exception range.")
     if "shiny" in raw:
         number = _number(raw["shiny"], "The exception shiny")
         if number < 1:
@@ -261,12 +273,16 @@ def estimate(
         factor = rule.get("factor", factor)
         baits = rule.get("baits", baits)
         base = rule.get("base", settings["base"][rating - 1])
-        upper = rule.get("range", settings["range"])
+        lower = rule.get("range_low", settings["range_low"])
+        upper = rule.get("range_high", settings["range_high"])
     else:
         base = settings["base"][rating - 1]
-        upper = settings["range"]
+        lower = settings["range_low"]
+        upper = settings["range_high"]
+    if upper < lower:
+        raise EstimateError("The upper range multiplier must be at least the lower one.")
     raw = settings["global"] * base * (1 + level / settings["level_step"])
-    low = scale_price(floor(raw + 0.5), factor)
+    low = scale_price(floor(raw * lower + 0.5), factor)
     high = scale_price(floor(raw * upper + 0.5), factor)
     if baits:
         # A fish with several baits inherits the worst (lowest) multiplier.

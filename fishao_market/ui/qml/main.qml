@@ -879,7 +879,8 @@ ApplicationWindow {
             if (!exFactorField.inherited) d.factor = exFactorField.number()
             if (!exLevelField.inherited) d.level = parseInt(exLevelField.text())
             if (!exBaitsField.inherited) d.baits = exBaitsField.keys()
-            if (!exRangeField.inherited) d.range = exRangeField.number()
+            if (!exRangeLowField.inherited) d.range_low = exRangeLowField.number()
+            if (!exRangeField.inherited) d.range_high = exRangeField.number()
             if (!exShinyField.inherited) d.shiny = exShinyField.number()
             return d
         }
@@ -961,8 +962,12 @@ ApplicationWindow {
                 info.levelMode !== "fixed", fmt(info.level), fmt(info.levelReset), fmt(info.levelDefault))
             exBaitsField.setState(
                 info.baitsMode !== "fixed", info.baits, info.baitsReset, info.baitsDefault)
+            exRangeLowField.setState(
+                info.range_lowMode !== "fixed", fmt(info.range_low),
+                fmt(info.range_lowReset), fmt(info.range_lowDefault))
             exRangeField.setState(
-                info.rangeMode !== "fixed", fmt(info.range), fmt(info.rangeReset), fmt(info.rangeDefault))
+                info.range_highMode !== "fixed", fmt(info.range_high),
+                fmt(info.range_highReset), fmt(info.range_highDefault))
             exShinyField.setState(
                 info.shinyMode !== "fixed", fmt(info.shiny), fmt(info.shinyReset), fmt(info.shinyDefault))
             exDescriptionField.text = info.description
@@ -1229,11 +1234,41 @@ ApplicationWindow {
                     spacing: 14
                     ColumnLayout {
                         Layout.fillWidth: false
-                        Layout.minimumWidth: 427
-                        Layout.maximumWidth: 427
-                        Layout.preferredWidth: 427
+                        Layout.minimumWidth: 200
+                        Layout.maximumWidth: 200
+                        Layout.preferredWidth: 200
                         spacing: 4
-                        Label { text: window.w.exception_range_field; color: Theme.muted; font.pixelSize: 13 }
+                        Label {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            elide: Text.ElideRight
+                            text: window.w.exception_range_low_field
+                            color: Theme.muted
+                            font.pixelSize: 13
+                        }
+                        EstimateValueField {
+                            id: exRangeLowField
+                            Layout.fillWidth: true
+                            objectName: "exceptionRangeLow"
+                            words: window.w
+                            suffix: "\u00d7"
+                            onChanged: exceptionEditor.changed()
+                        }
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: false
+                        Layout.minimumWidth: 213
+                        Layout.maximumWidth: 213
+                        Layout.preferredWidth: 213
+                        spacing: 4
+                        Label {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            elide: Text.ElideRight
+                            text: window.w.exception_range_field
+                            color: Theme.muted
+                            font.pixelSize: 13
+                        }
                         EstimateValueField {
                             id: exRangeField
                             Layout.fillWidth: true
@@ -1435,7 +1470,8 @@ ApplicationWindow {
             var base = values["base"] || []
             if (window.ctrl.saveCustomFormula(
                     values["global"], base[0], base[1], base[2], base[3], base[4],
-                    values["level_step"], values["range"], values["shiny_factor"]))
+                    values["level_step"], values["range_low"], values["range_high"],
+                    values["shiny_factor"]))
                 formulaDialog.close()
         }
     }

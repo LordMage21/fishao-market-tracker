@@ -122,7 +122,7 @@ obsahuje kalendář **Počítat od**, checkbox **Zobrazit výchozí odhad** a tl
 neresetuje; obě hodnoty se mění okamžitě.
 
 **Vlastní odhad** otevře `EstimateFormulaDialog` s globálním koeficientem,
-základy, krokem levelu, horním násobkem a násobkem zářivé ceny. **Násobky
+základy, krokem levelu, spodním a horním násobkem a násobkem zářivé ceny. **Násobky
 návnad** otevře `BaitFactorsDialog` se všemi známými návnadami; výchozí násobek
 je `1`, u Monstra `2`, hodnoty pod `1` cenu snižují. U ryby s více návnadami
 platí nejnižší násobek a chybějící násobek se bere jako `1`. Každý poddialog má
