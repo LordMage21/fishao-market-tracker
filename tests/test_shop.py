@@ -620,7 +620,7 @@ class OcrAndValuationTests(unittest.TestCase):
         dummy_row = DetectedRow(Rect(0, 0, 400, 120), b"", None)
         fish = Fish(1, "Ryba", "Fish", (8, 20), None, None, 0, None)
         custom = default_config()
-        custom["base"] = [3, 12, 24, 72, 240]
+        custom["base"] = [5, 20, 40, 120, 400]
         hud = build_hud_rows(
             [RecognizedRow(dummy_row, 1, "Fish", 1, False, 20)],
             {1: fish},

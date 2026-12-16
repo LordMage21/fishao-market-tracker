@@ -107,8 +107,8 @@ Windows. Moving history between Windows and Linux works via JSON backups.
 
   ```text
   raw  = 0.9 × base[rarity] × (1 + lowest_location_level / 40)
-  low  = round_half_up(raw)
-  high = round_half_up(2.5 × raw)
+  low  = round_half_up(0.6 × raw)
+  high = round_half_up(1.5 × raw)
   low_final  = round_half_up(low / factor)
   high_final = round_half_up(high / factor)
   if the fish has any baits:
@@ -118,8 +118,11 @@ Windows. Moving history between Windows and Linux works via JSON backups.
   shiny = round_half_up(shiny_factor × low_final/high_final)
   ```
 
-  The base values are `3, 9, 24, 72, 240` for 1★–5★. Rarity and lowest location
-  level are bundled from the wiki so calculations work offline. `factor` is the
+  The base values are `5, 15, 40, 120, 400` for 1★–5★. A fish's price is
+  always rolled between `0.6` and `1.5` times the base; since December 14,
+  2026 the game uses the narrower `0.8`–`1.3`, but the app keeps the wider
+  default range. Rarity and lowest location level are bundled from the wiki
+  so calculations work offline. `factor` is the
   within-tier rarity from the wiki: `1` for a common fish, `0.01` for a 100×
   rarer fish. For 47 such fish, both bounds are multiplied by `1 / factor`. For
   the three **Monster** bait fish (`#1000`–`#1002`), since December 1, 2026 both
@@ -127,8 +130,8 @@ Windows. Moving history between Windows and Linux works via JSON backups.
   does not include them. For all other fish, the default formula reproduces
   Tracker's estimates. The **Price calculation** button opens a menu with two
   options: **Custom estimate** edits the global coefficient (default `0.9`),
-  star bases, level step, upper range multiplier, and shiny price multiplier
-  (default `3`); **Bait multipliers** edits the multiplier for each bait
+  star bases, level step, lower and upper range multipliers (default `0.6`
+  and `1.5`), and shiny price multiplier (default `3`); **Bait multipliers** edits the multiplier for each bait
   (default `1`, `2` for Monster). Values below `1` lower the price; for fish
   with multiple baits, the lowest multiplier applies, including unmodified baits
   with value `1`. Each sub-dialog has its own **Reset to default**, **Cancel**,
@@ -137,8 +140,8 @@ Windows. Moving history between Windows and Linux works via JSON backups.
   estimate**.
 - **Manage exceptions…** next to **Price calculation** lets you override
   selected calculation inputs for a single fish: stars and price base,
-  within-tier rarity, lowest location level, baits, upper range multiplier, and
-  shiny price multiplier. Each field can either inherit its default value or use
+  within-tier rarity, lowest location level, baits, lower and upper range
+  multipliers, and shiny price multiplier. Each field can either inherit its default value or use
   a fixed override; a value equal to the inherited one is not treated as a
   change and is not saved. Baits are selected via a checkbox dialog of all known
   bait types rather than free text; **Default baits** restores the fish's

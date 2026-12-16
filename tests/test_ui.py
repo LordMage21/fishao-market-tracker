@@ -306,7 +306,7 @@ class UiTests(unittest.TestCase):
         catalog = Catalog()
         catalog.set_meta({1: (2, 0)})
         custom = default_config()
-        custom["base"] = [3, 12, 24, 72, 240]
+        custom["base"] = [5, 20, 40, 120, 400]
         catalog.set_custom(custom)
         fish = Fish(1, "Ryba", "Fish", (8, 20), (10, 20), 15, 4, "2026-01-04",
                     today=20, previous=10, change=33.3)
@@ -387,7 +387,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(custom_text(17), "24–60 FB")
         market.setVariant(0)
         self.assertTrue(market.saveCustomEstimate(
-            1.0, 3, 9, 24, 72, 240, 40, 2.5, 2.0, {"monster": 3.0}))
+            1.0, 5, 15, 40, 120, 400, 40, 0.6, 1.5, 2.0, {"monster": 3.0}))
         pump(lambda: not market.busy)
         self.assertTrue(market.customModified)
         self.assertEqual(custom_text(17), "9–23 FB")
@@ -412,7 +412,7 @@ class UiTests(unittest.TestCase):
 
         self.start()
         self.assertTrue(self.market.saveCustomEstimate(
-            1.0, 3, 9, 24, 72, 240, 40, 2.5, 3.0, {"monster": 2.0}))
+            1.0, 5, 15, 40, 120, 400, 40, 0.6, 1.5, 3.0, {"monster": 2.0}))
         pump(lambda: not self.market.busy)
         engine = QQmlApplicationEngine()
         engine.rootContext().setContextProperty("market", self.market)
@@ -457,8 +457,14 @@ class UiTests(unittest.TestCase):
         formula_dialog = root.findChild(QObject, "estimateFormulaDialog")
         factor = root.findChild(QObject, "customFactor")
         shiny = root.findChild(QObject, "customShinyFactor")
+        range_low = root.findChild(QObject, "customRangeLow")
+        range_high = root.findChild(QObject, "customRangeHigh")
         self.assertTrue(formula_dialog.property("visible"))
+        for item in (range_low, range_high):
+            self.assertIsNotNone(item)
         self.assertEqual(factor.property("text"), "1")
+        self.assertEqual(range_low.property("text"), "0,6")
+        self.assertEqual(range_high.property("text"), "1,5")
         self.assertEqual(shiny.property("text"), "3")
         factor.setProperty("text", "1.2")
         QMetaObject.invokeMethod(root.findChild(QObject, "customFormulaSave"), "click")
@@ -575,18 +581,18 @@ class UiTests(unittest.TestCase):
         self.assertTrue(rating.property("linked"))
         base_input = root.findChild(QObject, "exceptionBaseInput")
         self.assertIsNotNone(base_input)
-        base_input.setProperty("text", "9")
+        base_input.setProperty("text", "15")
         QMetaObject.invokeMethod(base_input, "textEdited")
         APP.processEvents()
         self.assertTrue(base.property("inherited"))
         self.assertFalse(base.property("canReset"))
         self.assertTrue(rating.property("linked"))
-        base_input.setProperty("text", "10")
+        base_input.setProperty("text", "16")
         QMetaObject.invokeMethod(base_input, "textEdited")
         APP.processEvents()
         self.assertFalse(base.property("inherited"))
         self.assertFalse(rating.property("linked"))
-        base_input.setProperty("text", "9")
+        base_input.setProperty("text", "15")
         QMetaObject.invokeMethod(base_input, "textEdited")
         APP.processEvents()
         self.assertTrue(base.property("inherited"))
@@ -594,8 +600,8 @@ class UiTests(unittest.TestCase):
         QQmlExpression(engine.rootContext(), editor, "chooseRating(3)").evaluate()
         APP.processEvents()
         self.assertFalse(editor.property("ratingInherited"))
-        self.assertEqual(base.property("resetValue"), "24")
-        self.assertEqual(base.property("defaultValue"), "24")
+        self.assertEqual(base.property("resetValue"), "40")
+        self.assertEqual(base.property("defaultValue"), "40")
         self.assertTrue(base.property("inherited"))
         base.setProperty("inherited", False)
         APP.processEvents()
@@ -604,8 +610,8 @@ class UiTests(unittest.TestCase):
         APP.processEvents()
         self.assertTrue(editor.property("ratingInherited"))
         self.assertTrue(base.property("inherited"))
-        self.assertEqual(base.property("resetValue"), "9")
-        self.assertEqual(base.property("defaultValue"), "9")
+        self.assertEqual(base.property("resetValue"), "15")
+        self.assertEqual(base.property("defaultValue"), "15")
         engine.deleteLater()
         APP.processEvents()
 
@@ -688,14 +694,15 @@ class UiTests(unittest.TestCase):
                 "factor": 0.5,
                 "level": 0,
                 "baits": ["monster"],
-                "range": 2.0,
+                "range_low": 0.5,
+                "range_high": 2.0,
                 "shiny": 4,
                 "description": "test",
             }
             info = self.market.exceptionFor(184)
             self.assertEqual((info["rating"], info["ratingDefault"], info["ratingReset"]), (3, 2, 3))
             self.assertEqual(info["ratingMode"], "builtin")
-            self.assertEqual((info["base"], info["baseDefault"], info["baseReset"]), (12, 24, 12))
+            self.assertEqual((info["base"], info["baseDefault"], info["baseReset"]), (12, 40, 12))
             self.assertEqual(info["baseMode"], "builtin")
             self.assertEqual((info["factor"], info["factorDefault"], info["factorReset"]), (2.0, 1.0, 2.0))
             self.assertEqual(info["factorMode"], "builtin")
@@ -704,8 +711,12 @@ class UiTests(unittest.TestCase):
             self.assertEqual((info["baits"], info["baitsDefault"], info["baitsReset"]),
                              (["monster"], ["dough", "insects"], ["monster"]))
             self.assertEqual(info["baitsMode"], "builtin")
-            self.assertEqual((info["range"], info["rangeDefault"], info["rangeReset"]), (2.0, 2.5, 2.0))
-            self.assertEqual(info["rangeMode"], "builtin")
+            self.assertEqual((info["range_low"], info["range_lowDefault"], info["range_lowReset"]),
+                             (0.5, 0.6, 0.5))
+            self.assertEqual(info["range_lowMode"], "builtin")
+            self.assertEqual((info["range_high"], info["range_highDefault"], info["range_highReset"]),
+                             (2.0, 1.5, 2.0))
+            self.assertEqual(info["range_highMode"], "builtin")
             self.assertEqual((info["shiny"], info["shinyDefault"], info["shinyReset"]), (4, 3, 4))
             self.assertEqual(info["shinyMode"], "builtin")
             self.assertEqual(info["state"], "builtin")
@@ -823,7 +834,8 @@ class UiTests(unittest.TestCase):
             "exceptionFactorInput": 232,
             "exceptionLevelInput": 245,
             "exceptionBaitsPreview": 215,
-            "exceptionRangeInput": 391,
+            "exceptionRangeLowInput": 164,
+            "exceptionRangeInput": 177,
             "exceptionShinyInput": 351,
         }.items():
             item = root.findChild(QObject, name)
@@ -1177,7 +1189,7 @@ class UiTests(unittest.TestCase):
         self.assertRegex(history.period, r"^\d{2}-\d{2}-\d{4}  –  \d{2}-\d{2}-\d{4}$")
         self.assertTrue(hover["value"].endswith(" FB"))
         self.assertTrue(self.market.saveCustomEstimate(
-            1.0, 3, 9, 24, 72, 240, 40, 2.5, 3.0, {"monster": 2.0}))
+            1.0, 5, 15, 40, 120, 400, 40, 0.6, 1.5, 3.0, {"monster": 2.0}))
         pump(lambda: not self.market.busy)
         changed = history.frame(800)
         self.assertEqual(changed["customBand"], [9, 23])
@@ -1274,6 +1286,12 @@ class UiTests(unittest.TestCase):
         info = self.market.exceptionFor(17)
         self.assertFalse(info["hasUser"])
         self.assertEqual(info["baitsMode"], "default")
+
+    def test_invalid_merged_range_is_rejected(self) -> None:
+        self.start()
+        self.assertEqual(self.market.exceptionPreview(17, {"range_low": 5}), {})
+        self.assertFalse(self.market.saveEstimateException(17, {"range_low": 5}))
+        self.assertFalse(self.market.exceptionFor(17)["hasUser"])
 
     def test_default_equal_values_are_not_stored(self) -> None:
         self.start()
@@ -1383,7 +1401,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual((bottom["band"], bottom["edge"]), ("estimate", "bottom"))
         self.assertIn("Spodní výchozí odhad", bottom["label"])
         self.assertTrue(self.market.saveCustomEstimate(
-            1.2, 3, 9, 24, 72, 240, 40, 2.5, 3.0, {"monster": 2.0}))
+            1.2, 5, 15, 40, 120, 400, 40, 0.6, 1.5, 3.0, {"monster": 2.0}))
         pump(lambda: not self.market.busy)
         custom = history.custom_estimate
         self.assertNotEqual(custom, estimate)

@@ -41,7 +41,20 @@ class EstimateTests(unittest.TestCase):
         self.assertEqual(estimate(2, 0), (8, 20))
         with self.assertRaises(EstimateError):
             normalize_config({"global": float("nan"), "base": [1, 2, 3, 4, 5],
-                              "level_step": 40, "range": 2.5})
+                              "level_step": 40, "range_low": 0.6, "range_high": 1.5})
+
+    def test_price_range_uses_separate_lower_and_upper_multipliers(self) -> None:
+        self.assertEqual((default_config()["range_low"], default_config()["range_high"]),
+                         (0.6, 1.5))
+        current = default_config()
+        current["range_low"] = 0.8
+        current["range_high"] = 1.3
+        self.assertEqual(estimate(2, 0, current), (11, 18))
+        self.assertEqual(estimate(1, 0, current), (4, 6))
+        with self.assertRaises(EstimateError):
+            estimate(2, 0, exception={"range_low": 2})
+        with self.assertRaises(EstimateError):
+            normalize_exception({"range_low": 2, "range_high": 1})
 
     def test_shiny_multiplier_defaults_and_is_configurable(self) -> None:
         self.assertEqual(default_config()["shiny_factor"], 3.0)
@@ -54,10 +67,11 @@ class EstimateTests(unittest.TestCase):
             normalize_config({**default_config(), "shiny_factor": 0.5})
 
     def test_config_validation(self) -> None:
-        self.assertEqual(normalize_config(DEFAULT_CONFIG)["base"][4], 240)
+        self.assertEqual(normalize_config(DEFAULT_CONFIG)["base"][4], 400)
         self.assertEqual(
             normalize_config({"global": 1, "base": [1, 2, 3, 4, 5],
-                              "level_step": 40, "range": 2.5})["bait_factors"]["monster"],
+                              "level_step": 40, "range_low": 0.6,
+                              "range_high": 1.5})["bait_factors"]["monster"],
             2.0,
         )
         legacy = default_config()
@@ -65,10 +79,14 @@ class EstimateTests(unittest.TestCase):
         legacy["monster_factor"] = 0.5
         self.assertEqual(normalize_config(legacy)["bait_factors"]["monster"], 0.5)
         for invalid in (
-            {"global": 0, "base": [1, 2, 3, 4, 5], "level_step": 40, "range": 2.5},
-            {"global": 1, "base": [1, 2, 3, 4], "level_step": 40, "range": 2.5},
-            {"global": 1, "base": [1, 2, 3, 4, 5], "level_step": 40, "range": 0.5},
-            {"global": True, "base": [1, 2, 3, 4, 5], "level_step": 40, "range": 2.5},
+            {"global": 0, "base": [1, 2, 3, 4, 5], "level_step": 40,
+             "range_low": 0.6, "range_high": 1.5},
+            {"global": 1, "base": [1, 2, 3, 4], "level_step": 40,
+             "range_low": 0.6, "range_high": 1.5},
+            {"global": 1, "base": [1, 2, 3, 4, 5], "level_step": 40,
+             "range_low": 0.6, "range_high": 0.5},
+            {"global": True, "base": [1, 2, 3, 4, 5], "level_step": 40,
+             "range_low": 0.6, "range_high": 1.5},
             {**default_config(), "bait_factors": []},
             {**default_config(), "bait_factors": {"monster": 0}},
             {**default_config(), "bait_factors": {"": 2}},
@@ -159,14 +177,15 @@ class EstimateTests(unittest.TestCase):
         self.assertEqual(effective_exception(184)["level"], 0)
         custom = {
             "rating": 3,
-            "range": 2,
+            "range_low": 0.5,
+            "range_high": 2,
             "shiny": 4,
             "baits": "monster",
             "description": "test",
         }
         exception = normalize_exception(custom)
-        self.assertEqual(estimate(2, 60, exception=exception), (108, 216))
-        self.assertEqual(shiny_estimate(2, 60, exception=exception), (432, 864))
+        self.assertEqual(estimate(2, 60, exception=exception), (90, 360))
+        self.assertEqual(shiny_estimate(2, 60, exception=exception), (360, 1440))
         self.assertEqual(estimate(2, 60, exception=normalize_exception({"factor": 0.5})), (40, 102))
         with self.assertRaises(EstimateError):
             normalize_exception({"rating": 6})

@@ -104,7 +104,12 @@ i bez něj a vysvětlit, odkud čísla jsou.
 
 **Rozhodnutí:** Výchozí odhad používá pevné konstanty aplikace. Vlastní odhad
 používá uživatelskou konfiguraci. Oba používají vzácnost, nejnižší level
-lokace, faktor vzácnosti v kategorii a návnady. Zářivá cena se při čtení
+lokace, faktor vzácnosti v kategorii a návnady. Základ ceny je
+`global × base[vzácnost] × (1 + level / level_step)`; skutečná cena se losuje
+uniformně mezi `range_low` a `range_high` násobkem tohoto základu. Výchozí
+rozmezí je `0,6–1,5`; od 14. 12. 2026 hra používá `0,8–1,3`, takže obě hranice
+jsou samostatná pole konfigurace i výjimky a uživatel je může změnit. Zářivá
+cena se při čtení
 odvozuje jako `round(3 × běžná cena)`, pokud pro daný den není přesný záznam;
 odhady používají `shiny_factor` (výchozí 3). Přesná data mají přednost a
 odvozené hodnoty se do databáze neukládají. Násobky návnad jsou uložené v mapě
@@ -114,9 +119,12 @@ takže násobek pod `1` cenu snižuje. Přepočet historie na model vzácnosti j
 jednorázový a řídí se příznakem `rarity_prices_v1`.
 
 **Důsledky:** Změna konstanty nesmí přepsat historii. Odhad je pomůcka, ne
-předpověď ani garance herních hranic. Metadata zůstávají v přibalených JSON
-souborech a synchronizace je ukládá jako override mapy. Staré konfigurace
-s `monster_factor` se při načtení převedou na `bait_factors`.
+předpověď ani garance herních hranic. Rozmezí bylo ověřené na archivu 615 ryb
+z wiki i Trackeru: kvantily pozorovaných cen odpovídají uniformnímu rozdělení
+na zadaném intervalu a střed je `1,05` násobek základu. Konstanty, krok levelu
+`40` i násobek zářivé ceny `3` tím zůstávají potvrzené. Metadata zůstávají
+v přibalených JSON souborech a synchronizace je ukládá jako override mapy.
+Staré konfigurace s `monster_factor` se při načtení převedou na `bait_factors`.
 
 **Kód:** [estimate.py](../fishao_market/estimate.py) (`DEFAULT_CONFIG`,
 `normalize_config`, `estimate`, `shiny_estimate`, `load_meta`, `load_factors`,
