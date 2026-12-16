@@ -26,6 +26,7 @@ PriceRange: TypeAlias = tuple[int, int]
 FishMeta: TypeAlias = dict[int, tuple[int, int]]
 FishFactors: TypeAlias = dict[int, float]
 FishBaits: TypeAlias = dict[int, tuple[str, ...]]
+BaitFactors: TypeAlias = dict[str, float]
 JsonObject: TypeAlias = dict[str, object]
 QmlMap: TypeAlias = dict[str, object]
 QmlList: TypeAlias = list[QmlMap]
@@ -45,7 +46,7 @@ EstimateConfig = TypedDict(
         "level_step": float,
         "range": float,
         "shiny_factor": float,
-        "monster_factor": float,
+        "bait_factors": BaitFactors,
     },
 )
 

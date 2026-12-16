@@ -92,9 +92,10 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   high = round_half_up(2,5 × raw)
   nízká = round_half_up(low / factor)
   vysoká = round_half_up(high / factor)
-  pokud má ryba návnadu Monstrum:
-      nízká  = round_half_up(monster_factor × nízká)
-      vysoká = round_half_up(monster_factor × vysoká)
+  pokud má ryba nějaké návnady:
+      bait = min(násobek[n] pro každou n v návnadách ryby, chybějící = 1)
+      nízká  = round_half_up(bait × nízká)
+      vysoká = round_half_up(bait × vysoká)
   shiny = round_half_up(shiny_factor × nízká/vysoká)
   ```
 
@@ -103,14 +104,17 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   vzácnost v rámci hvězdičkové kategorie z wiki: `1` pro běžnou rybu, `0,01`
   pro stokrát vzácnější. Pro 47 takových ryb se obě hranice vynásobí
   `1 / factor`. Pro tři ryby s **návnadou Monstrum** (`#1000`–`#1002`) se od
-  1. 12. 2026 navíc obě hranice násobí `monster_factor` (výchozí `2`), protože
-  je Tracker sám nezahrnuje. Pro ostatní ryby výchozí vzorec reprodukuje
-  odhady Trackeru. Tlačítkem **Vlastní odhad** můžeš změnit globální koeficient
-  (výchozí `0,9`), základy, krok levelu, násobek horní hranice, násobek zářivé
-  ceny (výchozí `3`) a násobek návnady Monstrum (výchozí `2`). **Obnovit výchozí**
-  vrátí konstanty aplikace a nechá dialog otevřený s vyplněnými hodnotami.
-  Nastavení se ukládá i do JSON zálohy.
-- **Spravovat výjimky…** na hlavní stránce vedle **Vlastní odhad** umožní pro
+  1. 12. 2026 navíc obě hranice násobí výchozím násobkem `2`, protože je
+  Tracker sám nezahrnuje. Pro ostatní ryby výchozí vzorec reprodukuje odhady
+  Trackeru. Tlačítkem **Výpočet cen** můžeš změnit globální koeficient
+  (výchozí `0,9`), základy, krok levelu, násobek horní hranice a násobek zářivé
+  ceny (výchozí `3`). Násobky jednotlivých návnad otevřeš tlačítkem
+  **Násobky návnad**: výchozí hodnota je `1`, u Monstra `2`, hodnoty pod `1`
+  cenu snižují. U ryby s více návnadami se použije nejnižší násobek, včetně
+  neupravených návnad s hodnotou `1`. **Obnovit výchozí** vrátí konstanty
+  aplikace a nechá dialog otevřený s vyplněnými hodnotami. Nastavení se ukládá
+  i do JSON zálohy. Výsledný sloupec se dál jmenuje **Vlastní odhad**.
+- **Spravovat výjimky…** na hlavní stránce vedle **Výpočet cen** umožní pro
   jednu rybu změnit jen vybrané složky výpočtu: hvězdičky a základ, vzácnost
   v kategorii, nejnižší level, návnady, horní násobek a násobek zářivé ceny.
   U každé položky lze ponechat zděděnou hodnotu, nebo zadat pevnou hodnotu.

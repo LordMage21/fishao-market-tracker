@@ -540,28 +540,41 @@ class StoreTests(unittest.TestCase):
         default = self.store.custom_estimate_config()
         self.assertEqual(default["global"], 0.9)
         self.assertEqual(default["shiny_factor"], 3.0)
-        self.assertEqual(default["monster_factor"], 2.0)
+        self.assertEqual(default["bait_factors"]["monster"], 2.0)
         changed = {
             "global": 1.0,
             "base": [3, 9, 24, 72, 240],
             "level_step": 40,
             "range": 2.5,
             "shiny_factor": 2.5,
-            "monster_factor": 1.5,
+            "bait_factors": {"monster": 1.5, "fish": 1.2},
         }
         self.store.set_custom_estimate(changed)
         self.assertEqual(self.store.custom_estimate_config()["global"], 1.0)
         self.assertEqual(self.store.custom_estimate_config()["shiny_factor"], 2.5)
-        self.assertEqual(self.store.custom_estimate_config()["monster_factor"], 1.5)
+        self.assertEqual(self.store.custom_estimate_config()["bait_factors"],
+                         {"monster": 1.5, "fish": 1.2})
         backup = self.folder / "custom.json"
         self.store.export(backup)
         self.store.reset_custom_estimate()
         self.assertEqual(self.store.custom_estimate_config()["global"], 0.9)
         self.assertEqual(self.store.custom_estimate_config()["shiny_factor"], 3.0)
-        self.assertEqual(self.store.custom_estimate_config()["monster_factor"], 2.0)
+        self.assertEqual(self.store.custom_estimate_config()["bait_factors"], {"monster": 2.0})
         self.store.restore(backup)
         self.assertEqual(self.store.custom_estimate_config()["global"], 1.0)
-        self.assertEqual(self.store.custom_estimate_config()["monster_factor"], 1.5)
+        self.assertEqual(self.store.custom_estimate_config()["bait_factors"],
+                         {"monster": 1.5, "fish": 1.2})
+
+    def test_legacy_monster_factor_is_migrated(self) -> None:
+        self.store.set_custom_estimate({
+            "global": 0.9,
+            "base": [3, 9, 24, 72, 240],
+            "level_step": 40,
+            "range": 2.5,
+            "shiny_factor": 3.0,
+            "monster_factor": 1.5,
+        })
+        self.assertEqual(self.store.custom_estimate_config()["bait_factors"], {"monster": 1.5})
 
     def test_estimate_exceptions_persist_in_backup_and_can_be_removed(self) -> None:
         self.store.set_estimate_exception(14, {"level": 0, "description": "test"})

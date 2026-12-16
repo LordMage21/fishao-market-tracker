@@ -21,8 +21,8 @@ from ..store import (
     MAX_HUD_OPACITY, MAX_PRICE, MIN_HUD_OPACITY, THEMES, Fish, FishHistory, market_day, normalize,
 )
 from ..types import (
-    EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishFactors, FishMeta, Language,
-    Message, PriceRange, QmlList, QmlMap,
+    BaitFactors, EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishFactors, FishMeta,
+    Language, Message, PriceRange, QmlList, QmlMap,
 )
 from . import jobs
 from .catalog import Catalog
@@ -620,11 +620,11 @@ class Market(QObject):
         if self._job("tracker", bool(history), bool(estimates)):
             self._start_cooldown("tracker")
 
-    @Slot(float, float, float, float, float, float, float, float, float, float, result=bool)
+    @Slot(float, float, float, float, float, float, float, float, float, "QVariantMap", result=bool)
     def saveCustomEstimate(
         self, global_factor: float, base1: float, base2: float, base3: float, base4: float,
         base5: float, level_step: float, range_factor: float, shiny_factor: float,
-        monster_factor: float,
+        bait_factors: BaitFactors,
     ) -> bool:
         """Validate and store the custom estimate configuration."""
         if not self._ready or self._busy:
@@ -635,7 +635,7 @@ class Market(QObject):
             "level_step": level_step,
             "range": range_factor,
             "shiny_factor": shiny_factor,
-            "monster_factor": monster_factor,
+            "bait_factors": bait_factors,
         }
         try:
             normalize_config(config)

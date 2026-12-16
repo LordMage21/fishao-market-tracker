@@ -208,7 +208,7 @@ Rectangle {
                     }
                     ActionButton {
                         objectName: "customAction"
-                        text: (pane.w.custom_estimate || "") + (pane.market && pane.market.customModified ? " •" : "")
+                        text: (pane.w.custom_pricing || "") + (pane.market && pane.market.customModified ? " •" : "")
                         font.pixelSize: 13
                         Layout.preferredWidth: 130
                         Layout.minimumWidth: 100

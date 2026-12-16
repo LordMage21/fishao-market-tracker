@@ -654,6 +654,8 @@ ApplicationWindow {
         modal: true
         width: 470
         anchors.centerIn: Overlay.overlay
+        // Qt boundary: QVariantMap of bait key -> multiplier used by BaitFactorsDialog.
+        property var baitFactors: ({})
         function number(field) {
             return Number(field.text.replace(",", "."))
         }
@@ -667,11 +669,14 @@ ApplicationWindow {
             stepField.text = config["level_step"].toString()
             rangeField.text = config["range"].toString()
             shinyField.text = config["shiny_factor"].toString()
-            monsterField.text = config["monster_factor"].toString()
+            baitFactors = config["bait_factors"] || ({})
         }
         onOpened: {
             load(window.marketCustomConfig)
             resetNote.visible = false
+        }
+        onClosed: {
+            if (baitFactorsDialog.visible) baitFactorsDialog.close()
         }
         ColumnLayout {
             anchors.fill: parent; spacing: 8
@@ -742,11 +747,12 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     validator: DoubleValidator { bottom: 1; top: 1000 }
                 }
-                Label { text: window.w.custom_monster_factor }
-                TextField {
-                    id: monsterField; objectName: "customMonsterFactor"
+                ActionButton {
+                    objectName: "customBaitFactors"
+                    Layout.columnSpan: 2
                     Layout.fillWidth: true
-                    validator: DoubleValidator { bottom: 1; top: 1000 }
+                    text: window.w.custom_bait_factors
+                    onClicked: baitFactorsDialog.open()
                 }
             }
             RowLayout {
@@ -766,6 +772,7 @@ ApplicationWindow {
                     onClicked: customDialog.close()
                 }
                 ActionButton {
+                    objectName: "customSave"
                     text: window.w.save; primary: true
                     onClicked: {
                         if (window.ctrl.saveCustomEstimate(
@@ -778,7 +785,7 @@ ApplicationWindow {
                                 customDialog.number(stepField),
                                 customDialog.number(rangeField),
                                 customDialog.number(shinyField),
-                                customDialog.number(monsterField))) {
+                                customDialog.baitFactors)) {
                             customDialog.close()
                         }
                     }
@@ -1460,6 +1467,16 @@ ApplicationWindow {
         options: window.marketBaitOptions
         defaultKeys: exBaitsField.defaultKeys
         onApplied: keys => exBaitsField.setSelection(keys)
+    }
+
+    BaitFactorsDialog {
+        id: baitFactorsDialog
+        objectName: "baitFactorsDialog"
+        words: window.w
+        options: window.marketBaitOptions
+        factors: customDialog.baitFactors
+        defaults: window.marketCustomDefaults["bait_factors"] || ({})
+        onApplied: values => customDialog.baitFactors = values
     }
 
     Dialog {

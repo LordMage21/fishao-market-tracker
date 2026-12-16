@@ -42,7 +42,7 @@ Kód: [store.py](../fishao_market/store.py) (`SCHEMA`, `TABLES`,
 |---|---|
 | `language` | `cs` nebo `en`. |
 | `estimates_at` | UTC čas posledního úspěšného načtení odhadů Trackeru. |
-| `custom_estimate` | JSON konfigurace vlastního odhadu. |
+| `custom_estimate` | JSON konfigurace výpočtu cen (dříve vlastního odhadu). |
 | `estimate_exceptions` | JSON mapa `{fish_id: pravidlo}` pro uživatelské výjimky výpočtu ceny. Chybějící klíč znamená „použít systémovou nebo výchozí hodnotu“; hodnota rovná zděděné se neukládá jako pevná. |
 | `catalog_added` | JSON mapa `{fish_id: "YYYY-MM-DD"}` pro ryby přidané synchronizací. |
 | `fish_meta_extra` | JSON mapa `{fish_id: [vzácnost, level]}` pro nové a aktualizované ryby. |
@@ -260,9 +260,10 @@ Kód: [sources.py](../fishao_market/sources.py) (`fetch_estimates`,
 [ui/jobs.py](../fishao_market/ui/jobs.py) (`tracker`),
 [store.py](../fishao_market/store.py) (`Store.add_tracker_history`).
 
-## Vlastní odhad
+## Výpočet cen a vlastní odhad
 
-Výchozí konfigurace:
+Nastavení **Výpočet cen** (dříve Vlastní odhad) používá výsledný sloupec
+**Vlastní odhad**. Výchozí konfigurace:
 
 ```text
 global       = 0.9
@@ -270,7 +271,7 @@ base         = [3, 9, 24, 72, 240]   # 1★–5★
 level_step   = 40
 range        = 2.5
 shiny_factor = 3                     # násobek zářivé ceny
-monster_factor = 2                   # násobek pro ryby s návnadou Monstrum
+bait_factors = {monster: 2}           # výchozí násobek; 1 = bez vlivu
 ```
 
 Výpočet:
@@ -281,9 +282,10 @@ low   = round_half_up(raw)
 high  = round_half_up(range × raw)
 low  *= 1 / factor
 high *= 1 / factor
-pokud baits obsahují „monster“:
-    low  = round_half_up(monster_factor × low)
-    high = round_half_up(monster_factor × high)
+pokud baits není prázdné:
+    bait = min(bait_factors.get(key, 1) pro key v baits)
+    low  = round_half_up(bait × low)
+    high = round_half_up(bait × high)
 shiny = round_half_up(shiny_factor × low/high)
 ```
 
@@ -292,12 +294,15 @@ vzácných ryb v `fish_factors.json`, návnady v `fish_baits.json` a systémová
 pravidla výpočtu v `fish_exceptions.json`. Výchozí
 hodnoty reprodukují odhady Trackeru u všech ryb kromě tří s návnadou Monstrum,
 kde Tracker změnu z 1. 12. 2026 nezahrnuje. Uživatel může konfiguraci změnit;
-ukládá se do databáze i do zálohy a kdykoli ji může obnovit.
+ukládá se do databáze i do zálohy a kdykoli ji může obnovit. Násobky jsou kladná
+čísla, výchozí `1`; hodnota pod `1` cenu snižuje. U ryby s více návnadami platí
+nejnižší násobek a chybějící násobek se bere jako `1`. Staré konfigurace
+s `monster_factor` se při načtení převedou na `bait_factors`.
 
 Při zobrazení se **Výchozí odhad** počítá vždy z výchozí konfigurace, zatímco
 **Vlastní odhad** používá uloženou uživatelskou konfiguraci. Uložené odhady
-Trackeru zůstávají surové; návnada Monstrum se aplikuje až při výpočtu zobrazeného
-výchozího odhadu. Změna `monster_factor` se tak projeví bez přepisu databáze.
+Trackeru zůstávají surové; násobky návnad se aplikují až při výpočtu zobrazeného
+výchozího odhadu. Změna `bait_factors` se tak projeví bez přepisu databáze.
 
 Kód: [estimate.py](../fishao_market/estimate.py) (`DEFAULT_CONFIG`,
 `normalize_config`, `estimate`, `shiny_estimate`), [store.py](../fishao_market/store.py)
@@ -305,7 +310,7 @@ Kód: [estimate.py](../fishao_market/estimate.py) (`DEFAULT_CONFIG`,
 
 ## Výjimky odhadu
 
-**Spravovat výjimky…** na hlavní stránce vedle **Vlastní odhad** umožňuje pro
+**Spravovat výjimky…** na hlavní stránce vedle **Výpočet cen** umožňuje pro
 jednu rybu změnit jen vybrané složky výpočtu: hvězdičky a základ, vzácnost
 v kategorii, nejnižší level, návnady, horní násobek a násobek zářivé ceny.
 U každé položky lze ponechat zděděnou hodnotu, nebo zadat pevnou hodnotu.
