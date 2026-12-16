@@ -154,7 +154,9 @@ class History(QObject):
     def frame(self, pixels: int) -> QmlMap:
         """Build the complete chart frame for a viewport of ``pixels`` width."""
         pixels = max(1, pixels)
-        values = list(self.observed or self.prices)
+        # The whole history is drawn even when stats_start only limits the
+        # observed range, so the vertical scale must cover every price too.
+        values = list(self.prices)
         estimate = self.data.estimate if self.show_default_estimate else None
         custom = self.custom_estimate
         if estimate:

@@ -1374,6 +1374,25 @@ class UiTests(unittest.TestCase):
         pump(lambda: not self.market.historyLoading)
         self.assertFalse(history.frame(800)["statsLine"])
 
+    def test_chart_scale_covers_the_whole_history_with_stats_start(self) -> None:
+        from fishao_market.store import FishHistory, Observation
+        from fishao_market.ui.history import History
+
+        history = History()
+        history.load(FishHistory((
+            Observation("2026-11-10", 100, "manual"),
+            Observation("2026-11-11", 100, "manual"),
+            Observation("2026-11-20", 10, "manual"),
+            Observation("2026-11-21", 10, "manual"),
+        ), None), custom=(8, 12))
+        history.set_stats_start("2026-11-20")
+        # Statistics start narrows observed/typical, but the chart still draws
+        # the full history, so the vertical scale must keep the old prices.
+        self.assertEqual(history.observed, (10, 10))
+        frame = history.frame(800)
+        self.assertLessEqual(frame["low"], 10)
+        self.assertGreaterEqual(frame["high"], 100)
+
     def test_default_estimate_is_hidden_until_enabled(self) -> None:
         self.add_history()
         self.start()
