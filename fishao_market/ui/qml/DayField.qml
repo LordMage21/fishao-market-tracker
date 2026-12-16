@@ -3,21 +3,27 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
+// One ISO day with a calendar popup.  An empty value means "no bound": the
+// statistics dialog reads it as the whole history, the export dialog as an
+// open range.  Object names are configurable because several instances live
+// in the same window and the headless tests find them by name.
 Item {
     id: root
-    objectName: "statsStartField"
     implicitWidth: 180
     implicitHeight: 36
-    // ISO day (YYYY-MM-DD) or an empty string for the complete history.
+    // ISO day (YYYY-MM-DD) or an empty string for no bound.
     property string value: ""
     // Qt boundary: QVariantMap of localized strings (Market.words).
     property var words: ({})
+    property string buttonObjectName: "dayFieldButton"
+    property string dialogObjectName: "dayFieldDialog"
+    property string placeholder: words.stats_all_days || "Všechny dny"
     signal picked(string day)
     signal cleared()
 
     readonly property string displayText: value.length > 0
         ? formatDay(value)
-        : (words.stats_all_days || "Všechny dny")
+        : placeholder
     property int shownYear: new Date().getFullYear()
     property int shownMonth: new Date().getMonth()
 
@@ -60,87 +66,87 @@ Item {
 
         Button {
             id: dateButton
-            objectName: "statsStartButton"
+            objectName: root.buttonObjectName
             Layout.fillWidth: true
             implicitHeight: 36
-        padding: 0
-        hoverEnabled: true
-        focusPolicy: Qt.StrongFocus
-        onClicked: root.openPicker()
-        Accessible.name: (root.words.stats_from || "Počítat od") + ": " + root.displayText
-        contentItem: RowLayout {
-            spacing: 6
-            Text {
-                Layout.fillWidth: true
-                Layout.leftMargin: 12
-                Layout.rightMargin: 4
-                text: root.displayText
-                color: root.value.length > 0 ? Theme.ink : Theme.muted
-                font.pixelSize: 14
-                elide: Text.ElideRight
-                verticalAlignment: Text.AlignVCenter
-            }
-            Item {
-                Layout.preferredWidth: 28
-                Layout.fillHeight: true
-                Rectangle {
-                    anchors.centerIn: parent
-                    width: 15
-                    height: 14
-                    radius: 2
-                    color: "transparent"
-                    border.color: dateButton.hovered ? Theme.accent : Theme.muted
-                    border.width: 1
+            padding: 0
+            hoverEnabled: true
+            focusPolicy: Qt.StrongFocus
+            onClicked: root.openPicker()
+            Accessible.name: (root.words.stats_from || "Počítat od") + ": " + root.displayText
+            contentItem: RowLayout {
+                spacing: 6
+                Text {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 12
+                    Layout.rightMargin: 4
+                    text: root.displayText
+                    color: root.value.length > 0 ? Theme.ink : Theme.muted
+                    font.pixelSize: 14
+                    elide: Text.ElideRight
+                    verticalAlignment: Text.AlignVCenter
+                }
+                Item {
+                    Layout.preferredWidth: 28
+                    Layout.fillHeight: true
                     Rectangle {
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.top: parent.top
-                        height: 4
-                        radius: 1
-                        color: dateButton.hovered ? Theme.accent : Theme.muted
-                    }
-                    Rectangle {
-                        x: 3; y: -1; width: 2; height: 3; radius: 1
-                        color: dateButton.hovered ? Theme.accent : Theme.muted
-                    }
-                    Rectangle {
-                        x: 10; y: -1; width: 2; height: 3; radius: 1
-                        color: dateButton.hovered ? Theme.accent : Theme.muted
+                        anchors.centerIn: parent
+                        width: 15
+                        height: 14
+                        radius: 2
+                        color: "transparent"
+                        border.color: dateButton.hovered ? Theme.accent : Theme.muted
+                        border.width: 1
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            height: 4
+                            radius: 1
+                            color: dateButton.hovered ? Theme.accent : Theme.muted
+                        }
+                        Rectangle {
+                            x: 3; y: -1; width: 2; height: 3; radius: 1
+                            color: dateButton.hovered ? Theme.accent : Theme.muted
+                        }
+                        Rectangle {
+                            x: 10; y: -1; width: 2; height: 3; radius: 1
+                            color: dateButton.hovered ? Theme.accent : Theme.muted
+                        }
                     }
                 }
             }
+            background: Rectangle {
+                color: Theme.inputBg
+                radius: 7
+                border.color: dateButton.activeFocus ? Theme.accent
+                              : dateButton.hovered ? Theme.accent : Theme.inputBorder
+                border.width: dateButton.activeFocus ? 2 : 1
+            }
         }
-        background: Rectangle {
-            color: Theme.inputBg
-            radius: 7
-            border.color: dateButton.activeFocus ? Theme.accent
-                          : dateButton.hovered ? Theme.accent : Theme.inputBorder
-            border.width: dateButton.activeFocus ? 2 : 1
-        }
-    }
 
-    ToolButton {
-        id: clearButton
-        visible: root.value.length > 0
-        implicitWidth: 32
-        implicitHeight: 32
-        text: "\u00d7"
-        font.pixelSize: 16
-        ToolTip.visible: hovered
-        ToolTip.text: root.words.stats_all_days || "Všechny dny"
-        onClicked: root.cleared()
-        background: Rectangle {
-            radius: width / 2
-            color: clearButton.hovered ? Theme.mint : Theme.paper
-            border.color: Theme.accent
-            border.width: 1
+        ToolButton {
+            id: clearButton
+            visible: root.value.length > 0
+            implicitWidth: 32
+            implicitHeight: 32
+            text: "\u00d7"
+            font.pixelSize: 16
+            ToolTip.visible: hovered
+            ToolTip.text: root.placeholder
+            onClicked: root.cleared()
+            background: Rectangle {
+                radius: width / 2
+                color: clearButton.hovered ? Theme.mint : Theme.paper
+                border.color: Theme.accent
+                border.width: 1
+            }
         }
-    }
     }
 
     Dialog {
         id: calendarDialog
-        objectName: "statsStartDialog"
+        objectName: root.dialogObjectName
         title: root.words.stats_pick_day || "Vybrat datum"
         modal: true
         width: 360
@@ -194,7 +200,7 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 ActionButton {
-                    text: root.words.stats_all_days || "Všechny dny"
+                    text: root.placeholder
                     onClicked: {
                         root.cleared()
                         calendarDialog.close()
