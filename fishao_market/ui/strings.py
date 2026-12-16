@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, TypeAlias
 
 from ..text import TEXT
-from ..types import Language
+from ..types import Language, PriceRange
 
 if TYPE_CHECKING:
     from ..store import Fish
@@ -49,6 +49,16 @@ EXTRA: dict[str, LabelPair] = {
     "custom_range": ("Násobek horní hranice", "Upper range multiplier"),
     "custom_shiny_factor": ("Násobek zářivé ceny", "Shiny price multiplier"),
     "custom_bait_factors": ("Násobky návnad", "Bait multipliers"),
+    "custom_menu_note": ("Vyber část, kterou chceš nastavit. Každá se ukládá samostatně.",
+                         "Choose the part you want to configure. Each part is saved separately."),
+    "custom_close": ("Zavřít", "Close"),
+    "stats_from": ("Počítat od", "Calculate from"),
+    "stats_all_days": ("Všechny dny", "All days"),
+    "stats_pick_day": ("Vybrat datum", "Pick a date"),
+    "stats_show_default": ("Zobrazit výchozí odhad", "Show default estimate"),
+    "custom_formula_note": ("Výchozí hodnoty odpovídají výchozímu odhadu aplikace. Po úpravě je můžeš kdykoli obnovit.",
+                            "The defaults match the app's default estimate. You can restore them at any time."),
+    "custom_formula_invalid": ("Vlastní odhad nelze uložit.", "The custom estimate could not be saved."),
     "custom_note": ("Výchozí hodnoty odpovídají výchozímu odhadu aplikace. Násobky návnad určují vliv jednotlivých návnad; u ryby s více návnadami platí nejnižší násobek. Po úpravě je můžeš kdykoli obnovit.",
                     "The defaults match the app's default estimate. Bait multipliers define each bait's effect; a fish with multiple baits uses the lowest multiplier. You can restore them at any time."),
     "bait_factors_note": ("Každá návnada má násobek ceny. 1 = bez vlivu, hodnota pod 1 cenu snižuje. U ryby s více návnadami se použije nejnižší násobek.",
@@ -196,8 +206,8 @@ EXTRA: dict[str, LabelPair] = {
     "hud_col_min": ("Min", "Min"),
     "sale_heading": ("Dnešní ziskovost", "Today's sale value"),
     "hud_col_score": ("Výhodnost", "Sale value"),
-    "sale_hint": ("{offer} z cílových {target}. Pozorované maximum: {observed}. Horní výchozí odhad: {tracker}.",
-                  "{offer} of the {target} target. Observed maximum: {observed}. Upper default estimate: {tracker}."),
+    "sale_hint": ("{offer} z cílových {target}. Pozorované maximum: {observed}. Horní vlastní odhad: {custom}.",
+                  "{offer} of the {target} target. Observed maximum: {observed}. Upper custom estimate: {custom}."),
     "hud_col_max": ("Max", "Max"),
     "settings_button": ("Nastavení", "Settings"),
     "settings_title": ("Nastavení", "Settings"),
@@ -290,9 +300,11 @@ def percent(value: float | None, lang: Language) -> str:
     return ("+" if value > 0 else "−") + number + " %"
 
 
-def sale_score_text(fish: Fish, offer: float | None, lang: Language) -> str:
-    """Format today's sale value as a percentage of the fish's target."""
-    score = fish.sale_score(offer)
+def sale_score_text(
+    fish: Fish, offer: float | None, lang: Language, estimate: PriceRange | None = None,
+) -> str:
+    """Format today's sale value as a percentage of the selected target estimate."""
+    score = fish.sale_score(offer, estimate)
     if score is None:
         return "—"
     # Reserve 100 % for offers that actually meet the target.
@@ -307,9 +319,14 @@ def sale_score_text(fish: Fish, offer: float | None, lang: Language) -> str:
 SALE_HIGH_THRESHOLD: float = 90.0
 
 
-def sale_score_tone(fish: Fish | None, offer: float | None, threshold: float = SALE_HIGH_THRESHOLD) -> str:
+def sale_score_tone(
+    fish: Fish | None,
+    offer: float | None,
+    threshold: float = SALE_HIGH_THRESHOLD,
+    estimate: PriceRange | None = None,
+) -> str:
     """Highlight sale values from 90 % in green."""
-    score = fish.sale_score(offer) if fish is not None else None
+    score = fish.sale_score(offer, estimate) if fish is not None else None
     if score is None or score < threshold:
         return ""
     return "up"

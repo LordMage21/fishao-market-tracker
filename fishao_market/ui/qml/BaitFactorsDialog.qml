@@ -103,7 +103,6 @@ Dialog {
             result[key] = value
         }
         root.applied(result)
-        root.close()
     }
 
     title: words.custom_bait_factors || "Násobky návnad"
@@ -206,7 +205,7 @@ Dialog {
             }
             ActionButton {
                 objectName: "baitFactorsApply"
-                text: root.words.exception_baits_apply || "Použít"
+                text: root.words.save || "Uložit"
                 primary: true
                 onClicked: root.applyValues()
             }

@@ -21,7 +21,7 @@ from fishao_market.sources import (
     parse_tracker_month, read_tracker_csv,
 )
 from fishao_market.store import (
-    SCHEMA, Store, StoreError, atomic_json, data_dir, market_day, normalize, read_backup,
+    SCHEMA, Fish, Store, StoreError, atomic_json, data_dir, market_day, normalize, read_backup,
     read_exception_export,
 )
 from fishao_market.types import JsonObject
@@ -523,9 +523,43 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(normal.sale_target, 100)
         self.assertEqual(normal.sale_score(99), 99)
 
+    def test_sale_score_can_use_the_custom_estimate(self) -> None:
+        fish = Fish(1, "Ryba", "Fish", (8, 20), (10, 20), 15, 4, "2026-01-04",
+                    today=20, previous=10, change=33.3)
+        self.assertEqual(fish.sale_score(20), 100)
+        self.assertAlmostEqual(fish.sale_score(20, (8, 25)), 88.888888, places=5)
+
     def test_market_day_keeps_saturday_on_sunday(self) -> None:
         self.assertEqual(market_day(datetime(2026, 11, 27, 12, tzinfo=UTC)), date(2026, 11, 27))
         self.assertEqual(market_day(datetime(2026, 11, 29, 12, tzinfo=UTC)), date(2026, 11, 28))
+
+    def test_stats_start_limits_observed_and_typical(self) -> None:
+        for day, price in (("2026-01-01", 10), ("2026-01-02", 20), ("2026-01-03", 30)):
+            self.assertTrue(self.store.add_manual(14, day, 0, price))
+        full = self.store.summaries(0, today="2026-01-03")
+        self.assertEqual((full[0].observed, full[0].typical, full[0].days), ((10, 30), 20, 3))
+        filtered = self.store.summaries(0, today="2026-01-03", stats_start="2026-01-02")
+        self.assertEqual((filtered[0].observed, filtered[0].typical, filtered[0].days),
+                         ((20, 30), 25, 3))
+        one_day = self.store.summaries(0, today="2026-01-03", stats_start="2026-01-03")
+        self.assertEqual((one_day[0].observed, one_day[0].typical), (None, 30))
+
+    def test_stats_settings_persist_and_survive_restore(self) -> None:
+        self.assertFalse(self.store.show_default_estimate())
+        self.assertEqual(self.store.stats_start(), "")
+        self.store.set_show_default_estimate(True)
+        self.store.set_stats_start("2026-01-02")
+        self.assertTrue(self.store.show_default_estimate())
+        self.assertEqual(self.store.stats_start(), "2026-01-02")
+        backup = self.folder / "stats.json"
+        self.store.export(backup)
+        self.store.set_show_default_estimate(False)
+        self.store.set_stats_start("")
+        self.store.restore(backup)
+        self.assertTrue(self.store.show_default_estimate())
+        self.assertEqual(self.store.stats_start(), "2026-01-02")
+        with self.assertRaises(StoreError):
+            self.store.set_stats_start("not-a-day")
 
     def test_invalid_imports_leave_original_data(self) -> None:
         self.store.add_market(snapshot("2026-01-05"))

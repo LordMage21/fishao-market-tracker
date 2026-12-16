@@ -120,7 +120,10 @@ v modulu `FishaoMarket`, takže je komponenty mohou deklarovat přes
   násobí (výchozí 3×; vlastní odhad používá konfigurovatelný `shiny_factor`).
   Výchozí i vlastní odhad používají mapu `bait_factors`; výchozí je
   `{"monster": 2}`. U ryby s více návnadami platí nejnižší násobek, chybějící
-  násobek se bere jako `1`.
+  násobek se bere jako `1`. Ziskovost používá horní hranici vlastního odhadu.
+  `stats_start` omezuje jen Pozorované rozpětí a Typickou cenu; počet záznamů a
+  historie v grafu zůstávají celé. Výchozí odhad je ve výchozím stavu skrytý,
+  ale výpočty ho nepoužívají.
 - Katalog se nikdy nemaže; nové ryby se přidávají s datem `catalog_added`,
   aby zůstaly staré snímky validní.
 - Vzácnost v rámci hvězdičkové kategorie je uložená jako `factor` (běžná ryba

@@ -43,6 +43,8 @@ Kód: [store.py](../fishao_market/store.py) (`SCHEMA`, `TABLES`,
 | `language` | `cs` nebo `en`. |
 | `estimates_at` | UTC čas posledního úspěšného načtení odhadů Trackeru. |
 | `custom_estimate` | JSON konfigurace výpočtu cen (dříve vlastního odhadu). |
+| `stats_start` | ISO den, od kterého se počítají Pozorované rozpětí a Typická cena; prázdný = celá historie. |
+| `show_default_estimate` | `1` zobrazuje výchozí odhad v tabulce a grafu; výchozí je `0`. |
 | `estimate_exceptions` | JSON mapa `{fish_id: pravidlo}` pro uživatelské výjimky výpočtu ceny. Chybějící klíč znamená „použít systémovou nebo výchozí hodnotu“; hodnota rovná zděděné se neukládá jako pevná. |
 | `catalog_added` | JSON mapa `{fish_id: "YYYY-MM-DD"}` pro ryby přidané synchronizací. |
 | `fish_meta_extra` | JSON mapa `{fish_id: [vzácnost, level]}` pro nové a aktualizované ryby. |
@@ -262,7 +264,8 @@ Kód: [sources.py](../fishao_market/sources.py) (`fetch_estimates`,
 
 ## Výpočet cen a vlastní odhad
 
-Nastavení **Výpočet cen** (dříve Vlastní odhad) používá výsledný sloupec
+Nastavení **Výpočet cen** (dříve Vlastní odhad) je menu se dvěma poddialogy:
+**Vlastní odhad** (konstanty) a **Násobky návnad**. Výsledný sloupec se jmenuje
 **Vlastní odhad**. Výchozí konfigurace:
 
 ```text
@@ -300,9 +303,15 @@ nejnižší násobek a chybějící násobek se bere jako `1`. Staré konfigurac
 s `monster_factor` se při načtení převedou na `bait_factors`.
 
 Při zobrazení se **Výchozí odhad** počítá vždy z výchozí konfigurace, zatímco
-**Vlastní odhad** používá uloženou uživatelskou konfiguraci. Uložené odhady
-Trackeru zůstávají surové; násobky návnad se aplikují až při výpočtu zobrazeného
-výchozího odhadu. Změna `bait_factors` se tak projeví bez přepisu databáze.
+**Vlastní odhad** používá uloženou uživatelskou konfiguraci. Ziskovost a ostatní
+výpočty ceny používají horní hranici **Vlastního odhadu**, ne výchozího.
+Uložené odhady Trackeru zůstávají surové; změna `bait_factors` se projeví bez
+přepisu databáze. Zobrazení výchozího odhadu se řídí `show_default_estimate`;
+skrytí nemění výpočty.
+
+Pozorované rozpětí a Typická cena se počítají od `stats_start` (včetně).
+Počet záznamů a čára historie v grafu zůstávají celé; zvolené datum se v grafu
+vyznačí svislou čarou. Prázdný `stats_start` znamená celou historii.
 
 Kód: [estimate.py](../fishao_market/estimate.py) (`DEFAULT_CONFIG`,
 `normalize_config`, `estimate`, `shiny_estimate`), [store.py](../fishao_market/store.py)

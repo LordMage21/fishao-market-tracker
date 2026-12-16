@@ -614,6 +614,25 @@ class OcrAndValuationTests(unittest.TestCase):
         self.assertEqual(hud[0].min_text, "~24 FB")
         self.assertEqual(hud[0].max_text, "~60 FB")
 
+    def test_hud_sale_uses_custom_estimate(self) -> None:
+        from fishao_market.estimate import default_config
+
+        dummy_row = DetectedRow(Rect(0, 0, 400, 120), b"", None)
+        fish = Fish(1, "Ryba", "Fish", (8, 20), None, None, 0, None)
+        custom = default_config()
+        custom["base"] = [3, 12, 24, 72, 240]
+        hud = build_hud_rows(
+            [RecognizedRow(dummy_row, 1, "Fish", 1, False, 20)],
+            {1: fish},
+            {},
+            "cs",
+            meta={1: (2, 0)},
+            custom_config=custom,
+        )
+        self.assertEqual((hud[0].min_text, hud[0].max_text), ("~11 FB", "~27 FB"))
+        self.assertEqual(hud[0].score_text, "~74,1 %")
+        self.assertAlmostEqual(hud[0].score_value or 0, 74.074074, places=5)
+
     def test_sale_score_turns_green_from_90_percent(self) -> None:
         from fishao_market.ui.strings import sale_score_tone
 

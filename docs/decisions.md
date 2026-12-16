@@ -349,3 +349,34 @@ platformní ctypes nebo Qt stuby.
 [requirements-dev.txt](../requirements-dev.txt),
 [test_typing.py](../tests/test_typing.py), [ui/app.py](../fishao_market/ui/app.py)
 (`register_qml_types`), [docs/development.md](development.md).
+
+## 15. Statistiky od data a skrytý výchozí odhad
+
+**Kontext:** Po zásadní změně cen nesmí stará historie zkreslovat Pozorované
+rozpětí a Typickou cenu. Zároveň je výchozí odhad užitečný jako referenční
+vrstva, ale nemá zaplňovat tabulku a graf, pokud ho uživatel nechce vidět.
+
+**Rozhodnutí:** `stats_start` je volitelný ISO den, od kterého se včetně počítají
+Pozorované rozpětí a Typická cena. Omezuje jen statistiky a hodnoty z nich
+odvozené (změna vs typická, ziskovost); počet záznamů a celá čára historie
+zůstávají. V grafu se datum vyznačí svislou čarou. Prázdná hodnota znamená celou
+historii.
+
+`show_default_estimate` je ve výchozím stavu `0`. Řídí pouze zobrazení výchozího
+odhadu v tabulce a grafu; výpočty výchozí odhad nepoužívají. Ziskovost a ostatní
+cenové výpočty používají horní hranici vlastního odhadu, včetně násobků návnad
+a výjimek. Výchozí odhad se proto nemaže, jen skrývá.
+
+**Důsledky:** Statistiky a zobrazení se ukládají do settings a JSON zálohy.
+Skrytí výchozího odhadu je vratné a nesmí změnit výsledky výpočtů. Kalendář musí
+umožnit návrat k celé historii. Testy pokrývají filtr statistik, svislou čáru,
+výchozí skrytí i použití vlastního odhadu v ziskovosti.
+
+**Kód:** [store.py](../fishao_market/store.py) (`STATS_START_KEY`,
+`SHOW_DEFAULT_ESTIMATE_KEY`, `Store.summaries`, `Store.stats_start`,
+`Store.show_default_estimate`), [ui/history.py](../fishao_market/ui/history.py)
+(`set_stats_start`, `set_default_estimate_visible`, `frame`),
+[ui/controller.py](../fishao_market/ui/controller.py) (`statsStart`,
+`showDefaultEstimate`, `setStatsStart`, `setShowDefaultEstimate`),
+[ui/qml/StatsStartField.qml](../fishao_market/ui/qml/StatsStartField.qml),
+[ui/qml/EstimateFormulaDialog.qml](../fishao_market/ui/qml/EstimateFormulaDialog.qml).
