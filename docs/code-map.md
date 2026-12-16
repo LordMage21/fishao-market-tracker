@@ -73,7 +73,7 @@ main.py
 | Texty | [text.py](../fishao_market/text.py), [ui/strings.py](../fishao_market/ui/strings.py) | Česká i anglická varianta. |
 | Nový datový kontrakt nebo alias | [types.py](../fishao_market/types.py) | `TypedDict`/`Protocol`, anotace a `mypy`. |
 | Novou QML property nebo komponentu | [ui/qml/](../fishao_market/ui/qml) | Konkrétní typ, `Qt boundary:` u výjimek, `objectName`, testy. |
-| Dokumentaci rozhodnutí | [decisions.md](decisions.md) | Aktualizuj i README, pokud je změna viditelná uživateli. |
+| Dokumentaci rozhodnutí | [decisions.md](decisions.md) | Aktualizuj i [README.md](../README.md) a [README.cs.md](../README.cs.md), pokud je změna viditelná uživateli. |
 
 ## Užitečné invarianty
 

@@ -1,7 +1,7 @@
 # Dokumentace FISHAO Market
 
 Tato složka je pro vývojáře, maintainery a další agenty. Uživatelská příručka
-je v [hlavním README](../README.md). Tady jde o to, **proč** je aplikace
+je v [hlavním README](../README.md) (anglicky) a [README.cs.md](../README.cs.md) (česky). Tady jde o to, **proč** je aplikace
 postavená takhle, **kam** se má ubírat a **kde** v kódu hledat.
 
 ## Co projekt je
@@ -55,7 +55,7 @@ požadavků ani skrytou práci se hrou.
 | Měnit tabulku, detail, graf nebo QML | [Uživatelské rozhraní](ui.md) |
 | Spustit projekt, testy a build | [Vývoj](development.md) |
 | Poslat změnu do repozitáře | [Přispívání](contributing.md) |
-| Přečíst si uživatelskou příručku | [README](../README.md) |
+| Přečíst si uživatelskou příručku | [README (EN)](../README.md) · [README (CS)](../README.cs.md) |
 
 ## Jak číst dokumentaci
 
@@ -84,5 +84,5 @@ podle názvu uvedeného v [mapě kódu](code-map.md).
 ## Poznámka k údržbě
 
 Když měníš trvalé rozhodnutí, uprav [decisions.md](decisions.md). Když měníš
-chování viditelné uživatelem, uprav [README](../README.md) a příslušný test.
+chování viditelné uživatelem, uprav [README.md](../README.md), [README.cs.md](../README.cs.md) a příslušný test.
 Když měníš datový formát nebo veřejné API, uprav dokumentaci v této složce.
