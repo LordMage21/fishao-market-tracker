@@ -30,11 +30,12 @@ Strategy (two tiers):
 from __future__ import annotations
 
 import os
+import posixpath
 import shutil
 import sys
 import tempfile
 from collections.abc import Callable, Mapping
-from pathlib import Path
+from pathlib import Path, PurePath
 
 DEFAULT_THEME_ID: str = "alpine_lake"
 _KDIALOG: str = "kdialog"
@@ -661,8 +662,10 @@ def build_command(action: str, start_dir: str, filter_label: str, ext: str,
     suffix = str(ext).lstrip(".")
     name_filter = f"{filter_label} (*.{suffix})"
     if action in SAVE_ACTIONS:
+        # kdialog is a Linux/POSIX tool; always join with POSIX separators so
+        # command construction is identical on every host OS.
         start_target = (
-            os.path.join(start_dir, default_filename)
+            posixpath.join(start_dir, default_filename)
             if default_filename else start_dir
         )
         return [_KDIALOG, "--title", title, "--getsavefilename",
@@ -673,7 +676,8 @@ def build_command(action: str, start_dir: str, filter_label: str, ext: str,
     raise ValueError(f"Unknown file-dialog action: {action!r}")
 
 
-def build_child_env(base_env: Mapping[str, str], config_dir: Path) -> dict[str, str]:
+def build_child_env(base_env: Mapping[str, str],
+                    config_dir: PurePath | str) -> dict[str, str]:
     """Environment for the ``kdialog`` child process.
 
     ``XDG_CONFIG_HOME`` points at the per-theme config directory from

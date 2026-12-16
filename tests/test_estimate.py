@@ -13,6 +13,7 @@ from fishao_market.estimate import (
     rarity_multiplier, shiny_estimate, shiny_price,
 )
 from fishao_market.store import SEED_PATH, read_exception_export
+from fishao_market.ui.strings import BAIT_LABELS
 
 MONSTER_IDS: set[int] = {1000, 1001, 1002}
 
@@ -54,18 +55,26 @@ class EstimateTests(unittest.TestCase):
 
     def test_config_validation(self) -> None:
         self.assertEqual(normalize_config(DEFAULT_CONFIG)["base"][4], 240)
-        self.assertEqual(normalize_config({"global": 1, "base": [1, 2, 3, 4, 5],
-                                           "level_step": 40, "range": 2.5})["monster_factor"], 2.0)
+        self.assertEqual(
+            normalize_config({"global": 1, "base": [1, 2, 3, 4, 5],
+                              "level_step": 40, "range": 2.5})["bait_factors"]["monster"],
+            2.0,
+        )
+        legacy = default_config()
+        legacy.pop("bait_factors")
+        legacy["monster_factor"] = 0.5
+        self.assertEqual(normalize_config(legacy)["bait_factors"]["monster"], 0.5)
         for invalid in (
             {"global": 0, "base": [1, 2, 3, 4, 5], "level_step": 40, "range": 2.5},
             {"global": 1, "base": [1, 2, 3, 4], "level_step": 40, "range": 2.5},
             {"global": 1, "base": [1, 2, 3, 4, 5], "level_step": 40, "range": 0.5},
             {"global": True, "base": [1, 2, 3, 4, 5], "level_step": 40, "range": 2.5},
+            {**default_config(), "bait_factors": []},
+            {**default_config(), "bait_factors": {"monster": 0}},
+            {**default_config(), "bait_factors": {"": 2}},
         ):
             with self.assertRaises(EstimateError):
                 normalize_config(invalid)
-        with self.assertRaises(EstimateError):
-            normalize_config({**default_config(), "monster_factor": 0.5})
         with self.assertRaises(EstimateError):
             estimate(6, 0)
         with self.assertRaises(EstimateError):
@@ -95,10 +104,17 @@ class EstimateTests(unittest.TestCase):
         self.assertEqual(baits[1000], ("monster",))
         self.assertEqual(estimate(5, 0, baits=baits[1000]), (432, 1080))
         custom = default_config()
-        custom["monster_factor"] = 2.5
+        custom["bait_factors"]["monster"] = 2.5
         self.assertEqual(estimate(5, 0, custom, baits=baits[1000]), (540, 1350))
         self.assertEqual(shiny_estimate(5, 0, baits=baits[1000]), (1296, 3240))
         self.assertEqual(estimate(5, 0, baits=("fish",)), (216, 540))
+
+    def test_bait_multipliers_use_the_lowest_relevant_value(self) -> None:
+        custom = default_config()
+        custom["bait_factors"] = {"fish": 1.5, "insects": 0.8}
+        self.assertEqual(estimate(2, 0, custom, baits=("fish", "insects")), (6, 16))
+        self.assertEqual(estimate(2, 0, custom, baits=("fish", "lures")), (8, 20))
+        self.assertEqual(estimate(2, 0, custom, baits=("insects",)), (6, 16))
 
     def test_builtin_flying_fish_exception_ignores_location_level(self) -> None:
         self.assertEqual(estimate(2, 60), (20, 51))
@@ -163,6 +179,26 @@ class EstimateTests(unittest.TestCase):
         self.assertEqual(baits[606], ("fish", "insects"))
         self.assertEqual(baits[1000], ("monster",))
         self.assertTrue(Path(SEED_PATH).with_name("fish_baits.json").is_file())
+
+    def test_bait_labels_use_the_game_names(self) -> None:
+        self.assertEqual(BAIT_LABELS, {
+            "fish": ("Ryby", "Fish"),
+            "insects": ("Hmyz", "Insects"),
+            "dough": ("Těsta", "Dough"),
+            "meat": ("Masné", "Meat"),
+            "vegetal": ("Rostlinné", "Vegetal"),
+            "lures": ("Nástrahy", "Lures"),
+            "hook": ("Háčky", "Hook"),
+            "barracuda": ("Návnada na soltýny", "Barracuda Lure"),
+            "marlin": ("Návnada na marlíny", "Marlin Lure"),
+            "monkfish": ("Ďasí návnada", "Monkfish Lure"),
+            "monster": ("Monstrum", "Monster"),
+            "pelican": ("Šírotlamčí návnada", "Pelican Lure"),
+            "prehistoric": ("Prehistorické", "Prehistoric"),
+            "shark": ("Žraločí", "Shark Bait"),
+            "star": ("Svítivčí návnada", "Star Lure"),
+            "tuna": ("Návnada na tuňáky", "Tuna Lure"),
+        })
 
 
 if __name__ == "__main__":

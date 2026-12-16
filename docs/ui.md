@@ -8,13 +8,16 @@ Pythonem je v [rozhodnutích](decisions.md); soubory a symboly v [mapě kódu](c
 
 | Soubor | Role |
 |---|---|
-| [qml/main.qml](../fishao_market/ui/qml/main.qml) | Hlavní okno, hlavička, menu, dialogy (ruční cena, vlastní odhad, výjimky, synchronizace, Tracker, export/import, CSV) a přepínání stránek. |
+| [qml/main.qml](../fishao_market/ui/qml/main.qml) | Hlavní okno, hlavička, menu, dialogy (ruční cena, výpočet cen, výjimky, synchronizace, Tracker, export/import, CSV) a přepínání stránek. |
 | [qml/CatalogPane.qml](../fishao_market/ui/qml/CatalogPane.qml) | Tabulka katalogu, hledání, řazení, tlačítka aktualizací a přepínač Běžné/Zářivé. |
 | [qml/DetailPane.qml](../fishao_market/ui/qml/DetailPane.qml) | Detail ryby s historií, statistikami a grafem. |
 | [qml/HistoryChart.qml](../fishao_market/ui/qml/HistoryChart.qml) | Vykreslení grafu na `Canvas`, hover a tooltip. |
 | [qml/EstimateValueField.qml](../fishao_market/ui/qml/EstimateValueField.qml) | Číselné pole s výchozí hodnotou a tlačítkem pro návrat na ni; používá se v editoru výjimek. |
 | [qml/BaitPickerField.qml](../fishao_market/ui/qml/BaitPickerField.qml) | Náhled vybraných návnad s resetem; kliknutím otevírá dialog výběru, ne textové pole. |
 | [qml/BaitPickerDialog.qml](../fishao_market/ui/qml/BaitPickerDialog.qml) | Modální výběr návnad ve dvou sloupcích; potvrzuje se tlačítkem **Použít**. |
+| [qml/BaitFactorsDialog.qml](../fishao_market/ui/qml/BaitFactorsDialog.qml) | Modální nastavení násobků všech návnad pro **Výpočet cen**. |
+| [qml/EstimateFormulaDialog.qml](../fishao_market/ui/qml/EstimateFormulaDialog.qml) | Modální nastavení konstant vlastního odhadu. |
+| [qml/StatsStartField.qml](../fishao_market/ui/qml/StatsStartField.qml) | Výběr dne, od kterého se počítají statistiky. |
 | [qml/StateBadge.qml](../fishao_market/ui/qml/StateBadge.qml) | Jednotný štítek celkového stavu výjimky (`Systémová`, `Vlastní`, `Systémová · Vlastní`) s tooltipem. |
 | [qml/ActionButton.qml](../fishao_market/ui/qml/ActionButton.qml) | Společný styl tlačítek (primární/sekundární, hint, tmavá hlavička). |
 | [qml/VariantSwitch.qml](../fishao_market/ui/qml/VariantSwitch.qml) | Přepínač Běžné/Zářivé. |
@@ -47,8 +50,10 @@ pro QML. Drží stav, fronty úloh a cooldowny; samotnou práci předává do
 | `detailRating` | Vzácnost otevřené ryby (1–5, `0` = neznámá). |
 | `detailFactor` | Faktor vzácnosti v kategorii (`1` = běžná, `0,01` = 100× vzácnější). |
 | `detailRarityNote` | Lokalizovaný text do políčka „V kategorii“, např. `100× vzácnější`. |
-| `detailBaits` | Lokalizovaný seznam návnad otevřené ryby, např. `Ryba, Hmyz`; bez dat `—`. |
-| `customConfig`, `customDefaults`, `customModified` | Stav vlastního odhadu. |
+| `detailBaits` | Lokalizovaný seznam návnad otevřené ryby, např. `Ryby, Hmyz`; bez dat `—`. |
+| `customConfig`, `customDefaults`, `customModified` | Stav výpočtu cen, včetně mapy `bait_factors`. |
+| `statsStart` | Den, od kterého se počítají Pozorované rozpětí a Typická cena; prázdný = celá historie. |
+| `showDefaultEstimate` | Zda se má výchozí odhad zobrazovat v tabulce a grafu. |
 | `estimateExceptions`, `exceptionFishOptions` | Řádky správce výjimek a nabídka ryb. |
 | `baitOptions` | Lokalizovaný seznam všech známých typů návnad (`key`, `label`) pro dialog výběru. |
 | `wikiCooldown`, `trackerCooldown` | Zbývající sekundy ochrany aktualizací. |
@@ -72,7 +77,8 @@ zůstane na jejím místě prázdný slot, aby se ostatní řádky neposunuly.
 | `selectFish(id)`, `openFish(id)`, `closeDetail()` | Práce s výběrem a detailem. |
 | `setDetailVariant(0/1)` | Přepne variantu v otevřeném detailu. |
 | `manual(day, amount, replace)` | Ruční cena. |
-| `saveCustomEstimate(...)`, `resetCustomEstimate()` | Konfigurace vlastního odhadu. |
+| `saveCustomFormula(...)`, `saveBaitFactors(...)`, `resetCustomEstimate()` | Uloží části výpočtu cen nebo obnoví výchozí konfiguraci. |
+| `setStatsStart(day)`, `setShowDefaultEstimate(visible)` | Nastaví počátek statistik a viditelnost výchozího odhadu. |
 | `fileAction("export" / "export_exceptions" / "restore" / "csv", url)` | Práce se soubory. |
 | `importExceptions(url)`, `resolveExceptionImport(overwrite)`, `cancelExceptionImport()` | Import uživatelských výjimek a volba u konfliktů. |
 | `tradeDay()` | Aktuální tržní den (`YYYY-MM-DD`, v neděli sobota). |
@@ -108,11 +114,34 @@ Geometrii a data grafu připravuje [ui/history.py](../fishao_market/ui/history.p
 (`frame`, `pick`), kreslení [HistoryChart.qml](../fishao_market/ui/qml/HistoryChart.qml).
 Vzorkování pro velké množství bodů je v [timeline.py](../fishao_market/timeline.py).
 
+## Výpočet cen
+
+Tlačítko **Výpočet cen** otevře `customDialog`, který je pouze rozcestník:
+obsahuje kalendář **Počítat od**, checkbox **Zobrazit výchozí odhad** a tlačítka
+**Vlastní odhad**, **Násobky návnad** a **Zavřít**. Menu samo neukládá ani
+neresetuje; obě hodnoty se mění okamžitě.
+
+**Vlastní odhad** otevře `EstimateFormulaDialog` s globálním koeficientem,
+základy, krokem levelu, horním násobkem a násobkem zářivé ceny. **Násobky
+návnad** otevře `BaitFactorsDialog` se všemi známými návnadami; výchozí násobek
+je `1`, u Monstra `2`, hodnoty pod `1` cenu snižují. U ryby s více návnadami
+platí nejnižší násobek a chybějící násobek se bere jako `1`. Každý poddialog má
+vlastní **Obnovit výchozí**, **Zrušit** a **Uložit** a ukládá jen svou část;
+menu zůstává otevřené. Výsledný sloupec se dál jmenuje **Vlastní odhad** a
+ziskovost používá jeho horní hranici. Staré konfigurace s `monster_factor` se
+při načtení převedou na `bait_factors`.
+
+Kalendář omezuje pouze Pozorované rozpětí a Typickou cenu (a navazující změnu
+a ziskovost); čára historie zůstává celá a zvolené datum je v grafu vyznačené
+svislou čarou. Prázdná hodnota znamená celou historii. Výchozí odhad je ve
+výchozím stavu skrytý; checkbox ovládá jen zobrazení v tabulce a grafu, ne
+výpočty.
+
 ## Editor výjimek
 
 Editor výjimek je součást [main.qml](../fishao_market/ui/qml/main.qml)
 (`exceptionsDialog`, `exceptionEditor`). Otevírá se tlačítkem
-**Spravovat výjimky…** na hlavní stránce vedle **Vlastní odhad**. Celkový stav
+**Spravovat výjimky…** na hlavní stránce vedle **Výpočet cen**. Celkový stav
 výjimky se zobrazuje jako **Systémová**, **Vlastní**, nebo
 **Systémová · Vlastní**, když existují obě vrstvy. Jednotlivá pole nemají
 vlastní stavové popisky.
@@ -133,7 +162,8 @@ mezi **Označit vše** a **Odznačit vše**. **Obnovit** vrátí zaškrtnutí na
 návnady ryby a dialog přitom zůstane otevřený. **Použít** propíše výběr do
 formuláře, **Zrušit** ho zahodí. Ukládají se nadále klíče, takže export a import
 zůstávají kompatibilní; neznámé klíče z importovaných výjimek se v dialogu
-nabídnou jako doplňkové položky. Cenu zatím ovlivňuje pouze `monster`.
+nabídnou jako doplňkové položky. Cenu ovlivňují násobky návnad z **Výpočtu
+cen**; u ryby s více návnadami platí nejnižší násobek.
 
 Formulář editoru používá pevné šířky sloupců, aby se zachoval asymetrický
 vzhled z návrhu a pole se neroztahovala podle délky hodnot.

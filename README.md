@@ -46,7 +46,7 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   řadit. Stejné hvězdy se zobrazují i v detailu nad grafem. Vedle nich je
   políčko **V kategorii**, které u vzácnějších ryb ukáže např. `100× vzácnější`;
   u běžné ryby jen `Běžná v kategorii`. Vedle je políčko **Návnady** s návnadami
-  dané ryby, např. `Ryba, Hmyz`; data jsou přibalená a fungují offline.
+  dané ryby, např. `Ryby, Hmyz`; data jsou přibalená a fungují offline.
 - **Jedno kliknutí na rybu** otevře její detail s grafem jako stránku v hlavním
   okně. Křížek **×** nebo **Esc** vrátí seznam na stejnou pozici a ryba zůstane
   označená. Při změně řazení se seznam vrátí na začátek, takže neskáče za
@@ -56,15 +56,16 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   Nad grafem jsou čtyři karty: **Dnešní cena**, **Proti typické**, **Typická
   cena** a **Počet záznamů**.
   Najetím na bod zobrazíš datum ve formátu `DD-MM-YYYY`, cenu, zdroj a vodorovnou
-  čáru s hodnotou; chybějící dny zůstávají mezerami. V grafu je fialový
-  **Výchozí odhad** a modrý **Vlastní odhad**. Hover na okraj pásu ukáže
-  horní nebo spodní hranici odhadu.
+  čáru s hodnotou; chybějící dny zůstávají mezerami. Modrý **Vlastní odhad**
+  je v grafu vždy; fialový **Výchozí odhad** se zobrazí jen po zapnutí
+  v **Výpočtu cen**. Hover na okraj pásu ukáže horní nebo spodní hranici odhadu.
 - **Pozorované rozpětí** je minimum až maximum od dvou zaznamenaných tržních
-  dnů. **Typická cena** je medián ze všech zaznamenaných cen (už od prvního
-  záznamu). Nejde o předpověď dnešní ceny ani o garantované hranice hry.
-  V grafu se min., max. a medián zobrazují jako vodorovné čáry a odhad jako
-  samostatný pás. Statistiky jsou vždy z celé uložené historie a odhad se do
-  nich nezapočítává.
+  dnů. **Typická cena** je medián ze záznamů od data **Počítat od** (výchozí
+  celá historie). Nejde o předpověď dnešní ceny ani o garantované hranice hry.
+  V grafu se min., max. a medián zobrazují jako vodorovné čáry, zvolené datum
+  jako svislá čára a odhad jako samostatný pás. Čára historie zůstává celá;
+  statistiky se počítají jen od zvoleného dne a odhad se do nich nezapočítává.
+  **Počet záznamů** zůstává celkový.
 - **Dnešní cena** je cena aktuálního tržního dne pro zvolenou variantu; v neděli
   se drží sobota, protože trh je zavřený. Zeleně se šipkou nahoru se zobrazí,
   když je vyšší než poslední předchozí záznam, červeně se šipkou dolů, když je
@@ -73,17 +74,19 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   nebo typické ceny je ve sloupci `—`. Nové sloupce jde řadit stejně jako
   ostatní a nevyžadují žádný další požadavek na síť.
 - **Dnešní ziskovost** ukazuje, kolik procent cílové ceny dnešní nabídka dosahuje.
-  Při pozorovaném maximu 100 FB a horním výchozím odhadu 120 FB je cíl 110 FB:
-  nabídka 99 FB dostane **90 %**. Nižší odhad už dosažené maximum nesnižuje.
-  Bez odhadu se používá pozorované maximum; bez srovnatelné historie jen odhad
-  (značka `~`). Zářivé ryby používají odvozenou cenu z běžné historie, pokud pro
-  ně nemáme přesný záznam. Samotný první dnešní záznam nestačí jako reference.
-  Chybějící cena nebo cíl se zobrazí jako `—`. Hodnoty od 90 % se zvýrazní
-  zeleně. Kliknutím na záhlaví se nabídky seřadí, najetím na hodnotu se zobrazí
-  výpočet.
+  Cíl vychází z **Vlastního odhadu** nastaveného uživatelem. Při pozorovaném
+  maximu 100 FB a horním vlastním odhadu 120 FB je cíl 110 FB: nabídka 99 FB
+  dostane **90 %**. Nižší odhad už dosažené maximum nesnižuje. Bez odhadu se
+  používá pozorované maximum; bez srovnatelné historie jen odhad (značka `~`).
+  Zářivé ryby používají odvozenou cenu z běžné historie, pokud pro ně nemáme
+  přesný záznam. Samotný první dnešní záznam nestačí jako reference. Chybějící
+  cena nebo cíl se zobrazí jako `—`. Hodnoty od 90 % se zvýrazní zeleně.
+  Kliknutím na záhlaví se nabídky seřadí, najetím na hodnotu se zobrazí výpočet.
   **100 % znamená dosažení cíle**, nikoli jistotu, že příště nebude lepší nabídka.
 - **Výchozí odhad** je fialový sloupec a pás v grafu. Počítá se stejným
   vzorcem jako **Vlastní odhad**, ale vždy s výchozími konstantami aplikace.
+  Ve výchozím stavu je skrytý; zapneš ho zaškrtávacím políčkem
+  **Zobrazit výchozí odhad** ve **Výpočtu cen**. Skrytí nemění výpočty.
   **Vlastní odhad** je samostatný sloupec vedle něj:
 
   ```text
@@ -92,9 +95,10 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   high = round_half_up(2,5 × raw)
   nízká = round_half_up(low / factor)
   vysoká = round_half_up(high / factor)
-  pokud má ryba Monster Bait:
-      nízká  = round_half_up(monster_factor × nízká)
-      vysoká = round_half_up(monster_factor × vysoká)
+  pokud má ryba nějaké návnady:
+      bait = min(násobek[n] pro každou n v návnadách ryby, chybějící = 1)
+      nízká  = round_half_up(bait × nízká)
+      vysoká = round_half_up(bait × vysoká)
   shiny = round_half_up(shiny_factor × nízká/vysoká)
   ```
 
@@ -102,15 +106,19 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   lokace jsou přibalené z wiki, takže výpočet funguje offline. `factor` je
   vzácnost v rámci hvězdičkové kategorie z wiki: `1` pro běžnou rybu, `0,01`
   pro stokrát vzácnější. Pro 47 takových ryb se obě hranice vynásobí
-  `1 / factor`. Pro tři ryby s **Monster Baitem** (`#1000`–`#1002`) se od
-  1. 12. 2026 navíc obě hranice násobí `monster_factor` (výchozí `2`), protože
-  je Tracker sám nezahrnuje. Pro ostatní ryby výchozí vzorec reprodukuje
-  odhady Trackeru. Tlačítkem **Vlastní odhad** můžeš změnit globální koeficient
-  (výchozí `0,9`), základy, krok levelu, násobek horní hranice, násobek zářivé
-  ceny (výchozí `3`) a násobek Monster Baitu (výchozí `2`). **Obnovit výchozí**
-  vrátí konstanty aplikace a nechá dialog otevřený s vyplněnými hodnotami.
-  Nastavení se ukládá i do JSON zálohy.
-- **Spravovat výjimky…** na hlavní stránce vedle **Vlastní odhad** umožní pro
+  `1 / factor`. Pro tři ryby s **návnadou Monstrum** (`#1000`–`#1002`) se od
+  1. 12. 2026 navíc obě hranice násobí výchozím násobkem `2`, protože je
+  Tracker sám nezahrnuje. Pro ostatní ryby výchozí vzorec reprodukuje odhady
+  Trackeru. Tlačítko **Výpočet cen** otevře menu se dvěma volbami:
+  **Vlastní odhad** mění globální koeficient (výchozí `0,9`), základy, krok
+  levelu, násobek horní hranice a násobek zářivé ceny (výchozí `3`);
+  **Násobky návnad** mění násobek každé návnady (výchozí `1`, u Monstra `2`).
+  Hodnoty pod `1` cenu snižují; u ryby s více návnadami se použije nejnižší
+  násobek, včetně neupravených návnad s hodnotou `1`. Každý poddialog má vlastní
+  **Obnovit výchozí**, **Zrušit** a **Uložit**; menu samo má jen **Zavřít**.
+  Nastavení se ukládá i do JSON zálohy. Výsledný sloupec se dál jmenuje
+  **Vlastní odhad**.
+- **Spravovat výjimky…** na hlavní stránce vedle **Výpočet cen** umožní pro
   jednu rybu změnit jen vybrané složky výpočtu: hvězdičky a základ, vzácnost
   v kategorii, nejnižší level, návnady, horní násobek a násobek zářivé ceny.
   U každé položky lze ponechat zděděnou hodnotu, nebo zadat pevnou hodnotu.

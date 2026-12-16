@@ -300,6 +300,26 @@ class UiTests(unittest.TestCase):
         self.assertEqual(anchors, [])
         self.assertEqual(catalog.sortKey, "typical")
 
+    def test_catalog_sale_uses_the_custom_estimate(self) -> None:
+        from fishao_market.estimate import default_config
+
+        catalog = Catalog()
+        catalog.set_meta({1: (2, 0)})
+        custom = default_config()
+        custom["base"] = [3, 12, 24, 72, 240]
+        catalog.set_custom(custom)
+        fish = Fish(1, "Ryba", "Fish", (8, 20), (10, 20), 15, 4, "2026-01-04",
+                    today=20, previous=10, change=33.3)
+        catalog.replace([fish], "cs", 0)
+        roles = {name: role for role, name in catalog._roles.items()}
+
+        def value(name: str) -> object:
+            return catalog.data(catalog.index(catalog.indexOf(1)), roles[name])
+
+        self.assertEqual(value("saleText"), "85,1 %")
+        self.assertIn("z cílových 23,5 FB", value("saleHint"))
+        self.assertIn("Horní vlastní odhad: 27 FB", value("saleHint"))
+
     def test_today_and_change_columns_format_and_sort(self) -> None:
         catalog = Catalog()
         rising = Fish(2, "Rostoucí", "Rising", (8, 20), (10, 20), 15, 4, "2026-01-04",
@@ -307,7 +327,7 @@ class UiTests(unittest.TestCase):
         falling = Fish(1, "Klesající", "Falling", (8, 20), (10, 20), 15, 4, "2026-01-04",
                        today=10, previous=20, change=-33.3)
         missing = Fish(3, "Bez ceny", "No price", None, None, None, 0, None)
-        catalog.set_meta({2: (4, 0), 1: (2, 0), 3: (5, 0)})
+        catalog.set_meta({2: (2, 0), 1: (2, 0), 3: (5, 0)})
         catalog.replace([rising, falling, missing], "cs", 0)
         roles = {name: role for role, name in catalog._roles.items()}
 
@@ -330,7 +350,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(catalog.visible, [2, 1, 3])
         catalog.sortBy("sale")
         self.assertEqual(catalog.visible, [1, 2, 3])
-        self.assertEqual((value(2, "rarity"), value(1, "rarity"), value(3, "rarity")), (4, 2, 5))
+        self.assertEqual((value(2, "rarity"), value(1, "rarity"), value(3, "rarity")), (2, 2, 5))
 
         catalog.sortBy("today")
         self.assertEqual(catalog.idAt(0), 2)
@@ -360,13 +380,14 @@ class UiTests(unittest.TestCase):
         self.assertEqual(market.words["wiki"], "Aktualizovat ceny z wiki")
         self.assertEqual(market.customConfig["global"], 0.9)
         self.assertEqual(market.customConfig["shiny_factor"], 3.0)
-        self.assertEqual(market.customConfig["monster_factor"], 2.0)
+        self.assertEqual(market.customConfig["bait_factors"], {"monster": 2.0})
         self.assertFalse(market.customModified)
         self.assertEqual(custom_text(17), "8–20 FB")
         market.setVariant(1)
         self.assertEqual(custom_text(17), "24–60 FB")
         market.setVariant(0)
-        self.assertTrue(market.saveCustomEstimate(1.0, 3, 9, 24, 72, 240, 40, 2.5, 2.0, 3.0))
+        self.assertTrue(market.saveCustomEstimate(
+            1.0, 3, 9, 24, 72, 240, 40, 2.5, 2.0, {"monster": 3.0}))
         pump(lambda: not market.busy)
         self.assertTrue(market.customModified)
         self.assertEqual(custom_text(17), "9–23 FB")
@@ -385,11 +406,13 @@ class UiTests(unittest.TestCase):
         self.assertEqual(market.customConfig["global"], 0.9)
         self.assertEqual(market.customConfig["shiny_factor"], 3.0)
 
-    def test_custom_dialog_reset_restores_defaults_and_stays_open(self) -> None:
+    def test_custom_menu_edits_formula_and_bait_factors(self) -> None:
         from PySide6.QtCore import QMetaObject
+        from PySide6.QtQml import QQmlExpression
 
         self.start()
-        self.assertTrue(self.market.saveCustomEstimate(1.0, 3, 9, 24, 72, 240, 40, 2.5, 3.0, 2.0))
+        self.assertTrue(self.market.saveCustomEstimate(
+            1.0, 3, 9, 24, 72, 240, 40, 2.5, 3.0, {"monster": 2.0}))
         pump(lambda: not self.market.busy)
         engine = QQmlApplicationEngine()
         engine.rootContext().setContextProperty("market", self.market)
@@ -397,28 +420,90 @@ class UiTests(unittest.TestCase):
         engine.load(QUrl.fromLocalFile(str(qml)))
         root = engine.rootObjects()[0]
         dialog = root.findChild(QObject, "customDialog")
-        factor = root.findChild(QObject, "customFactor")
-        shiny = root.findChild(QObject, "customShinyFactor")
-        monster = root.findChild(QObject, "customMonsterFactor")
-        reset = root.findChild(QObject, "customReset")
-        self.assertIsNotNone(dialog)
-        self.assertIsNotNone(factor)
-        self.assertIsNotNone(shiny)
-        self.assertIsNotNone(monster)
-        self.assertIsNotNone(reset)
+        formula_button = root.findChild(QObject, "customFormulaButton")
+        bait_button = root.findChild(QObject, "customBaitFactors")
+        stats_start = root.findChild(QObject, "statsStartField")
+        show_default = root.findChild(QObject, "showDefaultEstimate")
+        for item in (dialog, formula_button, bait_button, stats_start, show_default):
+            self.assertIsNotNone(item)
+        self.assertIsNone(root.findChild(QObject, "customSave"))
+        self.assertIsNone(root.findChild(QObject, "customReset"))
+
+        def variant(value: object) -> object:
+            return value.toVariant() if hasattr(value, "toVariant") else value
+
         QMetaObject.invokeMethod(dialog, "open")
         APP.processEvents()
+        self.assertEqual(formula_button.property("text"), "Vlastní odhad")
+        self.assertEqual(bait_button.property("text"), "Násobky návnad")
+        self.assertEqual(stats_start.property("value"), "")
+        self.assertFalse(show_default.property("checked"))
+        QMetaObject.invokeMethod(show_default, "click")
+        APP.processEvents()
+        self.assertTrue(self.market.showDefaultEstimate)
+        QMetaObject.invokeMethod(show_default, "click")
+        APP.processEvents()
+        self.assertFalse(self.market.showDefaultEstimate)
+
+        QQmlExpression(engine.rootContext(), stats_start, "openPicker()").evaluate()
+        APP.processEvents()
+        calendar = root.findChild(QObject, "statsStartDialog")
+        self.assertTrue(calendar.property("visible"))
+        QMetaObject.invokeMethod(calendar, "close")
+        APP.processEvents()
+
+        QMetaObject.invokeMethod(formula_button, "click")
+        APP.processEvents()
+        formula_dialog = root.findChild(QObject, "estimateFormulaDialog")
+        factor = root.findChild(QObject, "customFactor")
+        shiny = root.findChild(QObject, "customShinyFactor")
+        self.assertTrue(formula_dialog.property("visible"))
         self.assertEqual(factor.property("text"), "1")
         self.assertEqual(shiny.property("text"), "3")
-        self.assertEqual(monster.property("text"), "2")
-        QMetaObject.invokeMethod(reset, "click")
-        APP.processEvents()
+        factor.setProperty("text", "1.2")
+        QMetaObject.invokeMethod(root.findChild(QObject, "customFormulaSave"), "click")
         pump(lambda: not self.market.busy)
-        self.assertTrue(dialog.property("visible"))
-        self.assertEqual(factor.property("text"), "0.9")
+        self.assertFalse(formula_dialog.property("visible"))
+        self.assertEqual(self.market.customConfig["global"], 1.2)
+        self.assertEqual(self.market.customConfig["bait_factors"], {"monster": 2.0})
+
+        QMetaObject.invokeMethod(bait_button, "click")
+        APP.processEvents()
+        bait_dialog = root.findChild(QObject, "baitFactorsDialog")
+        self.assertTrue(bait_dialog.property("visible"))
+        options = variant(bait_dialog.property("mergedOptions"))
+        self.assertEqual(len(options), 16)
+        draft = variant(bait_dialog.property("draftValues"))
+        self.assertEqual((draft["monster"], draft["fish"]), ("2", "1"))
+        QQmlExpression(engine.rootContext(), bait_dialog, "setValue('monster', '1.5')").evaluate()
+        QQmlExpression(engine.rootContext(), bait_dialog, "setValue('fish', '0.8')").evaluate()
+        apply = root.findChild(QObject, "baitFactorsApply")
+        QMetaObject.invokeMethod(apply, "click")
+        pump(lambda: not self.market.busy)
+        self.assertFalse(bait_dialog.property("visible"))
+        self.assertEqual(self.market.customConfig["global"], 1.2)
+        self.assertEqual(self.market.customConfig["bait_factors"],
+                         {"monster": 1.5, "fish": 0.8})
+
+        QMetaObject.invokeMethod(formula_button, "click")
+        APP.processEvents()
+        QMetaObject.invokeMethod(root.findChild(QObject, "customFormulaReset"), "click")
+        APP.processEvents()
+        self.assertEqual(factor.property("text"), "0,9")
         self.assertEqual(shiny.property("text"), "3")
-        self.assertEqual(monster.property("text"), "2")
-        self.assertFalse(self.market.customModified)
+        QMetaObject.invokeMethod(root.findChild(QObject, "customFormulaCancel"), "click")
+        APP.processEvents()
+        self.assertEqual(self.market.customConfig["global"], 1.2)
+
+        QMetaObject.invokeMethod(bait_button, "click")
+        APP.processEvents()
+        QQmlExpression(engine.rootContext(), bait_dialog, "setValue('monster', '0')").evaluate()
+        QMetaObject.invokeMethod(apply, "click")
+        APP.processEvents()
+        self.assertTrue(bait_dialog.property("visible"))
+        self.assertTrue(root.findChild(QObject, "baitFactorsError").property("visible"))
+        QMetaObject.invokeMethod(root.findChild(QObject, "baitFactorsCancel"), "click")
+        APP.processEvents()
         engine.deleteLater()
         APP.processEvents()
 
@@ -641,7 +726,7 @@ class UiTests(unittest.TestCase):
         self.assertIsNotNone(field)
         QQmlExpression(engine.rootContext(), editor, "loadFish(17)").evaluate()
         APP.processEvents()
-        self.assertEqual(field.property("previewText"), "Těsto, Hmyz")
+        self.assertEqual(field.property("previewText"), "Těsta, Hmyz")
         self.assertTrue(field.property("inherited"))
         self.assertFalse(field.property("canReset"))
         preview = root.findChild(QObject, "exceptionBaitsPreview")
@@ -659,8 +744,8 @@ class UiTests(unittest.TestCase):
         options = dialog.property("mergedOptions").toVariant()
         self.assertEqual(len(options), 16)
         labels = {item["key"]: item["label"] for item in options}
-        self.assertEqual(labels["fish"], "Ryba")
-        self.assertEqual(labels["monster"], "Návnada na monstra")
+        self.assertEqual(labels["fish"], "Ryby")
+        self.assertEqual(labels["monster"], "Monstrum")
         toggle = root.findChild(QObject, "baitPickerToggleAll")
         self.assertEqual(toggle.property("text"), "Označit vše")
         self.assertFalse(dialog.property("allChecked"))
@@ -680,14 +765,14 @@ class UiTests(unittest.TestCase):
         QMetaObject.invokeMethod(apply, "click")
         APP.processEvents()
         self.assertFalse(dialog.property("visible"))
-        self.assertEqual(field.property("previewText"), "Návnada na monstra")
+        self.assertEqual(field.property("previewText"), "Monstrum")
         self.assertFalse(field.property("inherited"))
         self.assertTrue(field.property("canReset"))
         self.assertEqual(preview_after.property("text"), "Běžné: 16–40 FB")
 
         QMetaObject.invokeMethod(field, "reset")
         APP.processEvents()
-        self.assertEqual(field.property("previewText"), "Těsto, Hmyz")
+        self.assertEqual(field.property("previewText"), "Těsta, Hmyz")
         self.assertTrue(field.property("inherited"))
         self.assertFalse(field.property("canReset"))
         self.assertEqual(preview_after.property("text"), "Běžné: 8–20 FB")
@@ -699,7 +784,7 @@ class UiTests(unittest.TestCase):
         cancel = root.findChild(QObject, "baitPickerCancel")
         QMetaObject.invokeMethod(cancel, "click")
         APP.processEvents()
-        self.assertEqual(field.property("previewText"), "Těsto, Hmyz")
+        self.assertEqual(field.property("previewText"), "Těsta, Hmyz")
         self.assertTrue(field.property("inherited"))
         self.assertEqual(preview_after.property("text"), "Běžné: 8–20 FB")
 
@@ -755,7 +840,7 @@ class UiTests(unittest.TestCase):
         QMetaObject.invokeMethod(apply, "click")
         APP.processEvents()
         self.assertEqual(preview.property("width"), initial_width)
-        self.assertTrue(field.property("previewText").startswith("Těsto, Hmyz"))
+        self.assertTrue(field.property("previewText").startswith("Těsta, Hmyz"))
         QMetaObject.invokeMethod(field, "reset")
         APP.processEvents()
 
@@ -775,7 +860,7 @@ class UiTests(unittest.TestCase):
         self.assertFalse(dialog.property("allChecked"))
         QMetaObject.invokeMethod(apply, "click")
         APP.processEvents()
-        self.assertEqual(field.property("previewText"), "Těsto, Hmyz")
+        self.assertEqual(field.property("previewText"), "Těsta, Hmyz")
         self.assertTrue(field.property("inherited"))
         self.assertFalse(dialog.property("visible"))
 
@@ -793,25 +878,27 @@ class UiTests(unittest.TestCase):
         preview_after = root.findChild(QObject, "exceptionPreviewAfter")
         QQmlExpression(engine.rootContext(), editor, "loadFish(184)").evaluate()
         APP.processEvents()
-        self.assertEqual(field.property("previewText"), "Těsto, Hmyz")
+        self.assertEqual(field.property("previewText"), "Těsta, Hmyz")
         self.assertEqual(badge.property("state"), "builtin")
 
         QQmlExpression(engine.rootContext(), field, "openPicker()").evaluate()
         APP.processEvents()
         dialog = root.findChild(QObject, "baitPickerDialog")
+        QQmlExpression(engine.rootContext(), dialog, "setItemChecked('dough', false)").evaluate()
+        QQmlExpression(engine.rootContext(), dialog, "setItemChecked('insects', false)").evaluate()
         QQmlExpression(engine.rootContext(), dialog, "setItemChecked('monster', true)").evaluate()
         APP.processEvents()
         apply = root.findChild(QObject, "baitPickerApply")
         QMetaObject.invokeMethod(apply, "click")
         APP.processEvents()
-        self.assertEqual(field.property("previewText"), "Těsto, Hmyz, Návnada na monstra")
+        self.assertEqual(field.property("previewText"), "Monstrum")
         self.assertFalse(field.property("inherited"))
         self.assertEqual(badge.property("state"), "builtin_fixed")
         self.assertEqual(preview_after.property("text"), "Běžné: 16–40 FB")
 
         QMetaObject.invokeMethod(field, "reset")
         APP.processEvents()
-        self.assertEqual(field.property("previewText"), "Těsto, Hmyz")
+        self.assertEqual(field.property("previewText"), "Těsta, Hmyz")
         self.assertTrue(field.property("inherited"))
         self.assertEqual(badge.property("state"), "builtin")
         self.assertEqual(preview_after.property("text"), "Běžné: 8–20 FB")
@@ -1052,6 +1139,7 @@ class UiTests(unittest.TestCase):
     def test_detail_always_shows_the_full_history_and_close_keeps_selection(self) -> None:
         self.add_history()
         self.start()
+        self.market.setShowDefaultEstimate(True)
         self.market.selectFish(17)
         self.open_fish()
         history = self.market.history
@@ -1088,7 +1176,8 @@ class UiTests(unittest.TestCase):
         self.assertRegex(hover["label"], r"^\d{2}-\d{2}-\d{4}")
         self.assertRegex(history.period, r"^\d{2}-\d{2}-\d{4}  –  \d{2}-\d{2}-\d{4}$")
         self.assertTrue(hover["value"].endswith(" FB"))
-        self.assertTrue(self.market.saveCustomEstimate(1.0, 3, 9, 24, 72, 240, 40, 2.5, 3.0, 2.0))
+        self.assertTrue(self.market.saveCustomEstimate(
+            1.0, 3, 9, 24, 72, 240, 40, 2.5, 3.0, {"monster": 2.0}))
         pump(lambda: not self.market.busy)
         changed = history.frame(800)
         self.assertEqual(changed["customBand"], [9, 23])
@@ -1156,7 +1245,7 @@ class UiTests(unittest.TestCase):
         self.start()
         options = {item["key"]: item["label"] for item in self.market.baitOptions}
         self.assertEqual(len(options), 16)
-        self.assertEqual(options["monster"], "Návnada na monstra")
+        self.assertEqual(options["monster"], "Monstrum")
         info = self.market.exceptionFor(17)
         self.assertEqual((info["baits"], info["baitsDefault"], info["baitsReset"]),
                          (["dough", "insects"], ["dough", "insects"], ["dough", "insects"]))
@@ -1170,7 +1259,7 @@ class UiTests(unittest.TestCase):
         self.assertTrue(info["hasUser"])
         self.assertEqual(self.market.catalog.custom_values[17], (16, 40))
         rows = {row["fishId"]: row for row in self.market.estimateExceptions}
-        self.assertIn("návnady Návnada na monstra", rows[17]["summary"])
+        self.assertIn("návnady Monstrum", rows[17]["summary"])
 
         self.assertTrue(self.market.saveEstimateException(17, {"baits": []}))
         pump(lambda: not self.market.busy)
@@ -1233,7 +1322,7 @@ class UiTests(unittest.TestCase):
         self.open_fish(1000)
         self.assertEqual(self.market.history.data.estimate, (432, 1080))
         self.assertEqual(self.market.history.custom_estimate, (432, 1080))
-        self.assertEqual(self.market.detailBaits, "Návnada na monstra")
+        self.assertEqual(self.market.detailBaits, "Monstrum")
 
     def test_detail_shows_the_within_rarity_multiplier(self) -> None:
         self.start()
@@ -1241,13 +1330,48 @@ class UiTests(unittest.TestCase):
         self.assertEqual(self.market.detailRating, 4)
         self.assertAlmostEqual(self.market.detailFactor, 0.01)
         self.assertEqual(self.market.detailRarityNote, "100× vzácnější")
-        self.assertEqual(self.market.detailBaits, "Ryba, Hmyz")
+        self.assertEqual(self.market.detailBaits, "Ryby, Hmyz")
         self.assertEqual(self.market.history.data.estimate, (6_500, 16_200))
         custom = self.market.catalog.custom_values[606]
         self.assertEqual(custom, (6_500, 16_200))
 
+    def test_stats_start_filters_detail_statistics_and_marks_chart(self) -> None:
+        self.add_history()
+        self.start()
+        self.market.setStatsStart("2026-11-16")
+        pump(lambda: not self.market.busy)
+        self.open_fish(17)
+        history = self.market.history
+        with closing(Store(self.database, read_only=True)) as store:
+            prices = [
+                row.price for row in store.fish_history(17, 0).observations
+                if row.day >= "2026-11-16"
+            ]
+        self.assertEqual((history.observed, history.typical), price_stats(prices))
+        frame = history.frame(800)
+        self.assertIn("statsLine", frame)
+        self.assertIn("16-11-2026", frame["statsLine"]["label"])
+        self.market.setStatsStart("")
+        pump(lambda: not self.market.busy)
+        pump(lambda: not self.market.historyLoading)
+        self.assertFalse(history.frame(800)["statsLine"])
+
+    def test_default_estimate_is_hidden_until_enabled(self) -> None:
+        self.add_history()
+        self.start()
+        self.open_fish(17)
+        history = self.market.history
+        self.assertFalse(self.market.showDefaultEstimate)
+        self.assertFalse(history.frame(800)["band"])
+        self.assertFalse(any(level[1] == "estimate" for level in history.frame(800)["levels"]))
+        self.market.setShowDefaultEstimate(True)
+        self.assertTrue(self.market.showDefaultEstimate)
+        self.assertEqual(history.frame(800)["band"], list(history.data.estimate))
+        self.assertTrue(any(level[1] == "estimate" for level in history.frame(800)["levels"]))
+
     def test_band_hover_labels_and_tracker_preference(self) -> None:
         self.start()
+        self.market.setShowDefaultEstimate(True)
         self.open_fish()
         history = self.market.history
         estimate = history.data.estimate
@@ -1258,7 +1382,8 @@ class UiTests(unittest.TestCase):
         bottom = history.band_hover(estimate[0], 0.01)
         self.assertEqual((bottom["band"], bottom["edge"]), ("estimate", "bottom"))
         self.assertIn("Spodní výchozí odhad", bottom["label"])
-        self.assertTrue(self.market.saveCustomEstimate(1.2, 3, 9, 24, 72, 240, 40, 2.5, 3.0, 2.0))
+        self.assertTrue(self.market.saveCustomEstimate(
+            1.2, 3, 9, 24, 72, 240, 40, 2.5, 3.0, {"monster": 2.0}))
         pump(lambda: not self.market.busy)
         custom = history.custom_estimate
         self.assertNotEqual(custom, estimate)
@@ -2110,7 +2235,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(self.market._last_dialog_dir, Path("/tmp/fishao-picked"))
         _FakeProcess.instances.clear()
         proc2 = self._begin_pick("csv")
-        self.assertIn("/tmp/fishao-picked", proc2.arguments())
+        self.assertIn(str(Path("/tmp/fishao-picked")), proc2.arguments())
         proc2.emit_finished(1, QProcess.ExitStatus.NormalExit)
 
     def test_pick_file_double_open_guard(self) -> None:

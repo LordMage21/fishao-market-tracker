@@ -26,8 +26,8 @@ from ..store import (
     MAX_HUD_OPACITY, MAX_PRICE, MIN_HUD_OPACITY, THEMES, Fish, FishHistory, market_day, normalize,
 )
 from ..types import (
-    EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishFactors, FishMeta, Language,
-    Message, PriceRange, QmlList, QmlMap,
+    BaitFactors, EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishFactors, FishMeta,
+    Language, Message, PriceRange, QmlList, QmlMap,
 )
 from . import jobs, kde_dialog
 from .catalog import Catalog
@@ -118,6 +118,8 @@ class Market(QObject):
     detailChanged = Signal()
     detailClosed = Signal()
     customChanged = Signal()
+    statsChanged = Signal()
+    displayChanged = Signal()
     exceptionsChanged = Signal()
     baitOptionsChanged = Signal()
     exceptionImportReady = Signal(int)
@@ -155,6 +157,8 @@ class Market(QObject):
         self._file_dialog_state: dict[str, bool] | None = None
         self._last_dialog_dir: Path | None = None
         self._custom: EstimateConfig = default_config()
+        self._stats_start: str = ""
+        self._show_default_estimate: bool = False
         self._rows: tuple[list[Fish], list[Fish]] = ([], [])
         self._lang: Language = "cs"
         self._words: dict[str, str] = strings("cs")
@@ -224,6 +228,10 @@ class Market(QObject):
     detailStats = Property("QVariantMap", lambda self: self._detail_stats(), notify=detailChanged)  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
     customConfig = Property("QVariantMap", lambda self: self._custom, notify=customChanged)  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
     customDefaults = Property("QVariantMap", lambda self: default_config(), constant=True)  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
+    statsStart = Property(str, lambda self: self._stats_start, notify=statsChanged)
+    showDefaultEstimate = Property(
+        bool, lambda self: self._show_default_estimate, notify=displayChanged,
+    )
     customModified = Property(
         bool, lambda self: self._custom != normalize_config(default_config()),
         notify=customChanged,
@@ -624,7 +632,7 @@ class Market(QObject):
         if self._rows[0]:
             self._shop_hud.update_catalog_data(
                 self._rows[0], self._rows[1], self._lang, self._words, self._meta,
-                self._factors, self._custom
+                self._factors, self._custom, self._baits, self._exceptions,
             )
         self.customChanged.emit()
 
@@ -676,11 +684,11 @@ class Market(QObject):
         if self._job("tracker", bool(history), bool(estimates)):
             self._start_cooldown("tracker")
 
-    @Slot(float, float, float, float, float, float, float, float, float, float, result=bool)
+    @Slot(float, float, float, float, float, float, float, float, float, "QVariantMap", result=bool)
     def saveCustomEstimate(
         self, global_factor: float, base1: float, base2: float, base3: float, base4: float,
         base5: float, level_step: float, range_factor: float, shiny_factor: float,
-        monster_factor: float,
+        bait_factors: BaitFactors,
     ) -> bool:
         """Validate and store the custom estimate configuration."""
         if not self._ready or self._busy:
@@ -691,8 +699,13 @@ class Market(QObject):
             "level_step": level_step,
             "range": range_factor,
             "shiny_factor": shiny_factor,
-            "monster_factor": monster_factor,
+            "bait_factors": bait_factors,
         }
+        return self._save_custom_config(config)
+
+    def _save_custom_config(self, config: EstimateConfig) -> bool:
+        if not self._ready or self._busy:
+            return False
         try:
             normalize_config(config)
         except ValueError as exc:
@@ -701,11 +714,53 @@ class Market(QObject):
         self._job("custom_estimate", config)
         return True
 
+    @Slot(float, float, float, float, float, float, float, float, float, result=bool)
+    def saveCustomFormula(
+        self, global_factor: float, base1: float, base2: float, base3: float, base4: float,
+        base5: float, level_step: float, range_factor: float, shiny_factor: float,
+    ) -> bool:
+        """Save only the formula constants and keep the bait multipliers."""
+        config = normalize_config(self._custom)
+        config.update({
+            "global": global_factor,
+            "base": [base1, base2, base3, base4, base5],
+            "level_step": level_step,
+            "range": range_factor,
+            "shiny_factor": shiny_factor,
+        })
+        return self._save_custom_config(config)
+
+    @Slot("QVariantMap", result=bool)
+    def saveBaitFactors(self, bait_factors: BaitFactors) -> bool:
+        """Save only the bait multipliers and keep the formula constants."""
+        config = normalize_config(self._custom)
+        config["bait_factors"] = bait_factors
+        return self._save_custom_config(config)
+
     @Slot()
     def resetCustomEstimate(self) -> None:
         """Restore the app's default estimate configuration."""
         if self._ready and not self._busy:
             self._job("custom_estimate", None)
+
+    @Slot(str)
+    def setStatsStart(self, day: str) -> None:
+        """Rebuild statistics from a new inclusive start day (empty means all history)."""
+        if self._ready and not self._busy:
+            self._job("stats_start", day)
+
+    @Slot(bool)
+    def setShowDefaultEstimate(self, enabled: bool) -> None:
+        """Show or hide the default estimate without changing any calculation."""
+        if not self._ready:
+            return
+        value = bool(enabled)
+        if value != self._show_default_estimate:
+            self._show_default_estimate = value
+            self._history.set_default_estimate_visible(value)
+            self.displayChanged.emit()
+        self._submit(self._writer, ("setting",), jobs.run_job, self.path,
+                     "show_default_estimate", (value,))
 
     @Slot(str)
     def setLanguage(self, lang: str) -> None:
@@ -846,6 +901,8 @@ class Market(QObject):
         if self._pending_read:
             self._pending_read.cancel()
         self._history.load(FishHistory((), None))
+        self._history.set_stats_start(self._stats_start)
+        self._history.set_default_estimate_visible(self._show_default_estimate)
         self._loading = True
         self.detailChanged.emit()
         self._pending_read = self._submit(self._reader, ("detail", self._ticket), jobs.load_history,
@@ -1132,6 +1189,8 @@ class Market(QObject):
                 if default is not None:
                     history = FishHistory(history.observations, default)
                 self._history.load(history)
+                self._history.set_stats_start(self._stats_start)
+                self._history.set_default_estimate_visible(self._show_default_estimate)
                 self._history.set_custom_estimate(self._custom_for(self._detail))
             self.detailChanged.emit()
             return
@@ -1154,6 +1213,14 @@ class Market(QObject):
                 key = "exception_export_failed"
             self._fail(key, error)
             return
+        if job.stats_start is not None:
+            self._stats_start = job.stats_start
+            self._history.set_stats_start(self._stats_start)
+            self.statsChanged.emit()
+        if job.show_default_estimate is not None:
+            self._show_default_estimate = job.show_default_estimate
+            self._history.set_default_estimate_visible(self._show_default_estimate)
+            self.displayChanged.emit()
         if tag[0] == "job" and tag[1] == "import_exceptions" and job.exception_conflicts is not None:
             self._ready, self._error, self._messages = True, job.failed, job.messages
             self.stateChanged.emit()
@@ -1231,7 +1298,7 @@ class Market(QObject):
         if self._rows[0]:
             self._shop_hud.update_catalog_data(
                 self._rows[0], self._rows[1], self._lang, self._words, self._meta,
-                self._factors, self._custom
+                self._factors, self._custom, self._baits, self._exceptions,
             )
         self.stateChanged.emit()
 

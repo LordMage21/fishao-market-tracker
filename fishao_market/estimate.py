@@ -8,7 +8,9 @@ from math import floor, isfinite
 from pathlib import Path
 from typing import cast
 
-from .types import EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishFactors, FishMeta
+from .types import (
+    BaitFactors, EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishFactors, FishMeta,
+)
 
 META_PATH: Path = Path(__file__).with_name("fish_meta.json")
 FACTORS_PATH: Path = Path(__file__).with_name("fish_factors.json")
@@ -17,15 +19,15 @@ EXCEPTIONS_PATH: Path = Path(__file__).with_name("fish_exceptions.json")
 EXCEPTIONS_FORMAT: int = 1
 EXCEPTIONS_KIND: str = "fishao-market-exceptions"
 SHINY_FACTOR: float = 3.0
+MONSTER_BAIT: str = "monster"
 DEFAULT_CONFIG: EstimateConfig = {
     "global": 0.9,
     "base": [3, 9, 24, 72, 240],
     "level_step": 40,
     "range": 2.5,
     "shiny_factor": SHINY_FACTOR,
-    "monster_factor": 2.0,
+    "bait_factors": {MONSTER_BAIT: 2.0},
 }
-MONSTER_BAIT: str = "monster"
 
 
 class EstimateError(ValueError):
@@ -40,7 +42,7 @@ def default_config() -> EstimateConfig:
         "level_step": DEFAULT_CONFIG["level_step"],
         "range": DEFAULT_CONFIG["range"],
         "shiny_factor": DEFAULT_CONFIG["shiny_factor"],
-        "monster_factor": DEFAULT_CONFIG["monster_factor"],
+        "bait_factors": dict(DEFAULT_CONFIG["bait_factors"]),
     }
 
 
@@ -74,6 +76,19 @@ def _round(value: int | float, multiplier: float = 1.0) -> int:
     return floor(value * multiplier + 0.5)
 
 
+def _bait_factors(value: object) -> BaitFactors:
+    if not isinstance(value, dict):
+        raise EstimateError("The bait multipliers must be an object.")
+    result: BaitFactors = {}
+    for key, item in cast(dict[object, object], value).items():
+        if not isinstance(key, str) or not key.strip() or len(key) > 40:
+            raise EstimateError("Invalid bait multiplier key.")
+        number = _number(item, f"The {key} bait multiplier")
+        if number != 1.0:
+            result[key] = number
+    return result
+
+
 def normalize_config(value: object) -> EstimateConfig:
     if not isinstance(value, dict):
         raise EstimateError("The estimate configuration must be an object.")
@@ -81,6 +96,12 @@ def normalize_config(value: object) -> EstimateConfig:
     base = raw.get("base")
     if not isinstance(base, (list, tuple)) or len(base) != 5:
         raise EstimateError("The estimate needs five rarity bases.")
+    if "bait_factors" in raw:
+        bait_factors = _bait_factors(raw["bait_factors"])
+    else:
+        # Configurations saved before per-bait multipliers only knew Monster.
+        legacy = raw.get("monster_factor", DEFAULT_CONFIG["bait_factors"].get(MONSTER_BAIT, 1.0))
+        bait_factors = _bait_factors({MONSTER_BAIT: legacy})
     config: EstimateConfig = {
         "global": _number(raw.get("global"), "The global coefficient"),
         "base": [_number(item, f"The rarity {index + 1} base") for index, item in enumerate(base)],
@@ -90,17 +111,12 @@ def normalize_config(value: object) -> EstimateConfig:
             raw.get("shiny_factor", SHINY_FACTOR),
             "The shiny price multiplier",
         ),
-        "monster_factor": _number(
-            raw.get("monster_factor", DEFAULT_CONFIG["monster_factor"]),
-            "The Monster Bait multiplier",
-        ),
+        "bait_factors": bait_factors,
     }
     if config["range"] < 1:
         raise EstimateError("The upper range multiplier must be at least 1.")
     if config["shiny_factor"] < 1:
         raise EstimateError("The shiny price multiplier must be at least 1.")
-    if config["monster_factor"] < 1:
-        raise EstimateError("The Monster Bait multiplier must be at least 1.")
     return config
 
 
@@ -252,8 +268,11 @@ def estimate(
     raw = settings["global"] * base * (1 + level / settings["level_step"])
     low = scale_price(floor(raw + 0.5), factor)
     high = scale_price(floor(raw * upper + 0.5), factor)
-    if MONSTER_BAIT in baits:
-        low, high = _round(low, settings["monster_factor"]), _round(high, settings["monster_factor"])
+    if baits:
+        # A fish with several baits inherits the worst (lowest) multiplier.
+        multiplier = min(settings["bait_factors"].get(key, 1.0) for key in baits)
+        if multiplier != 1.0:
+            low, high = _round(low, multiplier), _round(high, multiplier)
     return low, high
 
 

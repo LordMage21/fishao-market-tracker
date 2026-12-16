@@ -96,16 +96,18 @@ class Catalog(QAbstractListModel):
             return arrow + price(row.today, self.lang)
         if name == "changeText":
             return percent(row.change, self.lang) if row.change is not None else "—"
+        custom = self.custom_values.get(row.id)
         if name == "saleText":
-            return sale_score_text(row, row.today, self.lang)
+            return sale_score_text(row, row.today, self.lang, custom)
         if name == "saleHint":
             return EXTRA["sale_hint"][self.lang == "en"].format(
-                offer=price(row.today, self.lang), target=price(row.sale_target, self.lang),
+                offer=price(row.today, self.lang),
+                target=price(row.sale_target_for(custom), self.lang),
                 observed=price(row.sale_observed_high, self.lang),
-                tracker=price(row.estimate[1] if row.estimate else None, self.lang),
+                custom=price(custom[1] if custom else None, self.lang),
             )
         if name == "saleTone":
-            return sale_score_tone(row, row.today)
+            return sale_score_tone(row, row.today, estimate=custom)
         if name == "todayTone":
             return self._tone(row.today, row.previous)
         if name == "changeTone":
@@ -296,7 +298,7 @@ class Catalog(QAbstractListModel):
         """Comparable value of the active sort column, or ``None`` if missing."""
         if self.key == "sale":
             row = self.rows[fish_id]
-            return row.sale_score(row.today)
+            return row.sale_score(row.today, self.custom_values.get(fish_id))
         if self.key == "rarity":
             meta = self.meta.get(fish_id)
             return meta[0] if meta else None

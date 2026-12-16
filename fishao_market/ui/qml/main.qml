@@ -68,6 +68,8 @@ ApplicationWindow {
     readonly property var marketCustomConfig: ctrl ? ctrl.customConfig : ({})
     // Qt boundary: QVariantMap from Market.customDefaults.
     readonly property var marketCustomDefaults: ctrl ? ctrl.customDefaults : ({})
+    readonly property string marketStatsStart: ctrl ? ctrl.statsStart : ""
+    readonly property bool marketShowDefaultEstimate: ctrl ? ctrl.showDefaultEstimate : false
     width: Screen.desktopAvailableWidth > 0 ? Math.min(1180, Math.max(640, Screen.desktopAvailableWidth - 16)) : 1180
     height: Screen.desktopAvailableHeight > 0 ? Math.min(720, Math.max(420, Screen.desktopAvailableHeight - 16)) : 720
     minimumWidth: Screen.desktopAvailableWidth > 0 ? Math.min(900, Math.max(600, Screen.desktopAvailableWidth - 16)) : 900
@@ -672,136 +674,64 @@ ApplicationWindow {
         objectName: "customDialog"
         title: window.w.custom_estimate_title
         modal: true
-        width: 470
+        width: 620
         anchors.centerIn: Overlay.overlay
-        function number(field) {
-            return Number(field.text.replace(",", "."))
-        }
-        function load(config) {
-            factorField.text = config["global"].toString()
-            base1Field.text = config.base[0].toString()
-            base2Field.text = config.base[1].toString()
-            base3Field.text = config.base[2].toString()
-            base4Field.text = config.base[3].toString()
-            base5Field.text = config.base[4].toString()
-            stepField.text = config["level_step"].toString()
-            rangeField.text = config["range"].toString()
-            shinyField.text = config["shiny_factor"].toString()
-            monsterField.text = config["monster_factor"].toString()
-        }
-        onOpened: {
-            load(window.marketCustomConfig)
-            resetNote.visible = false
+        onClosed: {
+            if (formulaDialog.visible) formulaDialog.close()
+            if (baitFactorsDialog.visible) baitFactorsDialog.close()
         }
         ColumnLayout {
-            anchors.fill: parent; spacing: 8
+            anchors.fill: parent; spacing: 10
             Label {
                 Layout.fillWidth: true
-                text: window.w.custom_note
+                text: window.w.custom_menu_note
                 color: Theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap
-            }
-            Label {
-                id: resetNote
-                Layout.fillWidth: true
-                visible: false
-                text: window.w.custom_restored
-                color: Theme.teal; font.pixelSize: 12; font.weight: Font.DemiBold
-            }
-            GridLayout {
-                Layout.fillWidth: true
-                columns: 2; columnSpacing: 12; rowSpacing: 6
-                Label { text: window.w.custom_factor }
-                TextField {
-                    id: factorField; objectName: "customFactor"
-                    Layout.fillWidth: true
-                    validator: DoubleValidator { bottom: 0.0001; top: 1000000000 }
-                }
-                Label { text: (window.w.custom_base || "").replace("{stars}", "1") }
-                TextField {
-                    id: base1Field; Layout.fillWidth: true
-                    validator: DoubleValidator { bottom: 0.0001; top: 1000000000 }
-                }
-                Label { text: (window.w.custom_base || "").replace("{stars}", "2") }
-                TextField {
-                    id: base2Field; Layout.fillWidth: true
-                    validator: DoubleValidator { bottom: 0.0001; top: 1000000000 }
-                }
-                Label { text: (window.w.custom_base || "").replace("{stars}", "3") }
-                TextField {
-                    id: base3Field; Layout.fillWidth: true
-                    validator: DoubleValidator { bottom: 0.0001; top: 1000000000 }
-                }
-                Label { text: (window.w.custom_base || "").replace("{stars}", "4") }
-                TextField {
-                    id: base4Field; Layout.fillWidth: true
-                    validator: DoubleValidator { bottom: 0.0001; top: 1000000000 }
-                }
-                Label { text: (window.w.custom_base || "").replace("{stars}", "5") }
-                TextField {
-                    id: base5Field; Layout.fillWidth: true
-                    validator: DoubleValidator { bottom: 0.0001; top: 1000000000 }
-                }
-                Label { text: window.w.custom_level_step }
-                TextField {
-                    id: stepField; Layout.fillWidth: true
-                    validator: DoubleValidator { bottom: 0.0001; top: 1000000000 }
-                }
-                Label { text: window.w.custom_range }
-                TextField {
-                    id: rangeField; Layout.fillWidth: true
-                    validator: DoubleValidator { bottom: 1; top: 1000 }
-                }
-                Item {
-                    Layout.columnSpan: 2
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 12
-                }
-                Label { text: window.w.custom_shiny_factor }
-                TextField {
-                    id: shinyField; objectName: "customShinyFactor"
-                    Layout.fillWidth: true
-                    validator: DoubleValidator { bottom: 1; top: 1000 }
-                }
-                Label { text: window.w.custom_monster_factor }
-                TextField {
-                    id: monsterField; objectName: "customMonsterFactor"
-                    Layout.fillWidth: true
-                    validator: DoubleValidator { bottom: 1; top: 1000 }
-                }
             }
             RowLayout {
                 Layout.fillWidth: true
-                ActionButton {
-                    objectName: "customReset"
-                    text: window.w.reset_default
-                    onClicked: {
-                        window.ctrl.resetCustomEstimate()
-                        customDialog.load(window.marketCustomDefaults)
-                        resetNote.visible = true
+                spacing: 10
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Label {
+                        text: window.w.stats_from
+                        color: Theme.muted; font.pixelSize: 12
+                    }
+                    StatsStartField {
+                        id: statsStartField
+                        Layout.fillWidth: true
+                        words: window.w
+                        value: window.marketStatsStart
+                        onPicked: day => window.ctrl.setStatsStart(day)
+                        onCleared: window.ctrl.setStatsStart("")
                     }
                 }
+                CheckBox {
+                    objectName: "showDefaultEstimate"
+                    text: window.w.stats_show_default
+                    checked: window.marketShowDefaultEstimate
+                    onToggled: if (window.ctrl) window.ctrl.setShowDefaultEstimate(checked)
+                    Layout.alignment: Qt.AlignVCenter
+                }
+            }
+            ActionButton {
+                objectName: "customFormulaButton"
+                Layout.fillWidth: true
+                text: window.w.custom_estimate
+                onClicked: formulaDialog.open()
+            }
+            ActionButton {
+                objectName: "customBaitFactors"
+                Layout.fillWidth: true
+                text: window.w.custom_bait_factors
+                onClicked: baitFactorsDialog.open()
+            }
+            RowLayout {
+                Layout.fillWidth: true
                 Item { Layout.fillWidth: true }
                 ActionButton {
-                    text: window.w.cancel
+                    text: window.w.custom_close
                     onClicked: customDialog.close()
-                }
-                ActionButton {
-                    text: window.w.save; primary: true
-                    onClicked: {
-                        if (window.ctrl.saveCustomEstimate(
-                                customDialog.number(factorField),
-                                customDialog.number(base1Field),
-                                customDialog.number(base2Field),
-                                customDialog.number(base3Field),
-                                customDialog.number(base4Field),
-                                customDialog.number(base5Field),
-                                customDialog.number(stepField),
-                                customDialog.number(rangeField),
-                                customDialog.number(shinyField),
-                                customDialog.number(monsterField))) {
-                            customDialog.close()
-                        }
-                    }
                 }
             }
         }
@@ -1480,6 +1410,34 @@ ApplicationWindow {
         options: window.marketBaitOptions
         defaultKeys: exBaitsField.defaultKeys
         onApplied: keys => exBaitsField.setSelection(keys)
+    }
+
+    BaitFactorsDialog {
+        id: baitFactorsDialog
+        objectName: "baitFactorsDialog"
+        words: window.w
+        options: window.marketBaitOptions
+        factors: window.marketCustomConfig["bait_factors"] || ({})
+        defaults: window.marketCustomDefaults["bait_factors"] || ({})
+        onApplied: values => {
+            if (window.ctrl.saveBaitFactors(values))
+                baitFactorsDialog.close()
+        }
+    }
+
+    EstimateFormulaDialog {
+        id: formulaDialog
+        objectName: "estimateFormulaDialog"
+        words: window.w
+        values: window.marketCustomConfig
+        defaults: window.marketCustomDefaults
+        onApplied: values => {
+            var base = values["base"] || []
+            if (window.ctrl.saveCustomFormula(
+                    values["global"], base[0], base[1], base[2], base[3], base[4],
+                    values["level_step"], values["range"], values["shiny_factor"]))
+                formulaDialog.close()
+        }
     }
 
     Dialog {

@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 import tempfile
 import unittest
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from fishao_market.store import THEMES
 from fishao_market.ui import kde_dialog
@@ -178,7 +178,7 @@ class KdeDialogCommandTests(unittest.TestCase):
                 "XDG_CONFIG_HOME": "/home/u/.config",
                 "KDE_COLOR_SCHEME_PATH": "/old/fishao-deep_ocean.colors"}
         child = kde_dialog.build_child_env(
-            base, Path("/tmp/fishao-config-deep_ocean"))
+            base, PurePosixPath("/tmp/fishao-config-deep_ocean"))
         self.assertEqual(child["XDG_CONFIG_HOME"],
                          "/tmp/fishao-config-deep_ocean")
         self.assertEqual(child["QT_QPA_PLATFORMTHEME"], "kde")
@@ -348,15 +348,19 @@ class KdeThemeRenderTests(unittest.TestCase):
             self.assertEqual(merged["Colors:Window"]["CustomKey"], "keepme")
             self.assertEqual(merged["KFileDialog Settings"]["Recent Files"],
                              "/tmp/a.json")
-            # Sibling config resolves to the user's real files.
+            # Sibling config resolves to the user's real files when the OS
+            # allows symlinks; _link_source_config is best-effort and ignores
+            # OSError (e.g. Windows without symlink privilege).
+            probe = root / "_symlink_probe"
             try:
-                (source / "subdir" / "marker").write_text("x", encoding="utf-8")
-                self.assertTrue((path / "breezerc").is_symlink())
-                self.assertEqual((path / "breezerc").resolve(),
-                                 (source / "breezerc").resolve())
-                self.assertTrue((path / "subdir" / "marker").is_file())
-            except OSError:
-                self.skipTest("symlinks unavailable on this platform")
+                probe.symlink_to(source / "breezerc")
+            except (OSError, NotImplementedError):
+                return
+            (source / "subdir" / "marker").write_text("x", encoding="utf-8")
+            self.assertTrue((path / "breezerc").is_symlink())
+            self.assertEqual((path / "breezerc").resolve(),
+                             (source / "breezerc").resolve())
+            self.assertTrue((path / "subdir" / "marker").is_file())
 
     def test_write_theme_config_dir_without_user_kdeglobals(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
@@ -390,9 +394,10 @@ class KdeThemeRenderTests(unittest.TestCase):
             self.assertFalse(any(p.suffix == ".tmp" for p in path.iterdir()))
 
     def test_user_config_dir_resolution(self) -> None:
+        absolute = Path(tempfile.gettempdir()).resolve() / "fishao-u-config"
         self.assertEqual(
-            kde_dialog._user_config_dir({"XDG_CONFIG_HOME": "/home/u/.config"}),
-            Path("/home/u/.config"))
+            kde_dialog._user_config_dir({"XDG_CONFIG_HOME": str(absolute)}),
+            absolute)
         relative = kde_dialog._user_config_dir({"XDG_CONFIG_HOME": "rel/cfg"})
         self.assertTrue(relative.is_absolute())
         self.assertEqual(relative.name, "cfg")
