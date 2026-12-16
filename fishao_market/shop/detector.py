@@ -4,17 +4,27 @@ from __future__ import annotations
 
 import hashlib
 import io
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeAlias
 
 from ..store import normalize
+from ..types import ImageArray
 
 if TYPE_CHECKING:
     import numpy as np
+    from numpy.typing import NDArray
+
+    # Boolean detections and coarse uint8 sample grids stay 2-D; the RGB frames
+    # themselves use the shared ``ImageArray`` alias.
+    _BoolMask: TypeAlias = NDArray[np.bool_]
+    _UInt8Grid: TypeAlias = NDArray[np.uint8]
 
 
 @dataclass(frozen=True)
 class Rect:
+    """Integer rectangle in physical capture pixels."""
+
     x: int
     y: int
     width: int
@@ -35,6 +45,8 @@ class Rect:
 
 @dataclass(frozen=True)
 class ShopGeometry:
+    """Detected shop dialog frame, fish list and title strip rectangles."""
+
     frame: Rect
     list_box: Rect
     title_box: Rect
@@ -44,12 +56,14 @@ class ShopGeometry:
 
 @dataclass(frozen=True)
 class DetectedRow:
+    """One visible shop row split out of the fish list."""
+
     row_rect: Rect  # Coordinates relative to list_box
     fish_png: bytes
     price_box: Rect | None  # Unit price rect relative to list_box, if visible
 
 
-_TITLE_KEYWORDS = (
+_TITLE_KEYWORDS: tuple[str, ...] = (
     "dnes",
     "ceny",
     "price",
@@ -65,7 +79,7 @@ def is_shop_title(text: str) -> bool:
     return any(keyword in folded for keyword in _TITLE_KEYWORDS)
 
 
-def _cream_mask(arr):
+def _cream_mask(arr: ImageArray) -> _BoolMask:
     """Identify the light-cream background of the shop's fish list."""
     r = arr[:, :, 0]
     g = arr[:, :, 1]
@@ -73,7 +87,7 @@ def _cream_mask(arr):
     return (r > 218) & (g > 208) & (b > 182) & ((r.astype("int16") - b.astype("int16")) >= 8)
 
 
-def _wood_mask(arr):
+def _wood_mask(arr: ImageArray) -> _BoolMask:
     """Identify warm wooden pixels forming the shop dialog frame."""
     r = arr[:, :, 0].astype("int16")
     g = arr[:, :, 1].astype("int16")
@@ -81,7 +95,7 @@ def _wood_mask(arr):
     return (r > 95) & (g > 35) & (g < 170) & (b < 72) & ((r - g) > 18) & ((g - b) > 12)
 
 
-def _dark_brown_mask(arr):
+def _dark_brown_mask(arr: ImageArray) -> _BoolMask:
     """Identify dark-brown borders and dividers inside the shop dialog."""
     r = arr[:, :, 0].astype("int16")
     g = arr[:, :, 1].astype("int16")
@@ -89,7 +103,7 @@ def _dark_brown_mask(arr):
     return (r > 40) & (r < 155) & (g > 15) & (g < 95) & (b < 48) & ((r - g) > 20)
 
 
-def _card_mask(arr):
+def _card_mask(arr: ImageArray) -> _BoolMask:
     """Identify cream card rows and warm light-yellow fish icon boxes."""
     r = arr[:, :, 0].astype("int16")
     g = arr[:, :, 1].astype("int16")
@@ -97,7 +111,7 @@ def _card_mask(arr):
     return (r > 212) & (g > 198) & (b > 148) & ((r - b) >= 8)
 
 
-def _header_signature_valid(hdr) -> bool:
+def _header_signature_valid(hdr: ImageArray) -> bool:
     """Confirm the top modal strip holds the red/white awning and wooden plaque."""
     if hdr.size == 0:
         return False
@@ -110,7 +124,7 @@ def _header_signature_valid(hdr) -> bool:
     return red_ratio >= 0.025 and white_ratio >= 0.015 and wood_ratio >= 0.12
 
 
-def _longest_run(indices, max_gap: int = 4):
+def _longest_run(indices: NDArray[np.intp], max_gap: int = 4) -> tuple[int, int] | None:
     """Return (start, end) of the longest nearly-contiguous index run."""
     if len(indices) == 0:
         return None
@@ -129,7 +143,7 @@ def _longest_run(indices, max_gap: int = 4):
     return best_start, best_end
 
 
-def detect_shop_geometry(rgb) -> ShopGeometry | None:
+def detect_shop_geometry(rgb: ImageArray | None) -> ShopGeometry | None:
     """Phase 1 detector (<2 ms, no OCR): locate the Fishmarket dialog in an RGB frame.
 
     Expects an (H, W, 3) uint8 numpy array. Works proportionally across resolutions,
@@ -288,7 +302,7 @@ def detect_shop_geometry(rgb) -> ShopGeometry | None:
     return ShopGeometry(frame_rect, list_rect, title_rect, width, height)
 
 
-def geometry_still_valid(rgb, geom: ShopGeometry) -> bool:
+def geometry_still_valid(rgb: ImageArray | None, geom: ShopGeometry) -> bool:
     """Cheaply verify that a previously detected shop is still on screen.
 
     While the HUD is visible it overlaps the dark margin next to the shop and can
@@ -322,7 +336,14 @@ def geometry_still_valid(rgb, geom: ShopGeometry) -> bool:
     return _header_signature_valid(title)
 
 
-def _apply_ignore_mask(grid, sample_xs, sample_ys, origin_x: int, origin_y: int, ignore_rects) -> None:
+def _apply_ignore_mask(
+    grid: _UInt8Grid,
+    sample_xs: NDArray[np.intp],
+    sample_ys: NDArray[np.intp],
+    origin_x: int,
+    origin_y: int,
+    ignore_rects: Sequence[Rect] | None,
+) -> None:
     """Zero grid cells whose list-box-relative sampled position is ignored.
 
     ``sample_xs`` / ``sample_ys`` are the crop-relative sampled coordinates of
@@ -353,7 +374,9 @@ def _apply_ignore_mask(grid, sample_xs, sample_ys, origin_x: int, origin_y: int,
         sub[mask] = 0
 
 
-def list_content_hash(rgb, geom: ShopGeometry, ignore_rects=None) -> bytes:
+def list_content_hash(
+    rgb: ImageArray, geom: ShopGeometry, ignore_rects: Sequence[Rect] | None = None
+) -> bytes:
     """Fast perceptual digest of the cream list box to skip OCR when unchanged."""
     import numpy as np
 
@@ -371,14 +394,14 @@ def list_content_hash(rgb, geom: ShopGeometry, ignore_rects=None) -> bytes:
 
 
 def _strided_crop_grid(
-    frame_rgb: np.ndarray,
+    frame_rgb: ImageArray,
     x0: int,
     y0: int,
     x1: int,
     y1: int,
     rows: int,
     cols: int,
-) -> np.ndarray:
+) -> _UInt8Grid:
     """Clamp a crop to ``frame_rgb`` bounds and downsample via strided slicing."""
     import numpy as np
 
@@ -396,7 +419,7 @@ def _strided_crop_grid(
     return np.ascontiguousarray(crop[::y_step, ::x_step], dtype=np.uint8)
 
 
-def frame_grid(frame_rgb: np.ndarray, rows: int = 36, cols: int = 64) -> np.ndarray:
+def frame_grid(frame_rgb: ImageArray, rows: int = 36, cols: int = 64) -> _UInt8Grid:
     """Downsample a full RGB frame to a coarse resolution-independent uint8 grid."""
     import numpy as np
 
@@ -407,12 +430,12 @@ def frame_grid(frame_rgb: np.ndarray, rows: int = 36, cols: int = 64) -> np.ndar
 
 
 def list_grid(
-    frame_rgb: np.ndarray,
+    frame_rgb: ImageArray,
     geom: ShopGeometry,
     rows: int = 24,
     cols: int = 32,
-    ignore_rects=None,
-) -> np.ndarray:
+    ignore_rects: Sequence[Rect] | None = None,
+) -> _UInt8Grid:
     """Sample the left 59.2% of ``geom.list_box`` (icons, names, stars, unit prices)."""
     import numpy as np
 
@@ -425,19 +448,19 @@ def list_grid(
         cw = max(0, x1 - x0)
         y_step = max(1, ch // max(1, rows)) if ch else 1
         x_step = max(1, cw // max(1, cols)) if cw else 1
-        ys = np.arange(grid.shape[0]) * y_step
-        xs = np.arange(grid.shape[1]) * x_step
+        ys: NDArray[np.intp] = np.arange(grid.shape[0]) * y_step
+        xs: NDArray[np.intp] = np.arange(grid.shape[1]) * x_step
         grid = grid.copy()
         _apply_ignore_mask(grid, xs, ys, 0, 0, ignore_rects)
     return grid
 
 
 def list_signature(
-    frame_rgb: np.ndarray,
+    frame_rgb: ImageArray,
     geom: ShopGeometry,
     rows: int = 64,
     cols: int = 64,
-    ignore_rects=None,
+    ignore_rects: Sequence[Rect] | None = None,
 ) -> bytes:
     """Perceptual digest of the left 59.2% of the list, including unit prices.
 
@@ -461,7 +484,7 @@ def list_signature(
     return hashlib.blake2b(grid.tobytes(), digest_size=16).digest()
 
 
-def _edge_grid(crop, rows: int, cols: int) -> np.ndarray:
+def _edge_grid(crop: ImageArray, rows: int, cols: int) -> _UInt8Grid:
     """Local-contrast grid that ignores uniform background/hover tints."""
     import numpy as np
 
@@ -479,13 +502,13 @@ def _edge_grid(crop, rows: int, cols: int) -> np.ndarray:
 
 
 def list_value_edges(
-    frame_rgb: np.ndarray,
+    frame_rgb: ImageArray,
     geom: ShopGeometry,
     rows: list[DetectedRow],
     rows_n: int = 12,
     cols_n: int = 32,
-    ignore_rects=None,
-) -> tuple[np.ndarray, ...]:
+    ignore_rects: Sequence[Rect] | None = None,
+) -> tuple[_UInt8Grid, ...]:
     """Edge grids for the name, unit-price and fish-icon area of each row.
 
     A price digit change creates strong local edges; a uniform hover/background
@@ -498,9 +521,9 @@ def list_value_edges(
 
     lb = geom.list_box
     height, width = frame_rgb.shape[:2]
-    result: list[np.ndarray] = []
+    result: list[_UInt8Grid] = []
 
-    def _masked_edge_grid(x0: int, y0: int, x1: int, y1: int) -> np.ndarray:
+    def _masked_edge_grid(x0: int, y0: int, x1: int, y1: int) -> _UInt8Grid:
         cx0, cx1 = max(0, x0), min(width, x1)
         cy0, cy1 = max(0, y0), min(height, y1)
         crop = frame_rgb[cy0:cy1, cx0:cx1, :3]
@@ -539,8 +562,8 @@ def list_value_edges(
 
 
 def edge_signatures_changed(
-    current: tuple[np.ndarray, ...],
-    cached: tuple[np.ndarray, ...],
+    current: tuple[_UInt8Grid, ...],
+    cached: tuple[_UInt8Grid, ...],
     threshold: int = 40,
 ) -> bool:
     """Return True when text/value edges changed beyond capture noise."""
@@ -556,15 +579,15 @@ def edge_signatures_changed(
     return False
 
 
-def title_grid(frame_rgb: np.ndarray, geom: ShopGeometry, rows: int = 8, cols: int = 24) -> np.ndarray:
+def title_grid(frame_rgb: ImageArray, geom: ShopGeometry, rows: int = 8, cols: int = 24) -> _UInt8Grid:
     """Sample ``geom.title_box`` via strided slicing to detect shop close/movement."""
     tb = geom.title_box
     return _strided_crop_grid(frame_rgb, tb.x, tb.y, tb.right, tb.bottom, rows, cols)
 
 
 def grids_similar(
-    a: np.ndarray | None,
-    b: np.ndarray | None,
+    a: _UInt8Grid | None,
+    b: _UInt8Grid | None,
     max_mean_abs_diff: float = 2.0,
 ) -> bool:
     """Return True when two strided uint8 grids have matching shape and low MAD."""
@@ -575,7 +598,7 @@ def grids_similar(
     return float(np.abs(a.astype(np.int16) - b.astype(np.int16)).mean()) <= max_mean_abs_diff
 
 
-def _find_divider_centers(list_rgb) -> list[int]:
+def _find_divider_centers(list_rgb: ImageArray) -> list[int]:
     """Find Y coordinates of the dark-brown horizontal row dividers inside the list."""
     import numpy as np
 
@@ -612,7 +635,7 @@ def _find_divider_centers(list_rgb) -> list[int]:
     return centers
 
 
-def _find_unit_price_box(row_rgb) -> Rect:
+def _find_unit_price_box(row_rgb: ImageArray) -> Rect:
     """Locate the unit price digit area to the right of the green banknote icon."""
     import numpy as np
 
@@ -635,7 +658,7 @@ def _find_unit_price_box(row_rgb) -> Rect:
     return Rect(px0, sy0, max(8, px1 - px0), max(8, sy1 - sy0))
 
 
-def _crop_fish_thumbnail_png(row_rgb) -> bytes:
+def _crop_fish_thumbnail_png(row_rgb: ImageArray) -> bytes:
     """Crop the fish sprite from the left icon box and key out the background cleanly."""
     import numpy as np
     from PIL import Image
@@ -691,7 +714,7 @@ def _crop_fish_thumbnail_png(row_rgb) -> bytes:
 
 
 def segment_shop_rows(
-    rgb, geom: ShopGeometry, *, include_thumbnails: bool = True
+    rgb: ImageArray, geom: ShopGeometry, *, include_thumbnails: bool = True
 ) -> list[DetectedRow]:
     """Phase 2 row splitter: divide the card list into complete visible fish rows."""
     import numpy as np

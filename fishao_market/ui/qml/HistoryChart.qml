@@ -1,10 +1,11 @@
 import QtQuick
 import QtQuick.Controls
+import FishaoMarket 1.0
 
 Item {
     id: chart
-    required property var history
-    readonly property var hist: history ? history : null
+    required property History history
+    readonly property History hist: history
     Accessible.role: Accessible.Graphic
     Accessible.name: chart.accessibleText
     property string accessibleText: ""
@@ -17,7 +18,9 @@ Item {
     readonly property int plotBottom: height - 46
     readonly property real plotWidth: Math.max(1, (chart.hist ? chart.hist.totalDays : 0) * chart.dayWidth)
     readonly property real contentWidth: Math.max(chart.plotWidth, scroller.width)
+    // Qt boundary: QVariantMap returned by History.frame(); empty until refresh().
     property var frame: ({})
+    // Qt boundary: QVariantMap returned by History.pick()/band_hover(), or an empty object.
     property var hover: ({})
 
     onHoverChanged: { surface.requestPaint(); gutter.requestPaint() }

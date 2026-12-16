@@ -1,14 +1,19 @@
+"""Qt-facing state controller (`Market`) and the QML exception-field schema."""
+
+from __future__ import annotations
+
 import os
 import re
-from collections import namedtuple
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Buffer
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from math import ceil
 from pathlib import Path
 from time import monotonic
+from typing import Literal, Mapping, NamedTuple, TypeAlias, cast
 
 from PySide6.QtCore import (
-    QObject, Property, QProcess, QProcessEnvironment, QTimer, Qt, QUrl, Signal, Slot,
+    QByteArray, QObject, Property, QProcess, QProcessEnvironment, QTimer, Qt, QUrl, Signal, Slot,
 )
 
 from ..estimate import (
@@ -18,15 +23,33 @@ from ..estimate import (
 from ..shop.service import ShopHudService
 from ..store import (
     DEFAULT_HUD_AUTO_ARM, DEFAULT_HUD_OPACITY, DEFAULT_HUD_STYLE, DEFAULT_THEME, HUD_STYLES,
-    MAX_HUD_OPACITY, MAX_PRICE, MIN_HUD_OPACITY, THEMES, FishHistory, market_day, normalize,
+    MAX_HUD_OPACITY, MAX_PRICE, MIN_HUD_OPACITY, THEMES, Fish, FishHistory, market_day, normalize,
+)
+from ..types import (
+    EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishFactors, FishMeta, Language,
+    Message, PriceRange, QmlList, QmlMap,
 )
 from . import jobs, kde_dialog
 from .catalog import Catalog
 from .history import History
 from .strings import BAIT_LABELS, bait_label, number, percent, price, strings
 
-ExceptionField = namedtuple("ExceptionField", "key summary_label suffix kind summary")
-EXCEPTION_FIELDS = (
+# A background packet: the job tag, its payload and an optional failure.
+JobTag: TypeAlias = tuple[object, ...]
+JobPacket: TypeAlias = tuple[JobTag, object, BaseException | None]
+
+
+class ExceptionField(NamedTuple):
+    """One editable field in the QML estimate-exception editor."""
+
+    key: str
+    summary_label: str | None
+    suffix: str
+    kind: Literal["number", "factor", "baits"]
+    summary: Literal["suffix", "label", "factor", "baits"]
+
+
+EXCEPTION_FIELDS: tuple[ExceptionField, ...] = (
     ExceptionField("rating", None, "★", "number", "suffix"),
     ExceptionField("base", "exception_base", "", "number", "label"),
     ExceptionField("factor", None, "×", "factor", "factor"),
@@ -40,7 +63,7 @@ EXCEPTION_FIELDS = (
 # key, default filename for save dialogs).  Titles/filters reuse existing
 # localized strings; the filter key's trailing " (.json)"/" (.csv)" is
 # stripped because kde_dialog.build_command adds the suffix itself.
-_FILE_PICKERS = {
+_FILE_PICKERS: dict[str, tuple[bool, str, str, str, str | None]] = {
     "export": (True, "json", "export", "backups", "fishao-backup.json"),
     "export_exceptions": (
         True, "json", "export_choice_exceptions", "exception_backup",
@@ -53,17 +76,17 @@ _FILE_PICKERS = {
 
 # Captured at import time so enum comparisons keep working when tests patch
 # controller.QProcess with a fake process class.
-_CRASH_EXIT = QProcess.ExitStatus.CrashExit
-_FAILED_TO_START = QProcess.ProcessError.FailedToStart
+_CRASH_EXIT: QProcess.ExitStatus = QProcess.ExitStatus.CrashExit
+_FAILED_TO_START: QProcess.ProcessError = QProcess.ProcessError.FailedToStart
 
 
-def _picker_filter_label(text):
+def _picker_filter_label(text: str) -> str:
     """Drop a trailing ``(.json)``/``(.csv)`` hint from a filter label."""
     label = re.sub(r"\s*\([^()]*\)\s*$", "", str(text or "")).strip()
     return label or str(text or "")
 
 
-def _enum_matches(value, candidate):
+def _enum_matches(value: object, candidate: object) -> bool:
     """Enum equality tolerant of plain-Enum/int/fake-process values."""
     if value is candidate:
         return True
@@ -76,13 +99,15 @@ def _enum_matches(value, candidate):
     if candidate_number is None:
         return False
     try:
-        number = int(value)
+        number = int(value)  # type: ignore[call-overload]  # tolerant of fake enum values
     except (TypeError, ValueError):
         number = getattr(value, "value", None)
     return number is not None and number == candidate_number
 
 
 class Market(QObject):
+    """The single API QML uses: state, queues, cooldowns and background jobs."""
+
     stateChanged = Signal()
     languageChanged = Signal()
     themeChanged = Signal()
@@ -101,53 +126,62 @@ class Market(QObject):
     cooldownChanged = Signal()
     _delivered = Signal(object)
 
-    def __init__(self, path, classic):
+    def __init__(self, path: Path, classic: Path) -> None:
         super().__init__()
-        self.path, self.classic = path, classic
-        self._list, self._history = Catalog(self), History(self)
-        self._shop_hud = ShopHudService(self, data_dir=Path(path).parent)
+        self.path: Path = path
+        self.classic: Path = classic
+        self._list: Catalog = Catalog(self)
+        self._history: History = History(self)
+        self._shop_hud: ShopHudService = ShopHudService(self, data_dir=Path(path).parent)
         try:
-            self._meta = load_meta()
+            self._meta: FishMeta = load_meta()
         except Exception:
             self._meta = {}
         try:
-            self._factors = load_factors()
+            self._factors: FishFactors = load_factors()
         except Exception:
             self._factors = {}
         try:
-            self._baits = load_baits()
+            self._baits: FishBaits = load_baits()
         except Exception:
             self._baits = {}
         self._list.set_meta(self._meta)
         self._list.set_factors(self._factors)
         self._list.set_baits(self._baits)
-        self._exceptions = {}
+        self._exceptions: ExceptionMap = {}
         self._list.set_exceptions(self._exceptions)
-        self._exception_import_path = None
-        self._file_dialog_process = None
-        self._file_dialog_state = None
-        self._last_dialog_dir = None
-        self._custom = default_config()
-        self._rows = [], []
-        self._lang, self._words = "cs", strings("cs")
-        self._theme = DEFAULT_THEME
-        self._hud_style = DEFAULT_HUD_STYLE
-        self._hud_opacity = DEFAULT_HUD_OPACITY
-        self._hud_auto_arm = DEFAULT_HUD_AUTO_ARM
-        self._auto_arm_applied = False
-        self._busy, self._ready, self._error = "startup", False, False
-        self._messages, self._dates = [], ("", "")
-        self._selected = self._detail = -1
-        self._variant = self._detail_variant = 0
-        self._loading, self._ticket = False, 0
+        self._exception_import_path: Path | None = None
+        self._file_dialog_process: QProcess | None = None
+        self._file_dialog_state: dict[str, bool] | None = None
+        self._last_dialog_dir: Path | None = None
+        self._custom: EstimateConfig = default_config()
+        self._rows: tuple[list[Fish], list[Fish]] = ([], [])
+        self._lang: Language = "cs"
+        self._words: dict[str, str] = strings("cs")
+        self._theme: str = DEFAULT_THEME
+        self._hud_style: str = DEFAULT_HUD_STYLE
+        self._hud_opacity: int = DEFAULT_HUD_OPACITY
+        self._hud_auto_arm: bool = DEFAULT_HUD_AUTO_ARM
+        self._auto_arm_applied: bool = False
+        self._busy: str = "startup"
+        self._ready: bool = False
+        self._error: bool = False
+        self._messages: list[Message] = []
+        self._dates: tuple[str, str] = ("", "")
+        self._selected: int = -1
+        self._detail: int = -1
+        self._variant: int = 0
+        self._detail_variant: int = 0
+        self._loading: bool = False
+        self._ticket: int = 0
         # A slow network request never sits ahead of opening another fish.
-        self._writer = ThreadPoolExecutor(1, thread_name_prefix="market-update")
-        self._reader = ThreadPoolExecutor(1, thread_name_prefix="market-detail")
-        self._pending_read = None
-        self._closed = False
-        self._cooldown_until = {"wiki": 0.0, "tracker": 0.0}
-        self._cooldown_seen = (0, 0)
-        self._cooldown_timer = QTimer(self)
+        self._writer: ThreadPoolExecutor = ThreadPoolExecutor(1, thread_name_prefix="market-update")
+        self._reader: ThreadPoolExecutor = ThreadPoolExecutor(1, thread_name_prefix="market-detail")
+        self._pending_read: Future[None] | None = None
+        self._closed: bool = False
+        self._cooldown_until: dict[str, float] = {"wiki": 0.0, "tracker": 0.0}
+        self._cooldown_seen: tuple[int, int] = (0, 0)
+        self._cooldown_timer: QTimer = QTimer(self)
         self._cooldown_timer.setInterval(250)
         self._cooldown_timer.timeout.connect(self._tick_cooldowns)
         self._delivered.connect(self._receive, Qt.ConnectionType.QueuedConnection)
@@ -158,10 +192,12 @@ class Market(QObject):
         except Exception:
             pass
 
-    catalog = Property(QObject, lambda self: self._list, constant=True)
-    history = Property(QObject, lambda self: self._history, constant=True)
-    shopHud = Property(QObject, lambda self: self._shop_hud, constant=True)
-    words = Property("QVariantMap", lambda self: self._words, notify=languageChanged)
+    # Annotating the QML handles with their concrete controllers keeps the rest
+    # of the app typed; PySide6's Property descriptor is only a runtime detail.
+    catalog: Catalog = Property(QObject, lambda self: self._list, constant=True)  # type: ignore[assignment]
+    history: History = Property(QObject, lambda self: self._history, constant=True)  # type: ignore[assignment]
+    shopHud: ShopHudService = Property(QObject, lambda self: self._shop_hud, constant=True)  # type: ignore[assignment]
+    words = Property("QVariantMap", lambda self: self._words, notify=languageChanged)  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
     language = Property(str, lambda self: self._lang, notify=languageChanged)
     themeName = Property(str, lambda self: self._theme, notify=themeChanged)
     hudStyle = Property(str, lambda self: self._hud_style, notify=hudStyleChanged)
@@ -185,36 +221,36 @@ class Market(QObject):
     detailFactor = Property(float, lambda self: self._detail_factor(), notify=detailChanged)
     detailRarityNote = Property(str, lambda self: self._detail_rarity_note(), notify=detailChanged)
     detailBaits = Property(str, lambda self: self._detail_baits(), notify=detailChanged)
-    detailStats = Property("QVariantMap", lambda self: self._detail_stats(), notify=detailChanged)
-    customConfig = Property("QVariantMap", lambda self: self._custom, notify=customChanged)
-    customDefaults = Property("QVariantMap", lambda self: default_config(), constant=True)
+    detailStats = Property("QVariantMap", lambda self: self._detail_stats(), notify=detailChanged)  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
+    customConfig = Property("QVariantMap", lambda self: self._custom, notify=customChanged)  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
+    customDefaults = Property("QVariantMap", lambda self: default_config(), constant=True)  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
     customModified = Property(
         bool, lambda self: self._custom != normalize_config(default_config()),
         notify=customChanged,
     )
-    estimateExceptions = Property("QVariantList", lambda self: self._exception_rows(),
+    estimateExceptions = Property("QVariantList", lambda self: self._exception_rows(),  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
                                   notify=exceptionsChanged)
-    exceptionFishOptions = Property("QVariantList", lambda self: self._fish_options(),
+    exceptionFishOptions = Property("QVariantList", lambda self: self._fish_options(),  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
                                      notify=exceptionsChanged)
-    baitOptions = Property("QVariantList", lambda self: self._bait_options(),
+    baitOptions = Property("QVariantList", lambda self: self._bait_options(),  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
                            notify=baitOptionsChanged)
     wikiCooldown = Property(int, lambda self: self._remaining("wiki"), notify=cooldownChanged)
     trackerCooldown = Property(int, lambda self: self._remaining("tracker"), notify=cooldownChanged)
 
-    def _name(self, alternate):
+    def _name(self, alternate: bool) -> str:
         row = self._list.rows.get(self._detail)
         if not row:
             return ""
         return row.name_en if (self._lang == "en") != alternate else row.name_cs
 
-    def _detail_rating(self):
+    def _detail_rating(self) -> int:
         meta = self._meta.get(self._detail)
         return meta[0] if meta else 0
 
-    def _detail_factor(self):
+    def _detail_factor(self) -> float:
         return self._factors.get(self._detail, 1.0)
 
-    def _detail_rarity_note(self):
+    def _detail_rarity_note(self) -> str:
         factor = self._detail_factor()
         if factor >= 1:
             return self._words["rarity_common_note"]
@@ -223,13 +259,13 @@ class Market(QObject):
             number = number.replace(".", ",")
         return self._words["rarity_extra_note"].format(multiplier=number)
 
-    def _detail_baits(self):
+    def _detail_baits(self) -> str:
         baits = self._baits.get(self._detail, ())
         if not baits:
             return "—"
         return ", ".join(bait_label(key, self._lang) for key in baits)
 
-    def _bait_options(self):
+    def _bait_options(self) -> QmlList:
         """All known bait types in a stable, localized order."""
         keys = list(BAIT_LABELS)
         known = set(keys)
@@ -239,17 +275,17 @@ class Market(QObject):
         keys.extend(sorted(extras))
         return [{"key": key, "label": bait_label(key, self._lang)} for key in keys]
 
-    def _bait_text(self, baits):
+    def _bait_text(self, baits: tuple[str, ...]) -> str:
         labels = ", ".join(bait_label(key, self._lang) for key in baits)
         return labels or self._words["exception_none"]
 
-    def _fish_name(self, fish_id):
+    def _fish_name(self, fish_id: int) -> str:
         row = self._list.rows.get(fish_id)
         if row is None:
             return f"#{fish_id}"
         return row.name_en if self._lang == "en" else row.name_cs
 
-    def _fish_options(self):
+    def _fish_options(self) -> QmlList:
         rows = sorted(
             self._list.rows.items(),
             key=lambda item: (
@@ -268,46 +304,50 @@ class Market(QObject):
         ]
 
     @staticmethod
-    def _exception_state(builtin, user):
+    def _exception_state(builtin: bool, user: bool) -> str:
         if builtin and user:
             return "builtin_fixed"
         if user:
             return "fixed"
         return "builtin" if builtin else ""
 
-    def _format_exception_value(self, field, value):
+    def _format_exception_value(self, field: ExceptionField, value: object) -> str:
+        # Exception rules are JSON data; ``field.kind`` says which JSON type the
+        # value has, so the casts only restate that contract for mypy.
         if field.kind == "factor":
-            return number(1 / value, self._lang) + field.suffix
+            return number(1 / cast(float, value), self._lang) + field.suffix
         if field.kind == "baits":
-            return self._bait_text(value)
-        return number(value, self._lang) + field.suffix
+            return self._bait_text(cast("tuple[str, ...]", value))
+        return number(cast("int | float", value), self._lang) + field.suffix
 
-    def _exception_summary(self, exception):
-        parts = []
+    def _exception_summary(self, exception: Mapping[str, object]) -> str:
+        parts: list[str] = []
         for field in EXCEPTION_FIELDS:
             if field.key not in exception:
                 continue
+            value = exception[field.key]
             if field.summary == "suffix":
-                parts.append(self._format_exception_value(field, exception[field.key]))
+                parts.append(self._format_exception_value(field, value))
             elif field.summary == "factor":
                 parts.append(self._words["exception_factor_value"].format(
-                    multiplier=number(1 / exception[field.key], self._lang)))
+                    multiplier=number(1 / cast(float, value), self._lang)))
             elif field.summary == "baits":
                 parts.append(self._words["exception_baits_value"].format(
-                    baits=self._bait_text(exception[field.key])))
+                    baits=self._bait_text(cast("tuple[str, ...]", value))))
             else:
+                assert field.summary_label is not None  # "label" fields name a word key.
                 parts.append(f"{self._words[field.summary_label]} "
-                             f"{self._format_exception_value(field, exception[field.key])}")
+                             f"{self._format_exception_value(field, value)}")
         return " · ".join(parts)
 
-    def _exception_rows(self):
+    def _exception_rows(self) -> QmlList:
         ids = sorted(set(BUILTIN_EXCEPTIONS) | set(self._exceptions))
-        rows = []
+        rows: QmlList = []
         for fish_id in ids:
             if fish_id not in self._meta:
                 continue
             user = self._exceptions.get(fish_id, {})
-            merged = effective_exception(fish_id, self._exceptions)
+            merged = effective_exception(fish_id, self._exceptions) or {}
             builtin = BUILTIN_EXCEPTIONS.get(fish_id, {})
             rows.append({
                 "fishId": fish_id,
@@ -321,7 +361,9 @@ class Market(QObject):
         return rows
 
     @staticmethod
-    def _exception_field(user, builtin, key, default, reset):
+    def _exception_field(
+        user: ExceptionRule, builtin: ExceptionRule, key: str, default: object, reset: object,
+    ) -> QmlMap:
         """Return one field with the fish, built-in and user layers kept apart."""
         system = key in builtin
         value = user.get(key, reset)
@@ -334,7 +376,7 @@ class Market(QObject):
             f"{key}ResetMode": "builtin" if system else "default",
         }
 
-    def _exception_resets(self, fish_id, user):
+    def _exception_resets(self, fish_id: int, user: ExceptionRule) -> QmlMap:
         """Values inherited by a field when the user layer is removed."""
         meta = self._meta.get(fish_id)
         if meta is None:
@@ -353,22 +395,24 @@ class Market(QObject):
             "shiny": builtin.get("shiny", config["shiny_factor"]),
         }
 
-    def _prune_inherited(self, fish_id, data):
+    def _prune_inherited(self, fish_id: int, data: ExceptionRule) -> ExceptionRule:
         """Drop user values that only repeat the inherited value."""
-        clean = dict(data)
-        resets = self._exception_resets(fish_id, clean)
+        # ``dict`` loses the TypedDict shape; ``clean`` only ever keeps keys that
+        # came from the validated rule, so the casts document that invariant.
+        clean: dict[str, object] = dict(data)
+        resets = self._exception_resets(fish_id, cast(ExceptionRule, clean))
         if not resets:
-            return clean
+            return cast(ExceptionRule, clean)
         if clean.get("rating") == resets["rating"]:
             clean.pop("rating", None)
-            resets = self._exception_resets(fish_id, clean)
+            resets = self._exception_resets(fish_id, cast(ExceptionRule, clean))
         for key in ("base", "factor", "level", "baits", "range", "shiny"):
             if key in clean and clean[key] == resets[key]:
                 clean.pop(key)
-        return clean
+        return cast(ExceptionRule, clean)
 
-    def _clean_exceptions(self, exceptions):
-        cleaned = {}
+    def _clean_exceptions(self, exceptions: ExceptionMap) -> ExceptionMap:
+        cleaned: ExceptionMap = {}
         for fish_id, exception in exceptions.items():
             rule = self._prune_inherited(fish_id, exception)
             if rule:
@@ -376,7 +420,8 @@ class Market(QObject):
         return cleaned
 
     @Slot(int, result="QVariantMap")
-    def exceptionFor(self, fish_id):
+    def exceptionFor(self, fish_id: int) -> QmlMap:
+        """Return the editor values and layer state of one fish's exception."""
         meta = self._meta.get(int(fish_id))
         if meta is None:
             return {}
@@ -388,7 +433,7 @@ class Market(QObject):
         fish_factor = self._factors.get(fish_id, 1.0)
         fish_baits = self._baits.get(fish_id, ())
         rating = user.get("rating", builtin.get("rating", fish_rating))
-        defaults = {
+        defaults: QmlMap = {
             "rating": fish_rating,
             "base": config["base"][rating - 1],
             "factor": fish_factor,
@@ -398,7 +443,7 @@ class Market(QObject):
             "shiny": config["shiny_factor"],
         }
         resets = self._exception_resets(fish_id, user)
-        result = {
+        result: QmlMap = {
             "fishId": fish_id,
             "name": self._fish_name(fish_id),
         }
@@ -406,9 +451,9 @@ class Market(QObject):
             result.update(self._exception_field(
                 user, builtin, field.key, defaults[field.key], resets[field.key]))
         for key in ("factor", "factorDefault", "factorReset"):
-            result[key] = 1 / result[key]
+            result[key] = 1 / cast(float, result[key])
         for key in ("baits", "baitsDefault", "baitsReset"):
-            result[key] = list(result[key])
+            result[key] = list(cast("tuple[str, ...]", result[key]))
         result.update({
             "description": user.get("description", ""),
             "builtinDescription": builtin.get("description", ""),
@@ -418,14 +463,16 @@ class Market(QObject):
         })
         return result
 
-    def _draft_exception(self, draft):
-        data = {}
+    def _draft_exception(self, draft: QmlMap) -> ExceptionRule:
+        """Normalize a QML exception draft into a validated rule."""
+        # QML sends numbers or numeric strings; the casts document that contract.
+        data: dict[str, object] = {}
         for key in ("rating", "base", "range", "shiny"):
             if key in draft and draft[key] is not None:
                 data[key] = draft[key]
         if "level" in draft and draft["level"] is not None:
             try:
-                level = int(draft["level"])
+                level = int(cast("int | float | str", draft["level"]))
             except (TypeError, ValueError) as exc:
                 raise ValueError("Invalid exception location level.") from exc
             if level != draft["level"]:
@@ -433,7 +480,7 @@ class Market(QObject):
             data["level"] = level
         if "factor" in draft and draft["factor"] is not None:
             try:
-                multiplier = float(draft["factor"])
+                multiplier = float(cast("int | float | str", draft["factor"]))
             except (TypeError, ValueError) as exc:
                 raise ValueError("Invalid exception rarity multiplier.") from exc
             if multiplier <= 0:
@@ -446,7 +493,8 @@ class Market(QObject):
         return normalize_exception(data)
 
     @Slot(int, "QVariantMap", result="QVariantMap")
-    def exceptionPreview(self, fish_id, draft):
+    def exceptionPreview(self, fish_id: int, draft: QmlMap) -> QmlMap:
+        """Compare the price without, with the current and with the draft exception."""
         fish_id = int(fish_id)
         if fish_id not in self._meta:
             return {}
@@ -474,7 +522,8 @@ class Market(QObject):
         }
 
     @Slot(int, "QVariantMap", result=bool)
-    def saveEstimateException(self, fish_id, draft):
+    def saveEstimateException(self, fish_id: int, draft: QmlMap) -> bool:
+        """Store a user exception, dropping values equal to the inherited ones."""
         if not self._ready or self._busy:
             return False
         try:
@@ -487,19 +536,20 @@ class Market(QObject):
         return self._job("exception_save", int(fish_id), data)
 
     @Slot(int, result=bool)
-    def deleteEstimateException(self, fish_id):
+    def deleteEstimateException(self, fish_id: int) -> bool:
+        """Remove the user layer of one fish's exception."""
         if not self._ready or self._busy:
             return False
         return self._job("exception_delete", int(fish_id))
 
     @staticmethod
-    def _tone(value, reference):
+    def _tone(value: int | float | None, reference: int | float | None) -> str:
         if value is None or reference is None:
             return ""
         return "up" if value > reference else "down" if value < reference else ""
 
-    def _detail_stats(self):
-        row = None
+    def _detail_stats(self) -> QmlMap:
+        row: Fish | None = None
         if self._detail >= 0:
             row = next((item for item in self._rows[self._detail_variant]
                         if item.id == self._detail), None)
@@ -516,25 +566,38 @@ class Market(QObject):
         }
 
     @Property(str, notify=stateChanged)
-    def sourceLine(self):
+    def sourceLine(self) -> str:
         wiki, tracker = (value or self._words["absent"] for value in self._dates)
         return self._words["source_line"].format(wiki=wiki, tracker=tracker)
 
     @Property(str, notify=stateChanged)
-    def status(self):
+    def status(self) -> str:
         if self._busy:
             key = {"startup": "startup", "wiki": "wiki_busy", "tracker": "tracker_busy",
                    "sync_catalog": "sync_busy"}.get(self._busy, "work_busy")
             return self._words[key]
-        return " ".join(self._words[key].format(**values) + (": " + values["reason"] if "reason" in values else "")
+        return " ".join(self._words[key].format(**values)
+                        + (": " + cast(str, values["reason"]) if "reason" in values else "")
                         for key, values in self._messages) or self._words["ready"]
 
     @Slot()
-    def start(self):
+    def start(self) -> None:
+        """Prepare and load the local database on first use."""
         self._submit(self._writer, ("job", "startup"), jobs.prepare, self.path, self.classic)
 
-    def _submit(self, executor, tag, fn, *args):
-        def work():
+    def _submit(
+        self,
+        executor: ThreadPoolExecutor,
+        tag: JobTag,
+        fn: object,
+        *args: object,
+    ) -> Future[None]:
+        """Run ``fn`` on a worker and queue its packet back onto the UI thread."""
+        if not callable(fn):
+            raise TypeError("Background work must be callable.")
+
+        def work() -> None:
+            packet: JobPacket
             try:
                 packet = tag, fn(*args), None
             except Exception as exc:
@@ -543,15 +606,17 @@ class Market(QObject):
                 self._delivered.emit(packet)
         return executor.submit(work)
 
-    def _set_language(self, lang):
-        self._lang, self._words = lang, strings(lang)
-        self._history.language(lang)
-        self._shop_hud.set_language(lang, self._words)
+    def _set_language(self, lang: str) -> None:
+        # The database and the QML combo box are the only sources; both use "cs"/"en".
+        self._lang = cast(Language, lang)
+        self._words = strings(self._lang)
+        self._history.language(self._lang)
+        self._shop_hud.set_language(self._lang, self._words)
         self.languageChanged.emit()
         self.baitOptionsChanged.emit()
         self.exceptionsChanged.emit()
 
-    def _apply_custom(self, config):
+    def _apply_custom(self, config: EstimateConfig) -> None:
         self._custom = normalize_config(config)
         self._list.set_custom(self._custom)
         if self._detail >= 0:
@@ -562,7 +627,11 @@ class Market(QObject):
                 self._factors, self._custom
             )
         self.customChanged.emit()
-    def _estimate_for(self, fish_id, variant, config, exception=None):
+
+    def _estimate_for(
+        self, fish_id: int, variant: int, config: EstimateConfig | None,
+        exception: ExceptionRule | None = None,
+    ) -> PriceRange | None:
         meta = self._meta.get(fish_id)
         if meta is None:
             return None
@@ -571,16 +640,16 @@ class Market(QObject):
         calculator = shiny_estimate if variant else estimate
         return calculator(meta[0], meta[1], config, factor, baits, exception)
 
-    def _default_for(self, fish_id, variant):
+    def _default_for(self, fish_id: int, variant: int) -> PriceRange | None:
         return self._estimate_for(fish_id, variant, default_config(), effective_exception(fish_id))
 
-    def _custom_for(self, fish_id):
+    def _custom_for(self, fish_id: int) -> PriceRange | None:
         return self._estimate_for(
             fish_id, self._detail_variant, self._custom,
             effective_exception(fish_id, self._exceptions),
         )
 
-    def _with_default_estimates(self, rows, variant):
+    def _with_default_estimates(self, rows: list[Fish], variant: int) -> list[Fish]:
         result = []
         for row in rows:
             default = self._default_for(row.id, variant)
@@ -588,7 +657,8 @@ class Market(QObject):
         return result
 
     @Slot(bool, bool)
-    def syncCatalog(self, add_new, update_existing):
+    def syncCatalog(self, add_new: bool, update_existing: bool) -> None:
+        """Add new wiki fish and/or refresh existing catalog entries."""
         if not add_new and not update_existing:
             return
         if self._remaining("wiki") > 0:
@@ -597,7 +667,8 @@ class Market(QObject):
             self._start_cooldown("wiki")
 
     @Slot(bool, bool)
-    def loadTracker(self, history, estimates):
+    def loadTracker(self, history: bool, estimates: bool) -> None:
+        """Fetch the Tracker archive and/or estimates, behind their own cooldown."""
         if not history and not estimates:
             return
         if self._remaining("tracker") > 0:
@@ -606,11 +677,15 @@ class Market(QObject):
             self._start_cooldown("tracker")
 
     @Slot(float, float, float, float, float, float, float, float, float, float, result=bool)
-    def saveCustomEstimate(self, global_factor, base1, base2, base3, base4, base5,
-                           level_step, range_factor, shiny_factor, monster_factor):
+    def saveCustomEstimate(
+        self, global_factor: float, base1: float, base2: float, base3: float, base4: float,
+        base5: float, level_step: float, range_factor: float, shiny_factor: float,
+        monster_factor: float,
+    ) -> bool:
+        """Validate and store the custom estimate configuration."""
         if not self._ready or self._busy:
             return False
-        config = {
+        config: EstimateConfig = {
             "global": global_factor,
             "base": [base1, base2, base3, base4, base5],
             "level_step": level_step,
@@ -627,22 +702,25 @@ class Market(QObject):
         return True
 
     @Slot()
-    def resetCustomEstimate(self):
+    def resetCustomEstimate(self) -> None:
+        """Restore the app's default estimate configuration."""
         if self._ready and not self._busy:
             self._job("custom_estimate", None)
 
     @Slot(str)
-    def setLanguage(self, lang):
+    def setLanguage(self, lang: str) -> None:
+        """Switch the UI language and persist the choice."""
         if not self._ready or lang not in ("cs", "en") or lang == self._lang:
             return
         self._set_language(lang)
-        self._list.replace(self._rows[self._variant], lang, self._variant)
+        self._list.replace(self._rows[self._variant], self._lang, self._variant)
         self.detailChanged.emit()
         self.stateChanged.emit()
         self._submit(self._writer, ("setting",), jobs.run_job, self.path, "language", (lang,))
 
     @Slot(str)
-    def setTheme(self, theme):
+    def setTheme(self, theme: str) -> None:
+        """Switch the application theme."""
         if theme not in THEMES or theme == self._theme:
             return
         self._theme = theme
@@ -650,7 +728,8 @@ class Market(QObject):
         self._submit(self._writer, ("setting",), jobs.run_job, self.path, "theme", (theme,))
 
     @Slot(str)
-    def setHudStyle(self, style):
+    def setHudStyle(self, style: str) -> None:
+        """Switch the HUD presentation style live and persist it."""
         if style not in HUD_STYLES or style == self._hud_style:
             return
         self._hud_style = style
@@ -661,14 +740,14 @@ class Market(QObject):
         self._submit(self._writer, ("setting",), jobs.run_job, self.path, "hud_style", (style,))
 
     @staticmethod
-    def _clamp_hud_opacity(opacity):
+    def _clamp_hud_opacity(opacity: int) -> int:
         try:
             value = int(opacity)
         except (TypeError, ValueError):
             return DEFAULT_HUD_OPACITY
         return max(MIN_HUD_OPACITY, min(MAX_HUD_OPACITY, value))
 
-    def _apply_hud_opacity_live(self, value):
+    def _apply_hud_opacity_live(self, value: int) -> None:
         set_fn = getattr(self._shop_hud, "set_hud_opacity", None)
         if callable(set_fn):
             try:
@@ -677,7 +756,8 @@ class Market(QObject):
                 pass
 
     @Slot(int)
-    def previewHudOpacity(self, opacity):
+    def previewHudOpacity(self, opacity: int) -> None:
+        """Apply the opacity slider value without storing it yet."""
         value = self._clamp_hud_opacity(opacity)
         if value != self._hud_opacity:
             self._hud_opacity = value
@@ -685,7 +765,8 @@ class Market(QObject):
         self._apply_hud_opacity_live(value)
 
     @Slot(int)
-    def setHudOpacity(self, opacity):
+    def setHudOpacity(self, opacity: int) -> None:
+        """Apply and persist the clamped HUD opacity."""
         value = self._clamp_hud_opacity(opacity)
         changed = value != self._hud_opacity
         self._hud_opacity = value
@@ -695,7 +776,8 @@ class Market(QObject):
         self._submit(self._writer, ("setting",), jobs.run_job, self.path, "hud_opacity", (value,))
 
     @Slot(bool)
-    def setHudAutoArm(self, enabled):
+    def setHudAutoArm(self, enabled: bool) -> None:
+        """Persist whether the HUD is armed after startup."""
         value = bool(enabled)
         if value != self._hud_auto_arm:
             self._hud_auto_arm = value
@@ -703,7 +785,8 @@ class Market(QObject):
         self._submit(self._writer, ("setting",), jobs.run_job, self.path, "hud_auto_arm", (value,))
 
     @Slot(result=bool)
-    def resetCaptureSelection(self):
+    def resetCaptureSelection(self) -> bool:
+        """Forget the saved HUD capture target; return whether it worked."""
         fn = getattr(self._shop_hud, "resetCaptureSelection", None)
         if not callable(fn):
             return False
@@ -715,14 +798,16 @@ class Market(QObject):
         return result
 
     @Slot(int)
-    def setVariant(self, shiny):
+    def setVariant(self, shiny: int) -> None:
+        """Switch the catalog table between regular and shiny prices."""
         if shiny in (0, 1) and shiny != self._variant:
             self._variant = shiny
             self._list.replace(self._rows[shiny], self._lang, shiny)
             self.selectionChanged.emit()
 
     @Slot(int)
-    def selectFish(self, fish):
+    def selectFish(self, fish: int) -> None:
+        """Select a fish without opening its detail page."""
         if fish in self._list.rows:
             self._selected = fish
             self.selectionChanged.emit()
@@ -730,7 +815,8 @@ class Market(QObject):
                 self.openFish(fish)
 
     @Slot(int)
-    def openFish(self, fish):
+    def openFish(self, fish: int) -> None:
+        """Open the detail page and load the fish's history."""
         if fish not in self._list.rows or fish == self._detail:
             return
         self._detail = self._selected = fish
@@ -739,13 +825,15 @@ class Market(QObject):
         self._read()
 
     @Slot(int)
-    def setDetailVariant(self, shiny):
+    def setDetailVariant(self, shiny: int) -> None:
+        """Switch the open detail between regular and shiny prices."""
         if shiny in (0, 1) and self._detail >= 0 and shiny != self._detail_variant:
             self._detail_variant = shiny
             self._read()
 
     @Slot()
-    def closeDetail(self):
+    def closeDetail(self) -> None:
+        """Close the detail page but keep the current selection."""
         if self._detail < 0:
             return
         self._ticket += 1
@@ -753,7 +841,7 @@ class Market(QObject):
         self.detailChanged.emit()
         self.detailClosed.emit()
 
-    def _read(self):
+    def _read(self) -> None:
         self._ticket += 1
         if self._pending_read:
             self._pending_read.cancel()
@@ -763,15 +851,15 @@ class Market(QObject):
         self._pending_read = self._submit(self._reader, ("detail", self._ticket), jobs.load_history,
                                           self.path, self._detail, self._detail_variant)
 
-    def _remaining(self, source):
+    def _remaining(self, source: str) -> int:
         return max(0, ceil(self._cooldown_until[source] - monotonic()))
 
-    def _start_cooldown(self, source):
+    def _start_cooldown(self, source: str) -> None:
         self._cooldown_until[source] = monotonic() + 60
         self._cooldown_timer.start()
         self.cooldownChanged.emit()
 
-    def _tick_cooldowns(self):
+    def _tick_cooldowns(self) -> None:
         values = (self._remaining("wiki"), self._remaining("tracker"))
         if values != self._cooldown_seen:
             self._cooldown_seen = values
@@ -779,7 +867,7 @@ class Market(QObject):
         if not any(values):
             self._cooldown_timer.stop()
 
-    def _job(self, action, *args):
+    def _job(self, action: str, *args: object) -> bool:
         if self._busy or not self._ready:
             return False
         self._busy, self._error = action, False
@@ -788,7 +876,8 @@ class Market(QObject):
         return True
 
     @Slot(str)
-    def updateFrom(self, action):
+    def updateFrom(self, action: str) -> None:
+        """Run the wiki price update when its cooldown has expired."""
         if action == "wiki":
             if self._remaining(action) > 0:
                 return
@@ -796,7 +885,8 @@ class Market(QObject):
                 self._start_cooldown(action)
 
     @Slot(str, QUrl)
-    def fileAction(self, action, url):
+    def fileAction(self, action: str, url: QUrl) -> None:
+        """Run an export, restore or CSV import for a local file URL."""
         if action not in ("csv", "export", "export_exceptions", "restore") or not url.isLocalFile():
             return
         path = Path(url.toLocalFile())
@@ -806,7 +896,8 @@ class Market(QObject):
         self._job(action, path)
 
     @Slot(QUrl)
-    def importExceptions(self, url):
+    def importExceptions(self, url: QUrl) -> None:
+        """Start importing a standalone user-exceptions file."""
         if not url.isLocalFile() or not self._ready or self._busy:
             return
         path = Path(url.toLocalFile())
@@ -814,7 +905,8 @@ class Market(QObject):
             self._exception_import_path = path
 
     @Slot(bool)
-    def resolveExceptionImport(self, overwrite):
+    def resolveExceptionImport(self, overwrite: bool) -> None:
+        """Overwrite or keep conflicting exceptions after an import."""
         path = self._exception_import_path
         if path is None:
             return
@@ -822,11 +914,12 @@ class Market(QObject):
             self._exception_import_path = None
 
     @Slot()
-    def cancelExceptionImport(self):
+    def cancelExceptionImport(self) -> None:
+        """Forget a pending exceptions import."""
         self._exception_import_path = None
 
     @Slot(str)
-    def pickFile(self, action):
+    def pickFile(self, action: str) -> None:
         """Open a file picker for ``action`` (KDE ``kdialog`` first, Qt fallback).
 
         Never blocks the GUI thread: ``kdialog`` runs in a child ``QProcess``
@@ -879,11 +972,11 @@ class Market(QObject):
             self._delete_file_dialog_process(process, state)
             self._emit_file_dialog_fallback(action, state)
 
-    def _file_dialog_discarded(self, state):
+    def _file_dialog_discarded(self, state: dict[str, bool] | None) -> bool:
         return bool(state is not None and state.get("discarded")) or bool(
             getattr(self, "_closed", False))
 
-    def _delete_file_dialog_process(self, process, state):
+    def _delete_file_dialog_process(self, process: QProcess, state: dict[str, bool] | None) -> None:
         if state is not None:
             if state.get("deleted"):
                 return
@@ -893,19 +986,19 @@ class Market(QObject):
         except Exception:
             pass
 
-    def _emit_file_dialog_fallback(self, action, state):
+    def _emit_file_dialog_fallback(self, action: str, state: dict[str, bool]) -> None:
         if self._file_dialog_discarded(state):
             return
         if not state["fallback_sent"]:
             state["fallback_sent"] = True
             self.fileDialogFallbackRequested.emit(action)
 
-    def _release_file_dialog(self, process):
+    def _release_file_dialog(self, process: QProcess) -> None:
         if self._file_dialog_process is process:
             self._file_dialog_process = None
             self._file_dialog_state = None
 
-    def _discard_file_dialog_process(self, *_args):
+    def _discard_file_dialog_process(self, *_args: object) -> None:
         process = self._file_dialog_process
         state = self._file_dialog_state
         self._file_dialog_process = None
@@ -924,7 +1017,8 @@ class Market(QObject):
                 pass
         self._delete_file_dialog_process(process, state)
 
-    def _file_dialog_error(self, process, action, state, error):
+    def _file_dialog_error(self, process: QProcess, action: str, state: dict[str, bool],
+                           error: QProcess.ProcessError) -> None:
         if self._file_dialog_discarded(state):
             self._release_file_dialog(process)
             self._delete_file_dialog_process(process, state)
@@ -937,20 +1031,21 @@ class Market(QObject):
             self._delete_file_dialog_process(process, state)
             self._emit_file_dialog_fallback(action, state)
 
-    def _file_dialog_finished(self, process, action, state, exit_code, exit_status):
+    def _file_dialog_finished(self, process: QProcess, action: str, state: dict[str, bool],
+                              exit_code: int, exit_status: QProcess.ExitStatus) -> None:
         if self._file_dialog_discarded(state):
             self._release_file_dialog(process)
             self._delete_file_dialog_process(process, state)
             return
         try:
-            raw = process.readAllStandardOutput()
+            raw: QByteArray | bytes | str = process.readAllStandardOutput()
         except Exception:
             raw = b""
         if isinstance(raw, str):
             text = raw
         else:
             try:
-                text = bytes(raw).decode("utf-8", "replace")
+                text = bytes(cast("Buffer", raw)).decode("utf-8", "replace")
             except Exception:
                 text = ""
         self._release_file_dialog(process)
@@ -977,7 +1072,7 @@ class Market(QObject):
         else:
             self._emit_file_dialog_fallback(action, state)
 
-    def _dispatch_picked_file(self, action, path):
+    def _dispatch_picked_file(self, action: str, path: str) -> None:
         # fileAction/importExceptions are QUrl slots and PySide6 does not
         # convert str -> QUrl, so pass the QUrl object itself; only
         # restoreChosen (Signal(str)) receives the URL string for QML.
@@ -994,11 +1089,13 @@ class Market(QObject):
             self.fileAction("csv", url)
 
     @Slot(result=str)
-    def tradeDay(self):
+    def tradeDay(self) -> str:
+        """The current market day; Sunday keeps Saturday's prices."""
         return market_day().isoformat()
 
     @Slot(str, str, bool)
-    def manual(self, day, amount, replace):
+    def manual(self, day: str, amount: str, replace: bool) -> None:
+        """Store a manual price for the selected fish and day."""
         fish = self._selected if self._selected >= 0 else self._detail
         if fish < 0:
             return
@@ -1011,16 +1108,17 @@ class Market(QObject):
             return
         self._job("manual", fish, day.strip(), self._variant, value, replace)
 
-    def _fail(self, key, reason=None):
+    def _fail(self, key: str, reason: object | None = None) -> None:
         self._error = True
         self._messages = [(key, {"reason": str(reason)} if reason else {})]
         self.stateChanged.emit()
 
     @Slot(object)
-    def _receive(self, packet):
+    def _receive(self, packet: JobPacket) -> None:
+        """Apply one completed background packet on the UI thread."""
         if self._closed:
             return
-        tag, result, error = packet
+        tag, payload, error = packet
         if tag[0] == "detail":
             if tag[1] != self._ticket:
                 return
@@ -1028,10 +1126,12 @@ class Market(QObject):
             if error:
                 self._fail("operation_error", error)
             else:
+                # Detail jobs always deliver a fish history.
+                history = cast(FishHistory, payload)
                 default = self._default_for(self._detail, self._detail_variant)
                 if default is not None:
-                    result = FishHistory(result.observations, default)
-                self._history.load(result)
+                    history = FishHistory(history.observations, default)
+                self._history.load(history)
                 self._history.set_custom_estimate(self._custom_for(self._detail))
             self.detailChanged.emit()
             return
@@ -1039,6 +1139,8 @@ class Market(QObject):
             if error:
                 self._fail("local_error", error)
             return
+        # Only job tags carry a ``jobs.Result`` payload past this point.
+        job = cast(jobs.Result, payload)
         self._busy = ""
         if error:
             if tag[0] == "job" and tag[1] == "import_exceptions":
@@ -1052,40 +1154,40 @@ class Market(QObject):
                 key = "exception_export_failed"
             self._fail(key, error)
             return
-        if tag[0] == "job" and tag[1] == "import_exceptions" and result.exception_conflicts is not None:
-            self._ready, self._error, self._messages = True, result.failed, result.messages
+        if tag[0] == "job" and tag[1] == "import_exceptions" and job.exception_conflicts is not None:
+            self._ready, self._error, self._messages = True, job.failed, job.messages
             self.stateChanged.emit()
-            self.exceptionImportReady.emit(len(result.exception_conflicts))
+            self.exceptionImportReady.emit(len(job.exception_conflicts))
             return
         if tag[0] == "job" and tag[1] == "import_exceptions":
             self._exception_import_path = None
-        self._ready, self._error, self._messages = True, result.failed, result.messages
-        if result.meta is not None:
-            self._meta = result.meta
+        self._ready, self._error, self._messages = True, job.failed, job.messages
+        if job.meta is not None:
+            self._meta = job.meta
             self._list.set_meta(self._meta)
-        if result.factors is not None:
-            self._factors = result.factors
+        if job.factors is not None:
+            self._factors = job.factors
             self._list.set_factors(self._factors)
-        if result.baits is not None:
-            self._baits = result.baits
+        if job.baits is not None:
+            self._baits = job.baits
             self._list.set_baits(self._baits)
             self.baitOptionsChanged.emit()
-        if result.custom_config is not None:
+        if job.custom_config is not None:
             try:
-                self._apply_custom(result.custom_config)
+                self._apply_custom(job.custom_config)
             except ValueError as exc:
                 self._fail("custom_invalid", exc)
                 return
-        if result.exceptions is not None:
-            self._exceptions = self._clean_exceptions(result.exceptions)
+        if job.exceptions is not None:
+            self._exceptions = self._clean_exceptions(job.exceptions)
             self._list.set_exceptions(self._exceptions)
             self.exceptionsChanged.emit()
-        if result.rows is not None:
-            self._rows = (self._with_default_estimates(result.rows[0], 0),
-                          self._with_default_estimates(result.rows[1], 1))
-            self._dates = (result.wiki, result.tracker)
-            if result.language and result.language != self._lang:
-                self._set_language(result.language)
+        if job.rows is not None:
+            self._rows = (self._with_default_estimates(job.rows[0], 0),
+                          self._with_default_estimates(job.rows[1], 1))
+            self._dates = (job.wiki, job.tracker)
+            if job.language and job.language != self._lang:
+                self._set_language(job.language)
             self._list.replace(self._rows[self._variant], self._lang, self._variant)
             self.exceptionsChanged.emit()
             if self._selected not in self._list.rows:
@@ -1095,11 +1197,11 @@ class Market(QObject):
                 self._read()
             elif self._detail >= 0:
                 self.closeDetail()
-        theme = getattr(result, "theme", "")
+        theme = job.theme
         if theme and theme in THEMES and theme != self._theme:
             self._theme = theme
             self.themeChanged.emit()
-        hud_style = getattr(result, "hud_style", "")
+        hud_style = job.hud_style
         if hud_style and hud_style in HUD_STYLES:
             set_fn = getattr(self._shop_hud, "set_hud_style", None)
             if callable(set_fn):
@@ -1107,19 +1209,15 @@ class Market(QObject):
             if hud_style != self._hud_style:
                 self._hud_style = hud_style
                 self.hudStyleChanged.emit()
-        hud_opacity = getattr(result, "hud_opacity", None)
-        if hud_opacity is not None:
-            value = self._clamp_hud_opacity(hud_opacity)
-            if value != self._hud_opacity:
-                self._hud_opacity = value
-                self.hudOpacityChanged.emit()
-            self._apply_hud_opacity_live(value)
-        hud_auto_arm = getattr(result, "hud_auto_arm", None)
-        if hud_auto_arm is not None and bool(hud_auto_arm) != self._hud_auto_arm:
-            self._hud_auto_arm = bool(hud_auto_arm)
+        hud_opacity = job.hud_opacity
+        value = self._clamp_hud_opacity(hud_opacity)
+        if value != self._hud_opacity:
+            self._hud_opacity = value
+            self.hudOpacityChanged.emit()
+        self._apply_hud_opacity_live(value)
+        if job.hud_auto_arm != self._hud_auto_arm:
+            self._hud_auto_arm = job.hud_auto_arm
             self.hudAutoArmChanged.emit()
-        elif hud_auto_arm is not None:
-            self._hud_auto_arm = bool(hud_auto_arm)
         if not self._auto_arm_applied and self._hud_auto_arm:
             self._auto_arm_applied = True
             set_enabled = getattr(self._shop_hud, "setEnabled", None)
@@ -1137,7 +1235,8 @@ class Market(QObject):
             )
         self.stateChanged.emit()
 
-    def shutdown(self):
+    def shutdown(self) -> None:
+        """Stop timers and workers once the main window has closed."""
         self._closed = True
         self._discard_file_dialog_process()
         self._cooldown_timer.stop()

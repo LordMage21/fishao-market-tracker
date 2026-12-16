@@ -1,10 +1,16 @@
-﻿import os
+﻿"""Headless Qt Quick tests for the `Market` controller and QML screens."""
+
+from __future__ import annotations
+
+import os
 import re
 import tempfile
 import time
 import unittest
+from collections.abc import Callable, Iterable
 from contextlib import closing
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, tzinfo
+from importlib.machinery import ModuleSpec
 from importlib.util import find_spec
 from pathlib import Path
 from unittest.mock import patch
@@ -14,15 +20,15 @@ os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Fusion")
 
 from fishao_market.ui.app import _prefer_portal_file_dialogs
 
-PY_SIDE = find_spec("PySide6")
+PY_SIDE: ModuleSpec | None = find_spec("PySide6")
 
 if PY_SIDE:
-    from PySide6.QtCore import QCoreApplication, QEvent, QObject, QProcess, QUrl
+    from PySide6.QtCore import QCoreApplication, QEvent, QObject, QProcess, QProcessEnvironment, QUrl
     from PySide6.QtGui import QGuiApplication
     from PySide6.QtQml import QQmlApplicationEngine
 
     from fishao_market.ui import jobs
-    from fishao_market.ui.app import _paths
+    from fishao_market.ui.app import _paths, register_qml_types
     from fishao_market.ui.catalog import Catalog
     from fishao_market.ui.controller import Market
     from fishao_market.ui.strings import percent
@@ -31,19 +37,20 @@ if PY_SIDE:
         DEFAULT_HUD_STYLE, DEFAULT_THEME, HUD_STYLES, THEMES, Fish, Store, StoreError,
         price_stats, read_exception_export, validate_backup,
     )
+    from fishao_market.types import JsonObject
 
-APP = None
+APP: QGuiApplication | None = None
 
 if PY_SIDE:
 
     class _FakeSignal:
-        def __init__(self):
-            self.callbacks = []
+        def __init__(self) -> None:
+            self.callbacks: list[Callable[..., object]] = []
 
-        def connect(self, callback):
+        def connect(self, callback: Callable[..., object]) -> None:
             self.callbacks.append(callback)
 
-        def emit(self, *args):
+        def emit(self, *args: object) -> None:
             for callback in list(self.callbacks):
                 callback(*args)
 
@@ -55,7 +62,7 @@ if PY_SIDE:
         ExitStatus = QProcess.ExitStatus
         ProcessError = QProcess.ProcessError
 
-        def __init__(self, parent=None):
+        def __init__(self, parent: object = None) -> None:
             self.parent = parent
             self._program = ""
             self._arguments = []
@@ -69,62 +76,62 @@ if PY_SIDE:
             self._state = QProcess.ProcessState.NotRunning
             _FakeProcess.instances.append(self)
 
-        def setProgram(self, program):
+        def setProgram(self, program: str) -> None:
             self._program = program
 
-        def program(self):
+        def program(self) -> str:
             return self._program
 
-        def setArguments(self, arguments):
+        def setArguments(self, arguments: Iterable[str]) -> None:
             self._arguments = list(arguments)
 
-        def arguments(self):
+        def arguments(self) -> list[str]:
             return list(self._arguments)
 
-        def setProcessEnvironment(self, environment):
+        def setProcessEnvironment(self, environment: QProcessEnvironment) -> None:
             self._environment = environment
 
-        def environment_dict(self):
+        def environment_dict(self) -> dict[str, str]:
             if self._environment is None:
                 return {}
             return {key: self._environment.value(key)
                     for key in self._environment.keys()}
 
-        def start(self):
+        def start(self) -> None:
             self.started = True
             self._state = QProcess.ProcessState.Running
 
-        def readAllStandardOutput(self):
+        def readAllStandardOutput(self) -> bytes:
             return self.stdout
 
-        def state(self):
+        def state(self) -> QProcess.ProcessState:
             return self._state
 
-        def kill(self):
+        def kill(self) -> None:
             self.killed = True
             self._state = QProcess.ProcessState.NotRunning
 
-        def terminate(self):
+        def terminate(self) -> None:
             self.killed = True
 
-        def deleteLater(self):
+        def deleteLater(self) -> None:
             self.deleted = True
 
-        def emit_finished(self, exit_code, exit_status):
+        def emit_finished(self, exit_code: int, exit_status: QProcess.ExitStatus) -> None:
             self._state = QProcess.ProcessState.NotRunning
             self.finished.emit(exit_code, exit_status)
 
-        def emit_error(self, error):
+        def emit_error(self, error: QProcess.ProcessError) -> None:
             self.errorOccurred.emit(error)
 
 
 class FridayDatetime(datetime):
     @classmethod
-    def now(cls, tz=None):
+    def now(cls, tz: tzinfo | None = None) -> datetime:
         return datetime(2026, 11, 27, 12, tzinfo=UTC)
 
 
-def pump(condition, timeout=10.0):
+def pump(condition: Callable[[], object], timeout: float = 10.0) -> None:
     deadline = time.monotonic() + timeout
     while not condition():
         if time.monotonic() > deadline:
@@ -134,7 +141,7 @@ def pump(condition, timeout=10.0):
 
 
 class PortalFileDialogPreferenceTests(unittest.TestCase):
-    def test_kde_prefers_portal_file_dialogs(self):
+    def test_kde_prefers_portal_file_dialogs(self) -> None:
         for env in (
             {"XDG_CURRENT_DESKTOP": "KDE"},
             {"XDG_CURRENT_DESKTOP": "plasma"},
@@ -146,7 +153,7 @@ class PortalFileDialogPreferenceTests(unittest.TestCase):
                 self.assertTrue(_prefer_portal_file_dialogs(target, "linux"))
                 self.assertEqual(target["QT_QPA_PLATFORMTHEME"], "xdgdesktopportal")
 
-    def test_kde_platform_theme_is_replaced_with_portal(self):
+    def test_kde_platform_theme_is_replaced_with_portal(self) -> None:
         # The bundled PySide6-Essentials build cannot load the system KDE
         # platform plugin, so an explicit "kde" must become the portal theme.
         for theme in ("kde", "KDE", "Kde"):
@@ -156,7 +163,7 @@ class PortalFileDialogPreferenceTests(unittest.TestCase):
                 self.assertTrue(_prefer_portal_file_dialogs(target, "linux"))
                 self.assertEqual(target["QT_QPA_PLATFORMTHEME"], "xdgdesktopportal")
 
-    def test_explicit_platform_theme_and_other_desktops_are_unchanged(self):
+    def test_explicit_platform_theme_and_other_desktops_are_unchanged(self) -> None:
         cases = (
             ({"XDG_CURRENT_DESKTOP": "KDE", "QT_QPA_PLATFORMTHEME": "qt6ct"}, "linux"),
             ({"XDG_CURRENT_DESKTOP": "KDE", "QT_QPA_PLATFORMTHEME": "gtk3"}, "linux"),
@@ -172,7 +179,7 @@ class PortalFileDialogPreferenceTests(unittest.TestCase):
                 self.assertFalse(_prefer_portal_file_dialogs(target, platform))
                 self.assertEqual(target, env)
 
-    def test_headless_qpa_does_not_get_portal_theme(self):
+    def test_headless_qpa_does_not_get_portal_theme(self) -> None:
         for qpa in ("offscreen", "minimal", "wayland;offscreen", "xcb;minimal"):
             with self.subTest(qpa=qpa):
                 target = {"XDG_CURRENT_DESKTOP": "KDE", "QT_QPA_PLATFORM": qpa}
@@ -183,11 +190,12 @@ class PortalFileDialogPreferenceTests(unittest.TestCase):
 @unittest.skipUnless(PY_SIDE, "PySide6 is unavailable")
 class UiTests(unittest.TestCase):
     @classmethod
-    def setUpClass(cls):
+    def setUpClass(cls) -> None:
         global APP
         APP = QGuiApplication.instance() or QGuiApplication(["tests"])
+        register_qml_types()
 
-    def setUp(self):
+    def setUp(self) -> None:
         # Destroy QML engines from the previous test before creating a new one.
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         APP.processEvents()
@@ -199,11 +207,11 @@ class UiTests(unittest.TestCase):
         self.market = Market(self.database, self.classic)
         self.addCleanup(self.market.shutdown)
 
-    def start(self):
+    def start(self) -> None:
         self.market.start()
         pump(lambda: self.market.ready)
 
-    def _begin_pick(self, action, available=True):
+    def _begin_pick(self, action: str, available: bool = True) -> _FakeProcess | None:
         """Call pickFile with a fake QProcess; return the created process."""
         config_dir = self.base / "fishao-config-test"
         with patch("fishao_market.ui.kde_dialog.is_available",
@@ -214,7 +222,7 @@ class UiTests(unittest.TestCase):
             self.market.pickFile(action)
         return _FakeProcess.instances[-1] if _FakeProcess.instances else None
 
-    def open_exception_ui(self):
+    def open_exception_ui(self) -> tuple[QQmlApplicationEngine, QObject]:
         self.start()
         engine = QQmlApplicationEngine()
         engine.rootContext().setContextProperty("market", self.market)
@@ -222,11 +230,11 @@ class UiTests(unittest.TestCase):
         engine.load(QUrl.fromLocalFile(str(qml)))
         return engine, engine.rootObjects()[0]
 
-    def open_fish(self, fish=17):
+    def open_fish(self, fish: int = 17) -> None:
         self.market.openFish(fish)
         pump(lambda: not self.market.historyLoading)
 
-    def add_history(self, fish=17, days=12):
+    def add_history(self, fish: int = 17, days: int = 12) -> None:
         with closing(Store(self.database)) as store:
             day = date(2026, 11, 10)
             added = 0
@@ -236,7 +244,7 @@ class UiTests(unittest.TestCase):
                     added += 1
                 day += timedelta(days=1)
 
-    def test_first_run_copies_the_classic_database_and_keeps_the_database(self):
+    def test_first_run_copies_the_classic_database_and_keeps_the_database(self) -> None:
         with closing(Store(self.classic)) as classic:
             classic.add_manual(17, "2026-11-24", 0, 42)
         jobs.prepare(self.database, self.classic)
@@ -247,7 +255,7 @@ class UiTests(unittest.TestCase):
             self.assertEqual(database.observation(17, "2026-11-24", 0), (42, "manual"))
             self.assertEqual(len(database.summaries(0)), len(second.rows[0]))
 
-    def test_legacy_database_is_taken_over_without_losing_rows(self):
+    def test_legacy_database_is_taken_over_without_losing_rows(self) -> None:
         appdata = self.base / "appdata"
         legacy = appdata / "FishaoMarket" / "quick.sqlite3"
         legacy.parent.mkdir(parents=True)
@@ -262,14 +270,14 @@ class UiTests(unittest.TestCase):
         with closing(Store(current, read_only=True)) as store:
             self.assertEqual(store.observation(17, "2026-11-11", 0), (77, "manual"))
 
-    def test_first_run_without_classic_seeds_the_catalog(self):
+    def test_first_run_without_classic_seeds_the_catalog(self) -> None:
         result = jobs.prepare(self.database, self.classic)
         self.assertEqual(len(result.rows[0]), 615)
         with closing(Store(self.database, read_only=True)) as database:
             self.assertIsNone(database.observation(17, "2026-11-10", 0))
             self.assertEqual(database.observation(17, "2026-11-26", 0), (20, "wiki"))
 
-    def test_catalog_filters_bilingually_and_sorts(self):
+    def test_catalog_filters_bilingually_and_sorts(self) -> None:
         self.start()
         catalog = self.market.catalog
         self.assertEqual(catalog.rowCount(), 615)
@@ -292,7 +300,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(anchors, [])
         self.assertEqual(catalog.sortKey, "typical")
 
-    def test_today_and_change_columns_format_and_sort(self):
+    def test_today_and_change_columns_format_and_sort(self) -> None:
         catalog = Catalog()
         rising = Fish(2, "Rostoucí", "Rising", (8, 20), (10, 20), 15, 4, "2026-01-04",
                       today=20, previous=10, change=33.3)
@@ -303,7 +311,7 @@ class UiTests(unittest.TestCase):
         catalog.replace([rising, falling, missing], "cs", 0)
         roles = {name: role for role, name in catalog._roles.items()}
 
-        def value(fish_id, name):
+        def value(fish_id: int, name: str) -> object:
             return catalog.data(catalog.index(catalog.indexOf(fish_id)), roles[name])
 
         self.assertEqual(value(2, "todayText"), "▲ 20 FB")
@@ -335,17 +343,17 @@ class UiTests(unittest.TestCase):
         catalog.sortBy("rarity")
         self.assertEqual(catalog.idAt(0), 1)
 
-    def test_percent_formatting(self):
+    def test_percent_formatting(self) -> None:
         self.assertEqual(percent(12.34, "cs"), "+12,3 %")
         self.assertEqual(percent(-8.1, "en"), "−8.1 %")
         self.assertEqual(percent(0, "cs"), "0 %")
         self.assertEqual(percent(None, "cs"), "—")
 
-    def test_custom_estimate_defaults_change_and_reset(self):
+    def test_custom_estimate_defaults_change_and_reset(self) -> None:
         self.start()
         market = self.market
         role = next(role for role, name in market.catalog._roles.items() if name == "customText")
-        def custom_text(fish_id):
+        def custom_text(fish_id: int) -> object:
             row = market.catalog.indexOf(fish_id)
             return market.catalog.data(market.catalog.index(row), role)
         self.assertEqual(market.words["days_short"], "Počet záznamů")
@@ -377,7 +385,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(market.customConfig["global"], 0.9)
         self.assertEqual(market.customConfig["shiny_factor"], 3.0)
 
-    def test_custom_dialog_reset_restores_defaults_and_stays_open(self):
+    def test_custom_dialog_reset_restores_defaults_and_stays_open(self) -> None:
         from PySide6.QtCore import QMetaObject
 
         self.start()
@@ -414,7 +422,7 @@ class UiTests(unittest.TestCase):
         engine.deleteLater()
         APP.processEvents()
 
-    def test_exception_manager_and_editor_open(self):
+    def test_exception_manager_and_editor_open(self) -> None:
         from PySide6.QtCore import QMetaObject
         from PySide6.QtQml import QQmlExpression
 
@@ -516,7 +524,7 @@ class UiTests(unittest.TestCase):
         engine.deleteLater()
         APP.processEvents()
 
-    def test_exception_editor_restores_default_without_cycling(self):
+    def test_exception_editor_restores_default_without_cycling(self) -> None:
         from PySide6.QtCore import QMetaObject
         from PySide6.QtQml import QQmlExpression
 
@@ -553,7 +561,7 @@ class UiTests(unittest.TestCase):
         engine.deleteLater()
         APP.processEvents()
 
-    def test_exception_editor_resets_system_value_to_default(self):
+    def test_exception_editor_resets_system_value_to_default(self) -> None:
         from PySide6.QtCore import QMetaObject
         from PySide6.QtQml import QQmlExpression
 
@@ -583,7 +591,7 @@ class UiTests(unittest.TestCase):
         engine.deleteLater()
         APP.processEvents()
 
-    def test_exception_layers_cover_every_field(self):
+    def test_exception_layers_cover_every_field(self) -> None:
         from fishao_market import estimate as estimate_module
 
         self.start()
@@ -622,7 +630,7 @@ class UiTests(unittest.TestCase):
             else:
                 estimate_module.BUILTIN_EXCEPTIONS[184] = original
 
-    def test_exception_bait_picker_selects_baits_for_a_user_exception(self):
+    def test_exception_bait_picker_selects_baits_for_a_user_exception(self) -> None:
         from PySide6.QtCore import QMetaObject
         from PySide6.QtQml import QQmlExpression
 
@@ -713,7 +721,7 @@ class UiTests(unittest.TestCase):
         engine.deleteLater()
         APP.processEvents()
 
-    def test_exception_bait_picker_keeps_width_and_resets_to_defaults(self):
+    def test_exception_bait_picker_keeps_width_and_resets_to_defaults(self) -> None:
         from PySide6.QtCore import QMetaObject
         from PySide6.QtQml import QQmlExpression
 
@@ -774,7 +782,7 @@ class UiTests(unittest.TestCase):
         engine.deleteLater()
         APP.processEvents()
 
-    def test_exception_bait_picker_applies_monster_for_a_builtin_exception(self):
+    def test_exception_bait_picker_applies_monster_for_a_builtin_exception(self) -> None:
         from PySide6.QtCore import QMetaObject
         from PySide6.QtQml import QQmlExpression
 
@@ -811,7 +819,7 @@ class UiTests(unittest.TestCase):
         engine.deleteLater()
         APP.processEvents()
 
-    def test_export_choice_and_exception_import_conflict_dialog(self):
+    def test_export_choice_and_exception_import_conflict_dialog(self) -> None:
         from PySide6.QtCore import QMetaObject
 
         self.start()
@@ -881,7 +889,7 @@ class UiTests(unittest.TestCase):
         engine.deleteLater()
         APP.processEvents()
 
-    def test_language_combo_keeps_the_selected_language_first(self):
+    def test_language_combo_keeps_the_selected_language_first(self) -> None:
         self.start()
         engine = QQmlApplicationEngine()
         engine.rootContext().setContextProperty("market", self.market)
@@ -900,12 +908,12 @@ class UiTests(unittest.TestCase):
         engine.deleteLater()
         APP.processEvents()
 
-    def test_update_cooldown_blocks_repeated_requests(self):
+    def test_update_cooldown_blocks_repeated_requests(self) -> None:
         self.start()
         now = [1000.0]
         calls = []
 
-        def job(action, *args):
+        def job(action: str, *args: object) -> bool:
             calls.append(action)
             return True
 
@@ -936,7 +944,7 @@ class UiTests(unittest.TestCase):
             self.market.loadTracker(False, True)
             self.assertEqual(calls, ["wiki", "tracker", "sync_catalog", "tracker"])
 
-    def test_sync_catalog_adds_new_fish(self):
+    def test_sync_catalog_adds_new_fish(self) -> None:
         jobs.prepare(self.database, self.classic)
         names = {9999: ("Nová ryba", "New fish")}
         meta = {9999: (5, 0)}
@@ -958,7 +966,7 @@ class UiTests(unittest.TestCase):
             self.assertEqual(row.days, 0)
 
         # The Tracker does not know the new fish yet; that must not block its estimates.
-        def fake_estimates(ids, optional=()):
+        def fake_estimates(ids: set[int], optional: Iterable[int] = ()) -> Estimates:
             self.assertIn(9999, optional)
             return Estimates("2026-11-26T12:00:00+00:00", {14: (8, 20)})
 
@@ -973,7 +981,7 @@ class UiTests(unittest.TestCase):
             self.assertEqual(rows[14].estimate, (8, 20))
             self.assertIsNone(rows[9999].estimate)
 
-    def test_sync_catalog_updates_existing_fish_without_touching_history(self):
+    def test_sync_catalog_updates_existing_fish_without_touching_history(self) -> None:
         jobs.prepare(self.database, self.classic)
         with closing(Store(self.database, read_only=True)) as store:
             before = store.fish_history(17, 0).observations
@@ -991,7 +999,7 @@ class UiTests(unittest.TestCase):
             self.assertEqual(store.fish_meta()[17], (3, 20))
             self.assertEqual(store.fish_baits()[17], ("dough",))
 
-    def test_tracker_options_only_request_selected_parts(self):
+    def test_tracker_options_only_request_selected_parts(self) -> None:
         jobs.prepare(self.database, self.classic)
         stamp = "2026-11-26T12:00:00+00:00"
         with closing(Store(self.database, read_only=True)) as store:
@@ -1011,7 +1019,7 @@ class UiTests(unittest.TestCase):
             estimates.assert_called_once()
             history.assert_not_called()
 
-    def test_sync_catalog_defers_new_fish_when_today_prices_fail(self):
+    def test_sync_catalog_defers_new_fish_when_today_prices_fail(self) -> None:
         jobs.prepare(self.database, self.classic)
         with closing(Store(self.database)) as store:
             ids = store.ids()
@@ -1041,7 +1049,7 @@ class UiTests(unittest.TestCase):
         finally:
             restored.close()
 
-    def test_detail_always_shows_the_full_history_and_close_keeps_selection(self):
+    def test_detail_always_shows_the_full_history_and_close_keeps_selection(self) -> None:
         self.add_history()
         self.start()
         self.market.selectFish(17)
@@ -1092,7 +1100,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(self.market.selectedId, 17)
         self.assertGreaterEqual(self.market.catalog.indexOf(17), 0)
 
-    def test_estimate_exception_changes_custom_only(self):
+    def test_estimate_exception_changes_custom_only(self) -> None:
         self.start()
         self.assertEqual(self.market.catalog.custom_values[184], (8, 20))
         self.assertEqual(self.market.catalog.rows[184].estimate, (8, 20))
@@ -1144,7 +1152,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(info["state"], "builtin")
         self.assertEqual(self.market.catalog.custom_values[184], (8, 20))
 
-    def test_user_exception_baits_are_localized_saved_and_pruned(self):
+    def test_user_exception_baits_are_localized_saved_and_pruned(self) -> None:
         self.start()
         options = {item["key"]: item["label"] for item in self.market.baitOptions}
         self.assertEqual(len(options), 16)
@@ -1178,7 +1186,7 @@ class UiTests(unittest.TestCase):
         self.assertFalse(info["hasUser"])
         self.assertEqual(info["baitsMode"], "default")
 
-    def test_default_equal_values_are_not_stored(self):
+    def test_default_equal_values_are_not_stored(self) -> None:
         self.start()
         defaults = self.market.exceptionFor(17)
         self.assertTrue(self.market.saveEstimateException(17, {
@@ -1204,7 +1212,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(info["level"], 60)
         self.assertEqual(info["levelMode"], "fixed")
 
-    def test_legacy_inherited_values_are_ignored(self):
+    def test_legacy_inherited_values_are_ignored(self) -> None:
         jobs.prepare(self.database, self.classic)
         with closing(Store(self.database)) as store:
             store.set_estimate_exception(17, {"level": 0})
@@ -1212,11 +1220,11 @@ class UiTests(unittest.TestCase):
         self.assertNotIn(17, [row["fishId"] for row in self.market.estimateExceptions])
         self.assertFalse(self.market.exceptionFor(17)["hasUser"])
 
-    def test_monster_bait_scales_default_estimate(self):
+    def test_monster_bait_scales_default_estimate(self) -> None:
         self.start()
         roles = {name: role for role, name in self.market.catalog._roles.items()}
 
-        def text(name, fish_id):
+        def text(name: str, fish_id: int) -> object:
             index = self.market.catalog.index(self.market.catalog.indexOf(fish_id))
             return self.market.catalog.data(index, roles[name])
 
@@ -1227,7 +1235,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(self.market.history.custom_estimate, (432, 1080))
         self.assertEqual(self.market.detailBaits, "Návnada na monstra")
 
-    def test_detail_shows_the_within_rarity_multiplier(self):
+    def test_detail_shows_the_within_rarity_multiplier(self) -> None:
         self.start()
         self.open_fish(606)
         self.assertEqual(self.market.detailRating, 4)
@@ -1238,7 +1246,7 @@ class UiTests(unittest.TestCase):
         custom = self.market.catalog.custom_values[606]
         self.assertEqual(custom, (6_500, 16_200))
 
-    def test_band_hover_labels_and_tracker_preference(self):
+    def test_band_hover_labels_and_tracker_preference(self) -> None:
         self.start()
         self.open_fish()
         history = self.market.history
@@ -1261,7 +1269,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual((low["band"], low["edge"]), ("custom", "bottom"))
         self.assertIn("Spodní vlastní odhad", low["label"])
 
-    def test_detail_variant_switch_keeps_separate_histories(self):
+    def test_detail_variant_switch_keeps_separate_histories(self) -> None:
         self.add_history()
         self.start()
         self.open_fish()
@@ -1283,7 +1291,7 @@ class UiTests(unittest.TestCase):
         pump(lambda: not self.market.historyLoading)
         self.assertEqual(self.market.history.pointCount, regular)
 
-    def test_jobs_manual_language_and_tracker_parts(self):
+    def test_jobs_manual_language_and_tracker_parts(self) -> None:
         jobs.prepare(self.database, self.classic)
         # manual entry validates the day and stores the price
         out = jobs.run_job(self.database, "manual", (17, "2026-11-11", 0, 33, False))
@@ -1313,7 +1321,7 @@ class UiTests(unittest.TestCase):
         self.assertIn("tracker_history_done", keys)
         self.assertIn("tracker_estimates_done", keys)
 
-    def test_wiki_same_day_refresh_and_catalog_change_message(self):
+    def test_wiki_same_day_refresh_and_catalog_change_message(self) -> None:
         jobs.prepare(self.database, self.classic)
         with closing(Store(self.database, read_only=True)) as store:
             ids = store.ids()
@@ -1339,13 +1347,13 @@ class UiTests(unittest.TestCase):
         self.assertEqual(result.messages[0][0], "wiki_catalog_changed")
         self.assertFalse(result.failed)
 
-    def test_search_stays_responsive_during_a_slow_tracker_update(self):
+    def test_search_stays_responsive_during_a_slow_tracker_update(self) -> None:
         import threading
         self.start()
         started = threading.Event()
         release = threading.Event()
 
-        def slow_fetch(ids, months=()):
+        def slow_fetch(ids: set[int], months: Iterable[str] = ()) -> TrackerHistory:
             started.set()
             release.wait(5)
             return TrackerHistory("2026-11-26T12:00:00+00:00", {(17, "2026-11-11"): 21})
@@ -1370,7 +1378,7 @@ class UiTests(unittest.TestCase):
         self.assertFalse(self.market.failed)
         self.assertEqual(self.market.catalog.rowCount(), 615)
 
-    def test_chart_scrolls_with_a_fixed_day_width(self):
+    def test_chart_scrolls_with_a_fixed_day_width(self) -> None:
         jobs.prepare(self.database, self.classic)
         with closing(Store(self.database)) as store:
             day = date(2026, 1, 1)
@@ -1401,7 +1409,7 @@ class UiTests(unittest.TestCase):
         engine.deleteLater()
         APP.processEvents()
 
-    def test_qml_single_click_opens_the_detail_page_in_the_main_window(self):
+    def test_qml_single_click_opens_the_detail_page_in_the_main_window(self) -> None:
         from PySide6.QtCore import QPoint, Qt
         from PySide6.QtTest import QTest
 
@@ -1522,7 +1530,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(problems, [])
 
 
-    def test_store_theme_and_hud_style_persistence_and_rejection(self):
+    def test_store_theme_and_hud_style_persistence_and_rejection(self) -> None:
         jobs.prepare(self.database, self.classic)
         with closing(Store(self.database)) as store:
             for theme in THEMES:
@@ -1543,8 +1551,8 @@ class UiTests(unittest.TestCase):
             self.assertEqual(store.setting("theme"), THEMES[-1])
             self.assertEqual(store.setting("hud_style"), HUD_STYLES[-1])
 
-    def test_validate_backup_theme_and_hud_style_compatibility(self):
-        def backup(settings):
+    def test_validate_backup_theme_and_hud_style_compatibility(self) -> None:
+        def backup(settings: JsonObject) -> JsonObject:
             return {
                 "format": 2,
                 "catalog": [[17, "Hořavka duhová", "Bitterling"]],
@@ -1567,7 +1575,7 @@ class UiTests(unittest.TestCase):
             with self.assertRaises(StoreError, msg=repr(bad)):
                 validate_backup(backup(bad))
 
-    def test_market_theme_and_hud_style_properties_signals_and_reload(self):
+    def test_market_theme_and_hud_style_properties_signals_and_reload(self) -> None:
         self.start()
         market = self.market
         self.assertEqual(market.themeName, DEFAULT_THEME)
@@ -1578,8 +1586,8 @@ class UiTests(unittest.TestCase):
         market.themeChanged.connect(lambda: themes.append(market.themeName))
         market.hudStyleChanged.connect(lambda: styles.append(market.hudStyle))
 
-        def wait_setting(key, value):
-            def done():
+        def wait_setting(key: str, value: str) -> None:
+            def done() -> bool:
                 try:
                     with closing(Store(self.database, read_only=True)) as store:
                         return store.setting(key) == value
@@ -1620,7 +1628,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(second.hudStyle, "corner_gauge")
         self.assertEqual(second.shopHud.property("hudStyle"), "corner_gauge")
 
-    def test_settings_dialog_themes_and_overlay_styles_qml_offscreen(self):
+    def test_settings_dialog_themes_and_overlay_styles_qml_offscreen(self) -> None:
         from PySide6.QtCore import QMetaObject
         from PySide6.QtGui import QColor
         from PySide6.QtQml import QQmlExpression
@@ -1673,7 +1681,7 @@ class UiTests(unittest.TestCase):
                 time.sleep(0.01)
             self.assertEqual(problems, [])
 
-    def test_store_hud_opacity_and_auto_arm_persistence_and_rejection(self):
+    def test_store_hud_opacity_and_auto_arm_persistence_and_rejection(self) -> None:
         jobs.prepare(self.database, self.classic)
         with closing(Store(self.database)) as store:
             self.assertEqual(store.hud_opacity(), 100)
@@ -1697,8 +1705,8 @@ class UiTests(unittest.TestCase):
                     store.set_hud_auto_arm(invalid)
             self.assertFalse(store.hud_auto_arm())
 
-    def test_validate_backup_hud_opacity_and_auto_arm(self):
-        def backup(settings):
+    def test_validate_backup_hud_opacity_and_auto_arm(self) -> None:
+        def backup(settings: JsonObject) -> JsonObject:
             return {
                 "format": 2,
                 "catalog": [[17, "Hořavka duhová", "Bitterling"]],
@@ -1721,7 +1729,7 @@ class UiTests(unittest.TestCase):
             with self.assertRaises(StoreError, msg=repr(bad)):
                 validate_backup(backup(bad))
 
-    def test_market_hud_opacity_preview_persist_auto_arm_and_reset_delegation(self):
+    def test_market_hud_opacity_preview_persist_auto_arm_and_reset_delegation(self) -> None:
         self.start()
         market = self.market
         self.assertEqual(market.hudOpacity, 100)
@@ -1732,8 +1740,8 @@ class UiTests(unittest.TestCase):
         market.hudOpacityChanged.connect(lambda: opacities.append(market.hudOpacity))
         market.hudAutoArmChanged.connect(lambda: arms.append(market.hudAutoArm))
 
-        def wait_setting(key, value):
-            def done():
+        def wait_setting(key: str, value: str) -> None:
+            def done() -> bool:
                 try:
                     with closing(Store(self.database, read_only=True)) as store:
                         return store.setting(key) == value
@@ -1782,13 +1790,14 @@ class UiTests(unittest.TestCase):
 
         # A fresh Market restores opacity and arms (never starts scanning).
         class FakeHotkey:
-            text = "Ctrl+Alt+H"
-            error = ""
+            text: str = "Ctrl+Alt+H"
+            error: str = ""
 
-            def register(self, callback, on_error=None):
+            def register(self, callback: Callable[[], None],
+                         on_error: Callable[[str], None] | None = None) -> bool:
                 return True
 
-            def unregister(self):
+            def unregister(self) -> None:
                 pass
 
         with patch("fishao_market.shop.service.create_hotkey_backend", return_value=FakeHotkey()):
@@ -1801,7 +1810,7 @@ class UiTests(unittest.TestCase):
         self.assertTrue(second.shopHud.property("enabled"))
         self.assertFalse(second.shopHud.property("scanning"))
 
-    def test_detail_today_text_includes_trend_arrows(self):
+    def test_detail_today_text_includes_trend_arrows(self) -> None:
         self.start()
         rising = Fish(2, "Rostoucí", "Rising", (8, 20), (10, 20), 15, 4, "2026-01-04",
                       today=20, previous=10, change=33.3)
@@ -1815,7 +1824,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(self.market.detailStats["todayText"], "▼ 10 FB")
         self.assertEqual(self.market.detailStats["todayTone"], "down")
 
-    def test_settings_dialog_hud_controls_and_main_shortcuts_qml_offscreen(self):
+    def test_settings_dialog_hud_controls_and_main_shortcuts_qml_offscreen(self) -> None:
         from PySide6.QtCore import QMetaObject, Qt
         from PySide6.QtQml import QQmlExpression
         from PySide6.QtTest import QTest
@@ -1911,7 +1920,7 @@ class UiTests(unittest.TestCase):
                 time.sleep(0.01)
             self.assertEqual(problems, [])
 
-    def test_pick_file_fallback_when_kdialog_unavailable(self):
+    def test_pick_file_fallback_when_kdialog_unavailable(self) -> None:
         fallbacks = []
         self.market.fileDialogFallbackRequested.connect(fallbacks.append)
         _FakeProcess.instances.clear()
@@ -1927,7 +1936,7 @@ class UiTests(unittest.TestCase):
         self.assertIsNone(self._begin_pick("bogus"))
         self.assertEqual(fallbacks, list(actions))
 
-    def test_pick_file_dispatches_all_actions(self):
+    def test_pick_file_dispatches_all_actions(self) -> None:
         self.start()
         fallbacks, restored = [], []
         self.market.fileDialogFallbackRequested.connect(fallbacks.append)
@@ -1985,7 +1994,7 @@ class UiTests(unittest.TestCase):
             self.assertNotIn("restore", job_actions)
             self.assertEqual(fallbacks, [])
 
-    def test_pick_file_cancel_is_silent(self):
+    def test_pick_file_cancel_is_silent(self) -> None:
         fallbacks = []
         self.market.fileDialogFallbackRequested.connect(fallbacks.append)
         _FakeProcess.instances.clear()
@@ -1998,7 +2007,7 @@ class UiTests(unittest.TestCase):
         self.assertIsNone(self.market._file_dialog_process)
         self.assertTrue(proc.deleted)
 
-    def test_pick_file_spawn_failure_falls_back_once(self):
+    def test_pick_file_spawn_failure_falls_back_once(self) -> None:
         fallbacks = []
         self.market.fileDialogFallbackRequested.connect(fallbacks.append)
         _FakeProcess.instances.clear()
@@ -2013,7 +2022,7 @@ class UiTests(unittest.TestCase):
         job.assert_not_called()
         self.assertEqual(fallbacks, ["csv"])
 
-    def test_pick_file_crash_falls_back_without_dispatch(self):
+    def test_pick_file_crash_falls_back_without_dispatch(self) -> None:
         fallbacks, restored = [], []
         self.market.fileDialogFallbackRequested.connect(fallbacks.append)
         self.market.restoreChosen.connect(restored.append)
@@ -2026,7 +2035,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(fallbacks, ["restore"])
         self.assertEqual(restored, [])
 
-    def test_pick_file_failed_to_start_deletes_process_once(self):
+    def test_pick_file_failed_to_start_deletes_process_once(self) -> None:
         fallbacks = []
         self.market.fileDialogFallbackRequested.connect(fallbacks.append)
         _FakeProcess.instances.clear()
@@ -2034,7 +2043,7 @@ class UiTests(unittest.TestCase):
         deletes = []
         original_delete = proc.deleteLater
 
-        def counting_delete():
+        def counting_delete() -> None:
             deletes.append(1)
             original_delete()
 
@@ -2054,7 +2063,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(deletes, [1])
         self.assertEqual(fallbacks, ["csv"])
 
-    def test_pick_file_shutdown_discards_in_flight_dialog(self):
+    def test_pick_file_shutdown_discards_in_flight_dialog(self) -> None:
         variants = (
             ("normal", 0, QProcess.ExitStatus.NormalExit),
             ("crash", 2, QProcess.ExitStatus.CrashExit),
@@ -2089,7 +2098,7 @@ class UiTests(unittest.TestCase):
                 self.assertEqual(fallbacks, [])
                 self.assertEqual(restored, [])
 
-    def test_pick_file_remembers_last_directory(self):
+    def test_pick_file_remembers_last_directory(self) -> None:
         self.assertIsNone(self.market._last_dialog_dir)
         _FakeProcess.instances.clear()
         proc = self._begin_pick("export")
@@ -2104,7 +2113,7 @@ class UiTests(unittest.TestCase):
         self.assertIn("/tmp/fishao-picked", proc2.arguments())
         proc2.emit_finished(1, QProcess.ExitStatus.NormalExit)
 
-    def test_pick_file_double_open_guard(self):
+    def test_pick_file_double_open_guard(self) -> None:
         fallbacks = []
         self.market.fileDialogFallbackRequested.connect(fallbacks.append)
         _FakeProcess.instances.clear()
@@ -2118,7 +2127,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(_FakeProcess.instances, [first, second])
         second.emit_finished(1, QProcess.ExitStatus.NormalExit)
 
-    def test_pick_file_theme_config_failure_falls_back(self):
+    def test_pick_file_theme_config_failure_falls_back(self) -> None:
         fallbacks = []
         self.market.fileDialogFallbackRequested.connect(fallbacks.append)
         _FakeProcess.instances.clear()
@@ -2130,7 +2139,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(fallbacks, ["export"])
         self.assertEqual(_FakeProcess.instances, [])
 
-    def test_file_dialog_fallbacks_and_restore_chosen_qml_offscreen(self):
+    def test_file_dialog_fallbacks_and_restore_chosen_qml_offscreen(self) -> None:
         from PySide6.QtCore import QMetaObject
 
         self.start()
@@ -2182,7 +2191,7 @@ class UiTests(unittest.TestCase):
                 time.sleep(0.01)
             self.assertEqual(problems, [])
 
-    def test_app_icon_assets(self):
+    def test_app_icon_assets(self) -> None:
         from PIL import Image
 
         assets = Path(__file__).parent.parent / "fishao_market" / "ui" / "assets"

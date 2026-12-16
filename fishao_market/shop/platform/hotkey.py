@@ -15,15 +15,122 @@ import ctypes
 import os
 import sys
 import threading
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Callable, Protocol
+from typing import TYPE_CHECKING, Protocol, TypeAlias, cast
 
-DEFAULT_HOTKEY = "Ctrl+Alt+H"
-PORTAL_APP_ID = "net.fishao.Market"
+# The ctypes protocol lives with the Windows capture adapter; importing it only
+# for type checking keeps this module independent of the Win32 module at runtime.
+if TYPE_CHECKING:
+    from PySide6.QtCore import QAbstractNativeEventFilter, QByteArray, QCoreApplication
+
+    from .windows import Win32Dll
+
+DEFAULT_HOTKEY: str = "Ctrl+Alt+H"
+PORTAL_APP_ID: str = "net.fishao.Market"
+
+# One D-Bus method body and one ``(response_code, results)`` portal reply.
+PortalBody: TypeAlias = tuple[object, ...]
+PortalReply: TypeAlias = tuple[int, dict[str, object]]
+
+
+class DBusMessageHeader(Protocol):
+    """Subset of a jeepney message header used to route portal signals."""
+
+    message_type: object
+    fields: dict[int, object]
+
+
+class DBusMessage(Protocol):
+    """Subset of a jeepney message (header plus body) used by the portals."""
+
+    header: DBusMessageHeader
+    body: tuple[object, ...]
+
+
+class DBusConnection(Protocol):
+    """Subset of a jeepney blocking connection used by the portal backends."""
+
+    unique_name: str
+
+    def send(self, message: object) -> object:
+        """Queue one method call without waiting for its reply."""
+        ...
+
+    def send_and_get_reply(self, message: object) -> DBusMessage:
+        """Send one method call and return its reply message."""
+        ...
+
+    def receive(self, timeout: float | None = None) -> DBusMessage:
+        """Wait for the next message; raise ``TimeoutError`` when none arrives."""
+        ...
+
+    def close(self) -> None:
+        """Close the underlying D-Bus socket."""
+        ...
+
+
+class _X11Event(Protocol):
+    """Subset of an ``Xlib`` event used for key press/release tracking."""
+
+    type: int
+
+
+class _X11Window(Protocol):
+    """Subset of an ``Xlib`` window used for key grabs."""
+
+    def grab_key(
+        self,
+        keycode: int,
+        modifiers: int,
+        owner_events: bool,
+        pointer_mode: int,
+        keyboard_mode: int,
+    ) -> None:
+        """Grab one key/modifier combination on this window."""
+        ...
+
+    def ungrab_key(self, keycode: int, modifiers: int) -> None:
+        """Release a combination previously passed to :meth:`grab_key`."""
+        ...
+
+
+class _X11Screen(Protocol):
+    """Subset of an ``Xlib`` screen (only the root window is needed)."""
+
+    root: _X11Window
+
+
+class _X11Display(Protocol):
+    """Subset of an ``Xlib`` display used by the XGrabKey backend."""
+
+    def screen(self) -> _X11Screen:
+        """Return the display's default screen."""
+        ...
+
+    def keysym_to_keycode(self, keysym: int) -> int:
+        """Translate a keyboard symbol into the current layout's keycode."""
+        ...
+
+    def sync(self) -> None:
+        """Flush pending requests to the X server."""
+        ...
+
+    def close(self) -> None:
+        """Close the display connection."""
+        ...
+
+    def pending_events(self) -> int:
+        """Return the number of queued events."""
+        ...
+
+    def next_event(self) -> _X11Event:
+        """Pop the next queued event."""
+        ...
 
 
 def _desktop_entry_dirs() -> list[Path]:
+    """Return the XDG application directories searched for the portal entry."""
     xdg_data_home = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
     dirs = [xdg_data_home / "applications"]
     raw_dirs = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
@@ -79,7 +186,7 @@ def ensure_portal_desktop_entry(
 
 
 def register_portal_app_id(
-    conn,
+    conn: DBusConnection,
     app_id: str = PORTAL_APP_ID,
     *,
     search_dirs: Iterable[Path] | None = None,
@@ -105,7 +212,7 @@ def register_portal_app_id(
         return False
 
 
-def _bound_shortcut_trigger(result: dict, shortcut_id: str) -> str | None:
+def _bound_shortcut_trigger(result: dict[str, object], shortcut_id: str) -> str | None:
     """Extract the bound trigger description for ``shortcut_id`` from a portal reply."""
     entry = result.get("shortcuts")
     shortcuts = entry[1] if isinstance(entry, tuple) and len(entry) == 2 else entry
@@ -116,7 +223,7 @@ def _bound_shortcut_trigger(result: dict, shortcut_id: str) -> str | None:
             continue
         if str(item[0]) != shortcut_id:
             continue
-        props = item[1] if isinstance(item[1], dict) else {}
+        props: dict[object, object] = item[1] if isinstance(item[1], dict) else {}
         trig = props.get("trigger_description")
         if isinstance(trig, tuple) and len(trig) == 2:
             trig = trig[1]
@@ -147,7 +254,8 @@ class HotkeyBackend(Protocol):
 class UnavailableHotkeyBackend:
     """Explicit no-op backend for platforms without a supported shortcut API."""
 
-    def __init__(self, reason: str, text: str = DEFAULT_HOTKEY):
+    def __init__(self, reason: str, text: str = DEFAULT_HOTKEY) -> None:
+        """Record why this platform has no supported shortcut backend."""
         self.text = text
         self.error = reason
         self.available = False
@@ -157,33 +265,42 @@ class UnavailableHotkeyBackend:
         callback: Callable[[], None],
         on_error: Callable[[str], None] | None = None,
     ) -> bool:
+        """Always report failure: there is no platform shortcut API to register."""
         return False
 
     def unregister(self) -> None:
+        """No-op; nothing was ever registered."""
         return None
 
 
 class WindowsHotkeyBackend:
     """RegisterHotKey-based backend (no keyboard hook, no key logging)."""
 
-    HOTKEY_ID = 0x4A48  # "JH"
-    WM_HOTKEY = 0x0312
-    VK_H = 0x48
-    MOD_ALT = 0x0001
-    MOD_CONTROL = 0x0002
-    MOD_NOREPEAT = 0x4000
+    HOTKEY_ID: int = 0x4A48  # "JH"
+    WM_HOTKEY: int = 0x0312
+    VK_H: int = 0x48
+    MOD_ALT: int = 0x0001
+    MOD_CONTROL: int = 0x0002
+    MOD_NOREPEAT: int = 0x4000
 
-    def __init__(self, user32=None, app=None, text: str = DEFAULT_HOTKEY):
+    def __init__(
+        self,
+        user32: Win32Dll | None = None,
+        app: QCoreApplication | None = None,
+        text: str = DEFAULT_HOTKEY,
+    ) -> None:
+        """Store the injectable user32 object, application and display text."""
         self.text = text
         self.error = ""
         self.available = sys.platform == "win32" or user32 is not None
         self._user32 = user32
         self._app = app
-        self._filter = None
+        self._filter: QAbstractNativeEventFilter | None = None
         self._callback: Callable[[], None] | None = None
         self._registered = False
 
-    def _user32_api(self):
+    def _user32_api(self) -> Win32Dll | None:
+        """Return user32 with RegisterHotKey signatures, loading it once."""
         if self._user32 is None:
             if sys.platform != "win32":
                 return None
@@ -207,6 +324,7 @@ class WindowsHotkeyBackend:
         callback: Callable[[], None],
         on_error: Callable[[str], None] | None = None,
     ) -> bool:
+        """Register Ctrl+Alt+H and install the WM_HOTKEY native event filter."""
         if self._registered:
             return True
         self.error = ""
@@ -220,7 +338,10 @@ class WindowsHotkeyBackend:
         if not user32.RegisterHotKey(None, self.HOTKEY_ID, modifiers, self.VK_H):
             code = 0
             try:
-                code = int(ctypes.get_last_error())
+                # get_last_error only exists on Windows; resolve it dynamically so
+                # the Linux stubs still type-check and the call still fails safely.
+                get_last_error = cast(Callable[[], int], getattr(ctypes, "get_last_error"))
+                code = int(get_last_error())
             except Exception:
                 pass
             if code == 1409:
@@ -254,6 +375,7 @@ class WindowsHotkeyBackend:
         return True
 
     def unregister(self) -> None:
+        """Remove the native event filter and release the OS registration."""
         if not self._registered:
             return
         self._registered = False
@@ -277,11 +399,12 @@ class WindowsHotkeyBackend:
         self._callback = None
 
     def _activated(self) -> None:
+        """Invoke the HUD callback for the registered WM_HOTKEY."""
         if self._registered and self._callback is not None:
             self._callback()
 
 
-def _make_windows_hotkey_filter(backend: WindowsHotkeyBackend):
+def _make_windows_hotkey_filter(backend: WindowsHotkeyBackend) -> QAbstractNativeEventFilter:
     """Build a QAbstractNativeEventFilter for Windows WM_HOTKEY messages.
 
     Imported lazily so this module remains importable on non-Windows systems.
@@ -289,9 +412,16 @@ def _make_windows_hotkey_filter(backend: WindowsHotkeyBackend):
     from PySide6.QtCore import QAbstractNativeEventFilter
 
     class _WindowsHotkeyFilter(QAbstractNativeEventFilter):
-        def nativeEventFilter(self, eventType, message):
+        def nativeEventFilter(
+            self,
+            eventType: QByteArray | bytes | bytearray | memoryview,
+            message: int,
+        ) -> object:
+            """Report a match when the native message is our WM_HOTKEY."""
             try:
-                kind = bytes(eventType)
+                # Qt hands over a QByteArray; bytes() keeps the comparison below
+                # working for the plain bytes variant as well.
+                kind: object = bytes(cast(bytes, eventType))
             except Exception:
                 kind = eventType
             if kind not in (b"windows_generic_MSG", b"windows_dispatcher_MSG"):
@@ -319,11 +449,12 @@ def _make_windows_hotkey_filter(backend: WindowsHotkeyBackend):
 class X11HotkeyBackend:
     """XGrabKey-based backend for X11 (only the configured key is delivered)."""
 
-    def __init__(self, text: str = DEFAULT_HOTKEY):
+    def __init__(self, text: str = DEFAULT_HOTKEY) -> None:
+        """Store the shortcut text and initialize the idle X11 state."""
         self.text = text
         self.error = ""
         self.available = False
-        self._display = None
+        self._display: _X11Display | None = None
         self._keycode = 0
         self._modifiers: list[int] = []
         self._thread: threading.Thread | None = None
@@ -335,6 +466,7 @@ class X11HotkeyBackend:
         callback: Callable[[], None],
         on_error: Callable[[str], None] | None = None,
     ) -> bool:
+        """Grab the shortcut on the X11 root window and start the reader thread."""
         if self._thread is not None:
             return True
         self.error = ""
@@ -368,7 +500,7 @@ class X11HotkeyBackend:
             d.sync()
         except (BadAccess, DisplayError, OSError) as exc:
             try:
-                d.close()  # type: ignore[name-defined]
+                d.close()
             except Exception:
                 pass
             self.error = f"The shortcut could not be grabbed: {exc}"
@@ -385,6 +517,7 @@ class X11HotkeyBackend:
         return True
 
     def _read_events(self) -> None:
+        """Deliver key presses until :meth:`unregister`, then ungrab the key."""
         from Xlib import X
 
         d = self._display
@@ -420,6 +553,7 @@ class X11HotkeyBackend:
             self.available = False
 
     def unregister(self) -> None:
+        """Stop the reader thread, which releases the X11 key grab."""
         self._stop.set()
         thread = self._thread
         if thread is not None and thread.is_alive():
@@ -437,7 +571,8 @@ class WaylandHotkeyBackend:
     for confirmation; failures are reported through ``on_error``.
     """
 
-    def __init__(self, text: str = DEFAULT_HOTKEY):
+    def __init__(self, text: str = DEFAULT_HOTKEY) -> None:
+        """Initialize the asynchronous portal shortcut state."""
         self.text = text
         self.error = ""
         self.available = True
@@ -445,7 +580,7 @@ class WaylandHotkeyBackend:
         self._on_error: Callable[[str], None] | None = None
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
-        self._conn = None
+        self._conn: DBusConnection | None = None
         self._session_path: str | None = None
 
     def register(
@@ -453,6 +588,7 @@ class WaylandHotkeyBackend:
         callback: Callable[[], None],
         on_error: Callable[[str], None] | None = None,
     ) -> bool:
+        """Start the portal registration thread (Wayland sessions only)."""
         if self._thread is not None:
             return True
         if not _is_wayland_session():
@@ -466,7 +602,18 @@ class WaylandHotkeyBackend:
         self._thread.start()
         return True
 
-    def _portal_request(self, conn, portal, dbus_daemon, method, signature, body, token, timeout=90.0):
+    def _portal_request(
+        self,
+        conn: DBusConnection,
+        portal: object,
+        dbus_daemon: object,
+        method: str,
+        signature: str,
+        body: PortalBody,
+        token: str,
+        timeout: float = 90.0,
+    ) -> PortalReply:
+        """Call a portal method and wait for its ``Response`` signal."""
         from jeepney import MatchRule, MessageType, new_method_call
 
         req_path = f"/org/freedesktop/portal/desktop/request/{conn.unique_name.lstrip(':').replace('.', '_')}/{token}"
@@ -493,15 +640,16 @@ class WaylandHotkeyBackend:
                 and msg.header.fields.get(1) == req_path
                 and msg.header.fields.get(3) == "Response"
             ):
-                return msg.body
+                return cast(PortalReply, msg.body)
         raise RuntimeError("The global shortcut request was cancelled or timed out.")
 
     def _run(self) -> None:
+        """Create the portal session, bind the shortcut and deliver activations."""
         try:
             from jeepney import DBusAddress, MatchRule, MessageType, new_method_call
             from jeepney.io.blocking import open_dbus_connection
 
-            conn = open_dbus_connection(bus="SESSION", enable_fds=False)
+            conn: DBusConnection = open_dbus_connection(bus="SESSION", enable_fds=False)
             self._conn = conn
             # Unsandboxed apps on Wayland must register an app ID with the host
             # portal before GlobalShortcuts.CreateSession will accept them.
@@ -530,7 +678,11 @@ class WaylandHotkeyBackend:
             if code != 0 or "session_handle" not in result:
                 raise RuntimeError("GlobalShortcuts CreateSession was rejected.")
             session_entry = result["session_handle"]
-            self._session_path = session_entry[1] if isinstance(session_entry, tuple) else str(session_entry)
+            self._session_path = (
+                cast(tuple[str, str], session_entry)[1]
+                if isinstance(session_entry, tuple)
+                else str(session_entry)
+            )
 
             # Always invoke BindShortcuts for every session, even when the
             # compositor already remembers the binding: xdg-desktop-portal-kde
@@ -629,6 +781,7 @@ class WaylandHotkeyBackend:
             self._thread = None
 
     def unregister(self) -> None:
+        """Stop the portal thread, which also closes its session."""
         self._stop.set()
         thread = self._thread
         if thread is not None and thread.is_alive():
@@ -639,6 +792,7 @@ class WaylandHotkeyBackend:
 
 
 def _is_wayland_session() -> bool:
+    """Return True when the session is Wayland (not an X11/XWayland session)."""
     return bool(os.environ.get("WAYLAND_DISPLAY")) and os.environ.get("XDG_SESSION_TYPE", "wayland") != "x11"
 
 

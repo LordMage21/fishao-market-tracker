@@ -1,3 +1,7 @@
+"""Tests for the SQLite store, backup format and public source parsers."""
+
+from __future__ import annotations
+
 import gzip
 import json
 import os
@@ -20,20 +24,21 @@ from fishao_market.store import (
     SCHEMA, Store, StoreError, atomic_json, data_dir, market_day, normalize, read_backup,
     read_exception_export,
 )
+from fishao_market.types import JsonObject
 
 
-def snapshot(day, price=40):
+def snapshot(day: str, price: int = 40) -> MarketSnapshot:
     return MarketSnapshot(day, f"{day}T13:00:00+00:00", {14: (price, price * 3)})
 
 
-def market_html(prices, status="up"):
+def market_html(prices: str, status: str = "up") -> str:
     return (
         f'<h1>Fish market prices</h1> <span class="pill {status}">Status</span>'
         f"<script>kit.start(app, element, {{data:{{prices:{{{prices}}}}}}});</script>"
     )
 
 
-def tracker_document(days):
+def tracker_document(days: dict[str, int]) -> tuple[str, str | None, int]:
     mapped = {day: {"mapValue": {"fields": {
         "14": {"integerValue": str(price)}
     }}} for day, price in days.items()}
@@ -41,13 +46,13 @@ def tracker_document(days):
 
 
 class SourceTests(unittest.TestCase):
-    def test_wiki_and_tracker_parsers(self):
+    def test_wiki_and_tracker_parsers(self) -> None:
         html = market_html('"14":{price:8,shiny:25,change:-22},"1000":{price:59,shiny:178,change:null}')
         self.assertEqual(parse_market(html, {14, 1000}), {14: (8, 25), 1000: (59, 178)})
         tracker = "window.FISHAO_ESTIMATED_PRICES = {14:{min:8,max:20},1e3:{min:216,max:540}};"
         self.assertEqual(parse_estimates(tracker, {14, 1000})[1000], (216, 540))
 
-    def test_market_uses_one_request_for_all_fish(self):
+    def test_market_uses_one_request_for_all_fish(self) -> None:
         now = datetime(2026, 11, 27, 12, tzinfo=UTC)
         html = market_html('"14":{price:8,shiny:25,change:0}')
         with (
@@ -59,7 +64,7 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(result.prices, {14: (8, 25)})
         get.assert_called_once_with("https://www.fishao.net/wiki/market")
 
-    def test_estimates_use_two_requests_and_no_fish_urls(self):
+    def test_estimates_use_two_requests_and_no_fish_urls(self) -> None:
         page = '<script src="/dist/app.test.min.js"></script>'
         script = "window.FISHAO_ESTIMATED_PRICES = {14:{min:8,max:20}};"
         with patch("fishao_market.sources._get", side_effect=[(page, None, 0), (script, None, 0)]) as get:
@@ -68,7 +73,7 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(get.call_count, 2)
         self.assertTrue(all("14" not in call.args[0] for call in get.call_args_list))
 
-    def test_estimates_tolerate_new_catalog_fish_but_require_old_ones(self):
+    def test_estimates_tolerate_new_catalog_fish_but_require_old_ones(self) -> None:
         tracker = "window.FISHAO_ESTIMATED_PRICES = {14:{min:8,max:20}};"
         self.assertEqual(parse_estimates(tracker, {14, 9999}, {9999}), {14: (8, 20)})
         with self.assertRaises(CatalogChanged):
@@ -77,7 +82,7 @@ class SourceTests(unittest.TestCase):
             parse_estimates("window.FISHAO_ESTIMATED_PRICES = {14:{min:8,max:20},9999:{min:1,max:2}};",
                             {14}, {9999})
 
-    def test_catalog_sync_uses_a_few_assets_and_no_fish_urls(self):
+    def test_catalog_sync_uses_a_few_assets_and_no_fish_urls(self) -> None:
         page = '<a href="/_app/immutable/nodes/2.abc.js">'
         core = (
             'import{o as k,s as A}from"../chunks/fish.js";'
@@ -95,7 +100,7 @@ class SourceTests(unittest.TestCase):
         )
         cs = 'JSON.parse(`{"0":{"name":"Piraňa"},"1":{"name":"Žralok"}}`)'
 
-        def fake_get(url, immutable=False):
+        def fake_get(url: str, immutable: bool = False) -> tuple[str, str | None, int]:
             if "/wiki/fish?lang=cz" in url:
                 return page, None, 0
             if "/nodes/2.abc.js" in url:
@@ -119,7 +124,7 @@ class SourceTests(unittest.TestCase):
         self.assertTrue(all(call.kwargs.get("immutable") for call in get.call_args_list[1:]))
         self.assertEqual(get.call_args_list[0].kwargs, {})
 
-    def test_catalog_assets_are_reused_by_their_exact_urls(self):
+    def test_catalog_assets_are_reused_by_their_exact_urls(self) -> None:
         page = '<a href="/_app/immutable/nodes/2.abc.js">'
         core = (
             'import{o as k,s as A}from"../chunks/fish.js";'
@@ -130,7 +135,7 @@ class SourceTests(unittest.TestCase):
         cs = 'JSON.parse(`{"0":{"name":"Piraňa"}}`)'
         network = []
 
-        def fake_get(url, immutable=False):
+        def fake_get(url: str, immutable: bool = False) -> tuple[str, str | None, int]:
             network.append(url)
             if "/wiki/fish?lang=cz" in url:
                 return page, None, 0
@@ -143,17 +148,17 @@ class SourceTests(unittest.TestCase):
             raise AssertionError(url)
 
         class Cache:
-            def __init__(self):
+            def __init__(self) -> None:
                 self.rows = {}
                 self.pruned = None
 
-            def load(self, url):
+            def load(self, url: str) -> str | None:
                 return self.rows.get(url)
 
-            def save(self, url, body):
+            def save(self, url: str, body: str) -> None:
                 self.rows[url] = body
 
-            def prune(self, urls):
+            def prune(self, urls: set[str]) -> None:
                 self.pruned = set(urls)
 
         cache = Cache()
@@ -169,7 +174,7 @@ class SourceTests(unittest.TestCase):
         self.assertNotIn("https://www.fishao.net/wiki/fish?lang=cz", cache.pruned)
         self.assertEqual(len(cache.pruned), 3)
 
-    def test_catalog_finds_the_versioned_data_chunk_before_the_route_node(self):
+    def test_catalog_finds_the_versioned_data_chunk_before_the_route_node(self) -> None:
         page = (
             '<link href="/_app/immutable/nodes/2.abc.js" rel="modulepreload">'
             '<link href="/_app/immutable/chunks/shared.js" rel="modulepreload">'
@@ -182,7 +187,7 @@ class SourceTests(unittest.TestCase):
                 'locations:[{id:2,name:`Pond`,lock:null}]')
         cs = 'JSON.parse(`{"0":{"name":"Piraňa"}}`)'
 
-        def fake_get(url, immutable=False):
+        def fake_get(url: str, immutable: bool = False) -> tuple[str, str | None, int]:
             if "/wiki/fish?lang=cz" in url:
                 return page, None, 0
             if "/nodes/2.abc.js" in url:
@@ -198,7 +203,7 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(names, {14: ("Piraňa", "Piranha")})
         self.assertEqual(get.call_count, 4)
 
-    def test_catalog_stops_instead_of_scanning_unknown_chunks(self):
+    def test_catalog_stops_instead_of_scanning_unknown_chunks(self) -> None:
         page = (
             '<link href="/_app/immutable/nodes/2.abc.js" rel="modulepreload">'
             '<link href="/_app/immutable/nodes/14.def.js" rel="modulepreload">'
@@ -214,22 +219,22 @@ class SourceTests(unittest.TestCase):
                 fetch_catalog_details()
         self.assertEqual(get.call_count, 2)
 
-    def test_wiki_requests_ask_for_gzip_and_only_assets_allow_reuse(self):
+    def test_wiki_requests_ask_for_gzip_and_only_assets_allow_reuse(self) -> None:
         class Response:
-            def __init__(self, body):
+            def __init__(self, body: bytes) -> None:
                 self.body = body
                 self.headers = {"Content-Encoding": "gzip", "Age": "0"}
 
-            def __enter__(self):
+            def __enter__(self) -> Response:
                 return self
 
-            def __exit__(self, *args):
+            def __exit__(self, *args: object) -> bool:
                 return False
 
-            def geturl(self):
+            def geturl(self) -> str:
                 return "https://www.fishao.net/wiki/market"
 
-            def read(self, size=-1):
+            def read(self, size: int = -1) -> bytes:
                 return self.body
 
         with patch("fishao_market.sources.urlopen", return_value=Response(gzip.compress(b"market"))) as open:
@@ -243,7 +248,7 @@ class SourceTests(unittest.TestCase):
             self.assertEqual(_get("https://www.fishao.net/_app/asset.js", immutable=True)[0], "asset")
         self.assertIsNone(open.call_args.args[0].get_header("Cache-control"))
 
-    def test_incomplete_or_closed_market_is_not_a_snapshot(self):
+    def test_incomplete_or_closed_market_is_not_a_snapshot(self) -> None:
         row = '"14":{price:8,shiny:25,change:0}'
         with self.assertRaises(SourceError):
             parse_market(market_html(row), {14, 1000})
@@ -254,7 +259,7 @@ class SourceTests(unittest.TestCase):
         with self.assertRaises(MarketClosed):
             parse_market(market_html(row, "down"), {14})
 
-    def test_stale_or_undated_wiki_response_is_rejected(self):
+    def test_stale_or_undated_wiki_response_is_rejected(self) -> None:
         now = datetime(2026, 11, 26, 13, 1, tzinfo=UTC)
         _check_market_date("Thu, 26 Nov 2026 13:00:00 GMT", 0, now)
         for value, age in (("Wed, 25 Nov 2026 13:00:00 GMT", 0),
@@ -263,11 +268,11 @@ class SourceTests(unittest.TestCase):
             with self.assertRaises(SourceError):
                 _check_market_date(value, age, now)
 
-    def test_tracker_month_preserves_the_daily_value_and_conflicts(self):
-        def m(fields):
+    def test_tracker_month_preserves_the_daily_value_and_conflicts(self) -> None:
+        def m(fields: JsonObject) -> JsonObject:
             return {"mapValue": {"fields": fields}}
 
-        def i(value):
+        def i(value: int) -> dict[str, str]:
             return {"integerValue": str(value)}
 
         body = json.dumps({"fields": {"days": m({
@@ -279,13 +284,13 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(rows, [(14, "2026-11-25", 24), (17, "2026-11-25", 1),
                                 (17, "2026-11-25", 10), (14, "2026-11-26", 37)])
 
-    def test_tracker_quota_does_not_retry(self):
+    def test_tracker_quota_does_not_retry(self) -> None:
         with patch("fishao_market.sources._get", side_effect=SourceHttpError(429, "Quota exceeded")) as get:
             with self.assertRaises(SourceHttpError):
                 fetch_tracker_history({14})
             get.assert_called_once()
 
-    def test_tracker_backfills_from_reset_including_november_10(self):
+    def test_tracker_backfills_from_reset_including_november_10(self) -> None:
         now = datetime(2026, 12, 4, 12, tzinfo=UTC)
         with (
             patch("fishao_market.sources.datetime", wraps=datetime) as clock,
@@ -302,7 +307,7 @@ class SourceTests(unittest.TestCase):
         self.assertIn("/2026-11?mask.", get.call_args_list[0].args[0])
         self.assertIn("/2026-12?mask.", get.call_args_list[1].args[0])
 
-    def test_tracker_skips_finished_months_and_retains_partial_history_on_quota(self):
+    def test_tracker_skips_finished_months_and_retains_partial_history_on_quota(self) -> None:
         with (
             patch("fishao_market.sources.datetime", wraps=datetime) as clock,
             patch("fishao_market.sources._get", side_effect=[
@@ -318,7 +323,7 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(result.archived_months, ("2026-12",))
         self.assertEqual(result.interruption.status, 429)
 
-    def test_tracker_csv_groups_duplicates_and_skips_conflicts(self):
+    def test_tracker_csv_groups_duplicates_and_skips_conflicts(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "prices.csv"
             path.write_text("date;fish_id;price\n2026-01-05;14;25\n2026-01-05;14;25\n"
@@ -331,7 +336,7 @@ class SourceTests(unittest.TestCase):
             with self.assertRaisesRegex(SourceError, "CSV line 2"):
                 read_tracker_csv(path, {14})
 
-    def test_data_path_supports_absolute_xdg_and_keeps_windows_path(self):
+    def test_data_path_supports_absolute_xdg_and_keeps_windows_path(self) -> None:
         absolute = Path.home() / "test-fishao-config"
         with patch("fishao_market.store.sys.platform", "linux"), patch.dict(
             os.environ, {"XDG_DATA_HOME": str(absolute)}
@@ -348,7 +353,7 @@ class SourceTests(unittest.TestCase):
 
 
 class StoreTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.folder = Path(temp.name)
@@ -361,7 +366,7 @@ class StoreTests(unittest.TestCase):
         self.store = Store(self.folder / "test.sqlite3", seed)
         self.addCleanup(self.store.close)
 
-    def test_bundled_seed_starts_offline(self):
+    def test_bundled_seed_starts_offline(self) -> None:
         with patch("fishao_market.sources.urlopen", side_effect=AssertionError("Unexpected network")):
             store = Store(self.folder / "full.sqlite3")
             try:
@@ -377,7 +382,7 @@ class StoreTests(unittest.TestCase):
             finally:
                 store.close()
 
-    def test_existing_fish_update_keeps_history_and_refreshes_metadata(self):
+    def test_existing_fish_update_keeps_history_and_refreshes_metadata(self) -> None:
         self.store.add_manual(14, "2026-01-05", 0, 80)
         names = {14: ("Nová piraňa", "New piranha"), 999: ("Nová", "New")}
         meta = {14: (3, 10), 999: (5, 0)}
@@ -403,7 +408,7 @@ class StoreTests(unittest.TestCase):
         with self.assertRaises(StoreError):
             self.store.update_catalog_fish(names, meta, factors, baits, {14, 999})
 
-    def test_rarity_prices_are_rewritten_once_for_older_days(self):
+    def test_rarity_prices_are_rewritten_once_for_older_days(self) -> None:
         path = self.folder / "rarity.sqlite3"
         with closing(Store(path)) as store:
             # Senegal Bichir is 100x rarer than ordinary 4-star fish.
@@ -419,7 +424,7 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(store.fish_history(606, 0).observations[-1].price, 500)
             self.assertEqual(store.fish_history(606, 0).estimate, (6_500, 16_200))
 
-    def test_deduplication_and_precedence_over_manual(self):
+    def test_deduplication_and_precedence_over_manual(self) -> None:
         day = "2026-01-05"
         self.assertTrue(self.store.add_manual(14, day, 0, 80))
         self.assertTrue(self.store.add_market(snapshot(day)))
@@ -431,7 +436,7 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.store.summaries(0)[0].typical, 75)
         self.assertEqual(self.store.summaries(1)[0].estimate, (60, 240))
 
-    def test_shiny_history_derives_missing_days_and_exact_prices_win(self):
+    def test_shiny_history_derives_missing_days_and_exact_prices_win(self) -> None:
         self.store.add_market(snapshot("2026-01-05", 10))
         self.store.add_manual(14, "2026-01-06", 0, 12)
         self.store.add_manual(14, "2026-01-06", 1, 40)
@@ -448,7 +453,7 @@ class StoreTests(unittest.TestCase):
         self.assertEqual((row.today, row.previous, row.observed, row.typical, row.days),
                          (42, 40, (30, 42), 40, 3))
 
-    def test_range_median_and_legacy_period_over_distinct_days(self):
+    def test_range_median_and_legacy_period_over_distinct_days(self) -> None:
         self.store.add_market(snapshot("2026-01-05", 10))
         self.store.add_manual(14, "2026-01-06", 0, 12)
         self.assertEqual(self.store.summaries(0)[0].observed, (10, 12))
@@ -480,7 +485,7 @@ class StoreTests(unittest.TestCase):
             with self.assertRaises(StoreError):
                 self.store.add_manual(14, bad_day, 0, 20)
 
-    def test_today_price_and_change_follow_the_current_market_day(self):
+    def test_today_price_and_change_follow_the_current_market_day(self) -> None:
         for day, price in (("05", 10), ("06", 20), ("07", 30)):
             self.assertTrue(self.store.add_manual(14, f"2026-01-{day}", 0, price))
         row = self.store.summaries(0, today="2026-01-07")[0]
@@ -496,7 +501,7 @@ class StoreTests(unittest.TestCase):
         shiny = self.store.summaries(1, today="2026-01-07")[0]
         self.assertEqual((shiny.today, shiny.previous, shiny.change), (90, 60, 50.0))
 
-    def test_sale_target_blends_only_a_higher_tracker_bound(self):
+    def test_sale_target_blends_only_a_higher_tracker_bound(self) -> None:
         # Tracker upper bound is 80. First recorded price alone isn't an independent reference.
         self.store.add_market(snapshot("2026-01-05", 40))
         normal = self.store.summaries(0, today="2026-01-05")[0]
@@ -518,11 +523,11 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(normal.sale_target, 100)
         self.assertEqual(normal.sale_score(99), 99)
 
-    def test_market_day_keeps_saturday_on_sunday(self):
+    def test_market_day_keeps_saturday_on_sunday(self) -> None:
         self.assertEqual(market_day(datetime(2026, 11, 27, 12, tzinfo=UTC)), date(2026, 11, 27))
         self.assertEqual(market_day(datetime(2026, 11, 29, 12, tzinfo=UTC)), date(2026, 11, 28))
 
-    def test_invalid_imports_leave_original_data(self):
+    def test_invalid_imports_leave_original_data(self) -> None:
         self.store.add_market(snapshot("2026-01-05"))
         with self.assertRaises(StoreError):
             self.store.add_market(MarketSnapshot("2026-01-06", "2026-01-06T12:00:00+00:00", {}))
@@ -531,7 +536,7 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.store.last_wiki_day(), "2026-01-05")
         self.assertEqual(self.store.summaries(0)[0].estimate, (20, 80))
 
-    def test_custom_estimate_config_persists_and_resets(self):
+    def test_custom_estimate_config_persists_and_resets(self) -> None:
         default = self.store.custom_estimate_config()
         self.assertEqual(default["global"], 0.9)
         self.assertEqual(default["shiny_factor"], 3.0)
@@ -558,7 +563,7 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.store.custom_estimate_config()["global"], 1.0)
         self.assertEqual(self.store.custom_estimate_config()["monster_factor"], 1.5)
 
-    def test_estimate_exceptions_persist_in_backup_and_can_be_removed(self):
+    def test_estimate_exceptions_persist_in_backup_and_can_be_removed(self) -> None:
         self.store.set_estimate_exception(14, {"level": 0, "description": "test"})
         self.assertEqual(self.store.estimate_exceptions()[14]["level"], 0)
         backup = self.folder / "exceptions.json"
@@ -570,7 +575,7 @@ class StoreTests(unittest.TestCase):
         self.store.delete_estimate_exception(14)
         self.assertEqual(self.store.estimate_exceptions(), {})
 
-    def test_exception_export_import_roundtrip_and_unknown_fish(self):
+    def test_exception_export_import_roundtrip_and_unknown_fish(self) -> None:
         self.store.set_estimate_exception(14, {"level": 0, "description": "test"})
         path = self.folder / "exception-export.json"
         self.store.export_exceptions(path)
@@ -598,7 +603,7 @@ class StoreTests(unittest.TestCase):
         self.assertIn(14, self.store.estimate_exceptions())
         self.assertNotIn(999, self.store.estimate_exceptions())
 
-    def test_exception_import_requires_a_conflict_decision(self):
+    def test_exception_import_requires_a_conflict_decision(self) -> None:
         self.store.set_estimate_exception(14, {"level": 10})
         path = self.folder / "exception-conflict.json"
         self.store.export_exceptions(path)
@@ -619,7 +624,7 @@ class StoreTests(unittest.TestCase):
         self.assertEqual((report.added, report.replaced, report.kept), (0, 1, 0))
         self.assertEqual(self.store.estimate_exceptions()[14]["level"], 10)
 
-    def test_invalid_exception_export_leaves_existing_exceptions(self):
+    def test_invalid_exception_export_leaves_existing_exceptions(self) -> None:
         self.store.set_estimate_exception(14, {"level": 10})
         path = self.folder / "bad-exceptions.json"
         atomic_json(path, {"format": 1, "kind": "other", "exceptions": {}})
@@ -636,7 +641,7 @@ class StoreTests(unittest.TestCase):
             self.store.import_exceptions(path)
         self.assertEqual(self.store.estimate_exceptions()[14]["level"], 10)
 
-    def test_exception_export_contains_only_user_overrides(self):
+    def test_exception_export_contains_only_user_overrides(self) -> None:
         path = self.folder / "all-exceptions.json"
         with closing(Store(self.folder / "full.sqlite3")) as store:
             store.export_exceptions(path)
@@ -645,7 +650,7 @@ class StoreTests(unittest.TestCase):
             store.export_exceptions(path)
             self.assertEqual(read_exception_export(path)[184]["level"], 60)
 
-    def test_new_catalog_fish_keep_old_wiki_days_valid(self):
+    def test_new_catalog_fish_keep_old_wiki_days_valid(self) -> None:
         self.store.add_market(snapshot("2026-01-05"))
         new_snapshot = MarketSnapshot(
             "2026-01-06", "2026-01-06T12:00:00+00:00",
@@ -667,7 +672,7 @@ class StoreTests(unittest.TestCase):
         finally:
             restored.close()
 
-    def test_new_fish_rarity_factor_is_kept_and_refreshed(self):
+    def test_new_fish_rarity_factor_is_kept_and_refreshed(self) -> None:
         self.store.add_catalog_fish(
             [(999, "Nová ryba", "New fish")], {999: (4, 0)}, "2026-01-06",
             factors={999: 0.01}, baits={999: ("fish", "lures")},
@@ -697,7 +702,7 @@ class StoreTests(unittest.TestCase):
                 [(998, "Další", "Another")], {998: (4, 0)}, "2026-01-06", factors={999: 0.1},
             )
 
-    def test_snapshot_covering_a_future_added_fish_moves_its_start_day(self):
+    def test_snapshot_covering_a_future_added_fish_moves_its_start_day(self) -> None:
         self.store.add_market(snapshot("2026-01-05"))
         self.store.add_catalog_fish([(999, "Nová ryba", "New fish")], {999: (5, 0)}, "2026-01-06")
         self.store.add_market(MarketSnapshot(
@@ -713,7 +718,7 @@ class StoreTests(unittest.TestCase):
         finally:
             restored.close()
 
-    def test_tracker_estimates_allow_new_fish_without_tracker_data(self):
+    def test_tracker_estimates_allow_new_fish_without_tracker_data(self) -> None:
         self.store.add_market(snapshot("2026-01-05"))
         self.store.add_catalog_fish([(999, "Nová", "New")], {999: (5, 0)}, "2026-01-06")
         self.store.set_estimates(Estimates("2026-01-06T12:00:00+00:00", {14: (25, 100)}))
@@ -721,7 +726,7 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(rows[14].estimate, (25, 100))
         self.assertIsNone(rows[999].estimate)
 
-    def test_export_restore_and_incomplete_backup(self):
+    def test_export_restore_and_incomplete_backup(self) -> None:
         self.store.add_market(snapshot("2026-01-05"))
         self.store.set_language("en")
         backup = self.folder / "backup.json"
@@ -738,7 +743,7 @@ class StoreTests(unittest.TestCase):
             self.store.restore(backup)
         self.assertEqual(self.store.observation(14, "2026-01-05", 1), (120, "wiki"))
 
-    def test_tracker_days_are_weighted_the_same_as_local_days(self):
+    def test_tracker_days_are_weighted_the_same_as_local_days(self) -> None:
         self.store.add_market(snapshot("2026-01-05", 10))
         self.store.add_manual(14, "2026-01-06", 0, 30)
         history = TrackerHistory("2026-01-09T12:00:00+00:00", {
@@ -763,7 +768,7 @@ class StoreTests(unittest.TestCase):
         self.store.add_market(snapshot("2026-01-07", 22))
         self.assertEqual(self.store.observation(14, "2026-01-07", 0), (22, "wiki"))
 
-    def test_finished_months_persist_with_history_and_in_backup(self):
+    def test_finished_months_persist_with_history_and_in_backup(self) -> None:
         archive = TrackerHistory("2026-12-03T12:00:00+00:00", {(14, "2026-11-10"): 20},
                                  archived_months=("2026-11",))
         self.store.add_tracker_history(archive)
@@ -774,7 +779,7 @@ class StoreTests(unittest.TestCase):
         self.store.restore(path)
         self.assertEqual(self.store.tracker_archived_months(), {"2026-11"})
 
-    def test_wiki_asset_cache_is_versioned_and_pruned(self):
+    def test_wiki_asset_cache_is_versioned_and_pruned(self) -> None:
         first = "https://www.fishao.net/_app/immutable/chunks/one.js"
         second = "https://www.fishao.net/_app/immutable/chunks/two.js"
         self.assertIsNone(self.store.source_asset(first))
@@ -789,7 +794,7 @@ class StoreTests(unittest.TestCase):
         with self.assertRaises(StoreError):
             self.store.save_source_asset(first, "")
 
-    def test_upgrade_existing_database_preserves_observations(self):
+    def test_upgrade_existing_database_preserves_observations(self) -> None:
         path = self.folder / "legacy.sqlite3"
         conn = sqlite3.connect(path)
         with conn:

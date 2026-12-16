@@ -1,11 +1,13 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import FishaoMarket 1.0
 
 Dialog {
     id: settingsDialogRoot
     objectName: "settingsDialog"
-    property var ctrl: null
+    required property Market ctrl
+    // Qt boundary: QVariantMap of localized strings (Market.words).
     readonly property var words: ctrl && ctrl.words ? ctrl.words : ({})
     property string themeChoice: ""
     property string overlayChoice: ""

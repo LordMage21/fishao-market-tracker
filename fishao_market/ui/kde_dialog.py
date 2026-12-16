@@ -27,32 +27,35 @@ Strategy (two tiers):
    ``xdg-desktop-portal-kde`` Dolphin picker on KDE when available).
 """
 
+from __future__ import annotations
+
 import os
 import shutil
 import sys
 import tempfile
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
-DEFAULT_THEME_ID = "alpine_lake"
-_KDIALOG = "kdialog"
+DEFAULT_THEME_ID: str = "alpine_lake"
+_KDIALOG: str = "kdialog"
 
-HEADLESS_QPA_PLATFORMS = frozenset(
+HEADLESS_QPA_PLATFORMS: frozenset[str] = frozenset(
     {"offscreen", "minimal", "minimalegl", "eglfs", "linuxfb", "vnc"}
 )
 
-SAVE_ACTIONS = frozenset({"export", "export_exceptions"})
-OPEN_ACTIONS = frozenset({"exceptions_import", "restore", "csv"})
-FILE_DIALOG_ACTIONS = SAVE_ACTIONS | OPEN_ACTIONS
+SAVE_ACTIONS: frozenset[str] = frozenset({"export", "export_exceptions"})
+OPEN_ACTIONS: frozenset[str] = frozenset({"exceptions_import", "restore", "csv"})
+FILE_DIALOG_ACTIONS: frozenset[str] = SAVE_ACTIONS | OPEN_ACTIONS
 
-_SYSTEM_SCHEMES = {
+_SYSTEM_SCHEMES: dict[bool, Path] = {
     True: Path("/usr/share/color-schemes/BreezeDark.colors"),
     False: Path("/usr/share/color-schemes/BreezeLight.colors"),
 }
 
 
-def _palette(is_dark, **colors):
+def _palette(is_dark: bool, **colors: str) -> dict[str, str | bool]:
     """Build one theme palette, adding the semantic aliases used by renderers."""
-    palette = {"is_dark": is_dark, **colors}
+    palette: dict[str, str | bool] = {"is_dark": is_dark, **colors}
     palette.setdefault("tealDark", colors["tealHover"])
     palette.setdefault("border", colors["line"])
     palette.setdefault("surfaceHover", colors["buttonHover"])
@@ -62,7 +65,7 @@ def _palette(is_dark, **colors):
 # Mirror of fishao_market/ui/qml/Theme.qml.  Keep the hex values identical;
 # tests/test_kde_dialog.py parses Theme.qml and enforces parity.  Aliases:
 # tealDark == tealHover, border == line, surfaceHover == buttonHover.
-THEME_PALETTES = {
+THEME_PALETTES: dict[str, dict[str, str | bool]] = {
     "deep_ocean": _palette(
         True,
         ocean="#0A141C", ink="#EAF4F6", muted="#8CAAB5", teal="#14B8A6",
@@ -138,12 +141,12 @@ THEME_PALETTES = {
 }
 
 
-def _env_str(env, key):
+def _env_str(env: Mapping[str, str] | None, key: str) -> str:
     value = env.get(key, "") if env is not None else ""
     return value if isinstance(value, str) else str(value or "")
 
 
-def _is_headless_qpa(env):
+def _is_headless_qpa(env: Mapping[str, str] | None) -> bool:
     names = []
     for chunk in _env_str(env, "QT_QPA_PLATFORM").split(";"):
         name = chunk.split(":", 1)[0].strip().lower()
@@ -152,7 +155,7 @@ def _is_headless_qpa(env):
     return any(name in HEADLESS_QPA_PLATFORMS for name in names)
 
 
-def is_kde_session(env=None, platform=None) -> bool:
+def is_kde_session(env: Mapping[str, str] | None = None, platform: str | None = None) -> bool:
     """True on a Linux KDE/Plasma session with a non-headless QPA platform."""
     env = os.environ if env is None else env
     platform = sys.platform if platform is None else platform
@@ -170,7 +173,8 @@ def is_kde_session(env=None, platform=None) -> bool:
     return _env_str(env, "KDE_FULL_SESSION").strip().lower() == "true"
 
 
-def is_available(env=None, platform=None, which=None) -> bool:
+def is_available(env: Mapping[str, str] | None = None, platform: str | None = None,
+                 which: Callable[[str], str | None] | None = None) -> bool:
     """True when a KDE session can actually run ``kdialog``."""
     if not is_kde_session(env, platform):
         return False
@@ -178,12 +182,12 @@ def is_available(env=None, platform=None, which=None) -> bool:
     return bool(finder(_KDIALOG))
 
 
-def canonical_theme(theme_id) -> str:
+def canonical_theme(theme_id: str) -> str:
     """Known theme id, falling back to the default app theme."""
     return theme_id if theme_id in THEME_PALETTES else DEFAULT_THEME_ID
 
 
-def _rgb(hex_color) -> str:
+def _rgb(hex_color: str) -> str:
     """``#RRGGBB`` (or ``#AARRGGBB``) -> KDE ``r,g,b`` triple."""
     digits = str(hex_color).lstrip("#")
     if len(digits) == 8:  # alpha-prefixed #AARRGGBB, as in Theme.qml
@@ -192,38 +196,39 @@ def _rgb(hex_color) -> str:
     return f"{red},{green},{blue}"
 
 
-def _section_overrides(palette, theme_id):
+def _section_overrides(palette: Mapping[str, str | bool], theme_id: str) -> dict[str, dict[str, str]]:
     """KDE color-scheme sections derived from one app-theme palette."""
-    accent = palette["accent"]
+    colors: dict[str, str] = {key: str(value) for key, value in palette.items()}
+    accent = colors["accent"]
     foregrounds = {
-        "ForegroundNormal": palette["ink"],
-        "ForegroundInactive": palette["muted"],
+        "ForegroundNormal": colors["ink"],
+        "ForegroundInactive": colors["muted"],
         "ForegroundActive": accent,
-        "ForegroundLink": palette["blue"],
-        "ForegroundNegative": palette["danger"],
-        "ForegroundPositive": palette["up"],
-        "ForegroundNeutral": palette["gold"],
-        "ForegroundVisited": palette["violet"],
+        "ForegroundLink": colors["blue"],
+        "ForegroundNegative": colors["danger"],
+        "ForegroundPositive": colors["up"],
+        "ForegroundNeutral": colors["gold"],
+        "ForegroundVisited": colors["violet"],
         "DecorationFocus": accent,
         "DecorationHover": accent,
     }
     header_foregrounds = {
         **foregrounds,
-        "ForegroundNormal": palette["headerInk"],
-        "ForegroundInactive": palette["headerMuted"],
-        "ForegroundActive": palette["headerAccent"],
-        "DecorationFocus": palette["headerAccent"],
-        "DecorationHover": palette["headerAccent"],
+        "ForegroundNormal": colors["headerInk"],
+        "ForegroundInactive": colors["headerMuted"],
+        "ForegroundActive": colors["headerAccent"],
+        "DecorationFocus": colors["headerAccent"],
+        "DecorationHover": colors["headerAccent"],
     }
     selection_foregrounds = {
-        "ForegroundNormal": palette["primaryText"],
-        "ForegroundInactive": palette["primaryText"],
-        "ForegroundActive": palette["primaryText"],
-        "ForegroundLink": palette["primaryText"],
-        "ForegroundNegative": palette["primaryText"],
-        "ForegroundPositive": palette["primaryText"],
-        "ForegroundNeutral": palette["primaryText"],
-        "ForegroundVisited": palette["primaryText"],
+        "ForegroundNormal": colors["primaryText"],
+        "ForegroundInactive": colors["primaryText"],
+        "ForegroundActive": colors["primaryText"],
+        "ForegroundLink": colors["primaryText"],
+        "ForegroundNegative": colors["primaryText"],
+        "ForegroundPositive": colors["primaryText"],
+        "ForegroundNeutral": colors["primaryText"],
+        "ForegroundVisited": colors["primaryText"],
         "DecorationFocus": accent,
         "DecorationHover": accent,
     }
@@ -234,43 +239,43 @@ def _section_overrides(palette, theme_id):
             "ColorScheme": f"fishao-{theme_id}",
         },
         "Colors:Window": {
-            "BackgroundNormal": palette["ground"],
-            "BackgroundAlternate": palette["surface"],
+            "BackgroundNormal": colors["ground"],
+            "BackgroundAlternate": colors["surface"],
             **foregrounds,
         },
         "Colors:View": {
-            "BackgroundNormal": palette["inputBg"],
-            "BackgroundAlternate": palette["surface"],
+            "BackgroundNormal": colors["inputBg"],
+            "BackgroundAlternate": colors["surface"],
             **foregrounds,
         },
         "Colors:Button": {
-            "BackgroundNormal": palette["surface"],
-            "BackgroundAlternate": palette["surfaceHover"],
+            "BackgroundNormal": colors["surface"],
+            "BackgroundAlternate": colors["surfaceHover"],
             **foregrounds,
         },
         "Colors:Selection": {
-            "BackgroundNormal": palette["teal"],
-            "BackgroundAlternate": palette["tealDark"],
+            "BackgroundNormal": colors["teal"],
+            "BackgroundAlternate": colors["tealDark"],
             **selection_foregrounds,
         },
         "Colors:Header": {
-            "BackgroundNormal": palette["headerBg"],
-            "BackgroundAlternate": palette["surface"],
+            "BackgroundNormal": colors["headerBg"],
+            "BackgroundAlternate": colors["surface"],
             **header_foregrounds,
         },
         "Colors:Header][Inactive": {
-            "BackgroundNormal": palette["headerBg"],
-            "BackgroundAlternate": palette["ground"],
+            "BackgroundNormal": colors["headerBg"],
+            "BackgroundAlternate": colors["ground"],
             **header_foregrounds,
         },
         "Colors:Tooltip": {
-            "BackgroundNormal": palette["paper"],
-            "BackgroundAlternate": palette["surface"],
+            "BackgroundNormal": colors["paper"],
+            "BackgroundAlternate": colors["surface"],
             **foregrounds,
         },
         "Colors:Complementary": {
-            "BackgroundNormal": palette["footerBg"],
-            "BackgroundAlternate": palette["surface"],
+            "BackgroundNormal": colors["footerBg"],
+            "BackgroundAlternate": colors["surface"],
             **foregrounds,
         },
     }
@@ -279,7 +284,7 @@ def _section_overrides(palette, theme_id):
 # Clean Breeze-compatible template used when the system scheme file is
 # absent (e.g. minimal installs).  The sections that matter are overridden
 # from the app palette below anyway; [ColorEffects:*] matches Breeze.
-_BUILTIN_TEMPLATE = """\
+_BUILTIN_TEMPLATE: str = """\
 [ColorEffects:Disabled]
 Color=56,56,56
 ColorAmount=0
@@ -429,7 +434,7 @@ inactiveForeground=112,125,138
 """
 
 
-def _system_template(is_dark):
+def _system_template(is_dark: bool) -> str | None:
     if not sys.platform.startswith("linux"):
         return None
     try:
@@ -438,14 +443,14 @@ def _system_template(is_dark):
         return None
 
 
-def _section_of(line):
+def _section_of(line: str) -> str | None:
     stripped = line.strip()
     if stripped.startswith("[") and stripped.endswith("]") and len(stripped) > 2:
         return stripped[1:-1].strip()
     return None
 
 
-def _apply_overrides(template_text, overrides):
+def _apply_overrides(template_text: str, overrides: Mapping[str, Mapping[str, str]]) -> str:
     """Set ``Key=r,g,b``/``Key=text`` lines, preserving everything else.
 
     Sections and keys not listed in ``overrides`` (comments, other keys,
@@ -454,10 +459,10 @@ def _apply_overrides(template_text, overrides):
     of their section; missing sections are appended at the end of the file.
     """
     lines = template_text.splitlines()
-    output = []
-    seen = {section: set() for section in overrides}
-    present = set()
-    current = None
+    output: list[str] = []
+    seen: dict[str, set[str]] = {section: set() for section in overrides}
+    present: set[str] = set()
+    current: str | None = None
     for line in lines:
         section = _section_of(line)
         if section is not None:
@@ -467,7 +472,7 @@ def _apply_overrides(template_text, overrides):
             output.append(line)
             continue
         stripped = line.strip()
-        if current in overrides and stripped and not stripped.startswith(("#", ";")) \
+        if current is not None and current in overrides and stripped and not stripped.startswith(("#", ";")) \
                 and "=" in stripped:
             key = stripped.split("=", 1)[0].strip()
             if key in overrides[current]:
@@ -515,7 +520,7 @@ def render_colors(theme_id: str, template_text: str | None = None) -> str:
     canonical = canonical_theme(theme_id)
     palette = THEME_PALETTES[canonical]
     if template_text is None:
-        template_text = _system_template(palette["is_dark"]) or _BUILTIN_TEMPLATE
+        template_text = _system_template(bool(palette["is_dark"])) or _BUILTIN_TEMPLATE
     overrides = {
         section: {
             key: (value if section == "General" else _rgb(value))
@@ -559,7 +564,7 @@ def write_theme_colors_file(theme_id: str, cache_dir: Path | None = None) -> Pat
     return target.resolve()
 
 
-def _user_config_dir(env=None) -> Path:
+def _user_config_dir(env: Mapping[str, str] | None = None) -> Path:
     """The user's config root: ``$XDG_CONFIG_HOME`` or ``~/.config``."""
     configured = _env_str(os.environ if env is None else env,
                           "XDG_CONFIG_HOME").strip()
@@ -569,10 +574,10 @@ def _user_config_dir(env=None) -> Path:
     return path if path.is_absolute() else Path.cwd() / path
 
 
-def _remove_general_key(text, key):
+def _remove_general_key(text: str, key: str) -> str:
     """Drop ``key=...`` lines from the ``[General]`` section of ``text``."""
-    lines = []
-    section = None
+    lines: list[str] = []
+    section: str | None = None
     for line in text.splitlines():
         header = _section_of(line)
         if header is not None:
@@ -615,7 +620,7 @@ def _link_source_config(config_dir: Path, source_dir: Path) -> None:
 
 
 def write_theme_config_dir(theme_id: str, cache_dir: Path | None = None,
-                           env=None) -> Path:
+                           env: Mapping[str, str] | None = None) -> Path:
     """Per-theme ``XDG_CONFIG_HOME`` whose ``kdeglobals`` carries the app theme.
 
     The generated ``kdeglobals`` is the user's own file (fonts, widget
@@ -668,7 +673,7 @@ def build_command(action: str, start_dir: str, filter_label: str, ext: str,
     raise ValueError(f"Unknown file-dialog action: {action!r}")
 
 
-def build_child_env(base_env, config_dir) -> dict:
+def build_child_env(base_env: Mapping[str, str], config_dir: Path) -> dict[str, str]:
     """Environment for the ``kdialog`` child process.
 
     ``XDG_CONFIG_HOME`` points at the per-theme config directory from

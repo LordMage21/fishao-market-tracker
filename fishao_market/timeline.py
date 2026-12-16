@@ -1,5 +1,7 @@
 """Calendar-axis navigation and bounded sampling for the desktop chart."""
 
+from __future__ import annotations
+
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from math import floor
@@ -8,24 +10,39 @@ from typing import Sequence
 
 @dataclass
 class Viewport:
+    """A bounded window over the chart's calendar axis.
+
+    ``span`` stays optional in the public dataclass signature because callers
+    may ask for "everything", but ``__post_init__`` always resolves it to a
+    concrete number of days.
+    """
+
     total: int
     start: float = 0
     span: float | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if self.total < 1:
             raise ValueError("A timeline needs at least one day.")
         self.set(self.start, self.total if self.span is None else self.span)
 
+    def _current_span(self) -> float:
+        """Return the concrete span established by ``__post_init__``."""
+        assert self.span is not None
+        return self.span
+
     @property
     def end(self) -> float:
-        return self.start + self.span
+        """The first day after the visible window."""
+        return self.start + self._current_span()
 
     @property
     def thumb(self) -> tuple[float, float]:
+        """The visible window as fractions of the whole timeline."""
         return self.start / self.total, self.end / self.total
 
     def set(self, start: float, span: float) -> bool:
+        """Clamp a window to the timeline; return whether it actually moved."""
         span = min(max(1, span), self.total)
         start = min(max(start, 0), self.total - span)
         changed = (start, span) != (self.start, self.span)
@@ -33,16 +50,21 @@ class Viewport:
         return changed
 
     def scroll(self, count: float, units: str = "units") -> bool:
-        distance = self.span * 0.9 if units == "pages" else max(0.25, self.span * 0.10)
-        return self.set(self.start + distance * count, self.span)
+        """Move the window by days or by near-full pages."""
+        span = self._current_span()
+        distance = span * 0.9 if units == "pages" else max(0.25, span * 0.10)
+        return self.set(self.start + distance * count, span)
 
     def zoom(self, factor: float, anchor: float) -> bool:
-        span = min(max(1, self.span * factor), self.total)
+        """Scale the window while keeping ``anchor`` (0..1) in place."""
+        current = self._current_span()
+        span = min(max(1, current * factor), self.total)
         anchor = min(1, max(0, anchor))
-        return self.set(self.start + (self.span - span) * anchor, span)
+        return self.set(self.start + (current - span) * anchor, span)
 
 
 def nearest(offsets: Sequence[float], x: float) -> int | None:
+    """Index of the observation closest to ``x``, or ``None`` when empty."""
     if not offsets:
         return None
     index = bisect_left(offsets, x)

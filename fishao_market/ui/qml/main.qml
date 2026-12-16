@@ -2,14 +2,17 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
+import FishaoMarket 1.0
 
 ApplicationWindow {
     id: window
     // Context properties are not visible as bare names inside child object scopes.
-    readonly property var ctrl: market
+    readonly property Market ctrl: market
+    // Qt boundary: QVariantMap of localized strings (Market.words), cached for teardown.
     property var cachedWords: ({})
     onCtrlChanged: { if (ctrl && ctrl.words) cachedWords = ctrl.words }
     Component.onCompleted: { if (ctrl && ctrl.words) cachedWords = ctrl.words }
+    // Qt boundary: QVariantMap of localized strings (Market.words).
     readonly property var w: ctrl ? ctrl.words : cachedWords
     // Cached words keep every `w.*` binding evaluable during engine teardown,
     // when the `market` context property has already been cleared to null.
@@ -30,13 +33,17 @@ ApplicationWindow {
         property string statusText: ""
         property string diagnosticsText: ""
         property string hudStyle: "side_panel"
+        // Qt boundary: QVariantList of HUD row QVariantMaps (ShopHudService.rows).
         property var rows: []
+        // Qt boundary: QVariantMap of localized HUD column headers.
         property var headers: ({})
         function toggle() {}
         function attachNativeWindow(w) {}
     }
+    // Qt boundary: polymorphic QObject - Market.shopHud (ShopHudService) or the local fallback.
     readonly property var hud: ctrl ? ctrl.shopHud : fallbackHud
-    readonly property var cat: ctrl ? ctrl.catalog : null
+    readonly property Catalog cat: ctrl ? ctrl.catalog : null
+    // Qt boundary: QVariantMap of statistic values from Market.detailStats.
     readonly property var stats: ctrl ? ctrl.detailStats : ({})
     readonly property int marketDetailId: ctrl ? ctrl.detailId : -1
     readonly property string marketFishName: ctrl ? ctrl.fishName : ""
@@ -51,10 +58,15 @@ ApplicationWindow {
     readonly property string marketLanguage: ctrl ? ctrl.language : "cs"
     readonly property int marketWikiCooldown: ctrl ? ctrl.wikiCooldown : 0
     readonly property int marketTrackerCooldown: ctrl ? ctrl.trackerCooldown : 0
+    // Qt boundary: QVariantList of QVariantMap rows from Market.estimateExceptions.
     readonly property var marketExceptions: ctrl ? ctrl.estimateExceptions : []
+    // Qt boundary: QVariantList of QVariantMap fish options from Market.exceptionFishOptions.
     readonly property var marketExceptionOptions: ctrl ? ctrl.exceptionFishOptions : []
+    // Qt boundary: QVariantList of {key, label} maps from Market.baitOptions.
     readonly property var marketBaitOptions: ctrl ? ctrl.baitOptions : []
+    // Qt boundary: QVariantMap from Market.customConfig.
     readonly property var marketCustomConfig: ctrl ? ctrl.customConfig : ({})
+    // Qt boundary: QVariantMap from Market.customDefaults.
     readonly property var marketCustomDefaults: ctrl ? ctrl.customDefaults : ({})
     width: Screen.desktopAvailableWidth > 0 ? Math.min(1180, Math.max(640, Screen.desktopAvailableWidth - 16)) : 1180
     height: Screen.desktopAvailableHeight > 0 ? Math.min(720, Math.max(420, Screen.desktopAvailableHeight - 16)) : 720
@@ -905,7 +917,9 @@ ApplicationWindow {
         Behavior on height { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
         anchors.centerIn: Overlay.overlay
         property int fishId: -1
+        // Qt boundary: QVariantMap returned by Market.exceptionFor().
         property var info: ({})
+        // Qt boundary: QVariantMap of localized strings (Market.words).
         property var words: window.w
         property bool loading: false
         property bool choosing: false

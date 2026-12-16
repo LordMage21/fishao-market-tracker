@@ -4,6 +4,8 @@ These tests must pass without PySide6 (Windows/macOS CI included): the
 module under test imports only the standard library.
 """
 
+from __future__ import annotations
+
 import re
 import tempfile
 import unittest
@@ -13,7 +15,7 @@ from fishao_market.store import THEMES
 from fishao_market.ui import kde_dialog
 
 
-def parse_colors(text):
+def parse_colors(text: str) -> dict[str, dict[str, str]]:
     """Parse rendered .colors text into {section: {key: value}}."""
     sections = {}
     current = None
@@ -29,14 +31,14 @@ def parse_colors(text):
     return sections
 
 
-def rgb_of(hex_color):
+def rgb_of(hex_color: str) -> str:
     digits = hex_color.lstrip("#")
     if len(digits) == 8:
         digits = digits[2:]
     return ",".join(str(int(digits[i:i + 2], 16)) for i in (0, 2, 4))
 
 
-MINI_TEMPLATE = """\
+MINI_TEMPLATE: str = """\
 [General]
 Name=Breeze Dark
 ColorScheme=BreezeDark
@@ -59,7 +61,7 @@ CustomKey=keepme
 activeBackground=3,3,3
 """
 
-USER_KDEGLOBALS = """\
+USER_KDEGLOBALS: str = """\
 [General]
 ColorSchemeHash=abc123
 font=Noto Sans,10
@@ -76,11 +78,11 @@ CustomKey=keepme
 Recent Files=/tmp/a.json
 """
 
-KDE_ENV = {"XDG_CURRENT_DESKTOP": "KDE"}
+KDE_ENV: dict[str, str] = {"XDG_CURRENT_DESKTOP": "KDE"}
 
 
 class KdeSessionTests(unittest.TestCase):
-    def test_linux_kde_variants(self):
+    def test_linux_kde_variants(self) -> None:
         for env in (
             {"XDG_CURRENT_DESKTOP": "KDE"},
             {"XDG_CURRENT_DESKTOP": "kde"},
@@ -96,7 +98,7 @@ class KdeSessionTests(unittest.TestCase):
             with self.subTest(env=env):
                 self.assertTrue(kde_dialog.is_kde_session(env, "linux"))
 
-    def test_non_kde_and_other_platforms(self):
+    def test_non_kde_and_other_platforms(self) -> None:
         cases = (
             ({}, "linux"),
             ({"XDG_CURRENT_DESKTOP": "GNOME"}, "linux"),
@@ -112,14 +114,14 @@ class KdeSessionTests(unittest.TestCase):
             with self.subTest(env=env, platform=platform):
                 self.assertFalse(kde_dialog.is_kde_session(env, platform))
 
-    def test_headless_qpa_backends_are_not_kde_sessions(self):
+    def test_headless_qpa_backends_are_not_kde_sessions(self) -> None:
         for qpa in ("offscreen", "minimal", "minimalegl", "eglfs", "linuxfb",
                     "vnc", "wayland;offscreen", "xcb;minimal", "offscreen:args"):
             with self.subTest(qpa=qpa):
                 env = {**KDE_ENV, "QT_QPA_PLATFORM": qpa}
                 self.assertFalse(kde_dialog.is_kde_session(env, "linux"))
 
-    def test_availability_matrix(self):
+    def test_availability_matrix(self) -> None:
         present = lambda _name: "/usr/bin/kdialog"
         absent = lambda _name: None
         self.assertTrue(kde_dialog.is_available(KDE_ENV, "linux", present))
@@ -137,7 +139,7 @@ class KdeSessionTests(unittest.TestCase):
 
 
 class KdeDialogCommandTests(unittest.TestCase):
-    def test_save_commands(self):
+    def test_save_commands(self) -> None:
         self.assertEqual(
             kde_dialog.build_command(
                 "export", "/home/u", "FISHAO backup", "json", "Export",
@@ -150,7 +152,7 @@ class KdeDialogCommandTests(unittest.TestCase):
             ["kdialog", "--title", "Export", "--getsavefilename",
              "/home/u", "Exceptions (*.json)"])
 
-    def test_open_commands(self):
+    def test_open_commands(self) -> None:
         for action, ext in (("exceptions_import", "json"), ("restore", "json"),
                             ("csv", "csv")):
             with self.subTest(action=action):
@@ -159,19 +161,19 @@ class KdeDialogCommandTests(unittest.TestCase):
                     ["kdialog", "--title", "Title", "--getopenfilename",
                      "/data", f"Label (*.{ext})"])
 
-    def test_open_ignores_default_filename_and_ext_dot_is_normalized(self):
+    def test_open_ignores_default_filename_and_ext_dot_is_normalized(self) -> None:
         command = kde_dialog.build_command(
             "csv", "/data", "Label", ".csv", "Title", "ignored.csv")
         self.assertEqual(command[4], "/data")
         self.assertEqual(command[5], "Label (*.csv)")
 
-    def test_unknown_action_raises(self):
+    def test_unknown_action_raises(self) -> None:
         for action in ("", "bogus", "EXPORT", "open"):
             with self.subTest(action=action):
                 with self.assertRaises(ValueError):
                     kde_dialog.build_command(action, "/data", "Label", "json", "T")
 
-    def test_child_env_points_xdg_config_at_theme_dir(self):
+    def test_child_env_points_xdg_config_at_theme_dir(self) -> None:
         base = {"PATH": "/usr/bin", "QT_QPA_PLATFORMTHEME": "xdgdesktopportal",
                 "XDG_CONFIG_HOME": "/home/u/.config",
                 "KDE_COLOR_SCHEME_PATH": "/old/fishao-deep_ocean.colors"}
@@ -186,7 +188,7 @@ class KdeDialogCommandTests(unittest.TestCase):
         self.assertEqual(base["QT_QPA_PLATFORMTHEME"], "xdgdesktopportal")
         self.assertEqual(base["XDG_CONFIG_HOME"], "/home/u/.config")
 
-    def test_child_env_always_pins_kde_platform_theme(self):
+    def test_child_env_always_pins_kde_platform_theme(self) -> None:
         for theme in (None, "", "kde", "xdgdesktopportal", "XDGDesktopPortal",
                       "qt6ct", "gtk3"):
             with self.subTest(theme=theme):
@@ -195,7 +197,7 @@ class KdeDialogCommandTests(unittest.TestCase):
                 self.assertEqual(child["QT_QPA_PLATFORMTHEME"], "kde")
                 self.assertEqual(child["XDG_CONFIG_HOME"], "/tmp/fishao-config-x")
 
-    def test_normalize_selected_path(self):
+    def test_normalize_selected_path(self) -> None:
         norm = kde_dialog.normalize_selected_path
         self.assertIsNone(norm("", is_save=True, default_suffix="json"))
         self.assertIsNone(norm("  \n ", is_save=False))
@@ -214,7 +216,7 @@ class KdeDialogCommandTests(unittest.TestCase):
 
 
 class KdeThemeRenderTests(unittest.TestCase):
-    def test_palettes_cover_store_themes(self):
+    def test_palettes_cover_store_themes(self) -> None:
         self.assertEqual(set(THEMES), set(kde_dialog.THEME_PALETTES))
         expected_dark = {"deep_ocean": True, "dark_wood": True, "alpine_lake": False}
         for theme in THEMES:
@@ -224,7 +226,7 @@ class KdeThemeRenderTests(unittest.TestCase):
             self.assertEqual(palette["border"], palette["line"], theme)
             self.assertEqual(palette["surfaceHover"], palette["buttonHover"], theme)
 
-    def test_palettes_match_theme_qml_hex_values(self):
+    def test_palettes_match_theme_qml_hex_values(self) -> None:
         qml = (Path(__file__).parent.parent
                / "fishao_market" / "ui" / "qml" / "Theme.qml").read_text(
                    encoding="utf-8")
@@ -245,7 +247,7 @@ class KdeThemeRenderTests(unittest.TestCase):
                 self.assertEqual(palette[name].upper(), hexes[index].upper(),
                                  f"{theme}.{name}")
 
-    def test_render_overrides_all_themes(self):
+    def test_render_overrides_all_themes(self) -> None:
         expected = {
             "Colors:Window": "ground",
             "Colors:View": "inputBg",
@@ -281,13 +283,13 @@ class KdeThemeRenderTests(unittest.TestCase):
                 self.assertEqual(rendered["Colors:Window"]["CustomKey"], "keepme")
                 self.assertEqual(rendered["WM"]["activeBackground"], "3,3,3")
 
-    def test_render_unknown_theme_falls_back_to_default(self):
+    def test_render_unknown_theme_falls_back_to_default(self) -> None:
         self.assertEqual(kde_dialog.render_colors("neon", MINI_TEMPLATE),
                          kde_dialog.render_colors("alpine_lake", MINI_TEMPLATE))
         self.assertEqual(kde_dialog.render_colors("", MINI_TEMPLATE),
                          kde_dialog.render_colors("alpine_lake", MINI_TEMPLATE))
 
-    def test_render_without_template_uses_system_or_builtin(self):
+    def test_render_without_template_uses_system_or_builtin(self) -> None:
         for theme in (*THEMES, "neon"):
             with self.subTest(theme=theme):
                 rendered = parse_colors(kde_dialog.render_colors(theme))
@@ -301,7 +303,7 @@ class KdeThemeRenderTests(unittest.TestCase):
                 self.assertEqual(rendered["General"]["ColorScheme"],
                                  f"fishao-{canonical}")
 
-    def test_write_theme_colors_file(self):
+    def test_write_theme_colors_file(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             cache = Path(folder) / "nested" / "themes"
             path = kde_dialog.write_theme_colors_file("dark_wood", cache)
@@ -316,7 +318,7 @@ class KdeThemeRenderTests(unittest.TestCase):
             unknown = kde_dialog.write_theme_colors_file("neon", cache)
             self.assertEqual(unknown.name, "fishao-alpine_lake.colors")
 
-    def test_write_theme_config_dir_merges_user_kdeglobals(self):
+    def test_write_theme_config_dir_merges_user_kdeglobals(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             source = root / "user-config"
@@ -356,7 +358,7 @@ class KdeThemeRenderTests(unittest.TestCase):
             except OSError:
                 self.skipTest("symlinks unavailable on this platform")
 
-    def test_write_theme_config_dir_without_user_kdeglobals(self):
+    def test_write_theme_config_dir_without_user_kdeglobals(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             path = kde_dialog.write_theme_config_dir(
@@ -371,7 +373,7 @@ class KdeThemeRenderTests(unittest.TestCase):
                             "ColorEffects:Disabled"):
                 self.assertIn(section, merged)
 
-    def test_write_theme_config_dir_unknown_theme_and_idempotent(self):
+    def test_write_theme_config_dir_unknown_theme_and_idempotent(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             source = root / "user-config"
@@ -387,7 +389,7 @@ class KdeThemeRenderTests(unittest.TestCase):
                 [p.name for p in path.iterdir() if p.name != "kdeglobals"], [])
             self.assertFalse(any(p.suffix == ".tmp" for p in path.iterdir()))
 
-    def test_user_config_dir_resolution(self):
+    def test_user_config_dir_resolution(self) -> None:
         self.assertEqual(
             kde_dialog._user_config_dir({"XDG_CONFIG_HOME": "/home/u/.config"}),
             Path("/home/u/.config"))

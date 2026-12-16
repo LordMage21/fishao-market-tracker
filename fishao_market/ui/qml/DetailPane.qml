@@ -1,17 +1,21 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import FishaoMarket 1.0
 
 Rectangle {
     id: detail
     objectName: "detailPage"
-    required property var market
+    required property Market market
+    // Qt boundary: QVariantMap of localized strings (Market.words), cached for teardown.
     property var cachedWords: ({})
+    // Qt boundary: QVariantMap of localized strings (Market.words).
     readonly property var w: market ? market.words : cachedWords
     onMarketChanged: { if (market && market.words) cachedWords = market.words }
     Component.onCompleted: { if (market && market.words) cachedWords = market.words }
+    // Qt boundary: QVariantMap of statistic values from Market.detailStats.
     readonly property var stats: market ? market.detailStats : ({})
-    readonly property var hist: market ? market.history : null
+    readonly property History hist: market ? market.history : null
     readonly property bool loading: market ? market.historyLoading : false
     color: Theme.paper; radius: 12; border.color: Theme.line
     Accessible.name: w.detail_eyebrow

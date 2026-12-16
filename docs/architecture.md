@@ -29,12 +29,16 @@ main.py
 ```
 
 QML nikdy nevolá SQLite ani síť přímo. Vidí pouze vlastnosti a sloty objektu
-`Market`, který je do QML vložený jako kontextová proměnná `market`.
+`Market`, který je do QML vložený jako kontextová proměnná `market`. `Market`,
+`Catalog`, `History` a `ShopHudService` jsou současně registrované jako QML typy
+v modulu `FishaoMarket`, takže je komponenty mohou deklarovat přes
+`required property` místo `property var`.
 
 ## Moduly
 
 | Modul | Odpovědnost |
 |---|---|
+| [types.py](../fishao_market/types.py) | Sdílené datové kontrakty: `TypedDict` pro odhad a výjimky, aliasy pro ceny, metadata, JSON a QML mapy. Neobsahuje runtime data ani Qt. |
 | [store.py](../fishao_market/store.py) | SQLite schéma, transakce, importy, export/restore záloh, výpočet statistik a sloupců tabulky, cache verzovaných wiki assetů. |
 | [sources.py](../fishao_market/sources.py) | Čtení wiki a Trackeru, parsování HTML/JS/CSV, limit velikosti odpovědi, chybové typy. Nikdy nespouští stažené skripty. |
 | [estimate.py](../fishao_market/estimate.py) | Vzorec výchozího i vlastního odhadu, vzácnost v kategorii, validace konfigurace, výjimky a načtení přibalených JSON souborů. |

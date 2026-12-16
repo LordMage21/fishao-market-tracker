@@ -8,13 +8,14 @@ import os
 import re
 import threading
 from collections import OrderedDict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from difflib import SequenceMatcher
-from typing import Protocol
+from typing import Protocol, TypeAlias, cast
 
 from ..store import Fish, normalize
-from .detector import DetectedRow, ShopGeometry
+from ..types import ImageArray
+from .detector import DetectedRow, Rect, ShopGeometry
 
 # ---------------------------------------------------------------------------
 # Lazy optional dependencies (RapidFuzz, OpenCV).
@@ -26,12 +27,67 @@ from .detector import DetectedRow, ShopGeometry
 # wrapped in the same preservation guard used for RapidOCR below.
 # ---------------------------------------------------------------------------
 
-_RAPIDFUZZ_TRIED = False
-_RAPIDFUZZ_FUZZ = None
-_RAPIDFUZZ_PROCESS = None
+
+class _FuzzModule(Protocol):
+    """Subset of ``rapidfuzz.fuzz`` used by the matcher."""
+
+    def ratio(self, s1: str, s2: str) -> float: ...
 
 
-def _load_rapidfuzz():
+class _ProcessModule(Protocol):
+    """Subset of ``rapidfuzz.process`` used by the matcher."""
+
+    def extract(
+        self,
+        query: str,
+        choices: Sequence[str],
+        *,
+        scorer: Callable[[str, str], float],
+        limit: int | None = None,
+    ) -> Sequence[tuple[str, float, int]]: ...
+
+
+class _Cv2Module(Protocol):
+    """Subset of the OpenCV module used for fast crop upscaling."""
+
+    INTER_CUBIC: int
+    COLOR_RGB2BGR: int
+    COLOR_BGRA2RGB: int
+
+    def resize(
+        self,
+        src: ImageArray,
+        dsize: tuple[int, int],
+        interpolation: int = ...,
+    ) -> ImageArray: ...
+
+    def cvtColor(self, src: ImageArray, code: int) -> ImageArray: ...
+
+
+# One raw (quad points, text, score) row returned by RapidOCR.
+_RawOcrItem: TypeAlias = tuple[Sequence[Sequence[float]], str, float]
+
+
+class _RapidRecognizer(Protocol):
+    """Recognition-only RapidOCR entry point (``engine.text_recognizer``)."""
+
+    def __call__(
+        self, images: Sequence[ImageArray]
+    ) -> tuple[list[_RawOcrItem] | None, object]: ...
+
+
+class _RapidEngine(Protocol):
+    """Callable RapidOCR engine returned by ``RapidOCR(...)``."""
+
+    def __call__(self, image: ImageArray) -> tuple[list[_RawOcrItem] | None, object]: ...
+
+
+_RAPIDFUZZ_TRIED: bool = False
+_RAPIDFUZZ_FUZZ: _FuzzModule | None = None
+_RAPIDFUZZ_PROCESS: _ProcessModule | None = None
+
+
+def _load_rapidfuzz() -> tuple[_FuzzModule | None, _ProcessModule | None]:
     """Return ``(fuzz, process)`` from RapidFuzz, or ``(None, None)`` if absent."""
     global _RAPIDFUZZ_TRIED, _RAPIDFUZZ_FUZZ, _RAPIDFUZZ_PROCESS
     if not _RAPIDFUZZ_TRIED:
@@ -39,8 +95,8 @@ def _load_rapidfuzz():
         try:
             from rapidfuzz import fuzz, process
 
-            _RAPIDFUZZ_FUZZ = fuzz
-            _RAPIDFUZZ_PROCESS = process
+            _RAPIDFUZZ_FUZZ = cast(_FuzzModule, fuzz)
+            _RAPIDFUZZ_PROCESS = cast(_ProcessModule, process)
         except Exception:
             _RAPIDFUZZ_FUZZ = None
             _RAPIDFUZZ_PROCESS = None
@@ -48,7 +104,7 @@ def _load_rapidfuzz():
 
 
 @contextlib.contextmanager
-def _preserve_qt_env():
+def _preserve_qt_env() -> Iterator[None]:
     """Restore Qt plugin env vars that an OpenCV import may mutate (Linux)."""
     saved_plugin = os.environ.get("QT_QPA_PLATFORM_PLUGIN_PATH")
     saved_font = os.environ.get("QT_QPA_FONTDIR")
@@ -65,11 +121,11 @@ def _preserve_qt_env():
             os.environ["QT_QPA_FONTDIR"] = saved_font
 
 
-_CV2_TRIED = False
-_CV2 = None
+_CV2_TRIED: bool = False
+_CV2: _Cv2Module | None = None
 
 
-def _import_cv2():
+def _import_cv2() -> _Cv2Module | None:
     """Return the OpenCV module, or ``None`` when unavailable (lazy, cached)."""
     global _CV2_TRIED, _CV2
     if not _CV2_TRIED:
@@ -78,13 +134,13 @@ def _import_cv2():
             with _preserve_qt_env():
                 import cv2
 
-                _CV2 = cv2
+                _CV2 = cast(_Cv2Module, cv2)
         except Exception:
             _CV2 = None
     return _CV2
 
 
-def _rgb_to_bgr(img):
+def _rgb_to_bgr(img: ImageArray | None) -> ImageArray | None:
     """Convert an RGB array to BGR channel order (OpenCV when available)."""
     if img is None:
         return img
@@ -104,6 +160,8 @@ def _rgb_to_bgr(img):
 
 @dataclass(frozen=True)
 class OcrBox:
+    """One OCR text box with its pixel bounds, text and confidence."""
+
     x0: float
     y0: float
     x1: float
@@ -122,6 +180,8 @@ class OcrBox:
 
 @dataclass(frozen=True)
 class RecognizedRow:
+    """A detected shop row matched to a catalog fish and live unit price."""
+
     row: DetectedRow
     fish_id: int
     raw_name: str
@@ -132,12 +192,14 @@ class RecognizedRow:
 
 
 class OcrEngine(Protocol):
-    def read(self, rgb) -> list[OcrBox]:
+    """Minimal OCR contract the HUD service depends on."""
+
+    def read(self, rgb: ImageArray) -> list[OcrBox]:
         """Run OCR on an (H, W, 3) RGB numpy array."""
         ...
 
 
-def _tune_recognizer_session(engine) -> bool:
+def _tune_recognizer_session(engine: object) -> bool:
     """Recreate the recognizer ONNX session with physical-core thread tuning.
 
     ``rapidocr-onnxruntime==1.2.3`` layout (verified in the installed wheel):
@@ -236,11 +298,11 @@ class RapidOcrEngine:
     recognizer-only path falls back to the full engine.
     """
 
-    def __init__(self):
-        self._engine = None
-        self._rec_engine = None
+    def __init__(self) -> None:
+        self._engine: _RapidEngine | None = None
+        self._rec_engine: _RapidEngine | None = None
 
-    def _make_engine(self, **kwargs):
+    def _make_engine(self, **kwargs: object) -> _RapidEngine:
         with _preserve_qt_env():
             from rapidocr_onnxruntime import RapidOCR
 
@@ -248,7 +310,7 @@ class RapidOcrEngine:
         _tune_recognizer_session(engine)
         return engine
 
-    def _ensure_loaded(self):
+    def _ensure_loaded(self) -> _RapidEngine:
         if self._engine is not None:
             return self._engine
         self._engine = self._make_engine()
@@ -257,7 +319,7 @@ class RapidOcrEngine:
         self._rec_engine = None
         return self._engine
 
-    def _ensure_recognizer_engine(self):
+    def _ensure_recognizer_engine(self) -> _RapidEngine:
         """Return an engine exposing a tuned ``text_recognizer`` (lazy)."""
         if self._engine is not None:
             return self._engine
@@ -272,10 +334,10 @@ class RapidOcrEngine:
             return self._ensure_loaded()
         return self._rec_engine
 
-    def read(self, rgb) -> list[OcrBox]:
+    def read(self, rgb: ImageArray) -> list[OcrBox]:
         engine = self._ensure_loaded()
         # Convert RGB -> BGR because RapidOCR / OpenCV models expect BGR channel order.
-        bgr = _rgb_to_bgr(rgb)
+        bgr = cast(ImageArray, _rgb_to_bgr(rgb))
         result, _ = engine(bgr)
         boxes: list[OcrBox] = []
         for item in result or []:
@@ -287,11 +349,11 @@ class RapidOcrEngine:
             boxes.append(OcrBox(min(xs), min(ys), max(xs), max(ys), text, score))
         return boxes
 
-    def read_line(self, rgb) -> str:
+    def read_line(self, rgb: ImageArray) -> str:
         """Recognition-only pass (bypasses DBNet detector for reliable single-digit OCR)."""
         engine = self._ensure_recognizer_engine()
-        bgr = _rgb_to_bgr(rgb)
-        recognizer = getattr(engine, "text_recognizer", None)
+        bgr = cast(ImageArray, _rgb_to_bgr(rgb))
+        recognizer = cast("_RapidRecognizer | None", getattr(engine, "text_recognizer", None))
         if recognizer is not None:
             result, _ = recognizer([bgr])
             if result and result[0]:
@@ -300,14 +362,14 @@ class RapidOcrEngine:
         boxes = self.read(rgb)
         return " ".join(b.text for b in boxes).strip()
 
-    def read_lines(self, images: list) -> list[str]:
+    def read_lines(self, images: list[ImageArray]) -> list[str]:
         """Batched recognition-only pass over multiple cropped text strips."""
         if not images:
             return []
         engine = self._ensure_recognizer_engine()
-        recognizer = getattr(engine, "text_recognizer", None)
+        recognizer = cast("_RapidRecognizer | None", getattr(engine, "text_recognizer", None))
         if recognizer is not None:
-            bgrs = [_rgb_to_bgr(img) for img in images]
+            bgrs = [cast(ImageArray, _rgb_to_bgr(img)) for img in images]
             result, _ = recognizer(bgrs)
             texts = [
                 str(item[0]).strip() if item and item[0] else ""
@@ -319,9 +381,9 @@ class RapidOcrEngine:
         return [self.read_line(img) for img in images]
 
 
-_COUNT_TAIL = re.compile(r"\s*[\(\[]\s*(\d{1,5})\s*[\)\]]\s*$")
-_SHINY_WORD = re.compile(r"(?:\bshiny\b|\bzariv\w*\b|\b★+\b)", re.IGNORECASE)
-_PRICE_DIGITS = re.compile(r"\b(\d{1,7})\b")
+_COUNT_TAIL: re.Pattern[str] = re.compile(r"\s*[\(\[]\s*(\d{1,5})\s*[\)\]]\s*$")
+_SHINY_WORD: re.Pattern[str] = re.compile(r"(?:\bshiny\b|\bzariv\w*\b|\b★+\b)", re.IGNORECASE)
+_PRICE_DIGITS: re.Pattern[str] = re.compile(r"\b(\d{1,7})\b")
 
 
 def parse_name_and_count(text: str) -> tuple[str, int | None, bool]:
@@ -355,10 +417,11 @@ class FishMatcher:
     ``use_rapidfuzz=None`` (default) enables RapidFuzz only when importable.
     """
 
-    def __init__(self, catalog: Iterable[Fish], use_rapidfuzz: bool | None = None):
+    def __init__(self, catalog: Iterable[Fish], use_rapidfuzz: bool | None = None) -> None:
         self._exact: dict[str, int] = {}
         self._exact_compact: dict[str, int] = {}
         self._entries: list[tuple[str, str, int]] = []
+        self.use_rapidfuzz: bool
         seen: set[tuple[str, int]] = set()
         fingerprint_parts: list[tuple[int, str]] = []
         for fish in catalog:
@@ -375,7 +438,7 @@ class FishMatcher:
                     self._entries.append((key, compact, fish.id))
                     fingerprint_parts.append((fish.id, key))
         # Stable catalog fingerprint (guards RowOcrCache against id() reuse).
-        self._fingerprint = hash(tuple(sorted(fingerprint_parts)))
+        self._fingerprint: int = hash(tuple(sorted(fingerprint_parts)))
         # Precomputed candidate lists: zero per-call list construction.
         self._candidates: list[str] = [cand for cand, _compact, _fid in self._entries]
         self._candidates_compact: list[str] = [
@@ -389,7 +452,7 @@ class FishMatcher:
             self.use_rapidfuzz = bool(use_rapidfuzz)
 
     def _best_and_second_rapidfuzz(
-        self, key: str, compact: str, fuzz_mod, process_mod
+        self, key: str, compact: str, fuzz_mod: _FuzzModule, process_mod: _ProcessModule
     ) -> tuple[int | None, float, float]:
         if not self._candidates:
             return None, 0.0, 0.0
@@ -495,7 +558,15 @@ class FishMatcher:
 def _extract_price_from_text(text: str) -> int | None:
     """Parse an integer FB price from OCR text like ``'23'`` or ``'Sell: 23'``."""
     # Common OCR letter-for-digit substitutions in short numeric buttons.
-    fixed = text.translate(str.maketrans({"O": "0", "o": "0", "l": "1", "I": "1", "S": "5", "B": "8"}))
+    substitutions: dict[str, str | int | None] = {
+        "O": "0",
+        "o": "0",
+        "l": "1",
+        "I": "1",
+        "S": "5",
+        "B": "8",
+    }
+    fixed = text.translate(str.maketrans(substitutions))
     matches = _PRICE_DIGITS.findall(fixed)
     if not matches:
         return None
@@ -504,7 +575,9 @@ def _extract_price_from_text(text: str) -> int | None:
     return value if 1 <= value <= 1_000_000_000 else None
 
 
-def _upscale_for_ocr(crop, min_height: int = 44):
+def _upscale_for_ocr(
+    crop: ImageArray | None, min_height: int = 44
+) -> ImageArray | None:
     """Upscale small text crops so RapidOCR reads low-resolution text reliably.
 
     Uses OpenCV ``INTER_CUBIC`` resize when available (measured ~12x faster
@@ -543,22 +616,22 @@ class RowOcrCache:
     price cache is matcher-independent and survives.
     """
 
-    def __init__(self, max_entries: int = 256):
-        self.max_entries = max(1, int(max_entries))
+    def __init__(self, max_entries: int = 256) -> None:
+        self.max_entries: int = max(1, int(max_entries))
         self.name_cache: OrderedDict[bytes, tuple[int, str, int | None, bool]] = (
             OrderedDict()
         )
         self.price_cache: OrderedDict[bytes, int] = OrderedDict()
         self.catalog_key: tuple[int, int] | None = None
-        self.hits = 0
-        self.misses = 0
-        self._lock = threading.Lock()
+        self.hits: int = 0
+        self.misses: int = 0
+        self._lock: threading.Lock = threading.Lock()
 
     @staticmethod
-    def _key_for(matcher) -> tuple[int, int]:
+    def _key_for(matcher: object) -> tuple[int, int]:
         return (id(matcher), getattr(matcher, "_fingerprint", 0))
 
-    def note_matcher(self, matcher) -> None:
+    def note_matcher(self, matcher: object | None) -> None:
         """Invalidate ``name_cache`` when the matcher (catalog) changes."""
         if matcher is None:
             return
@@ -569,10 +642,10 @@ class RowOcrCache:
             self.catalog_key = key
 
     # ``invalidate_if_matcher_changed`` alias with the explicit name.
-    def invalidate_if_matcher_changed(self, matcher) -> None:
+    def invalidate_if_matcher_changed(self, matcher: object | None) -> None:
         self.note_matcher(matcher)
 
-    def get_name(self, digest: bytes):
+    def get_name(self, digest: bytes) -> tuple[int, str, int | None, bool] | None:
         with self._lock:
             value = self.name_cache.get(digest)
             if value is not None:
@@ -591,7 +664,7 @@ class RowOcrCache:
             while len(self.name_cache) > self.max_entries:
                 self.name_cache.popitem(last=False)
 
-    def get_price(self, digest: bytes):
+    def get_price(self, digest: bytes) -> int | None:
         with self._lock:
             value = self.price_cache.get(digest)
             if value is not None:
@@ -623,7 +696,7 @@ class RowOcrCache:
             return len(self.name_cache) + len(self.price_cache)
 
 
-def _crop_digest(crop) -> bytes:
+def _crop_digest(crop: ImageArray | None) -> bytes:
     """Cheap content digest of a raw crop (shape + dtype + bytes)."""
     if crop is None:
         return hashlib.blake2b(digest_size=12).digest()
@@ -635,7 +708,7 @@ def _crop_digest(crop) -> bytes:
     return hashlib.blake2b(header + body, digest_size=12).digest()
 
 
-def _slice_rgb(rgb, y0: int, y1: int, x0: int, x1: int):
+def _slice_rgb(rgb: ImageArray, y0: int, y1: int, x0: int, x1: int) -> ImageArray:
     """Safely slice a region from an RGB array (clamped, no upscale)."""
     img_h, img_w = rgb.shape[:2]
     cy0 = max(0, min(img_h, y0))
@@ -645,12 +718,16 @@ def _slice_rgb(rgb, y0: int, y1: int, x0: int, x1: int):
     return rgb[cy0:cy1, cx0:cx1, :3]
 
 
-def _crop_upscaled(rgb, y0: int, y1: int, x0: int, x1: int, min_height: int = 44):
+def _crop_upscaled(
+    rgb: ImageArray, y0: int, y1: int, x0: int, x1: int, min_height: int = 44
+) -> ImageArray:
     """Safely slice a region from an RGB array and upscale it if shorter than min_height."""
-    return _upscale_for_ocr(_slice_rgb(rgb, y0, y1, x0, x1), min_height=min_height)
+    return cast(
+        ImageArray, _upscale_for_ocr(_slice_rgb(rgb, y0, y1, x0, x1), min_height=min_height)
+    )
 
 
-def _row_name_raw_crop(rgb, lb, row: DetectedRow):
+def _row_name_raw_crop(rgb: ImageArray, lb: Rect, row: DetectedRow) -> ImageArray:
     rr = row.row_rect
     return _slice_rgb(
         rgb,
@@ -661,7 +738,7 @@ def _row_name_raw_crop(rgb, lb, row: DetectedRow):
     )
 
 
-def _row_price_raw_crop(rgb, lb, row: DetectedRow):
+def _row_price_raw_crop(rgb: ImageArray, lb: Rect, row: DetectedRow) -> ImageArray:
     rr = row.row_rect
     if row.price_box is not None:
         pb = row.price_box
@@ -681,7 +758,7 @@ def _row_price_raw_crop(rgb, lb, row: DetectedRow):
     )
 
 
-def _row_icon_raw_crop(rgb, lb, row: DetectedRow):
+def _row_icon_raw_crop(rgb: ImageArray, lb: Rect, row: DetectedRow) -> ImageArray:
     rr = row.row_rect
     return _slice_rgb(
         rgb,
@@ -692,50 +769,58 @@ def _row_icon_raw_crop(rgb, lb, row: DetectedRow):
     )
 
 
-def _extract_rows_cached(rgb, geom, rows, ocr, matcher, cache: RowOcrCache, read_lines):
+def _extract_rows_cached(
+    rgb: ImageArray,
+    geom: ShopGeometry,
+    rows: list[DetectedRow],
+    ocr: OcrEngine,
+    matcher: FishMatcher,
+    cache: RowOcrCache,
+    read_lines: Callable[[list[ImageArray]], list[str]],
+) -> list[RecognizedRow]:
     """Batched OCR with per-row cache: only changed crops reach ONNX."""
     lb = geom.list_box
     cache.note_matcher(matcher)
 
-    raw_names = []
-    raw_prices = []
+    raw_names: list[ImageArray] = []
+    raw_prices: list[ImageArray] = []
     name_digests: list[bytes] = []
     price_digests: list[bytes] = []
     name_hits: list[tuple[int, str, int | None, bool] | None] = []
     price_hits: list[int | None] = []
     for row in rows:
-        raw_name = _row_name_raw_crop(rgb, lb, row)
+        raw_name_crop = _row_name_raw_crop(rgb, lb, row)
         raw_icon = _row_icon_raw_crop(rgb, lb, row)
         raw_price = _row_price_raw_crop(rgb, lb, row)
-        raw_names.append(raw_name)
+        raw_names.append(raw_name_crop)
         raw_prices.append(raw_price)
         nd = hashlib.blake2b(
-            _crop_digest(raw_name) + _crop_digest(raw_icon), digest_size=12
+            _crop_digest(raw_name_crop) + _crop_digest(raw_icon), digest_size=12
         ).digest()
         pd = _crop_digest(raw_price)
         name_digests.append(nd)
         price_digests.append(pd)
-        name_hits.append(cache.get_name(nd) if raw_name.size > 0 else None)
+        name_hits.append(cache.get_name(nd) if raw_name_crop.size > 0 else None)
         price_hits.append(cache.get_price(pd) if raw_price.size > 0 else None)
 
     # Send only uncached, non-empty crops in one batched call (names, then prices).
     pending_names: list[int] = []
     pending_prices: list[int] = []
-    pending_crops = []
-    upscaled_names: dict[int, object] = {}
-    upscaled_prices: dict[int, object] = {}
+    pending_crops: list[ImageArray] = []
+    upscaled_names: dict[int, ImageArray | None] = {}
+    upscaled_prices: dict[int, ImageArray | None] = {}
     for idx, raw in enumerate(raw_names):
         if name_hits[idx] is None and raw.size > 0:
             up = _upscale_for_ocr(raw, min_height=44)
             upscaled_names[idx] = up
             pending_names.append(idx)
-            pending_crops.append(up)
+            pending_crops.append(cast(ImageArray, up))
     for idx, raw in enumerate(raw_prices):
         if price_hits[idx] is None and raw.size > 0:
             up = _upscale_for_ocr(raw, min_height=44)
             upscaled_prices[idx] = up
             pending_prices.append(idx)
-            pending_crops.append(up)
+            pending_crops.append(cast(ImageArray, up))
 
     name_texts: dict[int, str] = {}
     price_texts: dict[int, str] = {}
@@ -750,6 +835,7 @@ def _extract_rows_cached(rgb, geom, rows, ocr, matcher, cache: RowOcrCache, read
 
     recognized: list[RecognizedRow] = []
     for row_index, row in enumerate(rows):
+        fish_id: int | None
         hit = name_hits[row_index]
         if hit is not None:
             fish_id, raw_name, count, shiny = hit
@@ -788,7 +874,9 @@ def _extract_rows_cached(rgb, geom, rows, ocr, matcher, cache: RowOcrCache, read
     return recognized
 
 
-def _ocr_isolated_price(rgb, geom: ShopGeometry, row: DetectedRow, ocr: OcrEngine) -> int | None:
+def _ocr_isolated_price(
+    rgb: ImageArray, geom: ShopGeometry, row: DetectedRow, ocr: OcrEngine
+) -> int | None:
     """Fallback recognition-only OCR on just the brown-on-cream unit price digits."""
     if row.price_box is None:
         return None
@@ -820,7 +908,7 @@ def _ocr_isolated_price(rgb, geom: ShopGeometry, row: DetectedRow, ocr: OcrEngin
 
 
 def extract_rows_with_ocr(
-    rgb,
+    rgb: ImageArray,
     geom: ShopGeometry,
     rows: list[DetectedRow],
     ocr: OcrEngine,
@@ -845,8 +933,8 @@ def extract_rows_with_ocr(
         return _extract_rows_cached(rgb, geom, rows, ocr, matcher, cache, read_lines)
 
     if callable(read_lines):
-        name_crops = []
-        price_crops = []
+        name_crops: list[ImageArray] = []
+        price_crops: list[ImageArray] = []
         for row in rows:
             rr = row.row_rect
             name_crops.append(

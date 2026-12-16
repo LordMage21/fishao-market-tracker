@@ -23,7 +23,8 @@ main.py
 | Oblast | Soubor | Klíčové symboly |
 |---|---|---|
 | Vstupní bod aplikace | [main.py](../main.py) | `main` |
-| Start, cesty, `--check`, logování | [ui/app.py](../fishao_market/ui/app.py) | `main`, `_paths`, `_prefer_portal_file_dialogs`, `_engine`, `_check`, `_StartupLog` |
+| Start, cesty, `--check`, logování | [ui/app.py](../fishao_market/ui/app.py) | `main`, `_paths`, `_prefer_portal_file_dialogs`, `_engine`, `_check`, `_StartupLog`, `register_qml_types` |
+| Sdílené typy a datové kontrakty | [types.py](../fishao_market/types.py) | `EstimateConfig`, `ExceptionRule`, `FishMeta`, `FishFactors`, `FishBaits`, `ImageArray`, `QmlMap`, `HudRowDict` |
 | Stav UI a API pro QML | [ui/controller.py](../fishao_market/ui/controller.py) | `Market`, `_receive`, `_job`, `pickFile`, `fileDialogFallbackRequested`, `restoreChosen`, `fileAction`, `importExceptions`, `resolveExceptionImport` |
 | Nativní KDE souborový dialog | [ui/kde_dialog.py](../fishao_market/ui/kde_dialog.py) | `is_kde_session`, `is_available`, `THEME_PALETTES`, `render_colors`, `write_theme_colors_file`, `write_theme_config_dir`, `build_command`, `build_child_env`, `normalize_selected_path` |
 | Fronty, start a datové úlohy | [ui/jobs.py](../fishao_market/ui/jobs.py) | `prepare`, `refresh`, `run_job`, `tracker`, `sync_catalog`, `load_history` |
@@ -54,6 +55,7 @@ main.py
 | Headless UI testy | [tests/test_ui.py](../tests/test_ui.py) | `UiTests`, `PortalFileDialogPreferenceTests` |
 | Testy KDE dialog adaptéru | [tests/test_kde_dialog.py](../tests/test_kde_dialog.py) | `KdeSessionTests`, `KdeDialogCommandTests`, `KdeThemeRenderTests` (bez PySide6) |
 | Testy HUDu | [tests/test_shop.py](../tests/test_shop.py) | testy detekce, OCR, layoutu a adaptérů |
+| Typová kontrola | [tests/test_typing.py](../tests/test_typing.py), [pyproject.toml](../pyproject.toml) | `TypingTests`, konfigurace `mypy` |
 
 ## Typické změny
 
@@ -67,6 +69,8 @@ main.py
 | Formát zálohy | [store.py](../fishao_market/store.py) | `FORMAT`, `validate_backup`, test exportu i obnovy. |
 | Chování HUDu | [shop/service.py](../fishao_market/shop/service.py) | Platformní adaptéry, [test_shop.py](../tests/test_shop.py), dokumentace omezení. |
 | Texty | [text.py](../fishao_market/text.py), [ui/strings.py](../fishao_market/ui/strings.py) | Česká i anglická varianta. |
+| Nový datový kontrakt nebo alias | [types.py](../fishao_market/types.py) | `TypedDict`/`Protocol`, anotace a `mypy`. |
+| Novou QML property nebo komponentu | [ui/qml/](../fishao_market/ui/qml) | Konkrétní typ, `Qt boundary:` u výjimek, `objectName`, testy. |
 | Dokumentaci rozhodnutí | [decisions.md](decisions.md) | Aktualizuj i README, pokud je změna viditelná uživateli. |
 
 ## Užitečné invarianty
