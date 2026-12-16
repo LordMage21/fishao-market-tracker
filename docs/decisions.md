@@ -380,3 +380,44 @@ výchozí skrytí i použití vlastního odhadu v ziskovosti.
 `showDefaultEstimate`, `setStatsStart`, `setShowDefaultEstimate`),
 [ui/qml/StatsStartField.qml](../fishao_market/ui/qml/StatsStartField.qml),
 [ui/qml/EstimateFormulaDialog.qml](../fishao_market/ui/qml/EstimateFormulaDialog.qml).
+
+## 16. Dvouvrstvé souborové dialogy na KDE/Plasmě
+
+**Kontext:** Přibalený PySide6-Essentials neumí načíst systémový KDE platform
+plugin, takže výchozí Qt `FileDialog` na KDE/Plasmě vypadá cize a nerespektuje
+barevné téma aplikace. Zároveň musí výběr souborů zůstat neblokující a plně
+multiplatformní (Windows, Linux X11/Wayland, macOS) bez nových runtime
+závislostí.
+
+**Rozhodnutí:** Souborové dialogy mají dvě úrovně:
+
+1. **Primární (KDE/Plasma):** Když běží KDE/Plasma session a je dostupný
+   `kdialog`, `Market.pickFile` ho spustí asynchronně v `QProcess`. Dítě dostane
+   `XDG_CONFIG_HOME` na per-theme config složku, jejíž `kdeglobals` vychází
+   z uživatelova vlastního souboru (zachovává fonty, styl widgetů i historii
+   dialogu) s `[Colors:*]` a `[General] ColorScheme` přepsanými z aktivního
+   tématu aplikace. Sourozenecké konfigurační položky jsou best-effort
+   symlinkované a `XDG_DATA_HOME` zůstává beze změny, takže fungují i záložky
+   (`user-places.xbel`). Proměnná `KDE_COLOR_SCHEME_PATH` se vědomě nepoužívá,
+   protože v Plasma 6 neřídí paletu `kdialogu`.
+2. **Fallback (ostatní platformy a selhání startu):** Pokud `kdialog` není
+   dostupný nebo selže při startu či havaruje, controller emituje
+   `fileDialogFallbackRequested` a QML otevře standardní `FileDialog`. Na KDE
+   je díky `_prefer_portal_file_dialogs` preferován `xdg-desktop-portal-kde`
+   (explicitní `QT_QPA_PLATFORMTHEME` jiné než `kde` a headless platformy se
+   nemění). Zrušení dialogu uživatelem fallback nespouští.
+
+**Důsledky:** Adaptér [ui/kde_dialog.py](../fishao_market/ui/kde_dialog.py) je
+čistě stdlib bez Qt a bez Linux-only importů — na Windows a macOS pouze hlásí
+nedostupnost a aplikace běží přes Qt `FileDialog`. Sestavení příkazu pro
+`kdialog` používá POSIX cesty (`posixpath.join`) a unit testy v
+[tests/test_kde_dialog.py](../tests/test_kde_dialog.py) i
+[tests/test_ui.py](../tests/test_ui.py) musí procházet na Linuxu i Windows.
+
+**Kód:** [ui/kde_dialog.py](../fishao_market/ui/kde_dialog.py),
+[ui/controller.py](../fishao_market/ui/controller.py) (`pickFile`,
+`fileDialogFallbackRequested`, `restoreChosen`),
+[ui/app.py](../fishao_market/ui/app.py) (`_prefer_portal_file_dialogs`),
+[ui/qml/main.qml](../fishao_market/ui/qml/main.qml),
+[tests/test_kde_dialog.py](../tests/test_kde_dialog.py),
+[tests/test_ui.py](../tests/test_ui.py).

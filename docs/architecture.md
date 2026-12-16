@@ -44,14 +44,51 @@ v modulu `FishaoMarket`, takže je komponenty mohou deklarovat přes
 | [estimate.py](../fishao_market/estimate.py) | Vzorec výchozího i vlastního odhadu, vzácnost v kategorii, validace konfigurace, výjimky a načtení přibalených JSON souborů. |
 | [timeline.py](../fishao_market/timeline.py) | Vzorkování historie pro vykreslení grafu (`sample_runs`, `nearest`). `Viewport` je testovaná pomocná utilita; aktuální UI zoom nenabízí. |
 | [text.py](../fishao_market/text.py) | Společné texty a formátování použitelné i mimo Qt. |
-| [ui/app.py](../fishao_market/ui/app.py) | Vytvoření `QGuiApplication`, načtení QML, volba databázových cest, `--check`, volitelný log. |
-| [ui/controller.py](../fishao_market/ui/controller.py) | `QObject` `Market`: vlastnosti pro QML, fronty úloh, přepínání jazyka a variant, cooldowny. |
+| [ui/app.py](../fishao_market/ui/app.py) | Vytvoření `QGuiApplication`, načtení QML, volba databázových cest, `--check`, volitelný log a preference portálového souborového dialogu jako fallbacku. |
+| [ui/kde_dialog.py](../fishao_market/ui/kde_dialog.py) | Čistě stdlib adaptér pro nativní KDE/Dolphin picker (`kdialog`): dostupnost, sestavení příkazu a prostředí, per-theme `XDG_CONFIG_HOME` se sloučeným `kdeglobals` v barvách app tématu (zrcadlí `Theme.qml`). Bez Qt a bez Linux-only importů, takže funguje i na Windows/macOS. |
+| [ui/controller.py](../fishao_market/ui/controller.py) | `QObject` `Market`: vlastnosti pro QML, fronty úloh, přepínání jazyka a variant, cooldowny a výběr souboru (`pickFile` přes `kdialog` v `QProcess`, s Qt fallbackem přes signál). |
 | [ui/jobs.py](../fishao_market/ui/jobs.py) | Jednotlivé úlohy: start, wiki, Tracker, synchronizace, ruční cena, export/restore, CSV, jazyk, vlastní odhad, výjimky. |
 | [ui/catalog.py](../fishao_market/ui/catalog.py) | `QAbstractListModel` s rolemi, filtrováním, řazením a stabilními ID. |
 | [ui/history.py](../fishao_market/ui/history.py) | Data pro detail a graf: plná historie, formát data, hover, pásy odhadů. |
 | [ui/strings.py](../fishao_market/ui/strings.py) | České a anglické texty UI a formátování cen/procent. |
 | [shop/](../fishao_market/shop) | Pasivní detekce herního obchodu, offline OCR, výpočet hodnot, geometrie a renderer HUDu + platformní adaptéry. Snímání se spouští jen po stisku globální zkratky. |
 | [scripts/](../scripts) | Ruční údržba přibalených dat (`capture_seed`, `capture_meta`). |
+
+## Souborové dialogy (KDE/Dolphin)
+
+Výběr souboru má dvě úrovně a nikdy neblokuje GUI vlákno:
+
+1. **Nativní KDE picker (primární).** Na KDE/Plasma session s nainstalovaným
+   `kdialog` spustí `Market.pickFile` dětský `QProcess` s
+   `--getopenfilename`/`--getsavefilename`. Dítě dostane `XDG_CONFIG_HOME`
+   na per-theme config dir (`kde_dialog.write_theme_config_dir`), jehož
+   `kdeglobals` je uživatelův vlastní soubor se všemi `[Colors:*]` a
+   `[General] ColorScheme` přepsanými z aktuálního app tématu
+   (`kde_dialog.render_colors` zrcadlí `Theme.qml`); ostatní uživatelský
+   config (fonty, widget styl, `breezerc`, `[KFileDialog Settings]`) je
+   zachován a sourozenecké soubory jsou symlinkovány na skutečné soubory,
+   zatímco `XDG_DATA_HOME` zůstává, takže záložky (`user-places.xbel`)
+   fungují dál. `QT_QPA_PLATFORMTHEME` se v dítěti pevně nastaví na `kde`,
+   aby `kdialog` použil nativní KDE platform theme místo návratu přes portál.
+   `KDE_COLOR_SCHEME_PATH` paletu neovlivňuje: v Plasma 6 je to jen název
+   `QCoreApplication` property pro X11 integraci, ne env proměnná pro barvy
+   (ověřeno disassembly `KDEPlasmaPlatformTheme6.so` i živě na `kdialog`),
+   paleta se staví z `kdeglobals`.
+   Zrušení uživatelem (`kdialog` exit 1, prázdný výstup) je tiché; teprve
+   chyba startu nebo havárie spouští fallback.
+2. **Qt `FileDialog` (fallback).** Když `kdialog` není dostupný nebo selže,
+   controller jen emituje `fileDialogFallbackRequested` a QML otevře
+   standardní `FileDialog`. Díky `_prefer_portal_file_dialogs` v
+   [ui/app.py](../fishao_market/ui/app.py) je to na KDE
+   `xdg-desktop-portal-kde` (opět Dolphin styl); explicitní
+   `QT_QPA_PLATFORMTHEME` jiného než `kde` se respektuje a headless QPA
+   platformy se nemění.
+
+Výsledek z `kdialog` se předává stejným cestám jako z `FileDialogu`
+(`fileAction`/`importExceptions` dostávají `QUrl`); obnova zálohy jde přes
+signál `restoreChosen` nejprve do potvrzovacího dialogu. Na Windows a
+macOS `kde_dialog.is_available()` vrací `False`, takže běží jen Qt fallback
+a žádný sdílený kód nepoužívá linuxové cesty ani příkazy.
 
 ## Start aplikace
 
