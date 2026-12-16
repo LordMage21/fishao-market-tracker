@@ -55,7 +55,8 @@ EXCEPTION_FIELDS: tuple[ExceptionField, ...] = (
     ExceptionField("factor", None, "×", "factor", "factor"),
     ExceptionField("level", "exception_level", "", "number", "label"),
     ExceptionField("baits", None, "", "baits", "baits"),
-    ExceptionField("range", "exception_range", "×", "number", "label"),
+    ExceptionField("range_low", "exception_range_low", "×", "number", "label"),
+    ExceptionField("range_high", "exception_range", "×", "number", "label"),
     ExceptionField("shiny", "exception_shiny", "×", "number", "label"),
 )
 
@@ -399,7 +400,8 @@ class Market(QObject):
             "factor": builtin.get("factor", self._factors.get(fish_id, 1.0)),
             "level": builtin.get("level", fish_level),
             "baits": builtin.get("baits", self._baits.get(fish_id, ())),
-            "range": builtin.get("range", config["range"]),
+            "range_low": builtin.get("range_low", config["range_low"]),
+            "range_high": builtin.get("range_high", config["range_high"]),
             "shiny": builtin.get("shiny", config["shiny_factor"]),
         }
 
@@ -414,7 +416,7 @@ class Market(QObject):
         if clean.get("rating") == resets["rating"]:
             clean.pop("rating", None)
             resets = self._exception_resets(fish_id, cast(ExceptionRule, clean))
-        for key in ("base", "factor", "level", "baits", "range", "shiny"):
+        for key in ("base", "factor", "level", "baits", "range_low", "range_high", "shiny"):
             if key in clean and clean[key] == resets[key]:
                 clean.pop(key)
         return cast(ExceptionRule, clean)
@@ -447,7 +449,8 @@ class Market(QObject):
             "factor": fish_factor,
             "level": fish_level,
             "baits": fish_baits,
-            "range": config["range"],
+            "range_low": config["range_low"],
+            "range_high": config["range_high"],
             "shiny": config["shiny_factor"],
         }
         resets = self._exception_resets(fish_id, user)
@@ -475,7 +478,7 @@ class Market(QObject):
         """Normalize a QML exception draft into a validated rule."""
         # QML sends numbers or numeric strings; the casts document that contract.
         data: dict[str, object] = {}
-        for key in ("rating", "base", "range", "shiny"):
+        for key in ("rating", "base", "range_low", "range_high", "shiny"):
             if key in draft and draft[key] is not None:
                 data[key] = draft[key]
         if "level" in draft and draft["level"] is not None:
@@ -508,16 +511,17 @@ class Market(QObject):
             return {}
         try:
             user_draft = self._draft_exception(draft)
+            before = effective_exception(fish_id, self._exceptions)
+            after = effective_exception(fish_id, {fish_id: user_draft})
+            plain = self._estimate_for(fish_id, 0, self._custom, None)
+            old = self._estimate_for(fish_id, 0, self._custom, before)
+            new = self._estimate_for(fish_id, 0, self._custom, after)
+            shiny_plain = self._estimate_for(fish_id, 1, self._custom, None)
+            shiny_old = self._estimate_for(fish_id, 1, self._custom, before)
+            shiny_new = self._estimate_for(fish_id, 1, self._custom, after)
         except ValueError:
+            # An invalid draft (e.g. a lower bound above the upper one) has no preview.
             return {}
-        before = effective_exception(fish_id, self._exceptions)
-        after = effective_exception(fish_id, {fish_id: user_draft})
-        plain = self._estimate_for(fish_id, 0, self._custom, None)
-        old = self._estimate_for(fish_id, 0, self._custom, before)
-        new = self._estimate_for(fish_id, 0, self._custom, after)
-        shiny_plain = self._estimate_for(fish_id, 1, self._custom, None)
-        shiny_old = self._estimate_for(fish_id, 1, self._custom, before)
-        shiny_new = self._estimate_for(fish_id, 1, self._custom, after)
         return {
             "default": price(plain, self._lang),
             "before": price(old, self._lang),
@@ -536,6 +540,12 @@ class Market(QObject):
             return False
         try:
             data = self._prune_inherited(int(fish_id), self._draft_exception(draft))
+            # Validate the merged rule, not just the draft: one bound may be
+            # inherited from the catalog and end up below the other.
+            self._estimate_for(
+                int(fish_id), 0, self._custom,
+                effective_exception(int(fish_id), {int(fish_id): data}),
+            )
         except ValueError as exc:
             self._fail("exception_invalid", exc)
             return False
@@ -684,10 +694,10 @@ class Market(QObject):
         if self._job("tracker", bool(history), bool(estimates)):
             self._start_cooldown("tracker")
 
-    @Slot(float, float, float, float, float, float, float, float, float, "QVariantMap", result=bool)
+    @Slot(float, float, float, float, float, float, float, float, float, float, "QVariantMap", result=bool)
     def saveCustomEstimate(
         self, global_factor: float, base1: float, base2: float, base3: float, base4: float,
-        base5: float, level_step: float, range_factor: float, shiny_factor: float,
+        base5: float, level_step: float, range_low: float, range_high: float, shiny_factor: float,
         bait_factors: BaitFactors,
     ) -> bool:
         """Validate and store the custom estimate configuration."""
@@ -697,7 +707,8 @@ class Market(QObject):
             "global": global_factor,
             "base": [base1, base2, base3, base4, base5],
             "level_step": level_step,
-            "range": range_factor,
+            "range_low": range_low,
+            "range_high": range_high,
             "shiny_factor": shiny_factor,
             "bait_factors": bait_factors,
         }
@@ -714,10 +725,10 @@ class Market(QObject):
         self._job("custom_estimate", config)
         return True
 
-    @Slot(float, float, float, float, float, float, float, float, float, result=bool)
+    @Slot(float, float, float, float, float, float, float, float, float, float, result=bool)
     def saveCustomFormula(
         self, global_factor: float, base1: float, base2: float, base3: float, base4: float,
-        base5: float, level_step: float, range_factor: float, shiny_factor: float,
+        base5: float, level_step: float, range_low: float, range_high: float, shiny_factor: float,
     ) -> bool:
         """Save only the formula constants and keep the bait multipliers."""
         config = normalize_config(self._custom)
@@ -725,7 +736,8 @@ class Market(QObject):
             "global": global_factor,
             "base": [base1, base2, base3, base4, base5],
             "level_step": level_step,
-            "range": range_factor,
+            "range_low": range_low,
+            "range_high": range_high,
             "shiny_factor": shiny_factor,
         })
         return self._save_custom_config(config)

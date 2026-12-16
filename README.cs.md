@@ -98,8 +98,8 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
 
   ```text
   raw  = 0,9 × základ[vzácnost] × (1 + nejnižší_level_lokace / 40)
-  low  = round_half_up(raw)
-  high = round_half_up(2,5 × raw)
+  low  = round_half_up(0,6 × raw)
+  high = round_half_up(1,5 × raw)
   nízká = round_half_up(low / factor)
   vysoká = round_half_up(high / factor)
   pokud má ryba nějaké návnady:
@@ -109,8 +109,10 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   shiny = round_half_up(shiny_factor × nízká/vysoká)
   ```
 
-  Základy jsou `3, 9, 24, 72, 240` pro 1★–5★. Vzácnost a nejnižší level
-  lokace jsou přibalené z wiki, takže výpočet funguje offline. `factor` je
+  Základy jsou `5, 15, 40, 120, 400` pro 1★–5★. Cena ryby se vždy losuje
+  v rozmezí `0,6`–`1,5` násobku základu; od 14. 12. 2026 hra používá užší
+  `0,8`–`1,3`, ale aplikace zůstává u širšího výchozího rozmezí. Vzácnost
+  a nejnižší level lokace jsou přibalené z wiki, takže výpočet funguje offline. `factor` je
   vzácnost v rámci hvězdičkové kategorie z wiki: `1` pro běžnou rybu, `0,01`
   pro stokrát vzácnější. Pro 47 takových ryb se obě hranice vynásobí
   `1 / factor`. Pro tři ryby s **návnadou Monstrum** (`#1000`–`#1002`) se od
@@ -118,7 +120,8 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   Tracker sám nezahrnuje. Pro ostatní ryby výchozí vzorec reprodukuje odhady
   Trackeru. Tlačítko **Výpočet cen** otevře menu se dvěma volbami:
   **Vlastní odhad** mění globální koeficient (výchozí `0,9`), základy, krok
-  levelu, násobek horní hranice a násobek zářivé ceny (výchozí `3`);
+  levelu, násobek spodní a horní hranice (výchozí `0,6` a `1,5`) a násobek
+  zářivé ceny (výchozí `3`);
   **Násobky návnad** mění násobek každé návnady (výchozí `1`, u Monstra `2`).
   Hodnoty pod `1` cenu snižují; u ryby s více návnadami se použije nejnižší
   násobek, včetně neupravených návnad s hodnotou `1`. Každý poddialog má vlastní
@@ -127,7 +130,7 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   **Vlastní odhad**.
 - **Spravovat výjimky…** na hlavní stránce vedle **Výpočet cen** umožní pro
   jednu rybu změnit jen vybrané složky výpočtu: hvězdičky a základ, vzácnost
-  v kategorii, nejnižší level, návnady, horní násobek a násobek zářivé ceny.
+  v kategorii, nejnižší level, návnady, spodní a horní násobek a násobek zářivé ceny.
   U každé položky lze ponechat zděděnou hodnotu, nebo zadat pevnou hodnotu.
   Hodnota, která se rovná zděděné, se nepovažuje za změnu a neukládá se.
   Návnady se nevyplňují ručně: políčko zobrazuje jejich názvy a kliknutím

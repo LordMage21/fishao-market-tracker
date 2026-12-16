@@ -31,7 +31,8 @@ Dialog {
         base4Field.text = format(base[3])
         base5Field.text = format(base[4])
         stepField.text = format(source["level_step"])
-        rangeField.text = format(source["range"])
+        rangeLowField.text = format(source["range_low"])
+        rangeHighField.text = format(source["range_high"])
         shinyField.text = format(source["shiny_factor"])
         errorLabel.visible = false
     }
@@ -42,12 +43,14 @@ Dialog {
             base: [parse(base1Field), parse(base2Field), parse(base3Field),
                    parse(base4Field), parse(base5Field)],
             level_step: parse(stepField),
-            range: parse(rangeField),
+            range_low: parse(rangeLowField),
+            range_high: parse(rangeHighField),
             shiny_factor: parse(shinyField),
         }
         if (!isFinite(result.global) || result.global <= 0
                 || !isFinite(result.level_step) || result.level_step <= 0
-                || !isFinite(result.range) || result.range < 1
+                || !isFinite(result.range_low) || result.range_low <= 0
+                || !isFinite(result.range_high) || result.range_high < result.range_low
                 || !isFinite(result.shiny_factor) || result.shiny_factor < 1
                 || result.base.some(value => !isFinite(value) || value <= 0)) {
             errorLabel.visible = true
@@ -142,11 +145,32 @@ Dialog {
                 Layout.fillWidth: true
                 validator: DoubleValidator { bottom: 0.0001; top: 1000000000 }
             }
-            Label { text: root.words.custom_range }
-            TextField {
-                id: rangeField
+            RowLayout {
+                Layout.columnSpan: 2
                 Layout.fillWidth: true
-                validator: DoubleValidator { bottom: 1; top: 1000 }
+                spacing: 8
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Label { text: root.words.custom_range_low }
+                    TextField {
+                        id: rangeLowField
+                        objectName: "customRangeLow"
+                        Layout.fillWidth: true
+                        validator: DoubleValidator { bottom: 0.0001; top: 1000 }
+                    }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Label { text: root.words.custom_range }
+                    TextField {
+                        id: rangeHighField
+                        objectName: "customRangeHigh"
+                        Layout.fillWidth: true
+                        validator: DoubleValidator { bottom: 0.0001; top: 1000 }
+                    }
+                }
             }
             Label { text: root.words.custom_shiny_factor }
             TextField {
