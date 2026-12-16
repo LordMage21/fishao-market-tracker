@@ -107,7 +107,7 @@ používá uživatelskou konfiguraci. Oba používají vzácnost, nejnižší le
 lokace, faktor vzácnosti v kategorii a návnady. Zářivá cena se při čtení
 odvozuje jako `round(3 × běžná cena)`, pokud pro daný den není přesný záznam;
 odhady používají `shiny_factor` (výchozí 3). Přesná data mají přednost a
-odvozené hodnoty se do databáze neukládají. Monster Bait má vlastní násobek.
+odvozené hodnoty se do databáze neukládají. Návnada Monstrum má vlastní násobek.
 Přepočet historie na model vzácnosti je jednorázový a řídí se příznakem
 `rarity_prices_v1`.
 

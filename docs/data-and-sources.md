@@ -270,7 +270,7 @@ base         = [3, 9, 24, 72, 240]   # 1★–5★
 level_step   = 40
 range        = 2.5
 shiny_factor = 3                     # násobek zářivé ceny
-monster_factor = 2                   # násobek pro ryby s Monster Baitem
+monster_factor = 2                   # násobek pro ryby s návnadou Monstrum
 ```
 
 Výpočet:
@@ -290,13 +290,13 @@ shiny = round_half_up(shiny_factor × low/high)
 Metadata vzácnosti a nejnižšího levelu jsou v `fish_meta.json`; faktory
 vzácných ryb v `fish_factors.json`, návnady v `fish_baits.json` a systémová
 pravidla výpočtu v `fish_exceptions.json`. Výchozí
-hodnoty reprodukují odhady Trackeru u všech ryb kromě tří s Monster Baitem,
+hodnoty reprodukují odhady Trackeru u všech ryb kromě tří s návnadou Monstrum,
 kde Tracker změnu z 1. 12. 2026 nezahrnuje. Uživatel může konfiguraci změnit;
 ukládá se do databáze i do zálohy a kdykoli ji může obnovit.
 
 Při zobrazení se **Výchozí odhad** počítá vždy z výchozí konfigurace, zatímco
 **Vlastní odhad** používá uloženou uživatelskou konfiguraci. Uložené odhady
-Trackeru zůstávají surové; Monster Bait se aplikuje až při výpočtu zobrazeného
+Trackeru zůstávají surové; návnada Monstrum se aplikuje až při výpočtu zobrazeného
 výchozího odhadu. Změna `monster_factor` se tak projeví bez přepisu databáze.
 
 Kód: [estimate.py](../fishao_market/estimate.py) (`DEFAULT_CONFIG`,

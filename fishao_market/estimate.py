@@ -92,7 +92,7 @@ def normalize_config(value: object) -> EstimateConfig:
         ),
         "monster_factor": _number(
             raw.get("monster_factor", DEFAULT_CONFIG["monster_factor"]),
-            "The Monster Bait multiplier",
+            "The Monster multiplier",
         ),
     }
     if config["range"] < 1:
@@ -100,7 +100,7 @@ def normalize_config(value: object) -> EstimateConfig:
     if config["shiny_factor"] < 1:
         raise EstimateError("The shiny price multiplier must be at least 1.")
     if config["monster_factor"] < 1:
-        raise EstimateError("The Monster Bait multiplier must be at least 1.")
+        raise EstimateError("The Monster multiplier must be at least 1.")
     return config
 
 
