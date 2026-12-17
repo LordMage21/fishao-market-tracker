@@ -6,6 +6,7 @@ import csv
 import gzip
 import io
 import json
+import os
 import re
 import zlib
 from collections.abc import Callable, Collection
@@ -13,7 +14,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from typing import TypeAlias, cast
+from typing import Literal, TypeAlias, cast
 from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin, urlsplit
 from urllib.request import Request, urlopen
@@ -30,7 +31,11 @@ TRACKER_DAILY: str = (
     "(default)/documents/fishao_market_daily"
 )
 TRACKER_HISTORY_START: date = date(2026, 11, 10)  # Tracker's published market reset.
+DEFAULT_SYNC_URL: str = "https://fishao.kvalitak.me"
+SYNC_URL_ENV: str = "FISHAO_SYNC_URL"
+SYNC_FORMAT: int = 1
 MAX_RESPONSE: int = 4 * 1024 * 1024
+MAX_SYNC_RESPONSE: int = 16 * 1024 * 1024
 NUMBER: str = r"\d+(?:e[0-9]{1,2})?"
 # Public wiki pages sit behind Cloudflare and reject application-specific UAs.
 BROWSER_HEADERS: dict[str, str] = {
@@ -115,6 +120,34 @@ class CatalogAssetCache:
     load: Callable[[str], str | None]
     save: Callable[[str, str], None]
     prune: Callable[[Collection[str]], None]
+
+
+@dataclass(frozen=True)
+class ServerCatalogRow:
+    """One fish catalog record delivered by the central sync server."""
+
+    id: int
+    name_cs: str
+    name_en: str
+    rating: int
+    level: int
+    factor: float
+    baits: tuple[str, ...]
+    added_day: str | None
+
+
+@dataclass(frozen=True)
+class ServerSyncPayload:
+    """One validated full or incremental snapshot from the central sync server."""
+
+    revision: int
+    mode: Literal["full", "delta"]
+    generated_at: str
+    estimates_at: str
+    catalog: tuple[ServerCatalogRow, ...]
+    estimates: tuple[tuple[int, int, int], ...]
+    wiki_days: tuple[tuple[str, str], ...]
+    observations: tuple[tuple[int, str, int, int, str, str], ...]
 
 
 def utc_stamp(now: datetime) -> str:
@@ -418,6 +451,7 @@ DATA_ASSET_PATTERNS: tuple[str, ...] = (
     # changed between wiki deployments, but the surrounding import shape did not.
     r'\ba as \w+,o as \w+\}from"(\.\./chunks/[\w-]+\.js)"',
     r'\bo as \w+,s as \w+\}from"(\.\./chunks/[\w-]+\.js)"',
+    r'\{o as \w+\}from"(\.\./chunks/[\w-]+\.js)"',
 )
 
 
@@ -550,3 +584,169 @@ def fetch_catalog_details(cache: CatalogAssetCache | None = None) -> CatalogDeta
 def fetch_catalog() -> FishNames:
     """Capture Czech/English names from the wiki's public catalog assets."""
     return fetch_catalog_details()[0]
+
+
+def resolve_sync_url(explicit: str | None = None) -> str:
+    """Resolve the sync server base URL, or return ``""`` when explicitly disabled."""
+    raw = os.environ.get(SYNC_URL_ENV, DEFAULT_SYNC_URL) if explicit is None else explicit
+    cleaned = raw.strip().rstrip("/")
+    if not cleaned or cleaned.lower() in ("off", "0", "false", "none"):
+        return ""
+    parsed = urlsplit(cleaned)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return ""
+    return cleaned
+
+
+def _sync_int(value: object, low: int = 1, high: int = 1_000_000_000) -> int:
+    if type(value) is not int or not low <= value <= high:
+        raise SourceError("Invalid integer in sync payload.")
+    return value
+
+
+def _sync_str(value: object, *, allow_empty: bool = False, max_len: int = 250) -> str:
+    if not isinstance(value, str) or len(value) > max_len or (not allow_empty and not value.strip()):
+        raise SourceError("Invalid string in sync payload.")
+    return value
+
+
+def parse_server_sync(body: str) -> ServerSyncPayload:
+    """Validate and decode one full or incremental sync payload from the server."""
+    try:
+        doc = json.loads(body)
+    except ValueError as exc:
+        raise SourceError("Sync server returned invalid JSON.") from exc
+    if not isinstance(doc, dict):
+        raise SourceError("Sync payload must be a JSON object.")
+    if doc.get("format") != SYNC_FORMAT:
+        raise SourceError("Unsupported sync payload format.")
+    mode_raw = doc.get("mode")
+    if mode_raw not in ("full", "delta"):
+        raise SourceError("Invalid sync payload mode.")
+    mode = cast(Literal["full", "delta"], mode_raw)
+    revision = _sync_int(doc.get("revision"), low=0)
+    generated_at = _sync_str(doc.get("generated_at"), allow_empty=True, max_len=64)
+    estimates_at = _sync_str(doc.get("estimates_at"), allow_empty=True, max_len=64)
+
+    raw_catalog = doc.get("catalog")
+    raw_estimates = doc.get("estimates")
+    raw_wiki_days = doc.get("wiki_days")
+    raw_observations = doc.get("observations")
+    if not all(isinstance(part, list) for part in (raw_catalog, raw_estimates, raw_wiki_days, raw_observations)):
+        raise SourceError("Sync payload is missing required tables.")
+
+    catalog: list[ServerCatalogRow] = []
+    for row in cast(list[object], raw_catalog):
+        if not isinstance(row, list) or len(row) != 8:
+            raise SourceError("Invalid catalog row in sync payload.")
+        fish_id = _sync_int(row[0])
+        name_cs = _sync_str(row[1])
+        name_en = _sync_str(row[2])
+        rating = _sync_int(row[3], low=1, high=5)
+        level = _sync_int(row[4], low=0, high=10_000)
+        factor_raw = row[5]
+        if isinstance(factor_raw, bool) or not isinstance(factor_raw, (int, float)):
+            raise SourceError("Invalid rarity factor in sync payload.")
+        factor = float(factor_raw)
+        if not 0 < factor <= 1:
+            raise SourceError("Invalid rarity factor in sync payload.")
+        baits_raw = row[6]
+        if not isinstance(baits_raw, list):
+            raise SourceError("Invalid baits in sync payload.")
+        baits = tuple(_sync_str(item, max_len=40) for item in baits_raw)
+        added_raw = row[7]
+        added_day: str | None = None
+        if added_raw is not None:
+            added_day = _sync_str(added_raw, max_len=16)
+        catalog.append(ServerCatalogRow(fish_id, name_cs, name_en, rating, level, factor, baits, added_day))
+
+    estimates: list[tuple[int, int, int]] = []
+    for row in cast(list[object], raw_estimates):
+        if not isinstance(row, list) or len(row) != 3:
+            raise SourceError("Invalid estimate row in sync payload.")
+        fish_id = _sync_int(row[0])
+        low = _sync_int(row[1])
+        high = _sync_int(row[2], low=low)
+        estimates.append((fish_id, low, high))
+
+    wiki_days: list[tuple[str, str]] = []
+    for row in cast(list[object], raw_wiki_days):
+        if not isinstance(row, list) or len(row) != 2:
+            raise SourceError("Invalid wiki_days row in sync payload.")
+        wiki_days.append((_sync_str(row[0], max_len=16), _sync_str(row[1], max_len=64)))
+
+    observations: list[tuple[int, str, int, int, str, str]] = []
+    for row in cast(list[object], raw_observations):
+        if not isinstance(row, list) or len(row) != 6:
+            raise SourceError("Invalid observation row in sync payload.")
+        fish_id = _sync_int(row[0])
+        day = _sync_str(row[1], max_len=16)
+        shiny = _sync_int(row[2], low=0, high=1)
+        price = _sync_int(row[3])
+        source = _sync_str(row[4], max_len=16)
+        if source not in ("wiki", "tracker"):
+            raise SourceError("Unsupported observation source in sync payload.")
+        stamp = _sync_str(row[5], max_len=64)
+        observations.append((fish_id, day, shiny, price, source, stamp))
+
+    return ServerSyncPayload(
+        revision=revision,
+        mode=mode,
+        generated_at=generated_at,
+        estimates_at=estimates_at,
+        catalog=tuple(catalog),
+        estimates=tuple(estimates),
+        wiki_days=tuple(wiki_days),
+        observations=tuple(observations),
+    )
+
+
+def fetch_server_sync(
+    base_url: str,
+    since_revision: int = 0,
+    *,
+    timeout: float = 5.0,
+) -> ServerSyncPayload | None:
+    """Fetch full or incremental updates from the FISHAO sync server.
+
+    Returns ``None`` when the server responds ``304 Not Modified`` (local data
+    is already at the server's latest revision).
+    """
+    cleaned = resolve_sync_url(base_url)
+    if not cleaned:
+        raise SourceError("Invalid sync server address.")
+    url = f"{cleaned}/api/v1/sync"
+    headers: dict[str, str] = {
+        "User-Agent": "FishaoMarket/1.0",
+        "Accept": "application/json",
+        "Accept-Encoding": "gzip",
+    }
+    if since_revision > 0:
+        url = f"{url}?since={int(since_revision)}"
+        headers["If-None-Match"] = f'"rev-{int(since_revision)}"'
+
+    request = Request(url, headers=headers)
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            raw = response.read(MAX_SYNC_RESPONSE + 1)
+            if len(raw) > MAX_SYNC_RESPONSE:
+                raise SourceError("Sync response exceeds the size limit.")
+            encoding = response.headers.get("Content-Encoding", "").strip().lower()
+            if encoding == "gzip":
+                with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
+                    raw = stream.read(MAX_SYNC_RESPONSE + 1)
+                if len(raw) > MAX_SYNC_RESPONSE:
+                    raise SourceError("Sync response exceeds the size limit.")
+            elif encoding not in ("", "identity"):
+                raise SourceError("Unsupported sync response encoding.")
+            return parse_server_sync(raw.decode("utf-8"))
+    except HTTPError as exc:
+        if exc.code == 304:
+            exc.close()
+            return None
+        code = exc.code
+        msg = str(exc)
+        exc.close()
+        raise SourceHttpError(code, msg) from exc
+    except (URLError, OSError, EOFError, ValueError, zlib.error) as exc:
+        raise SourceError(str(exc)) from exc

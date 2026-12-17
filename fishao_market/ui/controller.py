@@ -21,9 +21,11 @@ from ..estimate import (
     load_factors, load_meta, normalize_config, normalize_exception, shiny_estimate,
 )
 from ..shop.service import ShopHudService
+from ..sources import ServerSyncPayload, resolve_sync_url
 from ..store import (
-    DEFAULT_HUD_AUTO_ARM, DEFAULT_HUD_OPACITY, DEFAULT_HUD_STYLE, DEFAULT_THEME, HUD_STYLES,
-    MAX_HUD_OPACITY, MAX_PRICE, MIN_HUD_OPACITY, THEMES, Fish, FishHistory, market_day, normalize,
+    DEFAULT_HUD_AUTO_ARM, DEFAULT_HUD_OPACITY, DEFAULT_HUD_STYLE, DEFAULT_SERVER_SYNC_AUTO,
+    DEFAULT_THEME, HUD_STYLES, MAX_HUD_OPACITY, MAX_PRICE, MIN_HUD_OPACITY, THEMES, Fish,
+    FishHistory, market_day, normalize,
 )
 from ..types import (
     BaitFactors, EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishFactors, FishMeta,
@@ -127,12 +129,30 @@ class Market(QObject):
     fileDialogFallbackRequested = Signal(str)
     restoreChosen = Signal(str)
     cooldownChanged = Signal()
+    syncChanged = Signal()
     _delivered = Signal(object)
 
-    def __init__(self, path: Path, classic: Path) -> None:
+    def __init__(
+        self,
+        path: Path,
+        classic: Path,
+        *,
+        sync_url: str | None = None,
+        auto_sync: bool | None = None,
+    ) -> None:
         super().__init__()
         self.path: Path = path
         self.classic: Path = classic
+        self._sync_url: str = resolve_sync_url(sync_url)
+        self._auto_sync_override: bool | None = auto_sync
+        self._server_sync_auto: bool = (
+            DEFAULT_SERVER_SYNC_AUTO if auto_sync is None else bool(auto_sync)
+        )
+        self._sync_state: str = "idle"
+        self._sync_revision: int = 0
+        self._sync_at: str = ""
+        self._sync_in_flight: bool = False
+        self._sync_started_once: bool = False
         self._list: Catalog = Catalog(self)
         self._history: History = History(self)
         self._shop_hud: ShopHudService = ShopHudService(self, data_dir=Path(path).parent)
@@ -182,10 +202,11 @@ class Market(QObject):
         # A slow network request never sits ahead of opening another fish.
         self._writer: ThreadPoolExecutor = ThreadPoolExecutor(1, thread_name_prefix="market-update")
         self._reader: ThreadPoolExecutor = ThreadPoolExecutor(1, thread_name_prefix="market-detail")
+        self._sync_net: ThreadPoolExecutor = ThreadPoolExecutor(1, thread_name_prefix="market-sync")
         self._pending_read: Future[None] | None = None
         self._closed: bool = False
-        self._cooldown_until: dict[str, float] = {"wiki": 0.0, "tracker": 0.0}
-        self._cooldown_seen: tuple[int, int] = (0, 0)
+        self._cooldown_until: dict[str, float] = {"wiki": 0.0, "tracker": 0.0, "server": 0.0}
+        self._cooldown_seen: tuple[int, int, int] = (0, 0, 0)
         self._cooldown_timer: QTimer = QTimer(self)
         self._cooldown_timer.setInterval(250)
         self._cooldown_timer.timeout.connect(self._tick_cooldowns)
@@ -245,6 +266,11 @@ class Market(QObject):
                            notify=baitOptionsChanged)
     wikiCooldown = Property(int, lambda self: self._remaining("wiki"), notify=cooldownChanged)
     trackerCooldown = Property(int, lambda self: self._remaining("tracker"), notify=cooldownChanged)
+    serverSyncCooldown = Property(int, lambda self: self._remaining("server"), notify=cooldownChanged)
+    syncState = Property(str, lambda self: self._sync_state, notify=syncChanged)
+    syncing = Property(bool, lambda self: self._sync_in_flight, notify=syncChanged)
+    serverSyncAvailable = Property(bool, lambda self: bool(self._sync_url), constant=True)
+    serverSyncAuto = Property(bool, lambda self: self._server_sync_auto, notify=syncChanged)
 
     def _name(self, alternate: bool) -> str:
         row = self._list.rows.get(self._detail)
@@ -583,6 +609,17 @@ class Market(QObject):
             "days": row.days if row else 0,
         }
 
+    @Property(str, notify=syncChanged)
+    def syncLabel(self) -> str:
+        """Compact localized server-sync indicator for the footer."""
+        key = {
+            "syncing": "server_sync_busy",
+            "synced": "server_sync_ok",
+            "offline": "server_sync_offline",
+            "error": "server_sync_error",
+        }.get(self._sync_state)
+        return self._words[key] if key else ""
+
     @Property(str, notify=stateChanged)
     def sourceLine(self) -> str:
         wiki, tracker = (value or self._words["absent"] for value in self._dates)
@@ -633,6 +670,7 @@ class Market(QObject):
         self.languageChanged.emit()
         self.baitOptionsChanged.emit()
         self.exceptionsChanged.emit()
+        self.syncChanged.emit()
 
     def _apply_custom(self, config: EstimateConfig) -> None:
         self._custom = normalize_config(config)
@@ -851,6 +889,15 @@ class Market(QObject):
             self.hudAutoArmChanged.emit()
         self._submit(self._writer, ("setting",), jobs.run_job, self.path, "hud_auto_arm", (value,))
 
+    @Slot(bool)
+    def setServerSyncAuto(self, enabled: bool) -> None:
+        """Persist whether startup automatically contacts the central sync server."""
+        value = bool(enabled)
+        if value != self._server_sync_auto:
+            self._server_sync_auto = value
+            self.syncChanged.emit()
+        self._submit(self._writer, ("setting",), jobs.run_job, self.path, "server_sync_auto", (value,))
+
     @Slot(result=bool)
     def resetCaptureSelection(self) -> bool:
         """Forget the saved HUD capture target; return whether it worked."""
@@ -923,18 +970,46 @@ class Market(QObject):
     def _remaining(self, source: str) -> int:
         return max(0, ceil(self._cooldown_until[source] - monotonic()))
 
-    def _start_cooldown(self, source: str) -> None:
-        self._cooldown_until[source] = monotonic() + 60
+    def _start_cooldown(self, source: str, seconds: int = 60) -> None:
+        self._cooldown_until[source] = monotonic() + seconds
         self._cooldown_timer.start()
         self.cooldownChanged.emit()
 
     def _tick_cooldowns(self) -> None:
-        values = (self._remaining("wiki"), self._remaining("tracker"))
+        values = (self._remaining("wiki"), self._remaining("tracker"), self._remaining("server"))
         if values != self._cooldown_seen:
             self._cooldown_seen = values
             self.cooldownChanged.emit()
         if not any(values):
             self._cooldown_timer.stop()
+
+    def _effective_auto_sync(self) -> bool:
+        if self._auto_sync_override is not None:
+            return self._auto_sync_override
+        return self._server_sync_auto
+
+    def _start_server_sync(self, *, manual: bool) -> bool:
+        """Run the non-blocking server sync check on the dedicated sync worker."""
+        if not manual and not self._effective_auto_sync():
+            return False
+        if not self._sync_url or self._sync_in_flight or self._closed:
+            return False
+        self._sync_in_flight = True
+        self._sync_state = "syncing"
+        self.syncChanged.emit()
+        self._submit(
+            self._sync_net, ("sync_fetch", manual), jobs.fetch_server_sync,
+            self._sync_url, self._sync_revision,
+        )
+        return True
+
+    @Slot()
+    def syncServer(self) -> None:
+        """Manually trigger synchronization from the central price server."""
+        if not self._ready or not self._sync_url or self._sync_in_flight or self._remaining("server") > 0:
+            return
+        if self._start_server_sync(manual=True):
+            self._start_cooldown("server", 15)
 
     def _job(self, action: str, *args: object) -> bool:
         if self._busy or not self._ready:
@@ -1177,6 +1252,39 @@ class Market(QObject):
             return
         self._job("manual", fish, day.strip(), self._variant, value, replace)
 
+    def _apply_refreshed_data(self, job: jobs.Result) -> None:
+        """Apply refreshed catalog, metadata, estimates and HUD data from a job."""
+        if job.meta is not None:
+            self._meta = job.meta
+            self._list.set_meta(self._meta)
+        if job.factors is not None:
+            self._factors = job.factors
+            self._list.set_factors(self._factors)
+        if job.baits is not None:
+            self._baits = job.baits
+            self._list.set_baits(self._baits)
+            self.baitOptionsChanged.emit()
+        if job.rows is not None:
+            self._rows = (self._with_default_estimates(job.rows[0], 0),
+                          self._with_default_estimates(job.rows[1], 1))
+            self._dates = (job.wiki, job.tracker)
+            if job.language and job.language != self._lang:
+                self._set_language(job.language)
+            self._list.replace(self._rows[self._variant], self._lang, self._variant)
+            self.exceptionsChanged.emit()
+            if self._selected not in self._list.rows:
+                self._selected = -1
+                self.selectionChanged.emit()
+            if self._detail in self._list.rows:
+                self._read()
+            elif self._detail >= 0:
+                self.closeDetail()
+        if self._rows[0]:
+            self._shop_hud.update_catalog_data(
+                self._rows[0], self._rows[1], self._lang, self._words, self._meta,
+                self._factors, self._custom, self._baits, self._exceptions,
+            )
+
     def _fail(self, key: str, reason: object | None = None) -> None:
         self._error = True
         self._messages = [(key, {"reason": str(reason)} if reason else {})]
@@ -1210,6 +1318,55 @@ class Market(QObject):
             if error:
                 self._fail("local_error", error)
             return
+        if tag[0] == "sync_fetch":
+            manual = bool(tag[1])
+            if error:
+                self._sync_in_flight = False
+                if manual:
+                    self._sync_state = "error"
+                    self._fail("server_sync_failed")
+                else:
+                    # Automatic startup sync silently falls back to local offline data.
+                    self._sync_state = "offline"
+                self.syncChanged.emit()
+                return
+            sync_payload = cast("ServerSyncPayload | None", payload)
+            if sync_payload is None:
+                self._sync_in_flight = False
+                self._sync_state = "synced"
+                if manual:
+                    self._error = False
+                    self._messages = [("server_sync_current", {})]
+                    self.stateChanged.emit()
+                self.syncChanged.emit()
+                return
+            self._submit(
+                self._writer, ("sync_apply", manual), jobs.run_job,
+                self.path, "server_sync_apply", (sync_payload,),
+            )
+            return
+        if tag[0] == "sync_apply":
+            manual = bool(tag[1])
+            self._sync_in_flight = False
+            if error:
+                self._sync_state = "error" if manual else "offline"
+                if manual:
+                    self._fail("server_sync_failed", error)
+                self.syncChanged.emit()
+                return
+            sync_job = cast(jobs.Result, payload)
+            self._sync_revision = sync_job.server_sync_revision
+            self._sync_at = sync_job.server_sync_at
+            self._sync_state = "synced"
+            self._apply_refreshed_data(sync_job)
+            # Automatic background sync only updates the status indicator so it
+            # never overwrites a message from an in-progress user action.
+            if manual:
+                self._error = sync_job.failed
+                self._messages = sync_job.messages
+            self.syncChanged.emit()
+            self.stateChanged.emit()
+            return
         # Only job tags carry a ``jobs.Result`` payload past this point.
         job = cast(jobs.Result, payload)
         self._busy = ""
@@ -1241,6 +1398,12 @@ class Market(QObject):
         if tag[0] == "job" and tag[1] == "import_exceptions":
             self._exception_import_path = None
         self._ready, self._error, self._messages = True, job.failed, job.messages
+        if job.rows is not None:
+            self._sync_revision = job.server_sync_revision
+            self._sync_at = job.server_sync_at
+            if job.server_sync_auto != self._server_sync_auto:
+                self._server_sync_auto = job.server_sync_auto
+                self.syncChanged.emit()
         if job.meta is not None:
             self._meta = job.meta
             self._list.set_meta(self._meta)
@@ -1313,6 +1476,10 @@ class Market(QObject):
                 self._factors, self._custom, self._baits, self._exceptions,
             )
         self.stateChanged.emit()
+        if tag == ("job", "startup") and not self._sync_started_once:
+            self._sync_started_once = True
+            if self._effective_auto_sync() and self._sync_url:
+                self._start_server_sync(manual=False)
 
     def shutdown(self) -> None:
         """Stop timers and workers once the main window has closed."""
@@ -1320,6 +1487,7 @@ class Market(QObject):
         self._discard_file_dialog_process()
         self._cooldown_timer.stop()
         self._shop_hud.shutdown()
+        self._sync_net.shutdown(wait=False, cancel_futures=True)
         self._reader.shutdown(wait=True, cancel_futures=True)
         # Finish any committed user operation/language write before the process exits.
         self._writer.shutdown(wait=True)

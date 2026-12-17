@@ -1,0 +1,29 @@
+[Unit]
+Description=FISHAO Market Sync Server (C++20)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fishao-sync
+Group=fishao-sync
+ExecStart=/usr/local/bin/fishao-sync-server \
+    --db /var/lib/fishao-sync/fishao_server.sqlite3 \
+    --bind 127.0.0.1 \
+    --port 8080 \
+    --threads 4 \
+    --rate-limit 120 \
+    --trust-proxy
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=65536
+
+# Sandbox hardening (runs behind local Cloudflare Tunnel on 127.0.0.1:8080).
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/fishao-sync
+
+[Install]
+WantedBy=multi-user.target
