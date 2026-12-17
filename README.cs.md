@@ -2,9 +2,12 @@
 
 [English](README.md) | **Čeština**
 
-Offline přehled výkupních cen pro fanouškovský remake FISHAO. Aplikace při
-spuštění internet nepotřebuje, nevyžaduje účet a nic sama nestahuje na pozadí.
-Rozhraní je postavené na **PySide6 + Qt Quick (QML)**.
+Offline-first přehled výkupních cen pro fanouškovský remake FISHAO. Aplikace se
+okamžitě spouští nad lokální databází bez účtu a bez nutnosti internetu; když je
+připojená, na pozadí při startu automaticky ověří centrální sync server a stáhne
+nejnovější denní ceny i případné změny katalogu (bez internetu tiše funguje
+offline s lokální historií). Rozhraní je postavené na **PySide6 + Qt Quick
+(QML)**.
 
 ![FISHAO Market – Katalog ryb](docs/images/readme-catalog-cs.png)
 
@@ -262,6 +265,7 @@ zůstávají dostupná, ale čtečku může být potřeba upravit.
 
 | Akce | Počet požadavků |
 |---|---:|
+| Automatická / ruční synchronizace ze serveru | **1** (`304 Not Modified`, když jsi aktuální, jinak komprimovaná delta nebo snímek z [C++20 sync serveru](server/README.md)) |
 | Aktualizovat ceny z wiki | **1** (celý trh) |
 | Synchronizace katalogu | **4** assety, **1** při nezměněné verzi wiki (+1 pro dnešní ceny, pokud dnes už snímek existuje), jen ručně |
 | Tracker – odhady | **2** (stránka + jeden soubor) |

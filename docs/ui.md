@@ -23,6 +23,7 @@ Pythonem je v [rozhodnutích](decisions.md); soubory a symboly v [mapě kódu](c
 | [qml/VariantSwitch.qml](../fishao_market/ui/qml/VariantSwitch.qml) | Přepínač Běžné/Zářivé. |
 | [qml/RarityStars.qml](../fishao_market/ui/qml/RarityStars.qml) | Pět hvězd pro vzácnost, plné zlaté a prázdné šedé. |
 | [qml/Theme.qml](../fishao_market/ui/qml/Theme.qml) | Barevná paleta a základní vizuální konstanty. |
+| [qml/SettingsDialog.qml](../fishao_market/ui/qml/SettingsDialog.qml) | Modální dialog Nastavení: vzhled, styl a průhlednost HUDu, automatické vyzbrojení HUDu a přepínač automatické synchronizace ze serveru (`serverSyncAuto`). |
 | [qml/ShopHudWindow.qml](../fishao_market/ui/qml/ShopHudWindow.qml) | Pasivní bezrámečkové click-through HUD okno v designu herního obchodu (Windows / X11). |
 | [qml/qmldir](../fishao_market/ui/qml/qmldir) | Registrace QML modulu. |
 
@@ -56,7 +57,8 @@ pro QML. Drží stav, fronty úloh a cooldowny; samotnou práci předává do
 | `showDefaultEstimate` | Zda se má výchozí odhad zobrazovat v tabulce a grafu. |
 | `estimateExceptions`, `exceptionFishOptions` | Řádky správce výjimek a nabídka ryb. |
 | `baitOptions` | Lokalizovaný seznam všech známých typů návnad (`key`, `label`) pro dialog výběru. |
-| `wikiCooldown`, `trackerCooldown` | Zbývající sekundy ochrany aktualizací. |
+| `wikiCooldown`, `trackerCooldown`, `serverSyncCooldown` | Zbývající sekundy ochrany aktualizací. |
+| `syncState`, `syncing`, `serverSyncAvailable`, `serverSyncAuto` | Stav centrální synchronizace, probíhající běh, dostupnost URL a přepínač automatického startovního syncu. |
 | `status`, `sourceLine` | Textový stav a datum posledních zdrojů. |
 | `shopHud` | Stav HUDu: `enabled`, `scanning`, `shopOpen`, `buttonText`, `hotkeyText`, `statusText`. |
 
@@ -71,6 +73,7 @@ zůstane na jejím místě prázdný slot, aby se ostatní řádky neposunuly.
 | `updateFrom("wiki")` | Spustí aktualizaci cen z wiki. |
 | `loadTracker(history, estimates)` | Načte z Trackeru zvolené části. |
 | `syncCatalog(addNew, updateExisting)` | Ruční synchronizace katalogu. |
+| `syncServer()`, `setServerSyncAuto(enabled)` | Ruční synchronizace z centrálního HTTPS serveru a uložení přepínače automatické synchronizace při startu. |
 | `saveEstimateException(fishId, draft)`, `deleteEstimateException(fishId)` | Uloží nebo odstraní uživatelskou výjimku. |
 | `exceptionFor(fishId)`, `exceptionPreview(fishId, draft)` | Načte hodnoty editoru a náhled bez výjimky, aktuální stav a stav po úpravě. |
 | `setVariant(0/1)` | Přepne Běžné/Zářivé ryby. |
