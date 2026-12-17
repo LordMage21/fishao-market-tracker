@@ -41,6 +41,16 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
 
+      # Type checking is a separate gate from the AST checks in
+      # tests/test_typing.py: mypy verifies that the annotations are consistent,
+      # the test only verifies that they exist.  The pin lives in
+      # requirements-dev.txt so local runs and CI use the same mypy.
+      - name: Install type-checking dependencies
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Type check (mypy)
+        run: python -m mypy
+
       - name: Unit tests
         shell: bash
         run: |
