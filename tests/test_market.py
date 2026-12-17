@@ -7,22 +7,25 @@ import json
 import os
 import sqlite3
 import tempfile
+import threading
 import unittest
 from contextlib import closing
 from datetime import UTC, date, datetime
 from email.utils import format_datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
 from fishao_market.sources import (
-    CatalogAssetCache, CatalogChanged, Estimates, MarketClosed, MarketSnapshot, SourceError,
-    SourceHttpError, TrackerHistory, _check_market_date, _get, fetch_catalog_details,
-    fetch_estimates, fetch_market, fetch_tracker_history, parse_estimates, parse_market,
-    parse_tracker_month, read_tracker_csv,
+    CatalogAssetCache, CatalogChanged, Estimates, MarketClosed, MarketSnapshot, ServerCatalogRow,
+    ServerSyncPayload, SourceError, SourceHttpError, TrackerHistory, _check_market_date, _get,
+    fetch_catalog_details, fetch_estimates, fetch_market, fetch_server_sync, fetch_tracker_history,
+    parse_estimates, parse_market, parse_server_sync, parse_tracker_month, read_tracker_csv,
+    resolve_sync_url,
 )
 from fishao_market.store import (
     SCHEMA, Fish, Store, StoreError, atomic_json, data_dir, market_day, normalize, read_backup,
-    read_exception_export,
+    read_exception_export, validate_backup,
 )
 from fishao_market.types import JsonObject
 
@@ -861,6 +864,179 @@ class StoreTests(unittest.TestCase):
             )).added, 1)
         finally:
             store.close()
+
+    def test_server_sync_url_and_payload_parser(self) -> None:
+        self.assertEqual(resolve_sync_url("https://fishao.kvalitak.me/"), "https://fishao.kvalitak.me")
+        self.assertEqual(resolve_sync_url("https://example.com/api/"), "https://example.com/api")
+        self.assertEqual(resolve_sync_url("off"), "")
+        self.assertEqual(resolve_sync_url(""), "")
+        self.assertEqual(resolve_sync_url("ftp://bad.example"), "")
+
+        raw = json.dumps({
+            "format": 1,
+            "mode": "delta",
+            "revision": 3,
+            "generated_at": "2026-12-16T12:00:00+00:00",
+            "estimates_at": "2026-12-16T12:00:00+00:00",
+            "catalog": [[14, "Piraňa", "Piranha", 4, 0, 1.0, ["fish"], None]],
+            "estimates": [[14, 10, 25]],
+            "wiki_days": [["2026-12-16", "2026-12-16T12:00:00+00:00"]],
+            "observations": [
+                [14, "2026-12-16", 0, 18, "wiki", "2026-12-16T12:00:00+00:00"],
+                [14, "2026-12-16", 1, 54, "wiki", "2026-12-16T12:00:00+00:00"],
+            ],
+        })
+        parsed = parse_server_sync(raw)
+        self.assertEqual(parsed.revision, 3)
+        self.assertEqual(parsed.mode, "delta")
+        self.assertEqual(len(parsed.catalog), 1)
+        self.assertEqual(len(parsed.observations), 2)
+
+        with self.assertRaises(SourceError):
+            parse_server_sync('{"format": 99}')
+        with self.assertRaises(SourceError):
+            parse_server_sync(json.dumps({
+                "format": 1, "mode": "full", "revision": 1,
+                "generated_at": "", "estimates_at": "",
+                "catalog": [], "estimates": [], "wiki_days": [],
+                "observations": [[14, "2026-12-16", 0, 18, "manual", "2026-12-16T12:00:00+00:00"]],
+            }))
+
+    def test_fetch_server_sync_gzip_and_304(self) -> None:
+        payload_bytes = gzip.compress(json.dumps({
+            "format": 1,
+            "mode": "full",
+            "revision": 5,
+            "generated_at": "2026-12-16T12:00:00+00:00",
+            "estimates_at": "",
+            "catalog": [],
+            "estimates": [],
+            "wiki_days": [],
+            "observations": [],
+        }).encode("utf-8"))
+
+        class SyncHandler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+            def do_GET(self) -> None:
+                if self.headers.get("If-None-Match") == '"rev-5"' or "since=5" in self.path:
+                    self.send_response(304)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("ETag", '"rev-5"')
+                self.send_header("Content-Length", str(len(payload_bytes)))
+                self.end_headers()
+                self.wfile.write(payload_bytes)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), SyncHandler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{port}"
+            first = fetch_server_sync(url, 0)
+            self.assertIsNotNone(first)
+            assert first is not None
+            self.assertEqual(first.revision, 5)
+            second = fetch_server_sync(url, 5)
+            self.assertIsNone(second)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_apply_server_sync_merges_safely_preserves_settings_and_validates_backup(self) -> None:
+        self.store.set_language("en")
+        self.store.set_theme("dark_wood")
+        self.store.add_manual(14, "2026-01-06", 0, 33)
+        self.store.add_manual(14, "2026-01-07", 0, 29)
+
+        payload = ServerSyncPayload(
+            revision=7,
+            mode="full",
+            generated_at="2026-01-07T12:00:00+00:00",
+            estimates_at="2026-01-07T12:00:00+00:00",
+            catalog=(
+                ServerCatalogRow(14, "Piraňa", "Piranha", 4, 0, 1.0, ("fish",), None),
+                ServerCatalogRow(999, "Nová ryba", "New Fish", 5, 10, 0.5, ("monster",), "2026-01-07"),
+            ),
+            estimates=((14, 12, 28), (999, 200, 500)),
+            wiki_days=(("2026-01-07", "2026-01-07T12:00:00+00:00"),),
+            observations=(
+                # Tracker must NOT overwrite user's manual price on 2026-01-06.
+                (14, "2026-01-06", 0, 19, "tracker", "2026-01-07T12:00:00+00:00"),
+                # Wiki DOES supersede manual price on 2026-01-07.
+                (14, "2026-01-07", 0, 22, "wiki", "2026-01-07T12:00:00+00:00"),
+                (14, "2026-01-07", 1, 66, "wiki", "2026-01-07T12:00:00+00:00"),
+                (999, "2026-01-07", 0, 310, "wiki", "2026-01-07T12:00:00+00:00"),
+                (999, "2026-01-07", 1, 930, "wiki", "2026-01-07T12:00:00+00:00"),
+            ),
+        )
+        report = self.store.apply_server_sync(payload)
+        self.assertEqual(report.revision, 7)
+        self.assertEqual(report.added_fish, 1)
+        self.assertEqual(report.added_prices, 3)
+        self.assertEqual(report.updated_prices, 1)
+        self.assertTrue(report.estimates_updated)
+        self.assertEqual(self.store.server_sync_revision(), 7)
+        # User preferences preserved.
+        self.assertEqual(self.store.setting("language"), "en")
+        self.assertEqual(self.store.setting("theme"), "dark_wood")
+        # Precedence preserved: manual survives tracker, wiki wins over manual.
+        self.assertEqual(self.store.observation(14, "2026-01-06", 0), (33, "manual"))
+        self.assertEqual(self.store.observation(14, "2026-01-07", 0), (22, "wiki"))
+        self.assertEqual(self.store.observation(999, "2026-01-07", 0), (310, "wiki"))
+        # Exported backup passes full validation.
+        backup_path = self.folder / "after-sync.json"
+        self.store.export(backup_path)
+        read_backup(backup_path)
+
+        # Invalid payload must leave database completely untouched.
+        bad = ServerSyncPayload(
+            revision=8,
+            mode="delta",
+            generated_at="2026-01-08T12:00:00+00:00",
+            estimates_at="",
+            catalog=(),
+            estimates=(),
+            wiki_days=(),
+            observations=((14, "2026-01-04", 0, 10, "wiki", "2026-01-04T12:00:00+00:00"),),  # Sunday!
+        )
+        with self.assertRaises(StoreError):
+            self.store.apply_server_sync(bad)
+        self.assertEqual(self.store.server_sync_revision(), 7)
+
+        # Stale payload (lower revision than local) must be ignored without changing DB.
+        stale = ServerSyncPayload(
+            revision=5,
+            mode="delta",
+            generated_at="2026-01-05T12:00:00+00:00",
+            estimates_at="",
+            catalog=(),
+            estimates=(),
+            wiki_days=(),
+            observations=((14, "2026-01-07", 0, 999, "wiki", "2026-01-07T12:00:00+00:00"),),
+        )
+        stale_report = self.store.apply_server_sync(stale)
+        self.assertEqual(stale_report.revision, 7)
+        self.assertEqual(stale_report.added_prices, 0)
+        self.assertEqual(stale_report.updated_prices, 0)
+        self.assertEqual(self.store.server_sync_revision(), 7)
+        self.assertEqual(self.store.observation(14, "2026-01-07", 0), (22, "wiki"))
+
+        # server_sync_auto defaults to True, persists cleanly, and is validated in backups.
+        self.assertTrue(self.store.server_sync_auto())
+        self.assertFalse(self.store.set_server_sync_auto(False))
+        self.assertFalse(self.store.server_sync_auto())
+        self.store.export(backup_path)
+        exported = read_backup(backup_path)
+        self.assertEqual(exported["settings"]["server_sync_auto"], "0")
+        exported["settings"]["server_sync_auto"] = "2"
+        with self.assertRaises(StoreError):
+            validate_backup(exported)
 
 
 if __name__ == "__main__":

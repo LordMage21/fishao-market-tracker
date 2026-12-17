@@ -429,3 +429,55 @@ nedostupnost a aplikace běží přes Qt `FileDialog`. Sestavení příkazu pro
 [ui/qml/main.qml](../fishao_market/ui/qml/main.qml),
 [tests/test_kde_dialog.py](../tests/test_kde_dialog.py),
 [tests/test_ui.py](../tests/test_ui.py).
+
+## 17. Centrální C++20 HTTPS sync server a volitelná synchronizace při startu
+
+**Kontext:** Aby desktopová aplikace zvládla automaticky udržovat plnou historii
+cen i pro velké množství uživatelů (100 000+ požadavků denně) bez zatěžování
+veřejné wiki a bez zátěže hostující VM, potřebuje extrémně úsporný read-only
+distribuční server. Zároveň musí zůstat zachován offline-first princip z
+rozhodnutí č. 1: aplikace nikdy nečeká na síť, při výpadku serveru funguje bez
+omezení nad lokální SQLite databází a automatické dotazy na server musí jít v
+Nastavení vypnout.
+
+**Rozhodnutí:** Server v [server/](../server/README.md) je napsaný v C++20
+(SQLite WAL + libcurl + zlib + vícevláknový Linux `epoll` s `SO_REUSEPORT` a
+`writev`). Kanonická data (katalog, metadata, odhady, `wiki_days`, historie cen)
+se ukládají v SQLite s monotónní revizí (`revision`). Při každé změně dat se
+přesestaví neměnný objekt `PublishedState` obsahující předserializované a
+překompimované (gzip) odpovědi pro `/api/v1/ping`, plný `/api/v1/sync` a
+posledních 30 inkrementálních delt (`/api/v1/sync?since=<rev>`). HTTP vlákna
+na horké cestě vůbec nešahají do SQLite a při shodné revizi (`since` nebo
+`If-None-Match`) vrací okamžité `304 Not Modified`. Denní UTC plánovač stahuje
+ceny z wiki a katalog jednou denně (mimo neděli) a Tracker best-effort.
+
+Klient po dokončení lokálního startu spustí na dedikovaném vláknu jediný
+neblokující HTTPS požadavek `GET /api/v1/sync?since=<rev>` (výchozí cíl
+`https://fishao.kvalitak.me`, přepsatelné přes `FISHAO_SYNC_URL` včetně `off`).
+Automatická synchronizace při startu je ve výchozím stavu zapnutá
+(`server_sync_auto = "1"`), ale uživatel ji může kdykoliv vypnout v Nastavení
+(`SettingsDialog.qml`); po vypnutí se neposílá žádný automatický požadavek.
+Klient posílá pouze číslo své revize (žádná osobní data), validuje celý payload
+před zápisem, ignoruje starší revize než lokální, slučuje data transakčně
+(`Store.apply_server_sync`) a zachovává všechna uživatelská nastavení, výjimky
+i ruční ceny (`wiki` > `manual` > `tracker`). Při výpadku sítě nebo serveru
+přejde automatická synchronizace tiše do stavu `offline`, nepřepisuje aktivní
+uživatelské zprávy v UI a neblokuje ruční aktualizaci z wiki ani Trackeru.
+`--check` běží vždy s `auto_sync=False`.
+
+**Důsledky:** Paměťová stopa serveru je pod ~15 MB RAM a obsluha požadavků z
+RAM bez zámků SQLite snadno zvládne řádově tisíce požadavků za sekundu. Klient
+stahuje po prvotní synchronizaci už jen malé denní delty (nebo `304`). Služba
+běží pod neprivilegovaným uživatelem `fishao-sync` lokálně na `127.0.0.1:8080`
+s `--trust-proxy` (`CF-Connecting-IP` / `X-Forwarded-For` z loopbacku) za
+Cloudflare Tunnelem, který zajišťuje HTTPS (TLS) na veřejné doméně bez nutnosti
+otevírat porty na VM.
+
+**Kód:** [server/src/http_server.cpp](../server/src/http_server.cpp),
+[server/src/store.cpp](../server/src/store.cpp),
+[server/src/upstream.cpp](../server/src/upstream.cpp),
+[server/src/scheduler.cpp](../server/src/scheduler.cpp),
+[fishao_market/sources.py](../fishao_market/sources.py) (`fetch_server_sync`, `parse_server_sync`, `resolve_sync_url`),
+[fishao_market/store.py](../fishao_market/store.py) (`Store.apply_server_sync`, `Store.server_sync_auto`, `Store.set_server_sync_auto`),
+[fishao_market/ui/controller.py](../fishao_market/ui/controller.py) (`_start_server_sync`, `syncServer`, `serverSyncAuto`, `setServerSyncAuto`),
+[fishao_market/ui/qml/SettingsDialog.qml](../fishao_market/ui/qml/SettingsDialog.qml).

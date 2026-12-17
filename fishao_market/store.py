@@ -21,7 +21,9 @@ from .estimate import (
     load_exception_file, load_factors, load_meta, normalize_config, normalize_exception,
     scale_price, shiny_price,
 )
-from .sources import Estimates, FishNames, MarketSnapshot, TrackerHistory, utc_stamp
+from .sources import (
+    Estimates, FishNames, MarketSnapshot, ServerSyncPayload, TrackerHistory, utc_stamp,
+)
 from .types import (
     BackupData, CatalogRow, EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishFactors,
     FishMeta, ObservationRow, PriceRange, SourceName,
@@ -41,6 +43,10 @@ FISH_META_EXTRA_KEY: str = "fish_meta_extra"
 FISH_FACTOR_EXTRA_KEY: str = "fish_factor_extra"
 FISH_BAIT_EXTRA_KEY: str = "fish_bait_extra"
 ESTIMATE_EXCEPTIONS_KEY: str = "estimate_exceptions"
+SERVER_SYNC_REVISION_KEY: str = "server_sync_revision"
+SERVER_SYNC_AT_KEY: str = "server_sync_at"
+SERVER_SYNC_AUTO_KEY: str = "server_sync_auto"
+DEFAULT_SERVER_SYNC_AUTO: bool = True
 RARITY_PRICE_START: str = "2026-12-01"  # First market day with within-rarity pricing.
 RARITY_PRICE_KEY: str = "rarity_prices_v1"
 THEMES: tuple[str, ...] = ("deep_ocean", "dark_wood", "alpine_lake")
@@ -174,6 +180,18 @@ class ExceptionImport:
     unknown: int = 0
     conflicts: tuple[int, ...] = ()
     applied: bool = True
+
+
+@dataclass(frozen=True)
+class ServerSyncImport:
+    """Counts produced by applying one central sync server payload."""
+
+    revision: int
+    added_fish: int = 0
+    updated_fish: int = 0
+    added_prices: int = 0
+    updated_prices: int = 0
+    estimates_updated: bool = False
 
 
 def price_stats(prices: Sequence[int]) -> tuple[tuple[int, int] | None, int | float | None]:
@@ -338,9 +356,20 @@ def validate_backup(data: BackupData) -> None:
         iso_day(settings["market_start"])
     if settings.get("estimates_at"):
         _stamp(settings["estimates_at"])
+    if settings.get(SERVER_SYNC_AT_KEY):
+        _stamp(settings[SERVER_SYNC_AT_KEY])
+    if SERVER_SYNC_REVISION_KEY in settings and settings[SERVER_SYNC_REVISION_KEY]:
+        try:
+            sync_rev = int(settings[SERVER_SYNC_REVISION_KEY])
+        except (TypeError, ValueError) as exc:
+            raise StoreError("Invalid settings.") from exc
+        if str(sync_rev) != settings[SERVER_SYNC_REVISION_KEY] or sync_rev < 0:
+            raise StoreError("Invalid settings.")
     if settings.get(STATS_START_KEY):
         iso_day(settings[STATS_START_KEY])
     if SHOW_DEFAULT_ESTIMATE_KEY in settings and settings[SHOW_DEFAULT_ESTIMATE_KEY] not in ("0", "1"):
+        raise StoreError("Invalid settings.")
+    if SERVER_SYNC_AUTO_KEY in settings and settings[SERVER_SYNC_AUTO_KEY] not in ("0", "1"):
         raise StoreError("Invalid settings.")
     if settings.get("custom_estimate"):
         try:
@@ -963,6 +992,233 @@ class Store:
         row = self.connection.execute("SELECT MAX(day) FROM wiki_days").fetchone()
         assert row is not None
         return row[0]
+
+    def server_sync_revision(self) -> int:
+        raw = self.setting(SERVER_SYNC_REVISION_KEY, "0")
+        try:
+            value = int(raw)
+        except (TypeError, ValueError):
+            return 0
+        return value if value >= 0 and str(value) == raw else 0
+
+    def server_sync_at(self) -> str:
+        return self.setting(SERVER_SYNC_AT_KEY, "")
+
+    def server_sync_auto(self) -> bool:
+        default = "1" if DEFAULT_SERVER_SYNC_AUTO else "0"
+        return self.setting(SERVER_SYNC_AUTO_KEY, default) == "1"
+
+    def set_server_sync_auto(self, enabled: bool) -> bool:
+        if type(enabled) is not bool:
+            raise StoreError(f"Unsupported server auto-sync setting: {enabled!r}.")
+        with self.connection:
+            self._set(SERVER_SYNC_AUTO_KEY, "1" if enabled else "0")
+        return enabled
+
+    def apply_server_sync(self, payload: ServerSyncPayload) -> ServerSyncImport:
+        """Validate and atomically merge one snapshot/delta from the sync server.
+
+        Preserves all user preferences, custom estimates, exceptions, and manual
+        prices (unless superseded by a canonical wiki observation for the same
+        fish/day/variant). Raises ``StoreError`` without modifying SQLite if any
+        field in the payload is invalid.
+        """
+        if type(payload.revision) is not int or payload.revision < 0:
+            raise StoreError("Invalid sync revision.")
+        current_rev = self.server_sync_revision()
+        if payload.revision < current_rev:
+            # Never regress local history when an older or replayed payload arrives.
+            return ServerSyncImport(
+                revision=current_rev,
+                added_fish=0,
+                updated_fish=0,
+                added_prices=0,
+                updated_prices=0,
+                estimates_updated=False,
+            )
+        if payload.estimates_at:
+            _stamp(payload.estimates_at)
+
+        existing_ids = self.ids()
+        incoming_catalog: dict[int, tuple[str, str, int, int, float, tuple[str, ...], str | None]] = {}
+        for row in payload.catalog:
+            _integer(row.id)
+            _name(row.name_cs)
+            _name(row.name_en)
+            if type(row.rating) is not int or not 1 <= row.rating <= 5:
+                raise StoreError("Invalid rarity in sync catalog.")
+            if type(row.level) is not int or row.level < 0:
+                raise StoreError("Invalid level in sync catalog.")
+            if isinstance(row.factor, bool) or not isinstance(row.factor, (int, float)) or not 0 < row.factor <= 1:
+                raise StoreError("Invalid rarity factor in sync catalog.")
+            if any(not isinstance(b, str) or not b.strip() or len(b) > 40 for b in row.baits):
+                raise StoreError("Invalid bait in sync catalog.")
+            if row.added_day is not None:
+                iso_day(row.added_day)
+            if row.id in incoming_catalog:
+                raise StoreError("Duplicate fish in sync catalog.")
+            incoming_catalog[row.id] = (
+                row.name_cs, row.name_en, row.rating, row.level, float(row.factor), row.baits, row.added_day,
+            )
+
+        valid_ids = existing_ids | incoming_catalog.keys()
+
+        validated_estimates: list[EstimateRow] = []
+        for fish_id, low, high in payload.estimates:
+            _integer(fish_id)
+            _integer(low)
+            _integer(high, low)
+            if fish_id not in valid_ids:
+                raise StoreError("Unknown fish in sync estimates.")
+            validated_estimates.append((fish_id, low, high))
+
+        validated_wiki_days: list[tuple[str, str]] = []
+        for day, stamp in payload.wiki_days:
+            if _stamp(stamp).date() != _trade_day(day):
+                raise StoreError("Invalid wiki day in sync payload.")
+            validated_wiki_days.append((day, stamp))
+
+        validated_obs: list[ObservationRow] = []
+        touched_days: set[str] = set()
+        for fish_id, day, shiny, price, source, stamp in payload.observations:
+            _integer(fish_id)
+            _integer(shiny, 0, 1)
+            _integer(price)
+            _trade_day(day)
+            _stamp(stamp)
+            if fish_id not in valid_ids or source not in ("wiki", "tracker"):
+                raise StoreError("Invalid observation in sync payload.")
+            validated_obs.append((fish_id, day, shiny, price, source, stamp))
+            touched_days.add(day)
+
+        added_fish = updated_fish = added_prices = updated_prices = 0
+        estimates_updated = False
+        now_stamp = utc_stamp(datetime.now(UTC))
+
+        with self.connection:
+            if incoming_catalog:
+                current_names: dict[int, tuple[str, str]] = {
+                    cast(int, r[0]): (cast(str, r[1]), cast(str, r[2]))
+                    for r in self.connection.execute("SELECT id, name_cs, name_en FROM catalog")
+                }
+                new_rows: list[CatalogRow] = []
+                upd_rows: list[tuple[str, str, int]] = []
+                for fish_id, (cs, en, _rating, _level, _factor, _baits, _added) in incoming_catalog.items():
+                    if fish_id not in existing_ids:
+                        new_rows.append((fish_id, cs, en))
+                    elif current_names.get(fish_id) != (cs, en):
+                        upd_rows.append((cs, en, fish_id))
+                if new_rows:
+                    self.connection.executemany("INSERT INTO catalog VALUES (?,?,?)", new_rows)
+                    added_fish = len(new_rows)
+                if upd_rows:
+                    self.connection.executemany("UPDATE catalog SET name_cs=?, name_en=? WHERE id=?", upd_rows)
+                    updated_fish = len(upd_rows)
+
+                # Merge catalog_added for newly introduced fish without regressing older dates.
+                raw_added = self.setting(CATALOG_ADDED_KEY)
+                added_map: dict[str, str] = json.loads(raw_added) if raw_added else {}
+                added_changed = False
+                for fish_id, (_cs, _en, _r, _lv, _f, _b, added_day) in incoming_catalog.items():
+                    if added_day is not None:
+                        key = str(fish_id)
+                        if key not in added_map or added_day < added_map[key]:
+                            added_map[key] = added_day
+                            added_changed = True
+                if added_changed:
+                    self._set(CATALOG_ADDED_KEY, json.dumps(added_map, separators=(",", ":"), sort_keys=True))
+
+                touched_ids = set(incoming_catalog)
+                meta_values = {fid: (row[2], row[3]) for fid, row in incoming_catalog.items()}
+                factor_values = {fid: row[4] for fid, row in incoming_catalog.items()}
+                bait_values = {fid: row[5] for fid, row in incoming_catalog.items()}
+                self._merge_overrides(FISH_META_EXTRA_KEY, meta_values, load_meta(), touched_ids, _encode_list)
+                self._merge_overrides(FISH_FACTOR_EXTRA_KEY, factor_values, load_factors(), touched_ids, _encode_float)
+                self._merge_overrides(FISH_BAIT_EXTRA_KEY, bait_values, load_baits(), touched_ids, _encode_list)
+
+            if validated_estimates:
+                current_est: dict[int, tuple[int, int]] = {
+                    cast(int, r[0]): (cast(int, r[1]), cast(int, r[2]))
+                    for r in self.connection.execute("SELECT fish_id, low, high FROM estimates")
+                }
+                changed_est = [
+                    row for row in validated_estimates
+                    if current_est.get(row[0]) != (row[1], row[2])
+                ]
+                if changed_est:
+                    self.connection.executemany("INSERT OR REPLACE INTO estimates VALUES (?,?,?)", changed_est)
+                    estimates_updated = True
+                if payload.estimates_at and payload.estimates_at >= self.setting("estimates_at", ""):
+                    self._set("estimates_at", payload.estimates_at)
+
+            if validated_wiki_days:
+                self.connection.executemany(
+                    """INSERT INTO wiki_days VALUES (?,?)
+                       ON CONFLICT(day) DO UPDATE SET recorded_at=excluded.recorded_at""",
+                    validated_wiki_days,
+                )
+                for day, _stamp_val in validated_wiki_days:
+                    self._advance_catalog_added(day)
+
+            if validated_obs:
+                existing_obs: dict[tuple[int, str, int], tuple[int, str, str]] = {}
+                day_list = sorted(touched_days)
+                # Query in chunks to stay well below SQLite's parameter limit.
+                for idx in range(0, len(day_list), 200):
+                    chunk = day_list[idx:idx + 200]
+                    placeholders = ",".join("?" for _ in chunk)
+                    for row in self.connection.execute(
+                        f"SELECT fish_id, day, shiny, price, source, recorded_at "
+                        f"FROM observations WHERE day IN ({placeholders})",
+                        chunk,
+                    ):
+                        existing_obs[(cast(int, row[0]), cast(str, row[1]), cast(int, row[2]))] = (
+                            cast(int, row[3]), cast(str, row[4]), cast(str, row[5]),
+                        )
+
+                wiki_upserts: list[ObservationRow] = []
+                tracker_inserts: list[ObservationRow] = []
+                for obs in validated_obs:
+                    obs_key = (obs[0], obs[1], obs[2])
+                    cur = existing_obs.get(obs_key)
+                    if obs[4] == "wiki":
+                        if cur is None:
+                            wiki_upserts.append(obs)
+                            added_prices += 1
+                        elif cur != (obs[3], obs[4], obs[5]):
+                            wiki_upserts.append(obs)
+                            if cur[0] != obs[3] or cur[1] != "wiki":
+                                updated_prices += 1
+                    else:
+                        if cur is None:
+                            tracker_inserts.append(obs)
+                            added_prices += 1
+
+                if wiki_upserts:
+                    self.connection.executemany(
+                        """INSERT INTO observations VALUES (?,?,?,?,?,?)
+                           ON CONFLICT(fish_id,day,shiny) DO UPDATE SET
+                           price=excluded.price, source='wiki', recorded_at=excluded.recorded_at""",
+                        wiki_upserts,
+                    )
+                if tracker_inserts:
+                    self.connection.executemany(
+                        """INSERT INTO observations VALUES (?,?,?,?,?,?)
+                           ON CONFLICT(fish_id,day,shiny) DO NOTHING""",
+                        tracker_inserts,
+                    )
+
+            self._set(SERVER_SYNC_REVISION_KEY, str(payload.revision))
+            self._set(SERVER_SYNC_AT_KEY, now_stamp)
+
+        return ServerSyncImport(
+            revision=payload.revision,
+            added_fish=added_fish,
+            updated_fish=updated_fish,
+            added_prices=added_prices,
+            updated_prices=updated_prices,
+            estimates_updated=estimates_updated,
+        )
 
     def has_wiki_day(self, day: str) -> bool:
         return self.connection.execute("SELECT 1 FROM wiki_days WHERE day=?", (day,)).fetchone() is not None
