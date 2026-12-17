@@ -795,6 +795,74 @@ class StoreTests(unittest.TestCase):
             self.store.restore(backup)
         self.assertEqual(self.store.observation(14, "2026-01-05", 1), (120, "wiki"))
 
+    def test_export_range_keeps_only_prices_inside_the_days(self) -> None:
+        self.store.add_market(snapshot("2026-01-05"))
+        self.store.add_manual(14, "2026-01-06", 0, 30)
+        self.store.add_market(snapshot("2026-01-07"))
+        self.store.set_language("en")
+        path = self.folder / "ranged.json"
+        self.store.export(path, "2026-01-06", "2026-01-07")
+        data = read_backup(path)
+        self.assertEqual(data["range"], {"from": "2026-01-06", "to": "2026-01-07"})
+        self.assertEqual({row[1] for row in data["observations"]}, {"2026-01-06", "2026-01-07"})
+        self.assertEqual([row[0] for row in data["wiki_days"]], ["2026-01-07"])
+        # The catalog, estimates and settings are always exported whole.
+        self.assertEqual(data["settings"]["language"], "en")
+        self.assertEqual(len(data["catalog"]), 1)
+
+    def test_export_range_can_be_open_ended_and_validates_bounds(self) -> None:
+        self.store.add_market(snapshot("2026-01-05"))
+        self.store.add_market(snapshot("2026-01-07"))
+        from_only = self.folder / "from.json"
+        self.store.export(from_only, day_from="2026-01-06")
+        data = read_backup(from_only)
+        self.assertEqual(data["range"], {"from": "2026-01-06", "to": None})
+        self.assertEqual({row[1] for row in data["observations"]}, {"2026-01-07"})
+        to_only = self.folder / "to.json"
+        self.store.export(to_only, day_to="2026-01-06")
+        self.assertEqual({row[1] for row in read_backup(to_only)["observations"]}, {"2026-01-05"})
+        # Empty bounds mean the full history, so no range marker is written.
+        everything = self.folder / "all.json"
+        self.store.export(everything, "", "")
+        self.assertNotIn("range", read_backup(everything))
+        with self.assertRaises(StoreError):
+            self.store.export(self.folder / "bad.json", "2026-01-07", "2026-01-05")
+
+    def test_backup_range_is_validated_before_restore(self) -> None:
+        self.store.add_market(snapshot("2026-01-05"))
+        path = self.folder / "ranged.json"
+        self.store.export(path, "2026-01-05", "2026-01-05")
+        original = read_backup(path)
+        original["range"] = {"from": "2026-01-06", "to": "2026-01-07"}
+        atomic_json(path, original)
+        with self.assertRaises(StoreError):
+            self.store.restore(path)
+        self.assertEqual(self.store.observation(14, "2026-01-05", 0), (40, "wiki"))
+        original["range"] = {"from": "2026-01-05", "to": "2026-01-04"}
+        atomic_json(path, original)
+        with self.assertRaises(StoreError):
+            self.store.restore(path)
+        self.assertEqual(self.store.observation(14, "2026-01-05", 0), (40, "wiki"))
+
+    def test_merge_restore_keeps_prices_outside_the_backup(self) -> None:
+        self.store.set_language("cs")
+        self.store.add_market(snapshot("2026-01-05"))
+        path = self.folder / "slice.json"
+        self.store.export(path, "2026-01-05", "2026-01-05")
+        # Local work after the export: a newer day, an updated in-range price
+        # and a setting the merge must not overwrite.
+        self.store.add_market(snapshot("2026-01-07"))
+        self.store.add_market(snapshot("2026-01-05", 75))
+        self.store.set_language("en")
+        self.store.restore(path, merge=True)
+        self.assertEqual(self.store.observation(14, "2026-01-05", 0), (40, "wiki"))
+        self.assertEqual(self.store.observation(14, "2026-01-07", 0), (40, "wiki"))
+        self.assertEqual(self.store.setting("language"), "en")
+        # A plain restore still replaces everything with the backup.
+        self.store.restore(path)
+        self.assertIsNone(self.store.observation(14, "2026-01-07", 0))
+        self.assertEqual(self.store.setting("language"), "cs")
+
     def test_tracker_days_are_weighted_the_same_as_local_days(self) -> None:
         self.store.add_market(snapshot("2026-01-05", 10))
         self.store.add_manual(14, "2026-01-06", 0, 30)

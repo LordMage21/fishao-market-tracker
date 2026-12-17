@@ -481,3 +481,39 @@ otevírat porty na VM.
 [fishao_market/store.py](../fishao_market/store.py) (`Store.apply_server_sync`, `Store.server_sync_auto`, `Store.set_server_sync_auto`),
 [fishao_market/ui/controller.py](../fishao_market/ui/controller.py) (`_start_server_sync`, `syncServer`, `serverSyncAuto`, `setServerSyncAuto`),
 [fishao_market/ui/qml/SettingsDialog.qml](../fishao_market/ui/qml/SettingsDialog.qml).
+
+## 18. Omezený export cen a volitelná obnova sloučením
+
+**Kontext:** Uživatel chce exportovat jen ceny za určité období (např. přenést
+nedávnou historii na jiný počítač nebo sdílet konkrétní rozsah), ale zároveň
+nesmí nechtěně smazat historii mimo zvolené období. Dnešní obnova zálohy
+nahrazuje všechny tabulky, takže omezená záloha obnovená bez volby by data mimo
+rozsah zničila.
+
+**Rozhodnutí:** Dialog exportu cen nabízí dvě volitelná pole dne **Od** a **Do**
+(společná komponenta `DayField`, stejný kalendář jako statistiky). Rozsah je
+inkluzivní; prázdné pole je otevřená hranice a obě prázdná pole znamenají celou
+historii. Export s rozsahem filtruje pouze `observations` a jejich `wiki_days`
+(bez toho by neúplný wiki snímek neprošel validací) a zapíše klíč `range`;
+katalog, odhady a nastavení zůstávají celé. `validate_backup` ověří meze i to,
+že žádná datovaná řada neleží mimo rozsah. Import cen má ve výchozím stavu
+zaškrtnutou volbu **Sloučit historii cen**: obnova pak upsertuje katalog, wiki
+dny a ceny a nemění místní nastavení ani odhady; odškrtnutá volba zachovává
+původní úplné nahrazení. Omezený rozsah se neobnovuje „slepě" jako plná záloha,
+protože o volbě sloučení rozhoduje uživatel až při importu.
+
+**Důsledky:** Omezený export neobsahuje ceny mimo zvolený rozsah. Sloučení
+záměrně nic nemaže, takže ceny mimo zálohu (i záznamy, které v záloze nejsou)
+zůstanou. Verze JSON formátu se nemění, protože aplikace zatím není vydaná a
+starší exporty se čtou dál. Kalendář musí umožnit návrat k celé historii.
+Testy pokrývají filtrovaný export, validaci mezí, sloučení i plnou náhradu.
+
+**Kód:** [store.py](../fishao_market/store.py) (`Store.export`,
+`Store.restore`, `Store._merge`, `Store._replace`, `validate_backup`,
+`_outside_range`), [ui/controller.py](../fishao_market/ui/controller.py)
+(`setExportRange`, `restoreBackup`, `fileAction`),
+[ui/jobs.py](../fishao_market/ui/jobs.py) (`run_job`),
+[ui/qml/DayField.qml](../fishao_market/ui/qml/DayField.qml),
+[ui/qml/main.qml](../fishao_market/ui/qml/main.qml) (`exportChoice`,
+`importChoice`, `confirmRestore`), [tests/test_market.py](../tests/test_market.py),
+[tests/test_ui.py](../tests/test_ui.py).

@@ -235,16 +235,20 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   při stejné verzi jen jeden (vstupní stránka). Uložená verze nikdy nevynechá
   zvolenou akci, jen se znovu nepřenáší její obsah.
 - **Data a zálohy → Exportovat…** otevře volbu, co uložit. **Ceny a nastavení**
-  uloží celý katalog, odhady, jednotlivé denní ceny i nastavení do JSON.
-  **Výjimky odhadu** uloží jen uživatelské výjimky; systémová pravidla zůstávají
-  součástí aplikace. Stejný verzovaný JSON formát používá
-  `fishao_market/fish_exceptions.json`, takže soubor vytvořený správcem lze
-  použít jako systémová pravidla i importovat jako uživatelské výjimky.
+  uloží celý katalog, odhady, jednotlivé denní ceny i nastavení do JSON;
+  volitelná pole **Od** a **Do** omezí exportované ceny na zvolené období
+  (prázdná pole znamenají celou historii). **Výjimky odhadu** uloží jen
+  uživatelské výjimky; systémová pravidla zůstávají součástí aplikace. Stejný
+  verzovaný JSON formát používá `fishao_market/fish_exceptions.json`, takže
+  soubor vytvořený správcem lze použít jako systémová pravidla i importovat
+  jako uživatelské výjimky.
   **Importovat…** otevře volbu, co načíst. **Ceny a
-  nastavení** obnoví úplnou zálohu až po potvrzení a ověření. **Výjimky
-  odhadu** načtou samostatný soubor s výjimkami: nové výjimky přidají, neznámé
-  ryby přeskočí a u konfliktu se zeptají, zda přepsat stávající výjimky
-  importovanými, nebo je ponechat. Databáze se jmenuje
+  nastavení** obnoví zálohu až po potvrzení a ověření; zaškrtnutá volba
+  **Sloučit historii cen** sloučí ceny ze zálohy do stávající historie a
+  ponechá místní nastavení a odhady, odškrtnutá všechna data nahradí.
+  **Výjimky odhadu** načtou samostatný soubor s výjimkami: nové výjimky
+  přidají, neznámé ryby přeskočí a u konfliktu se zeptají, zda přepsat
+  stávající výjimky importovanými, nebo je ponechat. Databáze se jmenuje
   `fishao.sqlite3`; starší databázi `quick.sqlite3` aplikace při prvním spuštění
   bezpečně převezme (přes SQLite backup API) a původní soubor ponechá jako
   zálohu. Databáze z původní Tk verze

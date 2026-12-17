@@ -249,14 +249,18 @@ Windows. Moving history between Windows and Linux works via JSON backups.
   chosen action—it simply avoids re-downloading the asset.
 - **Data & backups → Export…** lets you choose what to save. **Prices &
   settings** exports the full catalog, estimates, daily prices, and settings as
-  JSON. **Estimate exceptions** exports only user exceptions; built-in rules
-  remain part of the app. The same versioned JSON format is used by
-  `fishao_market/fish_exceptions.json`, so a file created by a maintainer can be
-  used both as built-in rules and imported as user exceptions. **Import…** lets
-  you choose what to load: **Prices & settings** restores a full backup after
-  validation and confirmation; **Estimate exceptions** adds new exceptions,
-  skips unknown fish, and asks whether to overwrite or keep existing ones on
-  conflict. The database file is `fishao.sqlite3`; an older `quick.sqlite3` is
+  JSON; the optional **From** and **To** fields limit the exported prices to
+  that range (empty fields mean the full history). **Estimate exceptions**
+  exports only user exceptions; built-in rules remain part of the app. The same
+  versioned JSON format is used by `fishao_market/fish_exceptions.json`, so a
+  file created by a maintainer can be used both as built-in rules and imported
+  as user exceptions. **Import…** lets you choose what to load: **Prices &
+  settings** restores a backup after validation and confirmation; with **Merge
+  price history** checked its prices are merged into the existing history while
+  local settings and estimates stay, unchecked the backup replaces all data.
+  **Estimate exceptions** adds new exceptions, skips unknown fish, and asks
+  whether to overwrite or keep existing ones on conflict. The database file is
+  `fishao.sqlite3`; an older `quick.sqlite3` is
   safely migrated on first launch (via the SQLite backup API) while keeping the
   original file as a backup. The legacy Tk database (`market.sqlite3`) is left
   untouched and used only when no data for this app exists yet.

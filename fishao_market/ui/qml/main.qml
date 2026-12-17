@@ -75,6 +75,12 @@ ApplicationWindow {
     readonly property var marketCustomDefaults: ctrl ? ctrl.customDefaults : ({})
     readonly property string marketStatsStart: ctrl ? ctrl.statsStart : ""
     readonly property bool marketShowDefaultEstimate: ctrl ? ctrl.showDefaultEstimate : false
+    // ISO days compare lexicographically; an empty field is an open bound.
+    readonly property bool invalidExportRange: exportFromField.value.length > 0
+        && exportToField.value.length > 0
+        && exportFromField.value > exportToField.value
+    // Shared with the checkbox in the import dialog and the restore confirmation.
+    property bool mergeHistory: true
     width: Screen.desktopAvailableWidth > 0 ? Math.min(1180, Math.max(640, Screen.desktopAvailableWidth - 16)) : 1180
     height: Screen.desktopAvailableHeight > 0 ? Math.min(720, Math.max(420, Screen.desktopAvailableHeight - 16)) : 720
     minimumWidth: Screen.desktopAvailableWidth > 0 ? Math.min(900, Math.max(600, Screen.desktopAvailableWidth - 16)) : 900
@@ -496,12 +502,66 @@ ApplicationWindow {
                 font.pixelSize: 12
                 wrapMode: Text.Wrap
             }
+            RowLayout {
+                objectName: "exportRangeRow"
+                Layout.fillWidth: true
+                spacing: 10
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Label {
+                        text: window.w.export_from
+                        color: Theme.muted
+                        font.pixelSize: 12
+                    }
+                    DayField {
+                        id: exportFromField
+                        objectName: "exportFromField"
+                        buttonObjectName: "exportFromButton"
+                        dialogObjectName: "exportFromDialog"
+                        Layout.fillWidth: true
+                        words: window.w
+                        onPicked: day => exportFromField.value = day
+                        onCleared: exportFromField.value = ""
+                    }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Label {
+                        text: window.w.export_to
+                        color: Theme.muted
+                        font.pixelSize: 12
+                    }
+                    DayField {
+                        id: exportToField
+                        objectName: "exportToField"
+                        buttonObjectName: "exportToButton"
+                        dialogObjectName: "exportToDialog"
+                        Layout.fillWidth: true
+                        words: window.w
+                        onPicked: day => exportToField.value = day
+                        onCleared: exportToField.value = ""
+                    }
+                }
+            }
+            Label {
+                objectName: "exportRangeInvalid"
+                visible: window.invalidExportRange
+                Layout.fillWidth: true
+                text: window.w.export_range_invalid
+                color: Theme.danger
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
             ActionButton {
                 objectName: "exportPricesChoice"
                 Layout.fillWidth: true
                 text: window.w.export_choice_prices
                 primary: true
+                enabled: !window.invalidExportRange
                 onClicked: {
+                    window.ctrl.setExportRange(exportFromField.value, exportToField.value)
                     exportChoice.close()
                     window.ctrl.pickFile("export")
                 }
@@ -559,6 +619,13 @@ ApplicationWindow {
                 font.pixelSize: 12
                 wrapMode: Text.Wrap
             }
+            CheckBox {
+                objectName: "mergeHistoryCheck"
+                Layout.fillWidth: true
+                text: window.w.import_merge_history
+                checked: window.mergeHistory
+                onToggled: window.mergeHistory = checked
+            }
             ActionButton {
                 objectName: "importPricesChoice"
                 Layout.fillWidth: true
@@ -605,8 +672,13 @@ ApplicationWindow {
         width: 400
         anchors.centerIn: Overlay.overlay
         standardButtons: Dialog.Yes | Dialog.No
-        onAccepted: window.ctrl.fileAction("restore", restoreDialog.chosen)
-        Label { text: window.w.restore_confirm; wrapMode: Text.Wrap; width: 360 }
+        onAccepted: window.ctrl.restoreBackup(restoreDialog.chosen, window.mergeHistory)
+        Label {
+            objectName: "restoreConfirmText"
+            text: window.mergeHistory ? window.w.restore_merge_confirm : window.w.restore_confirm
+            wrapMode: Text.Wrap
+            width: 360
+        }
     }
 
     Dialog {
@@ -726,8 +798,11 @@ ApplicationWindow {
                         text: window.w.stats_from
                         color: Theme.muted; font.pixelSize: 12
                     }
-                    StatsStartField {
+                    DayField {
                         id: statsStartField
+                        objectName: "statsStartField"
+                        buttonObjectName: "statsStartButton"
+                        dialogObjectName: "statsStartDialog"
                         Layout.fillWidth: true
                         words: window.w
                         value: window.marketStatsStart
