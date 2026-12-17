@@ -94,6 +94,10 @@ Na Linuxu:
 .venv/bin/python -m unittest tests.test_typing
 ```
 
+Stejné kontroly běží v GitHub Actions
+([tests.yml](../.github/workflows/tests.yml)) na Windows i Linuxu: krok
+`mypy` a celá testovací sada včetně `tests.test_typing`.
+
 Pravidla pro QML: `property var` je povolen jen pro `QVariantMap`,
 JavaScriptový objekt, polymorfní `QObject` nebo `modelData` delegáta. Každý
 takový řádek musí mít na stejném nebo předchozím řádku komentář
