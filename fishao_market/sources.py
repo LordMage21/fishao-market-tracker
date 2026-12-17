@@ -19,7 +19,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin, urlsplit
 from urllib.request import Request, urlopen
 
-from .types import FishBaits, FishFactors, FishMeta, PriceRange
+from .types import FishBaits, FishFactors, FishMeta, FishSizes, PriceRange
 
 WIKI: str = "https://www.fishao.net"
 MARKET_URL: str = f"{WIKI}/wiki/market"
@@ -54,7 +54,7 @@ PriceMap: TypeAlias = dict[int, PriceRange]
 # Czech/English names keyed by fish ID.
 FishNames: TypeAlias = dict[int, tuple[str, str]]
 # Everything a catalog sync needs from the wiki assets.
-CatalogDetails: TypeAlias = tuple[FishNames, FishMeta, FishFactors, FishBaits]
+CatalogDetails: TypeAlias = tuple[FishNames, FishMeta, FishFactors, FishBaits, FishSizes]
 # Month batches decoded from the Tracker's daily Firestore documents.
 TrackerRow: TypeAlias = tuple[int, str, int]
 
@@ -494,7 +494,7 @@ def _asset(url: str, cache: CatalogAssetCache | None) -> str:
 
 
 def fetch_catalog_details(cache: CatalogAssetCache | None = None) -> CatalogDetails:
-    """Capture names, rarities, locations, rarity factors and baits from the wiki assets."""
+    """Capture names, rarities, locations, factors, baits and sizes from the wiki assets."""
     page, _, _ = _get(CATALOG_URL)
     core_asset = re.search(r'href="(/_app/immutable/nodes/2\.[\w-]+\.js)"', page)
     if core_asset is None:
@@ -542,6 +542,7 @@ def fetch_catalog_details(cache: CatalogAssetCache | None = None) -> CatalogDeta
         meta: FishMeta = {}
         factors: FishFactors = {}
         baits: FishBaits = {}
+        sizes: FishSizes = {}
         positions = list(re.finditer(rf"\{{id:({NUMBER}),name:`", fish_block[1]))
         for index, match in enumerate(positions):
             fish_id = js_int(match[1])
@@ -563,6 +564,15 @@ def fetch_catalog_details(cache: CatalogAssetCache | None = None) -> CatalogDeta
                 raise ValueError("Invalid bait")
             if keys:
                 baits[fish_id] = keys
+            minimum = re.search(rf"\bmin:({NUMBER})", segment)
+            average = re.search(rf"\bavg:({NUMBER})", segment)
+            maximum = re.search(rf"\bmax:({NUMBER})", segment)
+            if minimum is None or average is None or maximum is None:
+                raise ValueError("Missing fish size")
+            size = (js_int(minimum[1]), js_int(average[1]), js_int(maximum[1]))
+            if not 0 < size[0] <= size[1] <= size[2]:
+                raise ValueError("Invalid fish size")
+            sizes[fish_id] = size
             locs = re.search(r"locs:\[([^\]]*)\]", segment)
             locations = [int(value) for value in locs[1].split(",") if value.strip()] if locs else []
             # Lucky Raft (level 100) behaves as a base location in Tracker estimates.
@@ -571,12 +581,14 @@ def fetch_catalog_details(cache: CatalogAssetCache | None = None) -> CatalogDeta
             meta[fish_id] = (rating, min(location_levels) if location_levels else 0)
         if set(meta) != set(names):
             raise ValueError("Incomplete metadata")
+        if set(sizes) != set(names):
+            raise ValueError("Incomplete sizes")
         if cache is not None:
             try:
                 cache.prune((core_url, data_url, cs_url))
             except Exception:
                 pass  # A cache cleanup failure must not discard valid catalog data.
-        return names, meta, factors, baits
+        return names, meta, factors, baits, sizes
     except (ValueError, TypeError, AttributeError, IndexError) as exc:
         raise SourceError("The wiki catalog format has changed.") from exc
 

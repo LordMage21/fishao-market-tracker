@@ -18,7 +18,8 @@ from PySide6.QtCore import (
 
 from ..estimate import (
     BUILTIN_EXCEPTIONS, default_config, effective_exception, estimate, load_baits,
-    load_factors, load_meta, normalize_config, normalize_exception, shiny_estimate,
+    load_factors, load_meta, load_sizes, normalize_config, normalize_exception, shiny_estimate,
+    validate_sizes,
 )
 from ..shop.service import ShopHudService
 from ..sources import ServerSyncPayload, resolve_sync_url
@@ -29,7 +30,7 @@ from ..store import (
 )
 from ..types import (
     BaitFactors, EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishFactors, FishMeta,
-    Language, Message, PriceRange, QmlList, QmlMap,
+    FishSizes, Language, Message, PriceRange, QmlList, QmlMap,
 )
 from . import jobs, kde_dialog
 from .catalog import Catalog
@@ -52,6 +53,9 @@ class ExceptionField(NamedTuple):
 
 
 EXCEPTION_FIELDS: tuple[ExceptionField, ...] = (
+    ExceptionField("size_min", "exception_size_min", " cm", "number", "label"),
+    ExceptionField("size_avg", "exception_size_avg", " cm", "number", "label"),
+    ExceptionField("size_max", "exception_size_max", " cm", "number", "label"),
     ExceptionField("rating", None, "★", "number", "suffix"),
     ExceptionField("base", "exception_base", "", "number", "label"),
     ExceptionField("factor", None, "×", "factor", "factor"),
@@ -168,6 +172,10 @@ class Market(QObject):
             self._baits: FishBaits = load_baits()
         except Exception:
             self._baits = {}
+        try:
+            self._sizes: FishSizes = load_sizes()
+        except Exception:
+            self._sizes = {}
         self._list.set_meta(self._meta)
         self._list.set_factors(self._factors)
         self._list.set_baits(self._baits)
@@ -249,6 +257,7 @@ class Market(QObject):
     detailFactor = Property(float, lambda self: self._detail_factor(), notify=detailChanged)
     detailRarityNote = Property(str, lambda self: self._detail_rarity_note(), notify=detailChanged)
     detailBaits = Property(str, lambda self: self._detail_baits(), notify=detailChanged)
+    detailSize = Property(str, lambda self: self._detail_size(), notify=detailChanged)
     detailStats = Property("QVariantMap", lambda self: self._detail_stats(), notify=detailChanged)  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
     customConfig = Property("QVariantMap", lambda self: self._custom, notify=customChanged)  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
     customDefaults = Property("QVariantMap", lambda self: default_config(), constant=True)  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
@@ -301,6 +310,13 @@ class Market(QObject):
         if not baits:
             return "—"
         return ", ".join(bait_label(key, self._lang) for key in baits)
+
+    def _detail_size(self) -> str:
+        sizes = self._sizes.get(self._detail)
+        if not sizes:
+            return "—"
+        minimum, average, maximum = sizes
+        return self._words["size_value"].format(min=minimum, avg=average, max=maximum)
 
     def _bait_options(self) -> QmlList:
         """All known bait types in a stable, localized order."""
@@ -421,8 +437,12 @@ class Market(QObject):
         fish_rating, fish_level = meta
         builtin = BUILTIN_EXCEPTIONS.get(fish_id, {})
         config = self._custom
+        sizes = self._sizes.get(fish_id)
         rating = user.get("rating", builtin.get("rating", fish_rating))
         return {
+            "size_min": builtin.get("size_min", sizes[0] if sizes else ""),
+            "size_avg": builtin.get("size_avg", sizes[1] if sizes else ""),
+            "size_max": builtin.get("size_max", sizes[2] if sizes else ""),
             "rating": builtin.get("rating", fish_rating),
             "base": builtin.get("base", config["base"][rating - 1]),
             "factor": builtin.get("factor", self._factors.get(fish_id, 1.0)),
@@ -444,7 +464,8 @@ class Market(QObject):
         if clean.get("rating") == resets["rating"]:
             clean.pop("rating", None)
             resets = self._exception_resets(fish_id, cast(ExceptionRule, clean))
-        for key in ("base", "factor", "level", "baits", "range_low", "range_high", "shiny"):
+        for key in ("base", "factor", "level", "baits", "range_low", "range_high", "shiny",
+                    "size_min", "size_avg", "size_max"):
             if key in clean and clean[key] == resets[key]:
                 clean.pop(key)
         return cast(ExceptionRule, clean)
@@ -470,8 +491,12 @@ class Market(QObject):
         fish_rating, fish_level = meta
         fish_factor = self._factors.get(fish_id, 1.0)
         fish_baits = self._baits.get(fish_id, ())
+        fish_sizes = self._sizes.get(fish_id)
         rating = user.get("rating", builtin.get("rating", fish_rating))
         defaults: QmlMap = {
+            "size_min": fish_sizes[0] if fish_sizes else "",
+            "size_avg": fish_sizes[1] if fish_sizes else "",
+            "size_max": fish_sizes[2] if fish_sizes else "",
             "rating": fish_rating,
             "base": config["base"][rating - 1],
             "factor": fish_factor,
@@ -517,6 +542,15 @@ class Market(QObject):
             if level != draft["level"]:
                 raise ValueError("Invalid exception location level.")
             data["level"] = level
+        for key in ("size_min", "size_avg", "size_max"):
+            if key in draft and draft[key] is not None:
+                try:
+                    size = int(cast("int | float | str", draft[key]))
+                except (TypeError, ValueError) as exc:
+                    raise ValueError("Invalid exception size.") from exc
+                if size != draft[key]:
+                    raise ValueError("Invalid exception size.")
+                data[key] = size
         if "factor" in draft and draft["factor"] is not None:
             try:
                 multiplier = float(cast("int | float | str", draft["factor"]))
@@ -531,6 +565,19 @@ class Market(QObject):
             data["description"] = draft["description"]
         return normalize_exception(data)
 
+    def _merged_sizes(self, fish_id: int, rule: Mapping[str, object]) -> tuple[int, int, int] | None:
+        """The effective size triple after user, built-in and catalog layers."""
+        default = self._sizes.get(fish_id)
+        builtin = BUILTIN_EXCEPTIONS.get(fish_id, {})
+        values: list[int] = []
+        for index, key in enumerate(("size_min", "size_avg", "size_max")):
+            fallback = default[index] if default else None
+            value = rule.get(key, builtin.get(key, fallback))
+            if value is None or value == "":
+                return None
+            values.append(int(cast("int | float", value)))
+        return values[0], values[1], values[2]
+
     @Slot(int, "QVariantMap", result="QVariantMap")
     def exceptionPreview(self, fish_id: int, draft: QmlMap) -> QmlMap:
         """Compare the price without, with the current and with the draft exception."""
@@ -539,6 +586,9 @@ class Market(QObject):
             return {}
         try:
             user_draft = self._draft_exception(draft)
+            sizes = self._merged_sizes(fish_id, user_draft)
+            if sizes is not None:
+                validate_sizes(*sizes)
             before = effective_exception(fish_id, self._exceptions)
             after = effective_exception(fish_id, {fish_id: user_draft})
             plain = self._estimate_for(fish_id, 0, self._custom, None)
@@ -568,6 +618,9 @@ class Market(QObject):
             return False
         try:
             data = self._prune_inherited(int(fish_id), self._draft_exception(draft))
+            sizes = self._merged_sizes(int(fish_id), data)
+            if sizes is not None:
+                validate_sizes(*sizes)
             # Validate the merged rule, not just the draft: one bound may be
             # inherited from the catalog and end up below the other.
             self._estimate_for(
@@ -1286,6 +1339,8 @@ class Market(QObject):
             self._baits = job.baits
             self._list.set_baits(self._baits)
             self.baitOptionsChanged.emit()
+        if job.sizes is not None:
+            self._sizes = job.sizes
         if job.rows is not None:
             self._rows = (self._with_default_estimates(job.rows[0], 0),
                           self._with_default_estimates(job.rows[1], 1))
@@ -1436,6 +1491,8 @@ class Market(QObject):
             self._baits = job.baits
             self._list.set_baits(self._baits)
             self.baitOptionsChanged.emit()
+        if job.sizes is not None:
+            self._sizes = job.sizes
         if job.custom_config is not None:
             try:
                 self._apply_custom(job.custom_config)

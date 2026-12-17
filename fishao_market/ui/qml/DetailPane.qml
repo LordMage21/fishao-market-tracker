@@ -178,6 +178,32 @@ Rectangle {
                     }
                 }
             }
+            Rectangle {
+                objectName: "detailSizeChip"
+                Layout.alignment: Qt.AlignVCenter
+                Layout.maximumWidth: 200
+                implicitWidth: Math.min(sizeRow.implicitWidth + 16, 200)
+                implicitHeight: 28
+                radius: 6; color: Theme.mint; border.color: Theme.line
+                Accessible.name: (detail.w.length || "") + " " + (detail.market ? detail.market.detailSize : "")
+                RowLayout {
+                    id: sizeRow
+                    anchors.centerIn: parent
+                    spacing: 6
+                    Label {
+                        text: detail.w.length; color: Theme.muted
+                        font.pixelSize: 11; font.bold: true
+                    }
+                    Label {
+                        objectName: "detailSize"
+                        text: detail.market ? detail.market.detailSize : ""
+                        color: Theme.ink
+                        font.pixelSize: 11
+                        elide: Text.ElideRight
+                        Layout.maximumWidth: 150
+                    }
+                }
+            }
             Label {
                 Layout.fillWidth: true
                 text: detail.hist ? detail.hist.period : ""

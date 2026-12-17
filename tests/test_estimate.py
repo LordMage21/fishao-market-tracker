@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from fishao_market.estimate import (
-    BUILTIN_EXCEPTIONS, DEFAULT_CONFIG, EXCEPTIONS_PATH, EstimateError, default_config,
-    effective_exception, estimate, load_baits, load_builtin_exceptions, load_exception_document,
-    load_exception_file, load_factors, load_meta, normalize_config, normalize_exception,
-    rarity_multiplier, shiny_estimate, shiny_price,
+    BUILTIN_EXCEPTIONS, DEFAULT_CONFIG, EXCEPTIONS_FORMAT, EXCEPTIONS_PATH, EstimateError,
+    default_config, effective_exception, estimate, load_baits, load_builtin_exceptions,
+    load_exception_document, load_exception_file, load_factors, load_meta, load_sizes,
+    normalize_config, normalize_exception, rarity_multiplier, shiny_estimate, shiny_price,
+    validate_sizes,
 )
 from fishao_market.store import SEED_PATH, read_exception_export
 from fishao_market.ui.strings import BAIT_LABELS
@@ -145,7 +147,7 @@ class EstimateTests(unittest.TestCase):
         self.assertEqual(load_builtin_exceptions(), BUILTIN_EXCEPTIONS)
         self.assertEqual(load_exception_file(EXCEPTIONS_PATH)[184]["level"], 0)
         self.assertEqual(read_exception_export(EXCEPTIONS_PATH)[184]["level"], 0)
-        self.assertEqual(json.loads(EXCEPTIONS_PATH.read_text(encoding="utf-8"))["format"], 1)
+        self.assertEqual(json.loads(EXCEPTIONS_PATH.read_text(encoding="utf-8"))["format"], EXCEPTIONS_FORMAT)
 
     def test_exception_document_validation(self) -> None:
         document = {
@@ -154,6 +156,14 @@ class EstimateTests(unittest.TestCase):
             "exceptions": {"184": {"level": 0}},
         }
         self.assertEqual(load_exception_document(document)[184]["level"], 0)
+        current = {
+            "format": EXCEPTIONS_FORMAT,
+            "kind": "fishao-market-exceptions",
+            "exceptions": {"310": {"size_min": 24, "size_avg": 40, "size_max": 58}},
+        }
+        self.assertEqual(load_exception_document(current)[310]["size_avg"], 40)
+        with self.assertRaises(EstimateError):
+            load_exception_document({**current, "format": EXCEPTIONS_FORMAT + 1})
         with self.assertRaises(EstimateError):
             load_exception_document({})
         with self.assertRaises(EstimateError):
@@ -198,6 +208,48 @@ class EstimateTests(unittest.TestCase):
         self.assertEqual(baits[606], ("fish", "insects"))
         self.assertEqual(baits[1000], ("monster",))
         self.assertTrue(Path(SEED_PATH).with_name("fish_baits.json").is_file())
+
+    def test_bundled_sizes_keep_the_explicit_average(self) -> None:
+        sizes = load_sizes()
+        self.assertEqual(len(sizes), 615)
+        self.assertEqual(sizes[310], (24, 40, 58))
+        self.assertEqual(sizes[1000], (502, 640, 730))
+        # The average is stored, never derived from the bounds.
+        self.assertTrue(any(avg != (low + high) / 2 for low, avg, high in sizes.values()))
+        with self.assertRaises(EstimateError):
+            validate_sizes(10, 20, 5)
+
+    def test_size_document_validation(self) -> None:
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "sizes.json"
+            path.write_text(json.dumps({"format": 1, "fish": {"14": [11, 20, 40]}}), encoding="utf-8")
+            self.assertEqual(load_sizes(path)[14], (11, 20, 40))
+            for broken in (
+                {"format": 1, "fish": {"14": [40, 20, 11]}},
+                {"format": 1, "fish": {"14": [11, 20]}},
+                {"format": 1, "fish": {"14": [11, 20, True]}},
+                {"format": 1, "fish": {"x": [11, 20, 40]}},
+                {"format": 2, "fish": {}},
+            ):
+                path.write_text(json.dumps(broken), encoding="utf-8")
+                with self.assertRaises(EstimateError):
+                    load_sizes(path)
+            with self.assertRaises(EstimateError):
+                load_sizes(Path(tmp) / "missing.json")
+
+    def test_exception_size_fields(self) -> None:
+        rule = normalize_exception({"size_min": 10, "size_avg": 20, "size_max": 30})
+        self.assertEqual((rule["size_min"], rule["size_avg"], rule["size_max"]), (10, 20, 30))
+        self.assertEqual(normalize_exception({"size_avg": 5}), {"size_avg": 5})
+        for broken in (
+            {"size_min": 30, "size_max": 10},
+            {"size_min": 10, "size_avg": 5},
+            {"size_min": 0},
+            {"size_min": True},
+            {"size_min": 10.5},
+        ):
+            with self.subTest(broken=broken), self.assertRaises(EstimateError):
+                normalize_exception(broken)
 
     def test_bait_labels_use_the_game_names(self) -> None:
         self.assertEqual(BAIT_LABELS, {

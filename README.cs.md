@@ -53,7 +53,8 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   řadit. Stejné hvězdy se zobrazují i v detailu nad grafem. Vedle nich je
   políčko **V kategorii**, které u vzácnějších ryb ukáže např. `100× vzácnější`;
   u běžné ryby jen `Běžná v kategorii`. Vedle je políčko **Návnady** s návnadami
-  dané ryby, např. `Ryby, Hmyz`; data jsou přibalená a fungují offline.
+  dané ryby, např. `Ryby, Hmyz`, a políčko **Délka** s rozsahem a průměrem,
+  např. `24–58 cm (Ø 40)`; data jsou přibalená a fungují offline.
 - **Jedno kliknutí na rybu** otevře její detail s grafem jako stránku v hlavním
   okně. Křížek **×** nebo **Esc** vrátí seznam na stejnou pozici a ryba zůstane
   označená. Při změně řazení se seznam vrátí na začátek, takže neskáče za
@@ -134,6 +135,8 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
 - **Spravovat výjimky…** na hlavní stránce vedle **Výpočet cen** umožní pro
   jednu rybu změnit jen vybrané složky výpočtu: hvězdičky a základ, vzácnost
   v kategorii, nejnižší level, návnady, spodní a horní násobek a násobek zářivé ceny.
+  Velikost ryby má samostatný řádek se třemi poli (nejmenší, průměrná a největší
+  délka); průměr se nedopočítává z mezí.
   U každé položky lze ponechat zděděnou hodnotu, nebo zadat pevnou hodnotu.
   Hodnota, která se rovná zděděné, se nepovažuje za změnu a neukládá se.
   Návnady se nevyplňují ručně: políčko zobrazuje jejich názvy a kliknutím
