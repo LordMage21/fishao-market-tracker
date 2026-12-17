@@ -131,8 +131,8 @@ je `1`, u Monstra `2`, hodnoty pod `1` cenu snižují. U ryby s více návnadami
 platí nejnižší násobek a chybějící násobek se bere jako `1`. Každý poddialog má
 vlastní **Obnovit výchozí**, **Zrušit** a **Uložit** a ukládá jen svou část;
 menu zůstává otevřené. Výsledný sloupec se dál jmenuje **Vlastní odhad** a
-ziskovost používá jeho horní hranici. Staré konfigurace s `monster_factor` se
-při načtení převedou na `bait_factors`.
+ziskovost bere vyšší z jeho horní hranice a pozorovaného maxima. Staré
+konfigurace s `monster_factor` se při načtení převedou na `bait_factors`.
 
 Kalendář omezuje pouze Pozorované rozpětí a Typickou cenu (a navazující změnu
 a ziskovost); čára historie zůstává celá a zvolené datum je v grafu vyznačené

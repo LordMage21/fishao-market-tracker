@@ -517,3 +517,25 @@ Testy pokrývají filtrovaný export, validaci mezí, sloučení i plnou náhrad
 [ui/qml/main.qml](../fishao_market/ui/qml/main.qml) (`exportChoice`,
 `importChoice`, `confirmRestore`), [tests/test_market.py](../tests/test_market.py),
 [tests/test_ui.py](../tests/test_ui.py).
+
+## 20. Ziskovost bere vyšší z odhadu a pozorovaného maxima
+
+**Kontext:** Cílová cena pro dnešní ziskovost se skládala z pozorovaného maxima
+a horní hranice odhadu. Jakmile byl odhad vyšší než maximum, používal se jejich
+průměr. Nedávné časté změny herních cen ale dělají historii málo spolehlivou,
+takže odhadu je třeba věřit víc než dřívějším pozorováním.
+
+**Rozhodnutí:** Cílová cena je `max(pozorované maximum, horní hranice odhadu)`;
+když jedna složka chybí, použije se druhá. Původní průměrování zůstává v kódu
+zakomentované s vysvětlením, aby byl důvod změny dohledatelný. Týká se tabulky
+i herního HUDu, protože oba používají `Fish.sale_score`.
+
+**Důsledky:** Cílová cena nikdy neklesne a zobrazené procento se může jen
+snížit; „100 %“ nově vyžaduje dorovnat horní odhad i tam, kde je pozorované
+maximum nižší. Zelená hranice 90 % je proto dosažitelná obtížněji. Změna nemění
+uložená data ani zálohy.
+
+**Kód:** [store.py](../fishao_market/store.py) (`Fish.sale_observed_high`,
+`Fish.sale_target_for`, `Fish.sale_score`), [ui/catalog.py](../fishao_market/ui/catalog.py),
+[ui/strings.py](../fishao_market/ui/strings.py) (`sale_score_text`,
+`sale_score_tone`), [shop/analyzer.py](../fishao_market/shop/analyzer.py).

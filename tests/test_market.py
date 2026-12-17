@@ -504,7 +504,7 @@ class StoreTests(unittest.TestCase):
         shiny = self.store.summaries(1, today="2026-01-07")[0]
         self.assertEqual((shiny.today, shiny.previous, shiny.change), (90, 60, 50.0))
 
-    def test_sale_target_blends_only_a_higher_tracker_bound(self) -> None:
+    def test_sale_target_takes_the_higher_bound(self) -> None:
         # Tracker upper bound is 80. First recorded price alone isn't an independent reference.
         self.store.add_market(snapshot("2026-01-05", 40))
         normal = self.store.summaries(0, today="2026-01-05")[0]
@@ -513,14 +513,14 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(shiny.sale_score(shiny.today), 50)
         earlier_shiny = self.store.summaries(1, today="2026-01-06")[0]
         self.assertIsNone(earlier_shiny.sale_score(earlier_shiny.today))
-        # The shiny target also blends the scaled Tracker upper bound (240).
-        self.assertAlmostEqual(earlier_shiny.sale_score(60), 33.333333, places=5)
+        # The shiny target uses the scaled Tracker upper bound (240), not a blend.
+        self.assertAlmostEqual(earlier_shiny.sale_score(60), 25, places=5)
 
         self.store.add_market(snapshot("2026-01-06", 60))
         normal = self.store.summaries(0, today="2026-01-06")[0]
-        self.assertEqual(normal.sale_target, 70)
-        self.assertEqual(normal.sale_score(63), 90)
-        self.assertEqual(normal.sale_score(75), 100)
+        self.assertEqual(normal.sale_target, 80)
+        self.assertAlmostEqual(normal.sale_score(63), 78.75, places=5)
+        self.assertAlmostEqual(normal.sale_score(75), 93.75, places=5)
         self.store.add_market(snapshot("2026-01-07", 100))
         normal = self.store.summaries(0, today="2026-01-07")[0]
         self.assertEqual(normal.sale_target, 100)
@@ -530,7 +530,7 @@ class StoreTests(unittest.TestCase):
         fish = Fish(1, "Ryba", "Fish", (8, 20), (10, 20), 15, 4, "2026-01-04",
                     today=20, previous=10, change=33.3)
         self.assertEqual(fish.sale_score(20), 100)
-        self.assertAlmostEqual(fish.sale_score(20, (8, 25)), 88.888888, places=5)
+        self.assertAlmostEqual(fish.sale_score(20, (8, 25)), 80, places=5)
 
     def test_market_day_keeps_saturday_on_sunday(self) -> None:
         self.assertEqual(market_day(datetime(2026, 11, 27, 12, tzinfo=UTC)), date(2026, 11, 27))
