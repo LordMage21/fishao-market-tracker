@@ -25,11 +25,11 @@ main.py
 | Vstupní bod aplikace | [main.py](../main.py) | `main` |
 | Start, cesty, `--check`, logování | [ui/app.py](../fishao_market/ui/app.py) | `main`, `_paths`, `_prefer_portal_file_dialogs`, `_engine`, `_check`, `_StartupLog`, `register_qml_types` |
 | Sdílené typy a datové kontrakty | [types.py](../fishao_market/types.py) | `EstimateConfig`, `ExceptionRule`, `FishMeta`, `FishFactors`, `FishBaits`, `BaitFactors`, `ImageArray`, `QmlMap`, `HudRowDict` |
-| Stav UI a API pro QML | [ui/controller.py](../fishao_market/ui/controller.py) | `Market`, `_receive`, `_job`, `syncServer`, `_start_server_sync`, `syncState`, `syncLabel`, `serverSyncAuto`, `setServerSyncAuto`, `pickFile`, `fileDialogFallbackRequested`, `restoreChosen`, `fileAction`, `importExceptions`, `resolveExceptionImport`, `statsStart`, `showDefaultEstimate` |
+| Stav UI a API pro QML | [ui/controller.py](../fishao_market/ui/controller.py) | `Market`, `_receive`, `_job`, `syncServer`, `_start_server_sync`, `syncState`, `syncLabel`, `serverSyncAuto`, `setServerSyncAuto`, `pickFile`, `fileDialogFallbackRequested`, `restoreChosen`, `fileAction`, `setExportRange`, `restoreBackup`, `importExceptions`, `resolveExceptionImport`, `statsStart`, `showDefaultEstimate` |
 | Nativní KDE souborový dialog | [ui/kde_dialog.py](../fishao_market/ui/kde_dialog.py) | `is_kde_session`, `is_available`, `THEME_PALETTES`, `render_colors`, `write_theme_colors_file`, `write_theme_config_dir`, `build_command`, `build_child_env`, `normalize_selected_path` |
 | Fronty, start a datové úlohy | [ui/jobs.py](../fishao_market/ui/jobs.py) | `prepare`, `refresh`, `run_job`, `fetch_server_sync`, `tracker`, `sync_catalog`, `load_history` |
 | SQLite schéma a migrace | [store.py](../fishao_market/store.py) | `SCHEMA`, `TABLES`, `Store._upgrade`, `Store._replace` |
-| Zálohy a validace | [store.py](../fishao_market/store.py) | `read_backup`, `validate_backup`, `Store.export`, `Store.restore` |
+| Zálohy a validace | [store.py](../fishao_market/store.py) | `read_backup`, `validate_backup`, `Store.export` (volitelný rozsah dnů), `Store.restore` (`merge`), `Store._merge`, `Store._replace` |
 | Export/import výjimek | [store.py](../fishao_market/store.py), [ui/jobs.py](../fishao_market/ui/jobs.py) | `read_exception_export`, `Store.export_exceptions`, `Store.import_exceptions`, `run_job` |
 | Denní ceny a statistiky | [store.py](../fishao_market/store.py) | `Store.add_market`, `Store.add_manual`, `Store.add_tracker_history`, `Store.apply_server_sync`, `Store.server_sync_auto`, `Store.set_server_sync_auto`, `Store.summaries`, `Store.fish_history` |
 | Katalog a synchronizace | [store.py](../fishao_market/store.py), [ui/jobs.py](../fishao_market/ui/jobs.py) | `Store.add_catalog_fish`, `Store.update_catalog_fish`, `sync_catalog` |
@@ -41,9 +41,10 @@ main.py
 | Model tabulky | [ui/catalog.py](../fishao_market/ui/catalog.py) | `Catalog`, `_compute_custom`, `replace`, `sortBy` |
 | Detail a graf | [ui/history.py](../fishao_market/ui/history.py), [timeline.py](../fishao_market/timeline.py) | `History`, `frame`, `pick`, `sample_runs`, `nearest` |
 | Překlady a formátování | [text.py](../fishao_market/text.py), [ui/strings.py](../fishao_market/ui/strings.py) | `TEXT`, `EXTRA`, `strings`, `number`, `price`, `percent` |
-| Hlavní okno a dialogy | [ui/qml/main.qml](../fishao_market/ui/qml/main.qml) | `exportChoice`, `importChoice`, `exceptionsExportDialog`, `exceptionsImportDialog`, `exceptionImportConflictDialog`, `customDialog`, `exceptionsDialog`, `exceptionEditor`, `baitPicker`, `baitFactorsDialog`, `formulaDialog`, `statsStartField` |
+| Hlavní okno a dialogy | [ui/qml/main.qml](../fishao_market/ui/qml/main.qml) | `exportChoice`, `exportFromField`, `exportToField`, `importChoice`, `mergeHistoryCheck`, `confirmRestore`, `exceptionsExportDialog`, `exceptionsImportDialog`, `exceptionImportConflictDialog`, `customDialog`, `exceptionsDialog`, `exceptionEditor`, `baitPicker`, `baitFactorsDialog`, `formulaDialog`, `statsStartField` |
+| Sdílené pole dne s kalendářem | [ui/qml/DayField.qml](../fishao_market/ui/qml/DayField.qml) | `DayField`, `openPicker`, `chooseDate`, `shiftMonth`, `picked`, `cleared` |
 | Stav výjimky v UI | [ui/qml/StateBadge.qml](../fishao_market/ui/qml/StateBadge.qml), [ui/qml/EstimateValueField.qml](../fishao_market/ui/qml/EstimateValueField.qml), [ui/qml/BaitPickerField.qml](../fishao_market/ui/qml/BaitPickerField.qml), [ui/qml/BaitPickerDialog.qml](../fishao_market/ui/qml/BaitPickerDialog.qml) | `StateBadge`, `EstimateValueField`, `BaitPickerField`, `BaitPickerDialog`, `reset`, `resetToInherited` |
-| Výpočet cen v UI | [ui/qml/BaitFactorsDialog.qml](../fishao_market/ui/qml/BaitFactorsDialog.qml), [ui/qml/EstimateFormulaDialog.qml](../fishao_market/ui/qml/EstimateFormulaDialog.qml), [ui/qml/StatsStartField.qml](../fishao_market/ui/qml/StatsStartField.qml) | `BaitFactorsDialog`, `EstimateFormulaDialog`, `StatsStartField`, `setValue`, `resetTo`, `applyValues` |
+| Výpočet cen v UI | [ui/qml/BaitFactorsDialog.qml](../fishao_market/ui/qml/BaitFactorsDialog.qml), [ui/qml/EstimateFormulaDialog.qml](../fishao_market/ui/qml/EstimateFormulaDialog.qml), [ui/qml/DayField.qml](../fishao_market/ui/qml/DayField.qml) | `BaitFactorsDialog`, `EstimateFormulaDialog`, `DayField`, `setValue`, `resetTo`, `applyValues` |
 | Tabulka katalogu | [ui/qml/CatalogPane.qml](../fishao_market/ui/qml/CatalogPane.qml) | `catalogList`, `catalogSearch` |
 | Detail a graf | [ui/qml/DetailPane.qml](../fishao_market/ui/qml/DetailPane.qml), [ui/qml/HistoryChart.qml](../fishao_market/ui/qml/HistoryChart.qml) | `detailPage`, `HistoryChart` |
 | Herní HUD | [shop/service.py](../fishao_market/shop/service.py), [shop/analyzer.py](../fishao_market/shop/analyzer.py) | `ShopHudService`, `build_hud_rows` |
@@ -85,5 +86,6 @@ main.py
 - Katalog se nemaže; nové ryby mají `catalog_added`.
 - Odvozená zářivá cena se neukládá do databáze.
 - Výjimky mění jen výpočet, ne katalog ani historii.
+- Export s rozsahem dnů filtruje jen `observations` a `wiki_days`; katalog, odhady a nastavení jsou vždy celé. Obnova s `merge` nemaže ceny mimo zálohu.
 - Systémové výjimky jsou data v `fish_exceptions.json`; uživatelské se ukládají zvlášť a mají přednost.
 - Chyba zdroje nesmí změnit uložená data.

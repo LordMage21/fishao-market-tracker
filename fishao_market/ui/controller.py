@@ -180,6 +180,8 @@ class Market(QObject):
         self._custom: EstimateConfig = default_config()
         self._stats_start: str = ""
         self._show_default_estimate: bool = False
+        # Inclusive day range for the next prices export; empty means open.
+        self._export_range: tuple[str, str] = ("", "")
         self._rows: tuple[list[Fish], list[Fish]] = ([], [])
         self._lang: Language = "cs"
         self._words: dict[str, str] = strings("cs")
@@ -799,6 +801,11 @@ class Market(QObject):
         if self._ready and not self._busy:
             self._job("stats_start", day)
 
+    @Slot(str, str)
+    def setExportRange(self, day_from: str, day_to: str) -> None:
+        """Remember the inclusive day range used by the next prices export."""
+        self._export_range = (str(day_from), str(day_to))
+
     @Slot(bool)
     def setShowDefaultEstimate(self, enabled: bool) -> None:
         """Show or hide the default estimate without changing any calculation."""
@@ -1037,7 +1044,22 @@ class Market(QObject):
         if action in ("export", "export_exceptions") and path.resolve() == self.classic.resolve():
             self._fail("backup_failed")
             return
-        self._job(action, path)
+        if action == "export" and any(self._export_range):
+            self._job(action, path, *self._export_range)
+        else:
+            self._job(action, path)
+
+    @Slot(QUrl, bool)
+    def restoreBackup(self, url: QUrl, merge_history: bool) -> None:
+        """Restore a prices backup, optionally merging only its price history.
+
+        Merging upserts the catalog, wiki days and observations from the file
+        and leaves the local settings and estimates untouched; without it the
+        whole database is replaced by the backup.
+        """
+        if not url.isLocalFile():
+            return
+        self._job("restore", Path(url.toLocalFile()), bool(merge_history))
 
     @Slot(QUrl)
     def importExceptions(self, url: QUrl) -> None:

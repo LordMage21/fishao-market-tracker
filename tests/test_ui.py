@@ -938,11 +938,20 @@ class UiTests(unittest.TestCase):
         self.assertIsNotNone(open_import)
         self.assertIsNotNone(root.findChild(QObject, "exportPricesChoice"))
         self.assertIsNotNone(root.findChild(QObject, "exportExceptionsChoice"))
+        range_row = root.findChild(QObject, "exportRangeRow")
+        export_from = root.findChild(QObject, "exportFromField")
+        export_to = root.findChild(QObject, "exportToField")
+        merge_check = root.findChild(QObject, "mergeHistoryCheck")
+        confirm_text = root.findChild(QObject, "restoreConfirmText")
+        for item in (range_row, export_from, export_to, merge_check, confirm_text):
+            self.assertIsNotNone(item)
         QMetaObject.invokeMethod(choice, "open")
         APP.processEvents()
         self.assertTrue(choice.property("visible"))
-        self.assertLess(root.findChild(QObject, "exportPricesNote").property("y"),
+        self.assertLess(range_row.property("y"),
                         root.findChild(QObject, "exportPricesChoice").property("y"))
+        self.assertLess(root.findChild(QObject, "exportPricesNote").property("y"),
+                        range_row.property("y"))
         self.assertLess(root.findChild(QObject, "exportExceptionsNote").property("y"),
                         root.findChild(QObject, "exportExceptionsChoice").property("y"))
         QMetaObject.invokeMethod(choice, "close")
@@ -954,11 +963,26 @@ class UiTests(unittest.TestCase):
         APP.processEvents()
         self.assertTrue(import_choice.property("visible"))
         self.assertLess(root.findChild(QObject, "importPricesNote").property("y"),
+                        merge_check.property("y"))
+        self.assertLess(merge_check.property("y"),
                         root.findChild(QObject, "importPricesChoice").property("y"))
         self.assertLess(root.findChild(QObject, "importExceptionsNote").property("y"),
                         root.findChild(QObject, "importExceptionsChoice").property("y"))
         QMetaObject.invokeMethod(import_choice, "close")
         APP.processEvents()
+
+        # The merge option is on by default and drives the restore confirmation.
+        self.assertTrue(merge_check.property("checked"))
+        self.assertTrue(root.property("mergeHistory"))
+        self.assertEqual(confirm_text.property("text"),
+                         self.market.words["restore_merge_confirm"])
+        QMetaObject.invokeMethod(merge_check, "click")
+        APP.processEvents()
+        self.assertFalse(root.property("mergeHistory"))
+        self.assertEqual(confirm_text.property("text"), self.market.words["restore_confirm"])
+        QMetaObject.invokeMethod(merge_check, "click")
+        APP.processEvents()
+        self.assertTrue(root.property("mergeHistory"))
 
         self.assertTrue(self.market.saveEstimateException(17, {"level": 10}))
         pump(lambda: not self.market.busy)
@@ -990,6 +1014,21 @@ class UiTests(unittest.TestCase):
         self.assertEqual(self.market.exceptionFor(17)["level"], 20)
         engine.deleteLater()
         APP.processEvents()
+
+    def test_export_range_and_merge_restore_reach_the_job(self) -> None:
+        self.start()
+        with patch.object(self.market, "_job", return_value=True) as job:
+            self.market.setExportRange("2026-01-01", "2026-01-31")
+            self.market.fileAction("export", QUrl.fromLocalFile("/tmp/prices.json"))
+            job.assert_called_once_with(
+                "export", Path("/tmp/prices.json"), "2026-01-01", "2026-01-31")
+            job.reset_mock()
+            self.market.setExportRange("", "")
+            self.market.fileAction("export", QUrl.fromLocalFile("/tmp/all.json"))
+            job.assert_called_once_with("export", Path("/tmp/all.json"))
+            job.reset_mock()
+            self.market.restoreBackup(QUrl.fromLocalFile("/tmp/backup.json"), True)
+            job.assert_called_once_with("restore", Path("/tmp/backup.json"), True)
 
     def test_language_combo_keeps_the_selected_language_first(self) -> None:
         self.start()

@@ -266,7 +266,9 @@ def run_job(path: Path, action: str, args: tuple[object, ...]) -> Result:
             return refresh(store, result)
         if action == "export":
             target = _job_path(args[0])
-            store.export(target)
+            day_from = cast(str, args[1]) if len(args) > 1 else ""
+            day_to = cast(str, args[2]) if len(args) > 2 else ""
+            store.export(target, day_from or None, day_to or None)
             result.note("export_done", name=target.name)
             return result
         if action == "export_exceptions":
@@ -291,8 +293,9 @@ def run_job(path: Path, action: str, args: tuple[object, ...]) -> Result:
             )
             return refresh(store, result)
         if action == "restore":
-            store.restore(_job_path(args[0]))
-            result.note("restore_done")
+            merge = bool(args[1]) if len(args) > 1 else False
+            store.restore(_job_path(args[0]), merge=merge)
+            result.note("restore_merged_done" if merge else "restore_done")
         elif action == "csv":
             csv_snapshot = sources.read_tracker_csv(_job_path(args[0]), store.ids())
             csv_report = store.add_tracker_history(csv_snapshot)
