@@ -244,6 +244,11 @@ def _trade_day(value: str) -> date:
     return result
 
 
+def _outside_range(day: date, start: date | None, end: date | None) -> bool:
+    """Whether ``day`` falls outside the optional inclusive export bounds."""
+    return (start is not None and day < start) or (end is not None and day > end)
+
+
 def _stamp(value: str) -> datetime:
     try:
         result = datetime.fromisoformat(value)
@@ -377,6 +382,29 @@ def validate_backup(data: BackupData) -> None:
         except (ValueError, TypeError) as exc:
             raise StoreError("Invalid custom estimate settings.") from exc
 
+    # An optional day range marks a prices-only export. Both bounds are
+    # optional, but at least one must be present, and every dated row has to
+    # fall inside it.
+    raw_range = data.get("range")
+    range_start: date | None = None
+    range_end: date | None = None
+    if raw_range is not None:
+        if not isinstance(raw_range, dict) or set(raw_range) - {"from", "to"}:
+            raise StoreError("Invalid export range.")
+        raw_from, raw_to = raw_range.get("from"), raw_range.get("to")
+        if raw_from is None and raw_to is None:
+            raise StoreError("Invalid export range.")
+        if raw_from is not None:
+            if not isinstance(raw_from, str):
+                raise StoreError("Invalid export range.")
+            range_start = iso_day(raw_from)
+        if raw_to is not None:
+            if not isinstance(raw_to, str):
+                raise StoreError("Invalid export range.")
+            range_end = iso_day(raw_to)
+        if range_start is not None and range_end is not None and range_start > range_end:
+            raise StoreError("Invalid export range.")
+
     ids: set[int] = set()
     for fish_id, cs, en in cast(list[CatalogRow], data["catalog"]):
         _integer(fish_id)
@@ -473,6 +501,8 @@ def validate_backup(data: BackupData) -> None:
     wiki_days: dict[str, str] = {}
     for day, stamp in cast(list[SettingsRow], data["wiki_days"]):
         market_day_value = _trade_day(day)
+        if _outside_range(market_day_value, range_start, range_end):
+            raise StoreError("Wiki snapshot outside the export range.")
         if day in wiki_days or _stamp(stamp).date() != market_day_value:
             raise StoreError("Invalid wiki snapshot date.")
         wiki_days[day] = stamp
@@ -485,7 +515,8 @@ def validate_backup(data: BackupData) -> None:
         _integer(fish_id)
         _integer(shiny, 0, 1)
         _integer(price)
-        _trade_day(day)
+        if _outside_range(_trade_day(day), range_start, range_end):
+            raise StoreError("Observation outside the export range.")
         _stamp(stamp)
         key = fish_id, day, shiny
         if fish_id not in ids or key in seen or source not in sources:
@@ -1532,23 +1563,79 @@ class Store:
             ))
         return result
 
-    def export(self, path: Path) -> None:
+    def export(
+        self, path: Path, day_from: str | None = None, day_to: str | None = None,
+    ) -> None:
+        """Write a JSON backup, optionally keeping only prices inside an inclusive range.
+
+        The catalog, estimates and settings are always exported whole; only
+        the dated tables (``observations`` and their ``wiki_days``) are
+        filtered. A ``range`` key records the bounds so the file validates and
+        the import can tell what it contains.
+        """
         if path.resolve() == self.path.resolve():
             raise StoreError("A backup cannot overwrite the active database.")
+        start = iso_day(day_from) if day_from else None
+        end = iso_day(day_to) if day_to else None
+        if start is not None and end is not None and start > end:
+            raise StoreError("The export range starts after it ends.")
         # Hold a consistent SQLite read snapshot across every table.
         with self.connection:
             self.connection.execute("BEGIN")
             data: BackupData = {"format": FORMAT}
             for table, columns in TABLES.items():
                 order = "1,2,3" if table == "observations" else "1"
-                data[table] = list(self.connection.execute(
-                    f"SELECT {','.join(columns)} FROM {table} ORDER BY {order}"
-                ))
+                query = f"SELECT {','.join(columns)} FROM {table}"
+                params: tuple[str, ...] = ()
+                if table in ("observations", "wiki_days"):
+                    conditions: list[str] = []
+                    if start is not None:
+                        conditions.append("day >= ?")
+                        params += (start.isoformat(),)
+                    if end is not None:
+                        conditions.append("day <= ?")
+                        params += (end.isoformat(),)
+                    if conditions:
+                        query += " WHERE " + " AND ".join(conditions)
+                data[table] = list(self.connection.execute(f"{query} ORDER BY {order}", params))
             data["settings"] = dict(self.connection.execute("SELECT key,value FROM settings ORDER BY key"))
+            if start is not None or end is not None:
+                data["range"] = {
+                    "from": start.isoformat() if start is not None else None,
+                    "to": end.isoformat() if end is not None else None,
+                }
         atomic_json(path, data)
 
-    def restore(self, path: Path) -> None:
-        self._replace(read_backup(path))
+    def restore(self, path: Path, *, merge: bool = False) -> None:
+        """Replace the database with a backup, or merge only its price history."""
+        data = read_backup(path)
+        if merge:
+            self._merge(data)
+        else:
+            self._replace(data)
+
+    def _merge(self, data: BackupData) -> None:
+        """Upsert a backup's catalog and dated prices without deleting anything.
+
+        Settings and estimates stay local, so a ranged backup can be brought
+        in from another computer without losing the history outside its range.
+        """
+        with self.connection:
+            # Upsert instead of REPLACE: deleting a catalog row would violate
+            # the foreign keys of the observations that reference it.
+            self.connection.executemany(
+                "INSERT INTO catalog VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET "
+                "name_cs=excluded.name_cs, name_en=excluded.name_en",
+                cast(Sequence[Sequence[object]], data["catalog"]),
+            )
+            self.connection.executemany(
+                "INSERT OR REPLACE INTO wiki_days VALUES (?,?)",
+                cast(Sequence[Sequence[object]], data["wiki_days"]),
+            )
+            self.connection.executemany(
+                "INSERT OR REPLACE INTO observations VALUES (?,?,?,?,?,?)",
+                cast(Sequence[Sequence[object]], data["observations"]),
+            )
 
     def _replace(self, data: BackupData) -> None:
         with self.connection:
