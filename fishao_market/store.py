@@ -122,7 +122,7 @@ class Fish:
         return self.previous if self.days == 1 and self.today is None else None
 
     def sale_target_for(self, estimate: PriceRange | None = None) -> float | None:
-        """Blend the observed high with the chosen estimate's upper bound."""
+        """The higher of the observed high and the chosen estimate's upper bound."""
         observed = self.sale_observed_high
         upper = (estimate if estimate is not None else self.estimate)
         bound = upper[1] if upper else None
@@ -130,7 +130,11 @@ class Fish:
             return bound
         if bound is None:
             return observed
-        return (observed + max(observed, bound)) / 2
+        # The estimate is trusted over the observed high: recent game changes
+        # make the price history unreliable, so an upper estimate above the
+        # observed maximum must not be averaged away.
+        # target = (observed + max(observed, bound)) / 2
+        return max(observed, bound)
 
     @property
     def sale_target(self) -> float | None:
