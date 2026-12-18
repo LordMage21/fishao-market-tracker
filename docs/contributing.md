@@ -70,6 +70,10 @@ Podrobnosti a příkazy jsou ve [vývoji](development.md).
 - **UI:** vycházej z [Theme.qml](../fishao_market/ui/qml/Theme.qml), nastav
   `objectName`, `Accessible.name` a oba překlady. Barva nesmí být jediný nositel
   informace. Ověř šířku 900 px a 1180 px.
+- **Screenshoty:** UI změnu doplň snímkem do popisu PR – vygeneruj ho
+  [scripts/capture_screenshots.py](../scripts/capture_screenshots.py), nahraj do
+  secret Gistu a vlož raw odkaz; PNG necommituj. Postup je ve
+  [vývoji](development.md#screenshoty-do-pr).
 - **Graf:** nepřidávej zoom; historie se posouvá vodorovně s pevným krokem dne.
 
 ## Dokumentace
@@ -94,6 +98,7 @@ Podrobnosti a příkazy jsou ve [vývoji](development.md).
 - [ ] `main.py --check` prošel.
 - [ ] `mypy` prošel a `tests.test_typing` je zelený.
 - [ ] Změna je pokrytá testem.
+- [ ] UI změna má screenshot v popisu PR (Gist, ne commitnuté PNG).
 - [ ] Oba jazyky jsou aktualizované.
 - [ ] Dokumentace odpovídá chování.
 - [ ] Nejsou přidané build artefakty ani tajné údaje.

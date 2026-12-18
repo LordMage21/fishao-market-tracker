@@ -52,6 +52,7 @@ main.py
 | Platformní adaptéry | [shop/platform/](../fishao_market/shop/platform) | `create_capture_backend`, `create_hotkey_backend`, `WindowsCaptureBackend`, `LinuxCaptureBackend` |
 | Build | [build.cmd](../build.cmd), [build.sh](../build.sh), [scripts/FishaoMarket.spec](../scripts/FishaoMarket.spec) | PyInstaller spec |
 | Údržba přibalených dat | [scripts/capture_seed.py](../scripts/capture_seed.py), [scripts/capture_meta.py](../scripts/capture_meta.py), [scripts/validate_exceptions.py](../scripts/validate_exceptions.py) | `main`, `fetch`, `load_exception_file` |
+| Screenshoty pro PR | [scripts/capture_screenshots.py](../scripts/capture_screenshots.py) | `main`, `Capture`, `Task`, `font_dir`, `configure_environment`, `selected_scenes` |
 | Testy store a zdrojů | [tests/test_market.py](../tests/test_market.py) | `StoreTests`, `SourceTests` |
 | Testy odhadu | [tests/test_estimate.py](../tests/test_estimate.py) | `EstimateTests` |
 | Headless UI testy | [tests/test_ui.py](../tests/test_ui.py) | `UiTests`, `PortalFileDialogPreferenceTests` |

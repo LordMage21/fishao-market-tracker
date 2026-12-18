@@ -212,6 +212,68 @@ QML chyby se vypisují na `stderr`; při pádu se vyplatí zkontrolovat i
 
 Kód: [ui/app.py](../fishao_market/ui/app.py) (`_StartupLog`, `_diagnose`).
 
+## Screenshoty do PR
+
+Screenshoty k UI změnám patří do **popisu pull requestu**, ne jako nový komentář
+a už vůbec ne jako PNG commitnuté do repozitáře. Repozitář je soukromý, takže
+odkazy na `raw.githubusercontent.com` se reviewerům bez přístupu nezobrazí
+a binární soubory by se hromadily v historii Gitu. Obrázky se proto nahrávají do
+secret Gistu a do PR se vloží raw odkaz.
+
+### Automatické snímky
+
+Skript vykreslí UI headless a uloží PNG mimo repozitář:
+
+```powershell
+py -3 scripts\capture_screenshots.py --out "$env:TEMP\fishao-shots"
+```
+
+```sh
+python3 scripts/capture_screenshots.py --out /tmp/fishao-shots
+```
+
+- Pro plné grafy a ceny přidej `--db` s kopií své `fishao.sqlite3` (originál
+  zůstane nedotčený) nebo `--backup` s aktuální zálohou, kterou aplikace umí
+  načíst.
+- `--scene catalog|detail|exceptions` vybere scény (lze opakovat), `--fish`,
+  `--width` a `--height` doladí obsah a velikost okna.
+- Na Windows skript sám nastaví `QT_QPA_FONTDIR` na systémovou složku fontů,
+  protože offscreen platforma tam jinak nemá žádné fonty a text se vykreslí
+  jako čtverečky. Na Linuxu fonty dodá fontconfig. Pokud Qt fonty nevidí,
+  skript skončí s jasnou chybou místo rozbitého obrázku.
+
+### Živé snímky okna na Linuxu
+
+Pro okenní rám, nativní dialogy nebo overlay spusť aplikaci v běžící grafické
+session a vyfoť aktivní okno:
+
+- KDE Plasma (Wayland): `spectacle -b -n -a -o /tmp/shot.png`
+- X11: `maim -i $(xdotool getactivewindow) /tmp/shot.png` (případně `scrot -u`)
+
+### Nahrání do Gistu a vložení do PR
+
+```sh
+printf "PR screenshots\n" > /tmp/shots.md
+GIST_URL=$(gh gist create /tmp/shots.md --desc "FISHAO Market PR screenshots")
+GIST_ID=$(basename "$GIST_URL")
+gh gist clone "$GIST_ID" /tmp/pr-gist
+cp /tmp/fishao-shots/*.png /tmp/pr-gist/
+cd /tmp/pr-gist
+git add *.png && git commit -m "Add PR screenshots" && git push
+git rev-parse HEAD
+```
+
+Na Windows fungují stejné příkazy v Git Bash; v PowerShellu jen nahraď
+`$(...)` za `$GistUrl = gh gist create ...` a `$GistId = Split-Path $GistUrl -Leaf`.
+Do popisu PR pak vlož stabilní raw odkaz s commitem:
+
+```markdown
+![Detail ryby](https://gist.githubusercontent.com/<nick>/<GIST_ID>/raw/<COMMIT>/detail-17.png)
+```
+
+Gist je „secret“ jen v tom smyslu, že nejde veřejně vyhledat; kdo má odkaz,
+obrázek uvidí – přesně to reviewer potřebuje.
+
 ## Údržba přibalených dat
 
 ```powershell
