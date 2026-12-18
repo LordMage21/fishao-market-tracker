@@ -157,7 +157,8 @@ a žádný sdílený kód nepoužívá linuxové cesty ani příkazy.
   násobí (výchozí 3×; vlastní odhad používá konfigurovatelný `shiny_factor`).
   Výchozí i vlastní odhad používají mapu `bait_factors`; výchozí je
   `{"monster": 2}`. U ryby s více návnadami platí nejnižší násobek, chybějící
-  násobek se bere jako `1`. Ziskovost používá horní hranici vlastního odhadu.
+  násobek se bere jako `1`. Ziskovost bere vyšší z horní hranice vlastního
+  odhadu a pozorovaného maxima.
   `stats_start` omezuje jen Pozorované rozpětí a Typickou cenu; počet záznamů a
   historie v grafu zůstávají celé. Výchozí odhad je ve výchozím stavu skrytý,
   ale výpočty ho nepoužívají.
