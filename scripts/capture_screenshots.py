@@ -40,15 +40,15 @@ from fishao_market.store import Store, StoreError
 from fishao_market.ui.app import _engine, _make_app
 from fishao_market.ui.controller import Market
 
-SCENES: tuple[str, ...] = ("catalog", "detail", "exceptions")
+SCENES: tuple[str, ...] = ("catalog", "detail", "exceptions", "locations")
 DEFAULT_FISH: int = 17
 DEFAULT_WIDTH: int = 1280
 DEFAULT_HEIGHT: int = 760
 POLL_MS: int = 100
 TIMEOUT_MS: int = 30_000
 SETTLE_MS: int = 700
-# The editor animates to 840 px when it edits an existing fish (620 when adding).
-EDITOR_WIDTH: int = 839
+# The editor animates to 920 px when it edits an existing fish (620 when adding).
+EDITOR_WIDTH: int = 919
 
 
 def font_dir(platform: str, environ: Mapping[str, str]) -> Path | None:
@@ -179,6 +179,7 @@ class Capture:
             "catalog": self._catalog,
             "detail": self._detail,
             "exceptions": self._exceptions,
+            "locations": self._locations,
         }
         for scene in self.scenes:
             tasks.extend(builders[scene]())
@@ -264,6 +265,45 @@ class Capture:
             Task("settle the exception editor", self._pause(SETTLE_MS)),
             Task("save the exception editor", self._save(f"exceptions-{self.fish}")),
         ]
+
+    def _locations(self) -> list[Task]:
+        return [
+            Task("return to the catalog", self._close_views),
+            Task("open the price menu", self._open_price_menu),
+            Task("open the location multipliers", self._open_location_factors),
+            Task("render the location multipliers", self._location_factors_visible),
+            Task("settle the location multipliers", self._pause(SETTLE_MS)),
+            Task("save the location multipliers", self._save("locations")),
+        ]
+
+    def _close_views(self) -> bool:
+        for name in ("exceptionEditor", "exceptionsDialog"):
+            view = self.window.findChild(QObject, name)
+            if view is not None:
+                QMetaObject.invokeMethod(view, "close")
+        if self.market.detailId >= 0:
+            self.market.closeDetail()
+        return True
+
+    def _open_price_menu(self) -> bool:
+        button = self.window.findChild(QObject, "customAction")
+        if button is None:
+            self._fail("the price calculation button was not found")
+            return True
+        QMetaObject.invokeMethod(button, "click")
+        return True
+
+    def _open_location_factors(self) -> bool:
+        button = self.window.findChild(QObject, "customLocationFactors")
+        if button is None:
+            self._fail("the location multipliers button was not found")
+            return True
+        QMetaObject.invokeMethod(button, "click")
+        return True
+
+    def _location_factors_visible(self) -> bool:
+        dialog = self.window.findChild(QObject, "locationFactorsDialog")
+        return dialog is not None and bool(dialog.property("opened"))
 
     def _open_fish(self) -> bool:
         self.market.openFish(self.fish)
