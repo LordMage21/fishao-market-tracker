@@ -136,6 +136,8 @@ Dialog {
                 TextField {
                     objectName: "locationFactor_" + locationRow.modelData.key
                     Layout.preferredWidth: 86
+                    // Keep a visible gap before the next column's name.
+                    Layout.rightMargin: 18
                     text: root.draftFor(locationRow.modelData.key)
                     validator: DoubleValidator { bottom: 0.000001; top: 1000000000 }
                     onTextEdited: root.setValue(locationRow.modelData.key, text)

@@ -352,12 +352,24 @@ class Market(QObject):
         keys.extend(sorted(extras))
         return [{"key": key, "label": bait_label(key, self._lang)} for key in keys]
 
+    @staticmethod
+    def _location_rank(location_id: int) -> int:
+        """World map first, then hidden places, tournaments, club and home."""
+        if location_id < 100:
+            return 0
+        if location_id < 200:
+            return 3 if location_id == 112 else 1
+        if location_id < 300:
+            return 2
+        return 4
+
     def _location_options(self) -> QmlList:
-        """Every known location in unlock order, for pickers and dialogs."""
+        """Every known location in map order, for pickers and dialogs."""
         return [
             {"key": str(location_id), "label": name, "level": level}
             for location_id, (name, level) in sorted(
-                self._locations.items(), key=lambda item: (item[1][1], item[1][0]))
+                self._locations.items(),
+                key=lambda item: (self._location_rank(item[0]), item[0]))
         ]
 
     def _location_factor_rows(self) -> QmlList:
@@ -368,7 +380,7 @@ class Market(QObject):
         extras = sorted(set(int(key) for key in config["location_factors"]) - known)
         entries = [(location_id, *self._locations[location_id])
                    for location_id in sorted(
-                       known, key=lambda lid: (self._locations[lid][1], self._locations[lid][0]))
+                       known, key=lambda lid: (self._location_rank(lid), lid))
                    ] + [(location_id, f"#{location_id}", 0) for location_id in extras]
         for location_id, name, level in entries:
             fallback = 1 + (0 if level == 100 else level) / config["level_step"]

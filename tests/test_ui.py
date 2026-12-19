@@ -925,6 +925,11 @@ class UiTests(unittest.TestCase):
         option_keys = [item["key"] for item in field.property("options")]
         # Every location is offered, not just the ones the fish lives in by default.
         self.assertEqual(len(option_keys), 24)
+        # World map first, then hidden places, tournaments, club and home.
+        self.assertLess(option_keys.index("12"), option_keys.index("101"))
+        self.assertLess(option_keys.index("101"), option_keys.index("201"))
+        self.assertLess(option_keys.index("201"), option_keys.index("112"))
+        self.assertLess(option_keys.index("112"), option_keys.index("300"))
         outside = next(key for key in option_keys if key not in fish_locations)
         QQmlExpression(engine.rootContext(), field, "openPicker()").evaluate()
         APP.processEvents()
