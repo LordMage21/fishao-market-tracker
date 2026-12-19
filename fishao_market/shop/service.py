@@ -52,6 +52,17 @@ from .platform import create_capture_backend
 from .platform.base import CaptureBackend, CapturedFrame, PushCaptureBackend
 from .platform.hotkey import DEFAULT_HOTKEY, HotkeyBackend, create_hotkey_backend
 from .renderer import render_hud_image
+from .rust_bridge import (
+    HudEngine,
+    RustHudProcess,
+    RustStreamFrame,
+    RustStreamRow,
+    RustStreamStatus,
+    build_hud_rows_from_rust,
+    find_descriptors_path,
+    find_rust_hud_binary,
+    resolve_hud_engine,
+)
 
 if TYPE_CHECKING:
     import numpy as np
@@ -219,6 +230,10 @@ class ShopHudService(QObject):
     _hotkeyPressed = Signal()
     _hotkeyError = Signal(str)
     _frameArrived = Signal(int)
+    _rustStatus = Signal(object)
+    _rustFrame = Signal(object)
+    _rustError = Signal(str)
+    _rustExited = Signal(int)
 
     ACTIVE_POLL_MS: int = 16
     POLL_MS: int = 100
@@ -238,6 +253,9 @@ class ShopHudService(QObject):
         parent: QObject | None = None,
         *,
         data_dir: Path | None = None,
+        db_path: Path | None = None,
+        rust_binary: Path | None = None,
+        rust_descriptors: Path | None = None,
         capture_backend: CaptureBackend | None = None,
         ocr_engine: OcrEngine | None = None,
         wayland_overlay: object | None = None,
@@ -245,8 +263,16 @@ class ShopHudService(QObject):
     ) -> None:
         super().__init__(parent)
         self._data_dir: Path | None = data_dir
+        self._db_path: Path | None = db_path
+        self._rust_binary: Path | None = rust_binary
+        self._rust_descriptors: Path | None = rust_descriptors
+        self._rust_proc: RustHudProcess | None = None
+        self._rust_active: bool = False
+        self._rust_status: RustStreamStatus | None = None
+        self._rust_last_rows: tuple[RustStreamRow, ...] = ()
         self._capture: CaptureBackend | None = capture_backend
         self._capture_custom: bool = capture_backend is not None
+        self._ocr_custom: bool = ocr_engine is not None
         self._ocr: OcrEngine = ocr_engine if ocr_engine is not None else RapidOcrEngine()
         self._wayland_overlay: _WaylandOverlay | None = cast(
             "_WaylandOverlay | None", wayland_overlay
@@ -362,6 +388,10 @@ class ShopHudService(QObject):
         self._hotkeyPressed.connect(self.toggleScanning, Qt.ConnectionType.QueuedConnection)
         self._hotkeyError.connect(self._on_hotkey_error, Qt.ConnectionType.QueuedConnection)
         self._frameArrived.connect(self._on_frame_arrival, Qt.ConnectionType.QueuedConnection)
+        self._rustStatus.connect(self._on_rust_status, Qt.ConnectionType.QueuedConnection)
+        self._rustFrame.connect(self._on_rust_frame, Qt.ConnectionType.QueuedConnection)
+        self._rustError.connect(self._on_rust_error, Qt.ConnectionType.QueuedConnection)
+        self._rustExited.connect(self._on_rust_exit, Qt.ConnectionType.QueuedConnection)
         self.stateChanged.connect(lambda: self.diagnosticsChanged.emit())
         self.rowsChanged.connect(lambda: self.diagnosticsChanged.emit())
 
@@ -534,13 +564,15 @@ class ShopHudService(QObject):
 
     def _backend_label(self) -> str:
         if not self._use_qml_window():
-            return self._words.get(
+            base = self._words.get(
                 "hud_diag_wayland",
                 "Překryv Wayland" if self._lang != "en" else "Wayland overlay",
             )
-        return self._words.get(
-            "hud_diag_qml", "QML okno" if self._lang != "en" else "QML window"
-        )
+        else:
+            base = self._words.get(
+                "hud_diag_qml", "QML okno" if self._lang != "en" else "QML window"
+            )
+        return f"Rust HUD · {base}" if self._rust_active else base
 
     def _diagnostics_text(self) -> str:
         if not self._enabled and not self._scanning:
@@ -740,14 +772,14 @@ class ShopHudService(QObject):
         if fish_locations is not None:
             self._fish_locations = dict(fish_locations)
 
-        if self._shop_open and self._last_recognized:
+        if self._shop_open and (self._last_recognized or self._rust_last_rows):
             self._rebuild_rows()
         self.stateChanged.emit()
 
     def set_language(self, lang: str, words: dict[str, str]) -> None:
         self._lang = cast(Language, lang)
         self._words = dict(words)
-        if self._shop_open and self._last_recognized:
+        if self._shop_open and (self._last_recognized or self._rust_last_rows):
             self._rebuild_rows()
         self.stateChanged.emit()
 
@@ -796,10 +828,169 @@ class ShopHudService(QObject):
         else:
             self._start_scanning()
 
+    def _select_engine(self) -> HudEngine:
+        if self._capture_custom or self._ocr_custom or self._db_path is None:
+            return "python"
+        binary = self._rust_binary if self._rust_binary is not None else find_rust_hud_binary()
+        descriptors = (
+            self._rust_descriptors
+            if self._rust_descriptors is not None
+            else find_descriptors_path()
+        )
+        return resolve_hud_engine(binary, descriptors)
+
+    def _start_rust_scanning(self) -> bool:
+        binary = self._rust_binary if self._rust_binary is not None else find_rust_hud_binary()
+        descriptors = (
+            self._rust_descriptors
+            if self._rust_descriptors is not None
+            else find_descriptors_path()
+        )
+        db_path = self._db_path
+        if binary is None or descriptors is None or db_path is None:
+            return False
+        proc = RustHudProcess(
+            binary,
+            db_path,
+            descriptors,
+            data_dir=self._data_dir,
+            on_status=lambda status: self._rustStatus.emit(status),
+            on_frame=lambda frame: self._rustFrame.emit(frame),
+            on_error=lambda message: self._rustError.emit(message),
+            on_exit=lambda code: self._rustExited.emit(code),
+        )
+        self._rust_proc = proc
+        self._rust_active = True
+        self._rust_status = None
+        self._rust_last_rows = ()
+        self._scanning = True
+        self._error = ""
+        self._error_backoff_ms = 0
+        self._awaiting_capture = True
+        self._status_key = "hud_selecting"
+        try:
+            proc.start()
+        except Exception as exc:
+            self._rust_proc = None
+            self._rust_active = False
+            self._scanning = False
+            self._awaiting_capture = False
+            self._debug(f"Rust HUD launch failed, falling back to Python: {exc!r}")
+            return False
+        self.stateChanged.emit()
+        return True
+
+    @Slot(object)
+    def _on_rust_status(self, status_obj: object) -> None:
+        if self._closed or not self._enabled or not self._scanning or not self._rust_active:
+            return
+        if isinstance(status_obj, RustStreamStatus):
+            self._rust_status = status_obj
+            self._debug(
+                f"rust status: backend={status_obj.backend!r} mode={status_obj.active_mode!r} "
+                f"db_fish={status_obj.db_fish} descriptors={status_obj.descriptors}"
+            )
+        self._awaiting_capture = False
+        if not self._shop_open:
+            self._status_key = "hud_watching"
+        self.stateChanged.emit()
+
+    @Slot(object)
+    def _on_rust_frame(self, frame_obj: object) -> None:
+        if self._closed or not self._enabled or not self._scanning or not self._rust_active:
+            return
+        if not isinstance(frame_obj, RustStreamFrame):
+            return
+        self._awaiting_capture = False
+        self._error = ""
+        self._game_running = True
+        self._apply_rust_frame(frame_obj)
+
+    def _apply_rust_frame(self, frame: RustStreamFrame) -> None:
+        """Apply one SQLite-enriched frame from the Rust HUD daemon to the overlay."""
+        if not frame.shop_open or frame.geometry is None:
+            was_open = self._shop_open
+            status_changed = self._status_key != "hud_watching"
+            self._status_key = "hud_watching"
+            self._rust_last_rows = ()
+            if was_open:
+                self._hide_hud()
+            elif status_changed:
+                self.stateChanged.emit()
+            return
+
+        self._status_key = "hud_open"
+        self._shop_open = True
+        self._rust_last_rows = frame.rows
+        self._visible_row_count = len(frame.rows)
+        self._last_geom = frame.geometry
+        self._last_frame_origin = (frame.origin_x, frame.origin_y)
+        dpr = max(1.0, float(frame.dpr or 1.0))
+        self._last_hud_dpr = dpr
+        mon_phys_origin = (
+            (frame.monitor_x, frame.monitor_y)
+            if frame.monitor_x is not None and frame.monitor_y is not None
+            else None
+        )
+        self._last_frame_meta = {
+            "monitor_phys_origin": mon_phys_origin,
+            "monitor_name": frame.monitor_name,
+        }
+        self._monitor_xy = (frame.monitor_x, frame.monitor_y)
+        phys_rect = compute_hud_rect(
+            frame.origin_x,
+            frame.origin_y,
+            frame.geometry,
+            self._visible_row_count,
+            dpr=dpr,
+            style=self._hud_style,
+        )
+        logical_rect = physical_to_logical(
+            phys_rect,
+            dpr,
+            monitor_phys_origin=mon_phys_origin,
+            monitor_logical_origin=_resolve_monitor_logical_origin(frame.monitor_name),
+        )
+        geom_changed = logical_rect != self._hud_rect
+        if geom_changed:
+            self._hud_rect = logical_rect
+            self.geometryChanged.emit()
+        presented = self._rebuild_rows()
+        if not presented and geom_changed:
+            self._present_wayland()
+        self._reassert_win_topmost()
+        self.stateChanged.emit()
+
+    @Slot(str)
+    def _on_rust_error(self, message: str) -> None:
+        if self._closed or not self._rust_active:
+            return
+        self._error = message
+        self.stateChanged.emit()
+
+    @Slot(int)
+    def _on_rust_exit(self, code: int) -> None:
+        if self._closed or not self._rust_active:
+            return
+        self._debug(f"rust hud exited unexpectedly with code={code}")
+        self._rust_proc = None
+        self._rust_active = False
+        self._rust_status = None
+        self._rust_last_rows = ()
+        self._scanning = False
+        self._awaiting_capture = False
+        self._game_running = False
+        self._hide_hud()
+        self._status_key = "hud_ready"
+        self.stateChanged.emit()
+
     def _start_scanning(self) -> None:
         if self._scanning:
             return
         self._probe_wayland_overlay()
+        if self._select_engine() == "rust":
+            if self._start_rust_scanning():
+                return
         if self._capture is None and not self._capture_custom:
             self._capture = create_capture_backend(self._data_dir)
         if self._capture is None:
@@ -864,6 +1055,16 @@ class ShopHudService(QObject):
     def _stop_scanning(self) -> None:
         was_scanning = self._scanning
         self._scanning = False
+        rust_proc = self._rust_proc
+        self._rust_proc = None
+        self._rust_active = False
+        self._rust_status = None
+        self._rust_last_rows = ()
+        if rust_proc is not None:
+            try:
+                rust_proc.stop()
+            except Exception:
+                pass
         try:
             self._worker_ocr_cache.clear()
         except Exception:
@@ -2046,20 +2247,23 @@ class ShopHudService(QObject):
         )
 
     def _rebuild_rows(self) -> bool:
-        hud_rows = build_hud_rows(
-            self._last_recognized,
-            self._normal_rows,
-            self._shiny_rows,
-            self._lang,
-            self._meta,
-            self._factors,
-            self._custom_config,
-            self._baits,
-            self._exceptions,
-            self._locations,
-            self._fish_locations,
-            row_count=self._visible_row_count or None,
-        )
+        if self._rust_active or self._rust_last_rows:
+            hud_rows = build_hud_rows_from_rust(self._rust_last_rows, self._lang)
+        else:
+            hud_rows = build_hud_rows(
+                self._last_recognized,
+                self._normal_rows,
+                self._shiny_rows,
+                self._lang,
+                self._meta,
+                self._factors,
+                self._custom_config,
+                self._baits,
+                self._exceptions,
+                self._locations,
+                self._fish_locations,
+                row_count=self._visible_row_count or None,
+            )
         key = self._presentation_key(hud_rows)
         has_thumbs = any(row.thumbnail_png for row in hud_rows)
         thumbs_missing = (

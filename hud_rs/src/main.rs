@@ -9,15 +9,19 @@ use std::time::{Duration, Instant};
 
 use fishao_hud::{
     capture::{monotonic_seconds, write_frame_png, write_frame_ppm},
-    create_platform_capture_backend, CaptureBackend, CaptureConfig, CaptureMode, FileReplayBackend,
-    GameWindowInfo, PixelFormat,
+    create_platform_capture_backend, run_hud_stream, CaptureBackend, CaptureConfig, CaptureMode,
+    FileReplayBackend, GameWindowInfo, PixelFormat, StreamConfig,
 };
 
 struct CliArgs {
     mode_info: bool,
     mode_live: bool,
+    mode_stream: bool,
     reset_selection: bool,
     benchmark: Option<PathBuf>,
+    db_path: Option<PathBuf>,
+    descriptors_path: Option<PathBuf>,
+    fps_override: Option<u32>,
     duration_sec: u64,
     save_ppm: Option<PathBuf>,
     save_png: Option<PathBuf>,
@@ -30,10 +34,13 @@ fn print_usage(prog: &str) {
         "Usage: {prog} [options]\n\
          \x20 --info                  Print backend info and current FISHAO game state.\n\
          \x20 --live                  Run live screen capture benchmark.\n\
+         \x20 --hud-stream            Run live JSON-lines HUD daemon (reads SQLite + FMD2).\n\
+         \x20 --db <sqlite-path>      Path to fishao.sqlite3 (required for --hud-stream).\n\
+         \x20 --descriptors <fmd2>    Path to fish_icon_descriptors.bin (required for --hud-stream).\n\
          \x20 --mode auto|window|monitor\n\
          \x20                         Capture mode (default: auto = prefer window, fallback to monitor).\n\
          \x20 --seconds N             Live capture duration in seconds (default: 5).\n\
-         \x20 --fps N                 Target max FPS (default: 60).\n\
+         \x20 --fps N                 Target max FPS (default: 60 for --live, 10 for --hud-stream).\n\
          \x20 --save-ppm <path>       Save the first non-empty frame as a PPM (P6) image.\n\
          \x20 --save-png <path>       Save the first non-empty frame as a PNG image.\n\
          \x20 --data-dir <path>       Directory for persisted Wayland ScreenCast restore token.\n\
@@ -53,8 +60,12 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
     let mut out = CliArgs {
         mode_info: false,
         mode_live: false,
+        mode_stream: false,
         reset_selection: false,
         benchmark: None,
+        db_path: None,
+        descriptors_path: None,
+        fps_override: None,
         duration_sec: 5,
         save_ppm: None,
         save_png: None,
@@ -79,6 +90,7 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
             }
             "--info" => out.mode_info = true,
             "--live" => out.mode_live = true,
+            "--hud-stream" => out.mode_stream = true,
             "--reset-selection" => out.reset_selection = true,
             "--any-screen" => out.config.allow_without_game = true,
             "--mode" => {
@@ -96,11 +108,15 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
             }
             "--fps" => {
                 let raw = next(arg, &mut i)?;
-                out.config.max_fps = raw
+                let parsed = raw
                     .parse::<u32>()
                     .map_err(|_| format!("invalid --fps value '{raw}'"))?
                     .clamp(1, 240);
+                out.fps_override = Some(parsed);
+                out.config.max_fps = parsed;
             }
+            "--db" => out.db_path = Some(PathBuf::from(next(arg, &mut i)?)),
+            "--descriptors" => out.descriptors_path = Some(PathBuf::from(next(arg, &mut i)?)),
             "--save-ppm" => out.save_ppm = Some(PathBuf::from(next(arg, &mut i)?)),
             "--save-png" => out.save_png = Some(PathBuf::from(next(arg, &mut i)?)),
             "--data-dir" => out.config.data_dir = Some(PathBuf::from(next(arg, &mut i)?)),
@@ -114,6 +130,7 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
 
     if !out.mode_info
         && !out.mode_live
+        && !out.mode_stream
         && !out.reset_selection
         && out.replay.is_none()
         && out.benchmark.is_none()
@@ -240,6 +257,23 @@ fn run() -> Result<ExitCode, String> {
 
     if let Some(ref png_path) = args.benchmark {
         return run_benchmark(png_path);
+    }
+
+    if args.mode_stream {
+        let db_path = args
+            .db_path
+            .ok_or_else(|| "--hud-stream requires --db <sqlite-path>".to_owned())?;
+        let descriptors_path = args
+            .descriptors_path
+            .ok_or_else(|| "--hud-stream requires --descriptors <fmd2-path>".to_owned())?;
+        let fps = args.fps_override.unwrap_or(10).clamp(1, 30);
+        return run_hud_stream(StreamConfig {
+            db_path,
+            descriptors_path,
+            replay_path: args.replay,
+            capture_config: args.config,
+            fps,
+        });
     }
 
     let mut backend: Box<dyn CaptureBackend> = if let Some(ref replay_path) = args.replay {
