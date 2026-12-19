@@ -672,3 +672,58 @@ Stávající `fishao_market/shop/` ani `hud_cpp/` se nemažou ani nemění.
 [hud_rs/src/capture/windows.rs](../hud_rs/src/capture/windows.rs),
 [hud_rs/src/main.rs](../hud_rs/src/main.rs),
 [hud_rs/tests/capture_integration.rs](../hud_rs/tests/capture_integration.rs).
+
+## 23. Materializované metriky v SQLite a živé napojení Rust HUDu pod globální zkratku
+
+**Kontext:** Aby Rust HUD ([hud_rs/](../hud_rs/README.md)) mohl sloužit přímo pod
+globální zkratkou `Ctrl+Alt+H` a tlačítkem **Herní HUD**, nesmí duplikovat
+Pythoní vzorce vlastního odhadu, výjimek, násobků návnad ani filtru `stats_start`.
+Zároveň musí zůstat zachována 100% zpětná kompatibilita zálohy `format: 2` i čistý
+fallback na původní Python HUD na instalacích bez zkompilované binárky.
+
+**Rozhodnutí:**
+
+1. **Odvozená tabulka `fish_hud_metrics` v `fishao.sqlite3`:** ukládá pro každou
+   rybu a variantu `(fish_id, shiny)` předpočítané hodnoty (`today_price`,
+   `observed_low/high`, `typical_price`, `custom_low/high`, `sale_target`,
+   `sale_score`, `sale_score_tone`, `updated_at`). Tabulka se **nepřidává do
+   `TABLES`**, takže formát JSON zálohy v2 zůstává nedotčený. Přepočet
+   (`Store.refresh_hud_metrics()` / interně `Store._write_hud_metrics()`) běží
+   atomicky uvnitř stejné SQLite transakce při každé změně cen, katalogu,
+   synchronizace, vlastního odhadu, `stats_start`, výjimek i obnovy zálohy a
+   při startu aplikace (`jobs.prepare`). Prahy tónu odpovídají `ui/strings.py`
+   (`>= 90` → `good`) a `shop/analyzer.py` (`>= 65` → `mid`, `< 65` → `low`,
+   `None` → `neutral`).
+2. **Read-only SQLite čtečka a `--hud-stream` v `hud_rs/`:** modul `shop/db.rs`
+   (`rusqlite` s `bundled`) otevírá `fishao.sqlite3` jen pro čtení
+   (`SQLITE_OPEN_READ_ONLY | SQLITE_OPEN_NO_MUTEX`, `busy_timeout=200ms`) a přes
+   `PRAGMA data_version` + mtime automaticky hot-reloaduje změny z hlavní
+   aplikace. Modul `shop/stream.rs` (`--hud-stream`) posílá kompaktní JSON-lines
+   události (`status`, `frame`, `error`) s deduplikací snímků, podporuje
+   deterministický `--replay` režim a čistě se ukončí při zavření `stdin` nebo
+   na signál (`SIGINT`/`SIGTERM`).
+3. **Python bridge (`fishao_market/shop/rust_bridge.py`):** při stisku globální
+   zkratky (`Ctrl+Alt+H`) nebo tlačítka **Herní HUD** `ShopHudService` spustí
+   `fishao-hud-rs --hud-stream`, pokud existuje binárka a `fish_icon_descriptors.bin`
+   (přepínatelné přes `FISHAO_HUD_ENGINE=auto|rust|python` a `FISHAO_HUD_RUST_BIN`).
+   Výsledky jdou přímo do stávajícího rendereru (`ShopHudWindow.qml`,
+   `WaylandOverlay`, všechny 4 styly) a v `diagnosticsText` se zobrazí prefix
+   `Rust HUD ·`. Při absenci binárky nebo v testech s mock backendy zůstává
+   aktivní původní Python cesta.
+
+**Důsledky:** Rozpoznávání a obohacování cen pro 615 ryb běží nativně v Rustu
+bez OpenCV a bez duplikace cenové logiky; přepočet všech 1 230 řádků v SQLite
+trvá ~20 ms. Zastavení snímání nebo zavření aplikace zavře `stdin` podprocesu,
+takže nezůstávají žádné zombie procesy.
+
+**Kód:** [fishao_market/store.py](../fishao_market/store.py)
+(`FishHudMetric`, `hud_score_tone`, `Store.refresh_hud_metrics`,
+`Store.hud_metrics`), [fishao_market/ui/jobs.py](../fishao_market/ui/jobs.py)
+(`prepare`), [fishao_market/shop/rust_bridge.py](../fishao_market/shop/rust_bridge.py),
+[fishao_market/shop/service.py](../fishao_market/shop/service.py)
+(`ShopHudService`), [fishao_market/ui/controller.py](../fishao_market/ui/controller.py)
+(`Market`), [hud_rs/src/shop/db.rs](../hud_rs/src/shop/db.rs),
+[hud_rs/src/shop/stream.rs](../hud_rs/src/shop/stream.rs),
+[hud_rs/src/main.rs](../hud_rs/src/main.rs),
+[hud_rs/tests/hud_stream_tests.rs](../hud_rs/tests/hud_stream_tests.rs),
+[tests/test_rust_bridge.py](../tests/test_rust_bridge.py).

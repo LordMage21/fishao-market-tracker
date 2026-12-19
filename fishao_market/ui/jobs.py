@@ -82,6 +82,7 @@ def prepare(path: Path, classic: Path) -> Result:
                 pass  # Another first launch already published its copy.
     with closing(Store(path)) as store:
         store.connection.execute("PRAGMA journal_mode=WAL")
+        store.refresh_hud_metrics(market_day().isoformat())
         return refresh(store, Result(), language=True)
 
 
