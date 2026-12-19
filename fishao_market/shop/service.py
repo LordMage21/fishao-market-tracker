@@ -16,7 +16,8 @@ from PySide6.QtCore import QObject, Property, QTimer, Qt, Signal, Slot
 
 from ..store import Fish
 from ..types import (
-    EstimateConfig, ExceptionMap, FishBaits, HudRowDict, ImageArray, Language,
+    EstimateConfig, ExceptionMap, FishBaits, FishLocations, HudRowDict, ImageArray, Language,
+    LocationCatalog,
 )
 from .analyzer import HudRow, build_hud_rows
 from .detector import (
@@ -264,6 +265,8 @@ class ShopHudService(QObject):
         self._custom_config: EstimateConfig | None = None
         self._baits: FishBaits = {}
         self._exceptions: ExceptionMap = {}
+        self._locations: LocationCatalog = {}
+        self._fish_locations: FishLocations = {}
         self._lang: Language = "cs"
         self._words: dict[str, str] = {}
 
@@ -713,6 +716,8 @@ class ShopHudService(QObject):
         custom_config: EstimateConfig | None = None,
         baits: FishBaits | None = None,
         exceptions: ExceptionMap | None = None,
+        locations: LocationCatalog | None = None,
+        fish_locations: FishLocations | None = None,
     ) -> None:
         """Keep the HUD synchronized with Market's catalog, prices and language."""
         self._normal_rows = {f.id: f for f in normal_rows}
@@ -730,6 +735,10 @@ class ShopHudService(QObject):
             self._baits = dict(baits)
         if exceptions is not None:
             self._exceptions = dict(exceptions)
+        if locations is not None:
+            self._locations = dict(locations)
+        if fish_locations is not None:
+            self._fish_locations = dict(fish_locations)
 
         if self._shop_open and self._last_recognized:
             self._rebuild_rows()
@@ -2047,6 +2056,8 @@ class ShopHudService(QObject):
             self._custom_config,
             self._baits,
             self._exceptions,
+            self._locations,
+            self._fish_locations,
             row_count=self._visible_row_count or None,
         )
         key = self._presentation_key(hud_rows)

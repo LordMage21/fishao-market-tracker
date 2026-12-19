@@ -15,6 +15,13 @@ Dialog {
     property list<string> draftKeys: []
     // Qt boundary: JavaScript object used as a string -> bool lookup for checkboxes.
     property var checkedMap: ({})
+    // Optional labels so the same dialog can pick baits or locations.
+    property string titleText: ""
+    property string noteText: ""
+    property string resetText: ""
+    property string applyText: ""
+    property string optionPrefix: "baitOption"
+    property string dialogPrefix: "baitPicker"
     signal applied(var keys)
 
     // Qt boundary: JavaScript array of {key, label} objects merged for the grid.
@@ -133,7 +140,7 @@ Dialog {
         return result
     }
 
-    title: words.exception_baits_title || "Vybrat návnady"
+    title: root.titleText || words.exception_baits_title || "Vybrat návnady"
     modal: true
     width: Math.min(560, parent ? Math.max(340, parent.width - 32) : 560)
     height: Math.min(540, 160 + Math.ceil(mergedOptions.length / 2) * 36)
@@ -152,7 +159,7 @@ Dialog {
 
         Label {
             Layout.fillWidth: true
-            text: root.words.exception_baits_note
+            text: root.noteText || root.words.exception_baits_note
                   || "Zaškrtni všechny návnady, které má ryba v této výjimce."
             color: Theme.muted
             font.pixelSize: 12
@@ -169,7 +176,7 @@ Dialog {
                 delegate: CheckBox {
                     // Qt boundary: delegate modelData - JavaScript {key, label} object from mergedOptions.
                     required property var modelData
-                    objectName: "baitOption_" + modelData.key
+                    objectName: root.optionPrefix + "_" + modelData.key
                     Layout.fillWidth: true
                     text: modelData.label
                     font.pixelSize: 13
@@ -185,24 +192,24 @@ Dialog {
             Layout.fillWidth: true
             spacing: 8
             ActionButton {
-                objectName: "baitPickerReset"
-                text: root.words.exception_reset || "Obnovit"
+                objectName: root.dialogPrefix + "Reset"
+                text: root.resetText || root.words.exception_reset || "Obnovit"
                 onClicked: root.resetSelection()
             }
             ActionButton {
-                objectName: "baitPickerToggleAll"
+                objectName: root.dialogPrefix + "ToggleAll"
                 text: root.toggleLabel
                 onClicked: root.toggleAll()
             }
             Item { Layout.fillWidth: true }
             ActionButton {
-                objectName: "baitPickerCancel"
+                objectName: root.dialogPrefix + "Cancel"
                 text: root.words.cancel || "Zrušit"
                 onClicked: root.close()
             }
             ActionButton {
-                objectName: "baitPickerApply"
-                text: root.words.exception_baits_apply || "Použít"
+                objectName: root.dialogPrefix + "Apply"
+                text: root.applyText || root.words.exception_baits_apply || "Použít"
                 primary: true
                 onClicked: {
                     root.applied(root.selectedKeys())

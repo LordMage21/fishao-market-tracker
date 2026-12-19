@@ -17,7 +17,8 @@ from ..store import (
     DEFAULT_THEME, HUD_STYLES, THEMES, Fish, FishHistory, Store, StoreError, market_day,
 )
 from ..types import (
-    EstimateConfig, ExceptionMap, FishBaits, FishFactors, FishMeta, FishSizes, Language, Message,
+    EstimateConfig, ExceptionMap, FishBaits, FishFactors, FishLocations, FishMeta, FishSizes,
+    Language, LocationCatalog, Message,
 )
 
 
@@ -42,6 +43,8 @@ class Result:
     factors: FishFactors | None = None
     baits: FishBaits | None = None
     sizes: FishSizes | None = None
+    locations: LocationCatalog | None = None
+    fish_locations: FishLocations | None = None
     exceptions: ExceptionMap | None = None
     exception_conflicts: tuple[int, ...] | None = None
     server_sync_revision: int = 0
@@ -99,6 +102,8 @@ def refresh(store: Store, result: Result, *, language: bool = False) -> Result:
     result.factors = store.fish_factors()
     result.baits = store.fish_baits()
     result.sizes = store.fish_sizes()
+    result.locations = store.locations()
+    result.fish_locations = store.fish_locations()
     result.exceptions = store.estimate_exceptions()
     if language:
         # Stored settings are written through the validated UI slots.
@@ -169,7 +174,9 @@ def sync_catalog(
         cache = sources.CatalogAssetCache(
             store.source_asset, store.save_source_asset, store.keep_source_assets
         )
-        names, meta, factors, baits, sizes = sources.fetch_catalog_details(cache)
+        names, meta, factors, baits, sizes, location_catalog, fish_locations = (
+            sources.fetch_catalog_details(cache)
+        )
     except Exception:
         result.note("sync_failed")
         result.failed = True
@@ -185,6 +192,9 @@ def sync_catalog(
         new_factors: FishFactors = {fish_id: factors[fish_id] for fish_id in new_ids if fish_id in factors}
         new_baits: FishBaits = {fish_id: baits[fish_id] for fish_id in new_ids if fish_id in baits}
         new_sizes: FishSizes = {fish_id: sizes[fish_id] for fish_id in new_ids if fish_id in sizes}
+        new_locations: FishLocations = {
+            fish_id: fish_locations[fish_id] for fish_id in new_ids if fish_id in fish_locations
+        }
         today = datetime.now(UTC).date()
         snapshot: sources.MarketSnapshot | None = None
         added_day = today
@@ -200,7 +210,7 @@ def sync_catalog(
         try:
             count = store.add_catalog_fish(
                 rows, new_meta, added_day.isoformat(), snapshot, new_factors, new_baits,
-                new_sizes,
+                new_sizes, new_locations, location_catalog,
             )
             result.note("sync_done", count=count, day=added_day.isoformat())
             if snapshot is not None:
@@ -211,7 +221,8 @@ def sync_catalog(
             return
     if update_ids:
         try:
-            count = store.update_catalog_fish(names, meta, factors, baits, sizes, update_ids)
+            count = store.update_catalog_fish(
+                names, meta, factors, baits, sizes, fish_locations, location_catalog, update_ids)
             result.note("sync_updated", count=count)
         except Exception:
             result.note("sync_failed")

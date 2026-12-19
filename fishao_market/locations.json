@@ -1,0 +1,103 @@
+{
+ "format": 1,
+ "source": "https://www.fishao.net/wiki/fish",
+ "captured": "2026-12-19",
+ "locations": {
+  "1": [
+   "Laketown",
+   0
+  ],
+  "2": [
+   "Rio Tropical",
+   0
+  ],
+  "3": [
+   "Pinheira Beach",
+   0
+  ],
+  "4": [
+   "Cool Mountain",
+   10
+  ],
+  "5": [
+   "Mystic Desert",
+   20
+  ],
+  "6": [
+   "Sibiri City",
+   0
+  ],
+  "7": [
+   "Aquayama",
+   40
+  ],
+  "8": [
+   "Seagull Harbor",
+   60
+  ],
+  "9": [
+   "Thombani Town",
+   80
+  ],
+  "10": [
+   "Marshville",
+   120
+  ],
+  "11": [
+   "Palm island",
+   0
+  ],
+  "12": [
+   "Lucky Raft",
+   100
+  ],
+  "101": [
+   "Trout Farm",
+   0
+  ],
+  "104": [
+   "Pyramid",
+   0
+  ],
+  "108": [
+   "Lost Valley",
+   0
+  ],
+  "110": [
+   "Little Rio",
+   0
+  ],
+  "111": [
+   "Pirate Cave",
+   0
+  ],
+  "112": [
+   "Club area",
+   0
+  ],
+  "113": [
+   "Furniture Factory",
+   0
+  ],
+  "201": [
+   "Boat On Sea tournament",
+   0
+  ],
+  "202": [
+   "Lake Run tournament",
+   0
+  ],
+  "203": [
+   "Race tournament",
+   0
+  ],
+  "204": [
+   "Moray tournament",
+   0
+  ],
+  "300": [
+   "Home backyard",
+   0
+  ]
+ }
+}

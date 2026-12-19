@@ -124,8 +124,9 @@ Windows. Moving history between Windows and Linux works via JSON backups.
   The base values are `5, 15, 40, 120, 400` for 1★–5★. A fish's price is
   always rolled between `0.6` and `1.5` times the base; since December 14,
   2026 the game uses the narrower `0.8`–`1.3`, but the app keeps the wider
-  default range. Rarity and lowest location level are bundled from the wiki
-  so calculations work offline. `factor` is the
+  default range. Rarity, baits and locations are bundled from the wiki so
+  calculations work offline. A fish with locations uses the cheapest one
+  (`location_factors`, otherwise `1 + location level / 40`); `factor` is the
   within-tier rarity from the wiki: `1` for a common fish, `0.01` for a 100×
   rarer fish. For 47 such fish, both bounds are multiplied by `1 / factor`. For
   the three **Monster** bait fish (`#1000`–`#1002`), since December 1, 2026 both
@@ -134,17 +135,19 @@ Windows. Moving history between Windows and Linux works via JSON backups.
   Tracker's estimates. The **Price calculation** button opens a menu with two
   options: **Custom estimate** edits the global coefficient (default `0.9`),
   star bases, level step, lower and upper range multipliers (default `0.6`
-  and `1.5`), and shiny price multiplier (default `3`); **Bait multipliers** edits the multiplier for each bait
-  (default `1`, `2` for Monster). Values below `1` lower the price; for fish
-  with multiple baits, the lowest multiplier applies, including unmodified baits
-  with value `1`. Each sub-dialog has its own **Reset to default**, **Cancel**,
+  and `1.5`), and shiny price multiplier (default `3`); **Bait multipliers**
+  edits the multiplier for each bait (default `1`, `2` for Monster);
+  **Location multipliers** edits the multiplier for each location and shows
+  the effective value after the global coefficient. Values below `1` lower the
+  price; for fish with multiple baits or locations, the lowest multiplier
+  applies, including unmodified values of `1`. Each sub-dialog has its own **Reset to default**, **Cancel**,
   and **Save** buttons; the menu itself only has **Close**. Settings are also
   included in JSON backups. The resulting column remains named **Custom
   estimate**.
 - **Manage exceptions…** next to **Price calculation** lets you override
   selected calculation inputs for a single fish: stars and price base,
-  within-tier rarity, lowest location level, baits, lower and upper range
-  multipliers, and shiny price multiplier. Fish length has its own row with
+  within-tier rarity, baits, locations, custom location multiplier, lower and
+  upper range multipliers, and shiny price multiplier. Fish length has its own row with
   three fields (smallest, average and biggest); the average is never derived
   from the bounds. Each field can either inherit its default value or use
   a fixed override; a value equal to the inherited one is not treated as a
@@ -154,13 +157,13 @@ Windows. Moving history between Windows and Linux works via JSON backups.
   exception.
   Built-in rules live in `fishao_market/fish_exceptions.json` and use the same
   JSON format as user exception exports. The built-in `#184 Flying Fish`
-  exception omits the location level bonus per the December 3, 2026 game rule;
-  it applies to both Default and Custom estimates and can be overridden by a
-  user exception. The editor displays the combined status as **Built-in**,
+  exception gives the fish its own location multiplier of `2.0×` per the
+  December 19, 2026 game rule (it was `1.0×`); it applies to both Default and
+  Custom estimates and can be overridden by a user exception. The editor displays the combined status as **Built-in**,
   **Custom**, or **Built-in · Custom**. Resetting an individual field restores
-  its true catalog default (`60` for Flying Fish) and disables the reset button
-  (no toggling between `0` and `60`). The overall **Reset** button removes the
-  user override and restores the built-in value (`0`). Exceptions affect only
+  its true catalog default (`2.5` for Flying Fish) and disables the reset button
+  (no toggling between `2.0` and `2.5`). The overall **Reset** button removes the
+  user override and restores the built-in value (`2.0`). Exceptions affect only
   price calculation, never the catalog or price history.
 - **Game HUD (Fishmarket):** the **Game HUD** button in the top bar arms the HUD
   without capturing the screen yet. Start and stop capturing with the global
@@ -241,7 +244,7 @@ Windows. Moving history between Windows and Linux works via JSON backups.
 - **Data & backups → Synchronize…** opens the manual catalog refresh dialog.
   **Add new fish from the wiki** inserts only previously unknown IDs. **Update
   existing fish** refreshes Czech and English names, stars, within-tier rarity,
-  baits, and lowest location level for known IDs. Both options can be combined
+  baits, locations, and lowest location level for known IDs. Both options can be combined
   while fetching the catalog only once, and price history is preserved. If
   today's wiki snapshot already exists when new fish are added, synchronization
   also fetches today's prices so the snapshot stays complete. Fish not yet known

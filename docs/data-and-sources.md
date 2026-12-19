@@ -51,6 +51,8 @@ Kód: [store.py](../fishao_market/store.py) (`SCHEMA`, `TABLES`,
 | `fish_factor_extra` | JSON mapa `{fish_id: factor}` pro změny faktoru vůči přibalenému `fish_factors.json`. `1` znamená běžnou rybu. |
 | `fish_bait_extra` | JSON mapa `{fish_id: [klíče návnad]}` pro změny vůči přibalenému `fish_baits.json`. |
 | `fish_size_extra` | JSON mapa `{fish_id: [nejmenší, průměrná, největší]}` délek v cm pro změny vůči přibalenému `fish_sizes.json`. |
+| `fish_location_extra` | JSON mapa `{fish_id: [id lokací]}` pro změny vůči přibalenému `fish_locations.json`. |
+| `location_extra` | JSON mapa `{location_id: [název, level]}` pro změny vůči přibalenému `locations.json`. |
 | `rarity_prices_v1` | `1` znamená, že historie už byla jednorázově přepočítána na model vzácnosti v kategorii. |
 | `tracker-month:YYYY-MM` | `1` znamená, že měsíc je uzavřený a znovu se nestahuje. |
 | `market_start` | Volitelný starší údaj o začátku trhu; validuje se, pokud existuje. |
@@ -185,7 +187,7 @@ nezávislé volby:
 
 - **Přidat nové ryby z wiki** – zapíše jen ID, která v lokálním katalogu nejsou.
 - **Aktualizovat stávající ryby** – u známých ID obnoví český/anglický název,
-  vzácnost, nejnižší level, faktor vzácnosti, návnady a velikosti. Historie se nemění.
+  vzácnost, nejnižší level, faktor vzácnosti, návnady, velikosti a lokace. Historie se nemění.
 
 Obě volby se provedou z jednoho stažení katalogu. Verzované soubory se stáhnou,
 jen pokud jejich přesná URL ještě není v místní cache; vstupní stránka se vždy
@@ -279,6 +281,7 @@ range_low    = 0.6
 range_high   = 1.5
 shiny_factor = 3                     # násobek zářivé ceny
 bait_factors = {monster: 2}           # výchozí násobek; 1 = bez vlivu
+location_factors = {9: 2.7, 10: 3.7}  # Thombani Town, Marshville
 ```
 
 Výpočet:
@@ -302,9 +305,15 @@ Od 14. 12. 2026 vývojář rozsah zúžil na `0.8–1.3`; uživatel si proto ob�
 hranice může ve **Výpočtu cen** změnit, výchozí hodnoty zůstávají širší
 `0.6` a `1.5`.
 
+U ryby s lokacemi se místo levelu použije násobek nejlevnější lokace:
+`location_factors[id]`, jinak `1 + level_lokace / level_step` (Lucky Raft
+se počítá jako level 0). Násobek je „před slevou“, takže se na něj dál
+aplikuje `global`. Chybějící lokace u ryby vrátí výpočet na level vzorec.
+
 Metadata vzácnosti a nejnižšího levelu jsou v `fish_meta.json`; faktory
 vzácných ryb v `fish_factors.json`, návnady v `fish_baits.json`, velikosti
-v `fish_sizes.json` a systémová pravidla výpočtu v `fish_exceptions.json`. Výchozí
+v `fish_sizes.json`, lokace v `locations.json` a `fish_locations.json`
+a systémová pravidla výpočtu v `fish_exceptions.json`. Výchozí
 hodnoty reprodukují odhady Trackeru u všech ryb kromě tří s návnadou Monstrum,
 kde Tracker změnu z 1. 12. 2026 nezahrnuje. Uživatel může konfiguraci změnit;
 ukládá se do databáze i do zálohy a kdykoli ji může obnovit. Násobky jsou kladná
@@ -331,7 +340,8 @@ Kód: [estimate.py](../fishao_market/estimate.py) (`DEFAULT_CONFIG`,
 
 **Spravovat výjimky…** na hlavní stránce vedle **Výpočet cen** umožňuje pro
 jednu rybu změnit jen vybrané složky výpočtu: hvězdičky a základ, vzácnost
-v kategorii, nejnižší level, návnady, spodní a horní násobek a násobek zářivé ceny.
+v kategorii, návnady, lokace, násobek lokace, spodní a horní násobek a násobek
+zářivé ceny.
 U velikosti jde zvlášť přepsat nejmenší, průměrnou a největší délku; průměr se
 nikdy nedopočítává. U každé položky lze ponechat zděděnou hodnotu, nebo zadat
 pevnou hodnotu.
@@ -353,9 +363,9 @@ Novou herní výjimku tedy stačí přidat do JSON, ne do Pythonu nebo QML. Soub
 vytvořený správcem lze použít jako systémová pravidla i importovat jako
 uživatelské výjimky.
 
-Vestavěná výjimka `#184 Flying Fish` vynechává příplatek za level lokace podle
-pravidla z 3. 12. 2026. Platí pro Výchozí i Vlastní odhad. Uživatelská výjimka
-ji může přepsat nebo vypnout nastavením skutečného levelu. Samotná systémová
+Vestavěná výjimka `#184 Flying Fish` nastavuje vlastní násobek lokace `2,0×`
+(podle pravidla z 19. 12. 2026; dříve `1,0×`). Platí pro Výchozí i Vlastní
+odhad. Uživatelská výjimka ji může přepsat nebo vypnout. Samotná systémová
 výjimka zůstává uložená jako `level: 0`. Reset u pole vrátí skutečnou výchozí
 hodnotu (u Flying Fish `60`) a potom se vypne; nedochází k přepínání mezi
 systémovou a výchozí hodnotou. Celkové tlačítko **Obnovit** u výjimky odstraní
@@ -391,7 +401,7 @@ Kód: [fishao_market/fish_exceptions.json](../fishao_market/fish_exceptions.json
 
 ```powershell
 py -3 -m scripts.capture_seed   # obnoví seed.json z wiki + Trackeru
-py -3 -m scripts.capture_meta   # obnoví fish_meta.json, fish_factors.json, fish_baits.json a fish_sizes.json z wiki
+py -3 -m scripts.capture_meta   # obnoví fish_meta.json, fish_factors.json, fish_baits.json, fish_sizes.json, locations.json a fish_locations.json z wiki
 ```
 
 Skripty mění pouze přibalené soubory v repozitáři, ne uživatelskou databázi.

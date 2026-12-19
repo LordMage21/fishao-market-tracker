@@ -204,6 +204,33 @@ Rectangle {
                     }
                 }
             }
+            Rectangle {
+                objectName: "detailLocationsChip"
+                Layout.alignment: Qt.AlignVCenter
+                Layout.maximumWidth: 380
+                implicitWidth: Math.min(locationsRow.implicitWidth + 16, 380)
+                implicitHeight: 28
+                radius: 6; color: Theme.mint; border.color: Theme.line
+                Accessible.name: (detail.w.locations || "") + " "
+                                 + (detail.market ? detail.market.detailLocations : "")
+                RowLayout {
+                    id: locationsRow
+                    anchors.centerIn: parent
+                    spacing: 6
+                    Label {
+                        text: detail.w.locations; color: Theme.muted
+                        font.pixelSize: 11; font.bold: true
+                    }
+                    Label {
+                        objectName: "detailLocations"
+                        text: detail.market ? detail.market.detailLocations : ""
+                        color: Theme.ink
+                        font.pixelSize: 11
+                        elide: Text.ElideRight
+                        Layout.maximumWidth: 310
+                    }
+                }
+            }
             Label {
                 Layout.fillWidth: true
                 text: detail.hist ? detail.hist.period : ""

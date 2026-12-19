@@ -283,8 +283,9 @@ py -3 -m scripts.capture_meta
 
 - `capture_seed` stáhne aktuální katalog, odhady a wiki snímek a přepíše
   `fishao_market/seed.json`. Vyžaduje otevřený trh.
-- `capture_meta` obnoví `fishao_market/fish_meta.json`, `fish_factors.json` a
-  `fish_baits.json` z wiki assetů.
+- `capture_meta` obnoví `fishao_market/fish_meta.json`, `fish_factors.json`,
+  `fish_baits.json`, `fish_sizes.json`, `locations.json` a `fish_locations.json`
+  z wiki assetů.
 
 Tyto skripty jsou určené pro maintainery. Uživatelské databáze nemění. Po
 spuštění zkontroluj diff a spusť testy.
