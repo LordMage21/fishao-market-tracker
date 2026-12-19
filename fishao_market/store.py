@@ -18,15 +18,15 @@ from typing import TypeAlias, cast
 
 from .estimate import (
     EXCEPTIONS_FORMAT, EXCEPTIONS_KIND, EstimateError, default_config, load_baits,
-    load_exception_file, load_factors, load_meta, normalize_config, normalize_exception,
-    scale_price, shiny_price,
+    load_exception_file, load_factors, load_meta, load_sizes, normalize_config,
+    normalize_exception, scale_price, shiny_price,
 )
 from .sources import (
     Estimates, FishNames, MarketSnapshot, ServerSyncPayload, TrackerHistory, utc_stamp,
 )
 from .types import (
     BackupData, CatalogRow, EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishFactors,
-    FishMeta, ObservationRow, PriceRange, SourceName,
+    FishMeta, FishSizes, ObservationRow, PriceRange, SourceName,
 )
 
 SEED_PATH: Path = Path(__file__).with_name("seed.json")
@@ -42,6 +42,7 @@ CATALOG_ADDED_KEY: str = "catalog_added"
 FISH_META_EXTRA_KEY: str = "fish_meta_extra"
 FISH_FACTOR_EXTRA_KEY: str = "fish_factor_extra"
 FISH_BAIT_EXTRA_KEY: str = "fish_bait_extra"
+FISH_SIZE_EXTRA_KEY: str = "fish_size_extra"
 ESTIMATE_EXCEPTIONS_KEY: str = "estimate_exceptions"
 SERVER_SYNC_REVISION_KEY: str = "server_sync_revision"
 SERVER_SYNC_AT_KEY: str = "server_sync_at"
@@ -480,6 +481,22 @@ def validate_backup(data: BackupData) -> None:
         except (ValueError, TypeError, json.JSONDecodeError) as exc:
             raise StoreError("Invalid custom fish baits.") from exc
 
+    if settings.get(FISH_SIZE_EXTRA_KEY):
+        try:
+            raw_sizes = json.loads(settings[FISH_SIZE_EXTRA_KEY])
+            if not isinstance(raw_sizes, dict):
+                raise ValueError
+            for raw_id, value in raw_sizes.items():
+                fish_id = int(raw_id)
+                if fish_id not in ids or not isinstance(value, list) or len(value) != 3:
+                    raise ValueError
+                if any(type(item) is not int or item <= 0 for item in value):
+                    raise ValueError
+                if not value[0] <= value[1] <= value[2]:
+                    raise ValueError
+        except (ValueError, TypeError, json.JSONDecodeError) as exc:
+            raise StoreError("Invalid custom fish sizes.") from exc
+
     if settings.get(ESTIMATE_EXCEPTIONS_KEY):
         try:
             raw_exceptions = json.loads(settings[ESTIMATE_EXCEPTIONS_KEY])
@@ -886,6 +903,25 @@ class Store:
                 pass
         return baits
 
+    def fish_sizes(self) -> FishSizes:
+        """(smallest, average, biggest) length in cm per fish, with overrides."""
+        sizes = load_sizes()
+        raw = self.setting(FISH_SIZE_EXTRA_KEY)
+        if raw:
+            try:
+                extra = json.loads(raw)
+                if isinstance(extra, dict):
+                    for fish_id, value in extra.items():
+                        if (
+                            isinstance(value, list) and len(value) == 3
+                            and all(type(item) is int and item > 0 for item in value)
+                            and value[0] <= value[1] <= value[2]
+                        ):
+                            sizes[int(fish_id)] = (value[0], value[1], value[2])
+            except (ValueError, TypeError):
+                pass
+        return sizes
+
     def _merge_overrides(
         self,
         key: str,
@@ -921,6 +957,7 @@ class Store:
         meta: FishMeta,
         factors: FishFactors,
         baits: FishBaits,
+        sizes: FishSizes,
         ids: Collection[int],
     ) -> int:
         """Refresh names and metadata for existing fish without touching history."""
@@ -946,9 +983,21 @@ class Store:
                 not isinstance(item, str) or not item.strip() or len(item) > 40 for item in value
             ):
                 raise StoreError("Invalid baits for an existing fish.")
+            size = sizes.get(fish_id)
+            if size is not None:
+                if (
+                    not isinstance(size, (list, tuple)) or len(size) != 3
+                    or any(type(item) is not int or item <= 0 for item in size)
+                    or not size[0] <= size[1] <= size[2]
+                ):
+                    raise StoreError("Invalid size for an existing fish.")
         meta_values = {fish_id: tuple(meta[fish_id]) for fish_id in wanted}
         factor_values = {fish_id: factors.get(fish_id, 1.0) for fish_id in wanted}
         bait_values = {fish_id: tuple(baits.get(fish_id, ())) for fish_id in wanted}
+        size_values = {
+            fish_id: (sizes[fish_id][0], sizes[fish_id][1], sizes[fish_id][2])
+            for fish_id in wanted if fish_id in sizes
+        }
         with self.connection:
             self.connection.executemany(
                 "UPDATE catalog SET name_cs=?,name_en=? WHERE id=?",
@@ -957,6 +1006,8 @@ class Store:
             self._merge_overrides(FISH_META_EXTRA_KEY, meta_values, load_meta(), wanted, _encode_list)
             self._merge_overrides(FISH_FACTOR_EXTRA_KEY, factor_values, load_factors(), wanted, _encode_float)
             self._merge_overrides(FISH_BAIT_EXTRA_KEY, bait_values, load_baits(), wanted, _encode_list)
+            self._merge_overrides(FISH_SIZE_EXTRA_KEY, size_values, load_sizes(),
+                                  size_values.keys(), _encode_list)
         return len(wanted)
 
     def _factor_overrides(self, factors: FishFactors, ids: Collection[int]) -> dict[str, float]:
@@ -1316,12 +1367,14 @@ class Store:
         snapshot: MarketSnapshot | None = None,
         factors: FishFactors | None = None,
         baits: FishBaits | None = None,
+        sizes: FishSizes | None = None,
     ) -> int:
         """Add newly discovered fish and optionally refresh today's wiki prices."""
         added = iso_day(added_day)
         new_ids = {row[0] for row in rows}
         factor_values: FishFactors = dict(factors or {})
         bait_values: FishBaits = dict(baits or {})
+        size_values: FishSizes = dict(sizes or {})
         if not new_ids or len(new_ids) != len(rows):
             raise StoreError("Invalid new fish rows.")
         existing = self.ids()
@@ -1331,6 +1384,8 @@ class Store:
             raise StoreError("Missing metadata for new fish.")
         if not set(factor_values) <= new_ids or not set(bait_values) <= new_ids:
             raise StoreError("Unexpected metadata for a fish.")
+        if not set(size_values) <= new_ids:
+            raise StoreError("Unexpected size for a fish.")
         for fish_id, name_cs, name_en in rows:
             _integer(fish_id)
             _name(name_cs)
@@ -1348,6 +1403,13 @@ class Store:
                 not isinstance(item, str) or not item.strip() or len(item) > 40 for item in value
             ):
                 raise StoreError("Invalid baits for a new fish.")
+        for fish_id, size in size_values.items():
+            if (
+                not isinstance(size, (list, tuple)) or len(size) != 3
+                or any(type(item) is not int or item <= 0 for item in size)
+                or not size[0] <= size[1] <= size[2]
+            ):
+                raise StoreError("Invalid size for a new fish.")
         if snapshot is not None:
             if _stamp(snapshot.recorded_at).date() != _trade_day(snapshot.day):
                 raise StoreError("Snapshot timestamp and day do not match.")
@@ -1370,8 +1432,13 @@ class Store:
         raw_baits = self.setting(FISH_BAIT_EXTRA_KEY)
         if raw_baits:
             bait_map = json.loads(raw_baits)
+        size_map: dict[str, list[int]] = {}
+        raw_sizes = self.setting(FISH_SIZE_EXTRA_KEY)
+        if raw_sizes:
+            size_map = json.loads(raw_sizes)
         bundled = load_factors()
         bundled_baits = load_baits()
+        bundled_sizes = load_sizes()
         for fish_id in new_ids:
             added_map[str(fish_id)] = added.isoformat()
             meta_map[str(fish_id)] = list(meta[fish_id])
@@ -1381,6 +1448,9 @@ class Store:
             bait = tuple(bait_values.get(fish_id, ()))
             if bait != bundled_baits.get(fish_id, ()):
                 bait_map[str(fish_id)] = list(bait)
+            new_size = size_values.get(fish_id)
+            if new_size is not None and tuple(new_size) != bundled_sizes.get(fish_id):
+                size_map[str(fish_id)] = list(new_size)
         with self.connection:
             self.connection.executemany("INSERT INTO catalog VALUES (?,?,?)", rows)
             self._set(CATALOG_ADDED_KEY, json.dumps(added_map, separators=(",", ":"), sort_keys=True))
@@ -1391,6 +1461,9 @@ class Store:
             if bait_map:
                 self._set(FISH_BAIT_EXTRA_KEY,
                           json.dumps(bait_map, separators=(",", ":"), sort_keys=True))
+            if size_map:
+                self._set(FISH_SIZE_EXTRA_KEY,
+                          json.dumps(size_map, separators=(",", ":"), sort_keys=True))
             if snapshot is not None:
                 self._write_market(snapshot)
         return len(new_ids)

@@ -56,7 +56,8 @@ Windows. Moving history between Windows and Linux works via JSON backups.
   same stars appear in the detail view above the chart, alongside an
   **In its tier** badge showing e.g. `100× rarer` for rarer fish or
   `Common in its tier` for regular ones, and a **Baits** badge listing the
-  fish's baits (e.g. `Fish, Insects`). This metadata is bundled and works
+  fish's baits (e.g. `Fish, Insects`) next to a **Length** badge with the range
+  and average (e.g. `24–58 cm (Ø 40)`). This metadata is bundled and works
   offline.
 - **Clicking a fish** opens its detail page and price history chart inside the
   main window. Clicking **×** or pressing **Esc** returns to the same scroll
@@ -143,7 +144,9 @@ Windows. Moving history between Windows and Linux works via JSON backups.
 - **Manage exceptions…** next to **Price calculation** lets you override
   selected calculation inputs for a single fish: stars and price base,
   within-tier rarity, lowest location level, baits, lower and upper range
-  multipliers, and shiny price multiplier. Each field can either inherit its default value or use
+  multipliers, and shiny price multiplier. Fish length has its own row with
+  three fields (smallest, average and biggest); the average is never derived
+  from the bounds. Each field can either inherit its default value or use
   a fixed override; a value equal to the inherited one is not treated as a
   change and is not saved. Baits are selected via a checkbox dialog of all known
   bait types rather than free text; **Default baits** restores the fish's

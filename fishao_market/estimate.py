@@ -10,13 +10,18 @@ from typing import cast
 
 from .types import (
     BaitFactors, EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishFactors, FishMeta,
+    FishSizes,
 )
 
 META_PATH: Path = Path(__file__).with_name("fish_meta.json")
 FACTORS_PATH: Path = Path(__file__).with_name("fish_factors.json")
 BAITS_PATH: Path = Path(__file__).with_name("fish_baits.json")
+SIZES_PATH: Path = Path(__file__).with_name("fish_sizes.json")
 EXCEPTIONS_PATH: Path = Path(__file__).with_name("fish_exceptions.json")
-EXCEPTIONS_FORMAT: int = 1
+EXCEPTIONS_FORMAT: int = 2
+# The oldest exceptions document this version still reads. Size fields are
+# optional, so a format 1 document (written before they existed) stays valid.
+EXCEPTIONS_FORMAT_MIN: int = 1
 EXCEPTIONS_KIND: str = "fishao-market-exceptions"
 SHINY_FACTOR: float = 3.0
 MONSTER_BAIT: str = "monster"
@@ -58,6 +63,19 @@ def _number(value: object, name: str, *, positive: bool = True) -> float:
     if positive and value <= 0:
         raise EstimateError(f"{name} must be positive.")
     return float(value)
+
+
+def _length(value: object, name: str) -> int:
+    """Validate a fish length in whole centimetres."""
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise EstimateError(f"{name} must be a positive integer.")
+    return value
+
+
+def validate_sizes(minimum: int, average: int, maximum: int) -> None:
+    """Reject a size triple that is not ordered smallest <= average <= biggest."""
+    if not 0 < minimum <= average <= maximum:
+        raise EstimateError("Invalid fish size.")
 
 
 def _factor(value: object) -> float:
@@ -166,6 +184,13 @@ def normalize_exception(value: object) -> ExceptionRule:
         if number < 1:
             raise EstimateError("Invalid exception shiny.")
         result["shiny"] = number
+    for key in ("size_min", "size_avg", "size_max"):
+        if key in raw:
+            result[key] = _length(raw[key], f"The exception {key}")
+    sizes = (result.get("size_min"), result.get("size_avg"), result.get("size_max"))
+    known = [value for value in sizes if value is not None]
+    if len(known) > 1 and known != sorted(known):
+        raise EstimateError("Invalid exception size.")
     if "factor" in raw:
         result["factor"] = _factor(raw["factor"])
     if "level" in raw:
@@ -199,7 +224,7 @@ def load_exception_document(data: object) -> ExceptionMap:
     if (
         not isinstance(data, dict)
         or type(data.get("format")) is not int
-        or data["format"] != EXCEPTIONS_FORMAT
+        or not EXCEPTIONS_FORMAT_MIN <= data["format"] <= EXCEPTIONS_FORMAT
         or data.get("kind") != EXCEPTIONS_KIND
     ):
         raise EstimateError("This is not a FISHAO estimate exceptions document.")
@@ -367,6 +392,28 @@ def load_baits(path: str | Path = BAITS_PATH) -> FishBaits:
         ):
             raise EstimateError("Invalid fish bait.")
         result[int(raw_id)] = cast(tuple[str, ...], tuple(value))
+    return result
+
+
+def load_sizes(path: str | Path = SIZES_PATH) -> FishSizes:
+    """Load the bundled (smallest, average, biggest) lengths in centimetres."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeError) as exc:
+        raise EstimateError("The fish sizes could not be read.") from exc
+    if not isinstance(data, dict) or data.get("format") != 1 or not isinstance(data.get("fish"), dict):
+        raise EstimateError("Unsupported fish sizes.")
+    result: FishSizes = {}
+    for raw_id, value in data["fish"].items():
+        if not isinstance(raw_id, str) or not raw_id.isdecimal():
+            raise EstimateError("Invalid fish size.")
+        if not isinstance(value, list) or len(value) != 3:
+            raise EstimateError("Invalid fish size.")
+        minimum, average, maximum = (
+            _length(item, "A fish size") for item in cast(list[object], value)
+        )
+        validate_sizes(minimum, average, maximum)
+        result[int(raw_id)] = (minimum, average, maximum)
     return result
 
 
