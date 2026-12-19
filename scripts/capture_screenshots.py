@@ -281,8 +281,8 @@ class Capture:
             view = self.window.findChild(QObject, name)
             if view is not None:
                 QMetaObject.invokeMethod(view, "close")
-        if self.market.detailId >= 0:
-            self.market.closeDetail()
+        # closeDetail() is a no-op when no detail is open.
+        self.market.closeDetail()
         return True
 
     def _open_price_menu(self) -> bool:
