@@ -20,6 +20,7 @@ build/
 server/build/
 hud_cpp/build/
 hud_cpp/build-*/
+hud_rs/target/
 dist/
 *.spec
 !scripts/FishaoMarket.spec
