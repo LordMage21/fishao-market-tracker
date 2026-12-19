@@ -35,6 +35,7 @@ dist/
 backups/
 captures/
 screenshots/
+local_data/
 
 # IDE & OS
 .vscode/
