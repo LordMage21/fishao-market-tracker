@@ -17,9 +17,10 @@ from tempfile import NamedTemporaryFile
 from typing import TypeAlias, cast
 
 from .estimate import (
-    EXCEPTIONS_FORMAT, EXCEPTIONS_KIND, EstimateError, default_config, load_baits,
-    load_exception_file, load_factors, load_fish_locations, load_locations, load_meta,
-    load_sizes, normalize_config, normalize_exception, scale_price, shiny_price,
+    BUILTIN_EXCEPTIONS, EXCEPTIONS_FORMAT, EXCEPTIONS_KIND, EstimateError, default_config,
+    effective_exception, estimate, load_baits, load_exception_file, load_factors,
+    load_fish_locations, load_locations, load_meta, load_sizes, normalize_config,
+    normalize_exception, scale_price, shiny_estimate, shiny_price,
 )
 from .sources import (
     Estimates, FishNames, MarketSnapshot, ServerSyncPayload, TrackerHistory, utc_stamp,
@@ -60,6 +61,8 @@ DEFAULT_HUD_OPACITY: int = 100
 MIN_HUD_OPACITY: int = 30
 MAX_HUD_OPACITY: int = 100
 DEFAULT_HUD_AUTO_ARM: bool = False
+SALE_HIGH_THRESHOLD: float = 90.0
+SALE_MID_THRESHOLD: float = 65.0
 
 TABLES: dict[str, tuple[str, ...]] = {
     "catalog": ("id", "name_cs", "name_en"),
@@ -93,6 +96,20 @@ CREATE TABLE IF NOT EXISTS wiki_days(day TEXT PRIMARY KEY, recorded_at TEXT NOT 
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS source_assets(
     url TEXT PRIMARY KEY, body TEXT NOT NULL, fetched_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS fish_hud_metrics(
+    fish_id INTEGER NOT NULL REFERENCES catalog(id),
+    shiny INTEGER NOT NULL CHECK(shiny IN (0,1)),
+    today_price INTEGER,
+    observed_low INTEGER,
+    observed_high INTEGER,
+    typical_price REAL,
+    custom_low INTEGER,
+    custom_high INTEGER,
+    sale_target REAL,
+    sale_score REAL,
+    sale_score_tone TEXT NOT NULL DEFAULT 'neutral',
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY(fish_id, shiny));
 """ + OBSERVATIONS_SCHEMA
 
 
@@ -199,6 +216,35 @@ class ServerSyncImport:
     added_prices: int = 0
     updated_prices: int = 0
     estimates_updated: bool = False
+
+
+@dataclass(frozen=True)
+class FishHudMetric:
+    """Materialized pricing and profitability metrics stored in ``fish_hud_metrics``."""
+
+    fish_id: int
+    shiny: int
+    today_price: int | None
+    observed_low: int | None
+    observed_high: int | None
+    typical_price: float | None
+    custom_low: int | None
+    custom_high: int | None
+    sale_target: float | None
+    sale_score: float | None
+    sale_score_tone: str
+    updated_at: str
+
+
+def hud_score_tone(score: float | None) -> str:
+    """Classify a 0..100 sale score matching ``ui/strings.py`` and ``shop/analyzer.py``."""
+    if score is None:
+        return "neutral"
+    if score >= SALE_HIGH_THRESHOLD:
+        return "good"
+    if score >= SALE_MID_THRESHOLD:
+        return "mid"
+    return "low"
 
 
 def price_stats(prices: Sequence[int]) -> tuple[tuple[int, int] | None, int | float | None]:
@@ -615,6 +661,7 @@ class Store:
             if not self.ids():
                 self._replace(read_backup(seed))
             self._apply_rarity_prices()
+            self._ensure_hud_metrics()
         except Exception:
             self.close()
             raise
@@ -756,6 +803,7 @@ class Store:
                 self._set(STATS_START_KEY, value)
             else:
                 self.connection.execute("DELETE FROM settings WHERE key=?", (STATS_START_KEY,))
+            self._write_hud_metrics()
         return value
 
     def show_default_estimate(self) -> bool:
@@ -782,11 +830,13 @@ class Store:
         config = normalize_config(value)
         with self.connection:
             self._set(CUSTOM_ESTIMATE_KEY, json.dumps(config, separators=(",", ":"), sort_keys=True))
+            self._write_hud_metrics()
         return config
 
     def reset_custom_estimate(self) -> EstimateConfig:
         with self.connection:
             self.connection.execute("DELETE FROM settings WHERE key=?", (CUSTOM_ESTIMATE_KEY,))
+            self._write_hud_metrics()
         return default_config()
 
     def estimate_exceptions(self) -> ExceptionMap:
@@ -826,6 +876,7 @@ class Store:
             current.pop(fish_id, None)
         with self.connection:
             self._save_exceptions(current)
+            self._write_hud_metrics()
         return current
 
     def delete_estimate_exception(self, fish_id: int) -> ExceptionMap:
@@ -833,6 +884,7 @@ class Store:
         current.pop(int(fish_id), None)
         with self.connection:
             self._save_exceptions(current)
+            self._write_hud_metrics()
         return current
 
     def export_exceptions(self, path: Path) -> None:
@@ -881,6 +933,7 @@ class Store:
         if updated != current:
             with self.connection:
                 self._save_exceptions(updated)
+                self._write_hud_metrics()
         return ExceptionImport(added, replaced, kept, unknown, conflicts)
 
     def fish_meta(self) -> FishMeta:
@@ -1102,6 +1155,7 @@ class Store:
                                   wanted, _encode_list)
             self._merge_overrides(LOCATION_EXTRA_KEY, location_catalog_values, load_locations(),
                                   location_catalog_values.keys(), _encode_list)
+            self._write_hud_metrics()
         return len(wanted)
 
     def _factor_overrides(self, factors: FishFactors, ids: Collection[int]) -> dict[str, float]:
@@ -1126,6 +1180,7 @@ class Store:
                           json.dumps(overrides, separators=(",", ":"), sort_keys=True))
             else:
                 self.connection.execute("DELETE FROM settings WHERE key=?", (FISH_FACTOR_EXTRA_KEY,))
+            self._write_hud_metrics()
 
     def _apply_rarity_prices(self) -> None:
         """One-time rewrite of pre-2026-12-01 prices to the current rarity model."""
@@ -1152,6 +1207,7 @@ class Store:
                         (scale_price(estimate[0], factor), scale_price(estimate[1], factor), fish_id),
                     )
             self._set(RARITY_PRICE_KEY, "1")
+            self._write_hud_metrics()
 
     def catalog_added_ids(self) -> set[int]:
         raw = self.setting(CATALOG_ADDED_KEY)
@@ -1390,6 +1446,7 @@ class Store:
 
             self._set(SERVER_SYNC_REVISION_KEY, str(payload.revision))
             self._set(SERVER_SYNC_AT_KEY, now_stamp)
+            self._write_hud_metrics()
 
         return ServerSyncImport(
             revision=payload.revision,
@@ -1451,6 +1508,7 @@ class Store:
             raise StoreError("Incomplete wiki snapshot.")
         with self.connection:
             self._write_market(snapshot)
+            self._write_hud_metrics()
         return True
 
     def add_catalog_fish(
@@ -1602,6 +1660,7 @@ class Store:
                           json.dumps(location_catalog_map, separators=(",", ":"), sort_keys=True))
             if snapshot is not None:
                 self._write_market(snapshot)
+            self._write_hud_metrics()
         return len(new_ids)
 
     def set_estimates(self, snapshot: Estimates) -> None:
@@ -1616,6 +1675,7 @@ class Store:
         with self.connection:
             self.connection.executemany("INSERT OR REPLACE INTO estimates VALUES (?,?,?)", rows)
             self._set("estimates_at", snapshot.recorded_at)
+            self._write_hud_metrics()
 
     def tracker_archived_months(self) -> set[str]:
         return {
@@ -1661,6 +1721,7 @@ class Store:
                         conflicts += 1
             for month in snapshot.archived_months:
                 self._set(TRACKER_MONTH_PREFIX + month, "1")
+            self._write_hud_metrics()
         return TrackerImport(added, conflicts)
 
     def observation(self, fish_id: int, day: str, shiny: int) -> tuple[int, str] | None:
@@ -1713,13 +1774,16 @@ class Store:
             price = scale_price(price, factor)
             _integer(price)
         with self.connection:
-            return bool(self.connection.execute(
+            changed = bool(self.connection.execute(
                 """INSERT INTO observations VALUES (?,?,?,?,?,?)
                    ON CONFLICT(fish_id,day,shiny) DO UPDATE SET
                    price=excluded.price, source=excluded.source, recorded_at=excluded.recorded_at
                    WHERE observations.source IN ('manual','tracker')""",
                 (fish_id, day, shiny, price, "manual", utc_stamp(now)),
             ).rowcount)
+            if changed:
+                self._write_hud_metrics()
+            return changed
 
     def summaries(
         self, shiny: int, today: str | None = None, stats_start: str = "",
@@ -1775,6 +1839,127 @@ class Store:
                 current, earlier[1] if earlier else None, change,
             ))
         return result
+
+    def _ensure_hud_metrics(self) -> None:
+        """Populate ``fish_hud_metrics`` on startup/upgrade when missing or incomplete."""
+        catalog_row = self.connection.execute("SELECT COUNT(*) FROM catalog").fetchone()
+        metrics_row = self.connection.execute("SELECT COUNT(*) FROM fish_hud_metrics").fetchone()
+        expected = (cast(int, catalog_row[0]) if catalog_row is not None else 0) * 2
+        actual = cast(int, metrics_row[0]) if metrics_row is not None else 0
+        if actual != expected:
+            with self.connection:
+                self._write_hud_metrics()
+
+    def _write_hud_metrics(self, today: str | None = None) -> int:
+        """Replace ``fish_hud_metrics`` inside the caller's active SQLite transaction."""
+        today_day = today or market_day().isoformat()
+        stats_start = self.stats_start()
+        config = self.custom_estimate_config()
+        meta = self.fish_meta()
+        factors = self.fish_factors()
+        baits = self.fish_baits()
+        locations = self.locations()
+        fish_locations = self.fish_locations()
+        exceptions = self.estimate_exceptions()
+        effective_exceptions: dict[int, ExceptionRule | None] = {
+            fish_id: effective_exception(fish_id, exceptions)
+            for fish_id in set(exceptions) | set(BUILTIN_EXCEPTIONS)
+        }
+        stamp = utc_stamp(datetime.now(UTC))
+        records: list[tuple[
+            int, int, int | None, int | None, int | None, float | None,
+            int | None, int | None, float | None, float | None, str, str,
+        ]] = []
+        for shiny in (0, 1):
+            for fish in self.summaries(shiny, today=today_day, stats_start=stats_start):
+                fish_meta = meta.get(fish.id)
+                custom_range: PriceRange | None
+                if fish_meta is not None:
+                    factor = factors.get(fish.id, 1.0)
+                    fish_baits = baits.get(fish.id, ())
+                    exc = effective_exceptions.get(fish.id)
+                    location_ids = fish_locations.get(fish.id, ())
+                    if exc is not None and "locations" in exc:
+                        location_ids = exc["locations"]
+                    levels = {
+                        location: locations[location][1]
+                        for location in location_ids if location in locations
+                    }
+                    custom_range = (
+                        shiny_estimate(
+                            fish_meta[0], fish_meta[1], config, factor, fish_baits, exc, levels,
+                        )
+                        if shiny
+                        else estimate(
+                            fish_meta[0], fish_meta[1], config, factor, fish_baits, exc, levels,
+                        )
+                    )
+                else:
+                    custom_range = None
+                obs_low = fish.observed[0] if fish.observed is not None else None
+                obs_high = fish.observed[1] if fish.observed is not None else None
+                typical_price = float(fish.typical) if fish.typical is not None else None
+                custom_low = custom_range[0] if custom_range is not None else None
+                custom_high = custom_range[1] if custom_range is not None else None
+                target_val = fish.sale_target_for(custom_range)
+                sale_target = float(target_val) if target_val is not None else None
+                score_val = fish.sale_score(fish.today, custom_range)
+                sale_score = float(score_val) if score_val is not None else None
+                records.append((
+                    fish.id,
+                    shiny,
+                    fish.today,
+                    obs_low,
+                    obs_high,
+                    typical_price,
+                    custom_low,
+                    custom_high,
+                    sale_target,
+                    sale_score,
+                    hud_score_tone(sale_score),
+                    stamp,
+                ))
+        self.connection.execute("DELETE FROM fish_hud_metrics")
+        self.connection.executemany(
+            "INSERT INTO fish_hud_metrics("
+            "fish_id, shiny, today_price, observed_low, observed_high, typical_price, "
+            "custom_low, custom_high, sale_target, sale_score, sale_score_tone, updated_at"
+            ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            records,
+        )
+        return len(records)
+
+    def refresh_hud_metrics(self, today: str | None = None) -> int:
+        """Atomically recompute ``fish_hud_metrics`` for every normal and shiny fish."""
+        with self.connection:
+            return self._write_hud_metrics(today)
+
+    def hud_metrics(self, shiny: int = 0) -> dict[int, FishHudMetric]:
+        """Read materialized HUD metrics for one variant (0 = normal, 1 = shiny)."""
+        _integer(shiny, 0, 1)
+        rows = self.connection.execute(
+            "SELECT fish_id, shiny, today_price, observed_low, observed_high, typical_price, "
+            "custom_low, custom_high, sale_target, sale_score, sale_score_tone, updated_at "
+            "FROM fish_hud_metrics WHERE shiny=?",
+            (shiny,),
+        ).fetchall()
+        return {
+            cast(int, row[0]): FishHudMetric(
+                fish_id=cast(int, row[0]),
+                shiny=cast(int, row[1]),
+                today_price=cast("int | None", row[2]),
+                observed_low=cast("int | None", row[3]),
+                observed_high=cast("int | None", row[4]),
+                typical_price=cast("float | None", row[5]),
+                custom_low=cast("int | None", row[6]),
+                custom_high=cast("int | None", row[7]),
+                sale_target=cast("float | None", row[8]),
+                sale_score=cast("float | None", row[9]),
+                sale_score_tone=cast(str, row[10]),
+                updated_at=cast(str, row[11]),
+            )
+            for row in rows
+        }
 
     def export(
         self, path: Path, day_from: str | None = None, day_to: str | None = None,
@@ -1849,9 +2034,11 @@ class Store:
                 "INSERT OR REPLACE INTO observations VALUES (?,?,?,?,?,?)",
                 cast(Sequence[Sequence[object]], data["observations"]),
             )
+            self._write_hud_metrics()
 
     def _replace(self, data: BackupData) -> None:
         with self.connection:
+            self.connection.execute("DELETE FROM fish_hud_metrics")
             for table in reversed(TABLES):
                 self.connection.execute(f"DELETE FROM {table}")
             self.connection.execute("DELETE FROM settings")
@@ -1862,4 +2049,5 @@ class Store:
                 )
             settings = cast(dict[str, str], data["settings"])
             self.connection.executemany("INSERT INTO settings VALUES (?,?)", settings.items())
+            self._write_hud_metrics()
         self._apply_rarity_prices()

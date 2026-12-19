@@ -161,7 +161,11 @@ class Market(QObject):
         self._sync_started_once: bool = False
         self._list: Catalog = Catalog(self)
         self._history: History = History(self)
-        self._shop_hud: ShopHudService = ShopHudService(self, data_dir=Path(path).parent)
+        self._shop_hud: ShopHudService = ShopHudService(
+            self,
+            data_dir=Path(path).parent,
+            db_path=Path(path),
+        )
         try:
             self._meta: FishMeta = load_meta()
         except Exception:

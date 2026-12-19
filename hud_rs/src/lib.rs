@@ -11,7 +11,9 @@ pub use capture::{
     PixelFormat, ReadyCallback, Rect,
 };
 pub use shop::{
-    detect_shop_geometry, segment_shop_rows, CatalogEntry, CatalogMatcher, DetectedRow,
-    FishDescriptor, FishRecognizer, IconMatch, IconMatcher, IconMatcherRecognizer, RgbImage,
-    RgbaImage, RowPrediction, ShopGeometry,
+    analyze_frame_to_event, compute_live_score, detect_shop_geometry, run_hud_stream,
+    segment_shop_rows, CatalogEntry, CatalogMatcher, DetectedRow, FishDescriptor, FishHudDb,
+    FishHudMetric, FishRecognizer, FrameEvent, FrameMeta, IconMatch, IconMatcher,
+    IconMatcherRecognizer, RgbImage, RgbaImage, RowPrediction, ShopGeometry, StreamConfig,
+    StreamRow,
 };
