@@ -115,12 +115,13 @@ class SourceTests(unittest.TestCase):
             raise AssertionError(url)
 
         with patch("fishao_market.sources._get", side_effect=fake_get) as get:
-            names, meta, factors, baits = fetch_catalog_details()
+            names, meta, factors, baits, sizes = fetch_catalog_details()
         self.assertEqual(names[14], ("Piraňa", "Piranha"))
         self.assertEqual(names[1000], ("Žralok", "Greenland Shark"))
         self.assertEqual(meta, {14: (4, 0), 1000: (5, 0)})
         self.assertEqual(factors, {1000: 0.01})
         self.assertEqual(baits, {14: ("fish", "insects")})
+        self.assertEqual(sizes, {14: (11, 20, 40), 1000: (1, 2, 3)})
         self.assertEqual(get.call_count, 4)
         self.assertTrue(all("14" not in call.args[0] and "1000" not in call.args[0]
                             for call in get.call_args_list))
@@ -133,7 +134,7 @@ class SourceTests(unittest.TestCase):
             'import{o as k,s as A}from"../chunks/fish.js";'
             '"/src/lib/wiki/langs/cz.json":()=>t(()=>import(`../chunks/cz.js`),[],import.meta.url)'
         )
-        fish = ('fish:[{id:14,name:`Piranha`,rating:4,locs:[2],baits:[]}],'
+        fish = ('fish:[{id:14,name:`Piranha`,rating:4,min:11,avg:20,max:40,locs:[2],baits:[]}],'
                 'locations:[{id:2,name:`Pond`,lock:null}]')
         cs = 'JSON.parse(`{"0":{"name":"Piraňa"}}`)'
         network = []
@@ -186,7 +187,7 @@ class SourceTests(unittest.TestCase):
         )
         core = ('import{x as y}from"../chunks/shared.js";'
                 '"/src/lib/wiki/langs/cz.json":()=>t(()=>import(`../chunks/cz.js`),[],import.meta.url)')
-        fish = ('fish:[{id:14,name:`Piranha`,rating:4,locs:[2],baits:[]}],'
+        fish = ('fish:[{id:14,name:`Piranha`,rating:4,min:11,avg:20,max:40,locs:[2],baits:[]}],'
                 'locations:[{id:2,name:`Pond`,lock:null}]')
         cs = 'JSON.parse(`{"0":{"name":"Piraňa"}}`)'
 
@@ -202,7 +203,7 @@ class SourceTests(unittest.TestCase):
             raise AssertionError(url)
 
         with patch("fishao_market.sources._get", side_effect=fake_get) as get:
-            names, _, _, _ = fetch_catalog_details()
+            names, _, _, _, _ = fetch_catalog_details()
         self.assertEqual(names, {14: ("Piraňa", "Piranha")})
         self.assertEqual(get.call_count, 4)
 
@@ -391,10 +392,12 @@ class StoreTests(unittest.TestCase):
         meta = {14: (3, 10), 999: (5, 0)}
         factors = {14: 0.2, 999: 0.5}
         baits = {14: ("dough",), 999: ("fish", "lures")}
-        self.assertEqual(self.store.update_catalog_fish(names, meta, factors, baits, {14}), 1)
+        sizes = {14: (20, 45, 90), 999: (1, 2, 3)}
+        self.assertEqual(self.store.update_catalog_fish(names, meta, factors, baits, sizes, {14}), 1)
         self.assertEqual(self.store.fish_meta()[14], (3, 10))
         self.assertEqual(self.store.fish_factors()[14], 0.2)
         self.assertEqual(self.store.fish_baits()[14], ("dough",))
+        self.assertEqual(self.store.fish_sizes()[14], (20, 45, 90))
         self.assertEqual(self.store.observation(14, "2026-01-05", 0), (80, "manual"))
         self.assertEqual(self.store.summaries(0)[0].name_cs, "Nová piraňa")
         backup = self.folder / "updated.json"
@@ -405,11 +408,12 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(restored.fish_meta()[14], (3, 10))
             self.assertEqual(restored.fish_factors()[14], 0.2)
             self.assertEqual(restored.fish_baits()[14], ("dough",))
+            self.assertEqual(restored.fish_sizes()[14], (20, 45, 90))
             self.assertEqual(restored.observation(14, "2026-01-05", 0), (80, "manual"))
         finally:
             restored.close()
         with self.assertRaises(StoreError):
-            self.store.update_catalog_fish(names, meta, factors, baits, {14, 999})
+            self.store.update_catalog_fish(names, meta, factors, baits, sizes, {14, 999})
 
     def test_rarity_prices_are_rewritten_once_for_older_days(self) -> None:
         path = self.folder / "rarity.sqlite3"
@@ -632,7 +636,7 @@ class StoreTests(unittest.TestCase):
         path = self.folder / "exception-export.json"
         self.store.export_exceptions(path)
         data = json.loads(path.read_text(encoding="utf-8"))
-        self.assertEqual(data["format"], 1)
+        self.assertEqual(data["format"], 2)
         self.assertEqual(data["kind"], "fishao-market-exceptions")
         self.assertEqual(data["exceptions"]["14"]["level"], 0)
         self.assertEqual(read_exception_export(path)[14]["description"], "test")

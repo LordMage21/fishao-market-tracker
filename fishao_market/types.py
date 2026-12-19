@@ -26,6 +26,9 @@ PriceRange: TypeAlias = tuple[int, int]
 FishMeta: TypeAlias = dict[int, tuple[int, int]]
 FishFactors: TypeAlias = dict[int, float]
 FishBaits: TypeAlias = dict[int, tuple[str, ...]]
+# (smallest, average, biggest) length in cm; the average is stored explicitly
+# because it is not always the midpoint of the bounds.
+FishSizes: TypeAlias = dict[int, tuple[int, int, int]]
 BaitFactors: TypeAlias = dict[str, float]
 JsonObject: TypeAlias = dict[str, object]
 QmlMap: TypeAlias = dict[str, object]
@@ -64,6 +67,9 @@ ExceptionRule = TypedDict(
         "range_low": float,
         "range_high": float,
         "shiny": float,
+        "size_min": int,
+        "size_avg": int,
+        "size_max": int,
         "description": str,
     },
     total=False,

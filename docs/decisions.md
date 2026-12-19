@@ -518,6 +518,41 @@ Testy pokrývají filtrovaný export, validaci mezí, sloučení i plnou náhrad
 `importChoice`, `confirmRestore`), [tests/test_market.py](../tests/test_market.py),
 [tests/test_ui.py](../tests/test_ui.py).
 
+## 19. Velikost ryb je statická metadata a příprava budoucího cenového modelu
+
+**Kontext:** Wiki uvádí u každé ryby nejmenší, průměrnou a největší délku
+v centimetrech. Průměr není vždy střed mezi mezemi, takže ho nelze dopočítat.
+Hra může v budoucnu cenu ryby počítat i z její velikosti, ale skutečné pravidlo
+zatím není potvrzené.
+
+**Rozhodnutí:** Velikosti jsou přibalená metadata v `fish_sizes.json` (stejný
+formát jako `fish_meta.json`, `fish_factors.json` a `fish_baits.json`) s override
+mapou `fish_size_extra` v nastavení. Ukládají se všechny tři hodnoty a průměr se
+nikdy neodvozuje z mezí. Ve výjimce jdou přepsat všechny tři hodnoty jako
+samostatná pole (`size_min`, `size_avg`, `size_max`); platí stejné tři vrstvy jako
+u ostatních polí a pořadí se validuje nad výslednou sloučenou trojicí. Výpočet
+ceny se zatím nemění – pole jsou příprava pro budoucí pravidlo. Velikost ryby se
+nemění s trhem, proto ji centrální C++ sync server v aktuálním sync formátu
+nepřenáší; zůstává součástí klienta a JSON zálohy.
+
+**Důsledky:** Detail ryby zobrazuje `nejmenší–největší cm (Ø průměr)`. Ryba,
+která ve wiki datech chybí, velikost nemá a UI zobrazí `—`; žádná hodnota se
+nevymýšlí. Export výjimek používá `format: 2`, ale čte i starší `format: 1`,
+protože velikosti jsou volitelná pole. Plná záloha zůstává `format: 2`, protože
+velikosti jsou jen volitelné klíče v nastavení. Až bude herní pravidlo známé,
+doplní se do `estimate()` a přepočet se může opřít o už uložená data.
+
+**Kód:** [fish_sizes.json](../fishao_market/fish_sizes.json),
+[estimate.py](../fishao_market/estimate.py) (`SIZES_PATH`, `load_sizes`,
+`validate_sizes`, `normalize_exception`), [store.py](../fishao_market/store.py)
+(`FISH_SIZE_EXTRA_KEY`, `Store.fish_sizes`, `Store.add_catalog_fish`,
+`Store.update_catalog_fish`), [sources.py](../fishao_market/sources.py)
+(`fetch_catalog_details`), [ui/controller.py](../fishao_market/ui/controller.py)
+(`EXCEPTION_FIELDS`, `detailSize`, `_merged_sizes`),
+[ui/qml/DetailPane.qml](../fishao_market/ui/qml/DetailPane.qml),
+[ui/qml/main.qml](../fishao_market/ui/qml/main.qml),
+[scripts/capture_meta.py](../scripts/capture_meta.py).
+
 ## 20. Ziskovost bere vyšší z odhadu a pozorovaného maxima
 
 **Kontext:** Cílová cena pro dnešní ziskovost se skládala z pozorovaného maxima

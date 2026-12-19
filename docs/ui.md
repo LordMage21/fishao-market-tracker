@@ -52,6 +52,7 @@ pro QML. Drží stav, fronty úloh a cooldowny; samotnou práci předává do
 | `detailFactor` | Faktor vzácnosti v kategorii (`1` = běžná, `0,01` = 100× vzácnější). |
 | `detailRarityNote` | Lokalizovaný text do políčka „V kategorii“, např. `100× vzácnější`. |
 | `detailBaits` | Lokalizovaný seznam návnad otevřené ryby, např. `Ryby, Hmyz`; bez dat `—`. |
+| `detailSize` | Velikost otevřené ryby ve tvaru `24–58 cm (Ø 40)`; bez dat `—`. |
 | `customConfig`, `customDefaults`, `customModified` | Stav výpočtu cen, včetně mapy `bait_factors`. |
 | `statsStart` | Den, od kterého se počítají Pozorované rozpětí a Typická cena; prázdný = celá historie. |
 | `showDefaultEstimate` | Zda se má výchozí odhad zobrazovat v tabulce a grafu. |
@@ -148,6 +149,10 @@ Editor výjimek je součást [main.qml](../fishao_market/ui/qml/main.qml)
 výjimky se zobrazuje jako **Systémová**, **Vlastní**, nebo
 **Systémová · Vlastní**, když existují obě vrstvy. Jednotlivá pole nemají
 vlastní stavové popisky.
+
+Editor výjimky má nahoře řádek **Velikost** se třemi poli (nejmenší, průměrná
+a největší délka), pod nímž následuje **Vzácnost** a **Základ ceny**. Průměrná
+délka se zadává samostatně a nikdy se nedopočítává z mezí.
 
 Uživatel může u pole změnit hodnotu nebo ji vrátit tlačítkem pro reset na
 skutečnou výchozí hodnotu ryby. Hodnota, která se rovná zděděné, zůstane šedá
