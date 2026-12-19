@@ -616,3 +616,48 @@ ověřit ještě před stavbou detekce obchodu a overlay rendereru.
 [hud_cpp/src/capture/file_replay.cpp](../hud_cpp/src/capture/file_replay.cpp),
 [hud_cpp/src/main.cpp](../hud_cpp/src/main.cpp),
 [hud_cpp/tests/](../hud_cpp/tests/test_capture.cpp).
+
+## 22. Rust základ pro nativní HUD capture (`hud_rs/`) bez OpenCV
+
+**Kontext:** C++20 prototyp v [hud_cpp/](../hud_cpp/README.md) (rozhodnutí č. 21)
+ověřil platformní přístupy na Linuxu i Windows, ale ruční správa CMake, MSVC SDK
+hlaviček, WinRT ABI a PipeWire/GLib paměti komplikuje build i další vývoj
+detekce obchodu. Navíc chceme preferovat snímání samotného okna hry FISHAO
+(s čistým fallbackem na celý monitor) a udržet celý pipeline bez závislosti na
+OpenCV.
+
+**Rozhodnutí:** Vedle existujícího Python HUDu (`fishao_market/shop/`) a C++20
+prototypu (`hud_cpp/`) vzniká samostatná Rust crate [hud_rs/](../hud_rs/README.md)
+se společným traitem `CaptureBackend`, paměťově bezpečnými typy `Frame` /
+`FrameView` (normalizace BGRA/BGRX/RGBA → RGB24 s ohledem na stride) a nulovou
+závislostí na OpenCV:
+
+- **Režim snímání (`CaptureMode::Auto`):** výchozí režim preferuje snímání
+  pouze okna FISHAO (`Window`) a při nedostupnosti čistě přepíná na `Monitor`.
+  Oba režimy lze vybrat i explicitně.
+- **Linux Wayland:** `ashpd` (XDG Desktop Portal `ScreenCast`) + `pipewire-rs`
+  push stream s perzistencí `restore_token` a čistým ukončením přes kanál
+  vlákna.
+- **Linux X11:** čistý Rust `x11rb` + MIT-SHM + RandR + EWMH vyhledávání okna
+  podle titulku i `WM_CLASS` (přepínač `FISHAO_HUD_LINUX_BACKEND=wayland|x11`).
+- **Windows:** oficiální crate `windows` (Win32 + WinRT bez nutnosti C++
+  kompilátoru). Režim `window` používá WGC + D3D11 s automatickým vypnutím
+  žlutého rámečku na Win11 22H2+ (`IsBorderRequired = false`), upozorněním v
+  `mode_warning()` pro starší Windows 10 a fallbackem na `PrintWindow`/GDI.
+  Režim `monitor` používá DXGI Desktop Duplication s fallbackem na GDI `BitBlt`.
+- **Offline testy:** `FileReplayBackend` podporuje PPM (P6) i PNG přes čistě
+  rustovou crate `png`.
+
+**Důsledky:** Sestavení i testování na Windows a Linuxu se zjednodušuje na
+`cargo test` a `cargo build --release`. Křížovou kompatibilitu Windows kódu lze
+kontrolovat přímo z Linuxu přes `cargo check --target x86_64-pc-windows-msvc`.
+Stávající `fishao_market/shop/` ani `hud_cpp/` se nemažou ani nemění.
+
+**Kód:** [hud_rs/Cargo.toml](../hud_rs/Cargo.toml),
+[hud_rs/src/capture/mod.rs](../hud_rs/src/capture/mod.rs),
+[hud_rs/src/capture/types.rs](../hud_rs/src/capture/types.rs),
+[hud_rs/src/capture/file_replay.rs](../hud_rs/src/capture/file_replay.rs),
+[hud_rs/src/capture/linux.rs](../hud_rs/src/capture/linux.rs),
+[hud_rs/src/capture/windows.rs](../hud_rs/src/capture/windows.rs),
+[hud_rs/src/main.rs](../hud_rs/src/main.rs),
+[hud_rs/tests/capture_integration.rs](../hud_rs/tests/capture_integration.rs).

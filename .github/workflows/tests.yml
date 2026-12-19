@@ -101,3 +101,33 @@ jobs:
       - name: Run C++ capture tests (Windows)
         if: runner.os == 'Windows'
         run: ctest --test-dir hud_cpp/build -C Release --output-on-failure
+
+  hud-rs:
+    name: Rust HUD capture (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Linux capture dev libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libpipewire-0.3-dev libclang-dev
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run Rust capture tests
+        working-directory: hud_rs
+        run: cargo test --locked || cargo test
+
+      - name: Build Rust capture release binary
+        working-directory: hud_rs
+        run: cargo build --release
