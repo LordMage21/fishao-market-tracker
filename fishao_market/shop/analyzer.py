@@ -137,9 +137,13 @@ def _custom_estimate(
     factor = factors.get(fish_id, 1.0) if factors else 1.0
     fish_baits = baits.get(fish_id, ()) if baits else ()
     exception = effective_exception(fish_id, exceptions)
+    catalog = location_catalog or {}
+    location_ids = (fish_locations or {}).get(fish_id, ())
+    if exception is not None and "locations" in exception:
+        location_ids = exception["locations"]
     levels = {
-        location: (location_catalog or {}).get(location, ("", 0))[1]
-        for location in (fish_locations or {}).get(fish_id, ())
+        location: catalog[location][1]
+        for location in location_ids if location in catalog
     }
     calculator = compute_shiny_estimate if shiny else compute_custom_estimate
     return calculator(rating, level, custom_config, factor, fish_baits, exception, levels)

@@ -862,14 +862,14 @@ class UiTests(unittest.TestCase):
         pump(lambda: editor.property("width") >= 839)
         APP.processEvents()
         for name, width in {
-            "exceptionBaseInput": 582,
-            "exceptionFactorInput": 204,
-            "exceptionLocationsPreview": 264,
-            "exceptionBaitsPreview": 304,
-            "exceptionLocationFactorInput": 180,
-            "exceptionRangeLowInput": 180,
-            "exceptionRangeInput": 180,
-            "exceptionShinyInput": 180,
+            "exceptionBaseInput": 324,
+            "exceptionFactorInput": 288,
+            "exceptionLocationsPreview": 257,
+            "exceptionBaitsPreview": 258,
+            "exceptionLocationFactorInput": 257,
+            "exceptionRangeLowInput": 257,
+            "exceptionRangeInput": 257,
+            "exceptionShinyInput": 257,
         }.items():
             item = root.findChild(QObject, name)
             self.assertIsNotNone(item, name)
@@ -922,20 +922,30 @@ class UiTests(unittest.TestCase):
         QQmlExpression(engine.rootContext(), editor, "loadFish(17)").evaluate()
         APP.processEvents()
         fish_locations = [str(location) for location in self.market.exceptionFor(17)["locationsDefault"]]
-        options = field.property("options")
-        self.assertEqual([item["key"] for item in options], fish_locations)
+        option_keys = [item["key"] for item in field.property("options")]
+        # Every location is offered, not just the ones the fish lives in by default.
+        self.assertEqual(len(option_keys), 24)
+        outside = next(key for key in option_keys if key not in fish_locations)
         QQmlExpression(engine.rootContext(), field, "openPicker()").evaluate()
         APP.processEvents()
         dialog = root.findChild(QObject, "locationPickerDialog")
         self.assertEqual(dialog.property("title"), "Vybrat lokace")
-        QQmlExpression(
-            engine.rootContext(), dialog, f"setItemChecked('{fish_locations[0]}', false)").evaluate()
+        QQmlExpression(engine.rootContext(), dialog, f"setItemChecked('{outside}', true)").evaluate()
         APP.processEvents()
         QMetaObject.invokeMethod(root.findChild(QObject, "locationPickerApply"), "click")
         APP.processEvents()
         self.assertFalse(field.property("inherited"))
         engine.deleteLater()
         APP.processEvents()
+
+    def test_exception_location_outside_defaults_changes_estimate(self) -> None:
+        self.start()
+        self.assertNotIn(9, self.market.exceptionFor(17)["locationsDefault"])
+        self.assertTrue(self.market.saveEstimateException(17, {"locations": [9]}))
+        pump(lambda: not self.market.busy)
+        self.assertEqual(self.market.exceptionFor(17)["locations"], [9])
+        # Thombani Town has its own multiplier, so the estimate moves with it.
+        self.assertEqual(self.market.catalog.custom_values[17], (22, 55))
 
     def test_exception_bait_picker_applies_monster_for_a_builtin_exception(self) -> None:
         from PySide6.QtCore import QMetaObject

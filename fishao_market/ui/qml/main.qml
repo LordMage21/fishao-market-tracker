@@ -69,6 +69,8 @@ ApplicationWindow {
     readonly property var marketExceptionOptions: ctrl ? ctrl.exceptionFishOptions : []
     // Qt boundary: QVariantList of {key, label} maps from Market.baitOptions.
     readonly property var marketBaitOptions: ctrl ? ctrl.baitOptions : []
+    // Qt boundary: QVariantList of {key, label, level} maps from Market.locationOptions.
+    readonly property var marketLocationOptions: ctrl ? ctrl.locationOptions : []
     // Qt boundary: QVariantMap from Market.customConfig.
     readonly property var marketCustomConfig: ctrl ? ctrl.customConfig : ({})
     // Qt boundary: QVariantMap from Market.customDefaults.
@@ -1088,7 +1090,7 @@ ApplicationWindow {
                 info.factorMode !== "fixed", fmt(info.factor), fmt(info.factorReset), fmt(info.factorDefault))
             exBaitsField.setState(
                 info.baitsMode !== "fixed", info.baits, info.baitsReset, info.baitsDefault)
-            exLocationsField.options = info.locationOptions || []
+            exLocationsField.options = window.marketLocationOptions
             exLocationsField.setState(
                 info.locationsMode !== "fixed", info.locations,
                 info.locationsReset, info.locationsDefault)
@@ -1341,9 +1343,9 @@ ApplicationWindow {
                     }
                     ColumnLayout {
                         Layout.fillWidth: false
-                        Layout.minimumWidth: 618
-                        Layout.maximumWidth: 618
-                        Layout.preferredWidth: 618
+                        Layout.minimumWidth: 360
+                        Layout.maximumWidth: 360
+                        Layout.preferredWidth: 360
                         spacing: 4
                         Label { text: window.w.exception_base_field; color: Theme.muted; font.pixelSize: 13 }
                         EstimateValueField {
@@ -1354,24 +1356,11 @@ ApplicationWindow {
                             onChanged: exceptionEditor.changed()
                         }
                     }
-                }
-                Label {
-                    id: exBaseLinkNote
-                    Layout.fillWidth: true
-                    visible: !exBaseField.inherited
-                    text: window.w.exception_unlinked
-                    color: Theme.blue
-                    font.pixelSize: 12
-                    wrapMode: Text.Wrap
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 14
                     ColumnLayout {
                         Layout.fillWidth: false
-                        Layout.minimumWidth: 240
-                        Layout.maximumWidth: 240
-                        Layout.preferredWidth: 240
+                        Layout.minimumWidth: 324
+                        Layout.maximumWidth: 324
+                        Layout.preferredWidth: 324
                         spacing: 4
                         Label {
                             Layout.fillWidth: true
@@ -1390,51 +1379,24 @@ ApplicationWindow {
                             onChanged: exceptionEditor.changed()
                         }
                     }
-                    ColumnLayout {
-                        Layout.fillWidth: false
-                        Layout.minimumWidth: 300
-                        Layout.maximumWidth: 300
-                        Layout.preferredWidth: 300
-                        spacing: 4
-                        Label { text: window.w.exception_locations; color: Theme.muted; font.pixelSize: 13 }
-                        BaitPickerField {
-                            id: exLocationsField
-                            Layout.fillWidth: true
-                            objectName: "exceptionLocations"
-                            words: window.w
-                            fieldLabel: window.w.exception_locations
-                            resetText: window.w.exception_locations_reset
-                            options: []
-                            onChanged: exceptionEditor.changed()
-                            onPickerRequested: locationPicker.openFor(exLocationsField.keys())
-                        }
-                    }
-                    ColumnLayout {
-                        Layout.fillWidth: false
-                        Layout.minimumWidth: 340
-                        Layout.maximumWidth: 340
-                        Layout.preferredWidth: 340
-                        spacing: 4
-                        Label { text: window.w.exception_baits; color: Theme.muted; font.pixelSize: 13 }
-                        BaitPickerField {
-                            id: exBaitsField
-                            Layout.fillWidth: true
-                            objectName: "exceptionBaits"
-                            words: window.w
-                            options: window.marketBaitOptions
-                            onChanged: exceptionEditor.changed()
-                            onPickerRequested: baitPicker.openFor(exBaitsField.keys())
-                        }
-                    }
+                }
+                Label {
+                    id: exBaseLinkNote
+                    Layout.fillWidth: true
+                    visible: !exBaseField.inherited
+                    text: window.w.exception_unlinked
+                    color: Theme.blue
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
                 }
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 14
                     ColumnLayout {
                         Layout.fillWidth: false
-                        Layout.minimumWidth: 216
-                        Layout.maximumWidth: 216
-                        Layout.preferredWidth: 216
+                        Layout.minimumWidth: 293
+                        Layout.maximumWidth: 293
+                        Layout.preferredWidth: 293
                         spacing: 4
                         Label {
                             Layout.fillWidth: true
@@ -1455,9 +1417,49 @@ ApplicationWindow {
                     }
                     ColumnLayout {
                         Layout.fillWidth: false
-                        Layout.minimumWidth: 216
-                        Layout.maximumWidth: 216
-                        Layout.preferredWidth: 216
+                        Layout.minimumWidth: 293
+                        Layout.maximumWidth: 293
+                        Layout.preferredWidth: 293
+                        spacing: 4
+                        Label { text: window.w.exception_locations; color: Theme.muted; font.pixelSize: 13 }
+                        BaitPickerField {
+                            id: exLocationsField
+                            Layout.fillWidth: true
+                            objectName: "exceptionLocations"
+                            words: window.w
+                            fieldLabel: window.w.exception_locations
+                            resetText: window.w.exception_locations_reset
+                            options: []
+                            onChanged: exceptionEditor.changed()
+                            onPickerRequested: locationPicker.openFor(exLocationsField.keys())
+                        }
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: false
+                        Layout.minimumWidth: 294
+                        Layout.maximumWidth: 294
+                        Layout.preferredWidth: 294
+                        spacing: 4
+                        Label { text: window.w.exception_baits; color: Theme.muted; font.pixelSize: 13 }
+                        BaitPickerField {
+                            id: exBaitsField
+                            Layout.fillWidth: true
+                            objectName: "exceptionBaits"
+                            words: window.w
+                            options: window.marketBaitOptions
+                            onChanged: exceptionEditor.changed()
+                            onPickerRequested: baitPicker.openFor(exBaitsField.keys())
+                        }
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 14
+                    ColumnLayout {
+                        Layout.fillWidth: false
+                        Layout.minimumWidth: 293
+                        Layout.maximumWidth: 293
+                        Layout.preferredWidth: 293
                         spacing: 4
                         Label {
                             Layout.fillWidth: true
@@ -1478,9 +1480,9 @@ ApplicationWindow {
                     }
                     ColumnLayout {
                         Layout.fillWidth: false
-                        Layout.minimumWidth: 216
-                        Layout.maximumWidth: 216
-                        Layout.preferredWidth: 216
+                        Layout.minimumWidth: 293
+                        Layout.maximumWidth: 293
+                        Layout.preferredWidth: 293
                         spacing: 4
                         Label {
                             Layout.fillWidth: true
@@ -1501,9 +1503,9 @@ ApplicationWindow {
                     }
                     ColumnLayout {
                         Layout.fillWidth: false
-                        Layout.minimumWidth: 216
-                        Layout.maximumWidth: 216
-                        Layout.preferredWidth: 216
+                        Layout.minimumWidth: 293
+                        Layout.maximumWidth: 293
+                        Layout.preferredWidth: 293
                         spacing: 4
                         Label {
                             Layout.fillWidth: true

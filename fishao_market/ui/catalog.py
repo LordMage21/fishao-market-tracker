@@ -14,8 +14,8 @@ from ..estimate import (
 )
 from ..store import Fish, normalize
 from ..types import (
-    EstimateConfig, ExceptionMap, FishBaits, FishFactors, FishLocations, FishMeta, Language,
-    LocationCatalog, PriceRange,
+    EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishFactors, FishLocations,
+    FishMeta, Language, LocationCatalog, PriceRange,
 )
 from .strings import EXTRA, percent, price, sale_score_text, sale_score_tone
 
@@ -244,7 +244,7 @@ class Catalog(QAbstractListModel):
             factor = self.factors.get(fish_id, 1.0)
             baits = self.baits.get(fish_id, ())
             exception = effective_exception(fish_id, self.exceptions)
-            locations = self._location_levels(fish_id)
+            locations = self._location_levels(fish_id, exception)
             values[fish_id] = (
                 shiny_estimate(meta[0], meta[1], self.custom_config, factor, baits, exception,
                                locations)
@@ -254,10 +254,15 @@ class Catalog(QAbstractListModel):
             )
         self.custom_values = values
 
-    def _location_levels(self, fish_id: int) -> dict[int, int]:
+    def _location_levels(
+        self, fish_id: int, exception: ExceptionRule | None = None,
+    ) -> dict[int, int]:
+        ids = self.fish_locations.get(fish_id, ())
+        if exception is not None and "locations" in exception:
+            ids = exception["locations"]
         return {
-            location: self.location_catalog.get(location, ("", 0))[1]
-            for location in self.fish_locations.get(fish_id, ())
+            location: self.location_catalog[location][1]
+            for location in ids if location in self.location_catalog
         }
 
     def replace(self, rows: list[Fish], lang: Language, variant: int | None = None) -> None:

@@ -597,11 +597,6 @@ class Market(QObject):
         for key in ("locations", "locationsDefault", "locationsReset"):
             result[key] = list(cast("tuple[int, ...]", result[key]))
         result.update({
-            "locationOptions": [
-                {"key": str(location), "label": self._locations.get(location, (f"#{location}", 0))[0],
-                 "level": self._locations.get(location, ("", 0))[1]}
-                for location in fish_locations
-            ],
             "description": user.get("description", ""),
             "builtinDescription": builtin.get("description", ""),
             "builtin": bool(builtin),
@@ -826,9 +821,12 @@ class Market(QObject):
             return None
         factor = self._factors.get(fish_id, 1.0)
         baits = self._baits.get(fish_id, ())
+        location_ids = self._fish_locations.get(fish_id, ())
+        if exception is not None and "locations" in exception:
+            location_ids = exception["locations"]
         locations = {
-            location: self._locations.get(location, ("", 0))[1]
-            for location in self._fish_locations.get(fish_id, ())
+            location: self._locations[location][1]
+            for location in location_ids if location in self._locations
         }
         calculator = shiny_estimate if variant else estimate
         return calculator(meta[0], meta[1], config, factor, baits, exception, locations)

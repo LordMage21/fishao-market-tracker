@@ -156,10 +156,11 @@ výjimky se zobrazuje jako **Systémová**, **Vlastní**, nebo
 vlastní stavové popisky.
 
 Editor výjimky má nahoře řádek **Velikost** se třemi poli (nejmenší, průměrná
-a největší délka), pod nímž následuje **Vzácnost** a **Základ ceny**. Dále jsou
-ve dvou řádcích **Vzácnost v kategorii**, **Návnady**, **Lokace**, **Vlastní
-násobek lokace**, **Spodní násobek**, **Horní násobek** a **Násobek zářivé ceny**.
-Průměrná délka se zadává samostatně a nikdy se nedopočítává z mezí.
+a největší délka), pod nímž následuje **Vzácnost**, **Základ ceny** a **Vzácnost
+v kategorii**. Další řádek tvoří **Vlastní násobek lokace**, **Lokace**
+a **Návnady**, poslední **Spodní násobek**, **Horní násobek** a **Násobek
+zářivé ceny**. Průměrná délka se zadává samostatně a nikdy se nedopočítává
+z mezí.
 
 Uživatel může u pole změnit hodnotu nebo ji vrátit tlačítkem pro reset na
 skutečnou výchozí hodnotu ryby. Hodnota, která se rovná zděděné, zůstane šedá
@@ -172,8 +173,9 @@ bez výjimky, aktuální stav a stav po úpravě. Konkrétní hodnoty dodává
 (`Store.set_estimate_exception`).
 
 Pole **Návnady** a **Lokace** jsou náhledy lokalizovaných názvů. Kliknutí na
-ně otevře `BaitPickerDialog` (sdílený pro oba výběry) se známými typy ve dvou
-sloupcích; tlačítko přepíná mezi **Označit vše** a **Odznačit vše**. **Obnovit**
+ně otevře `BaitPickerDialog` (sdílený pro oba výběry): u návnad se nabídnou
+známé typy, u lokací všechny lokace katalogu, i ty, které ryba ve výchozím
+stavu nemá; tlačítko přepíná mezi **Označit vše** a **Odznačit vše**. **Obnovit**
 vrátí zaškrtnutí na výchozí hodnoty ryby a dialog přitom zůstane otevřený.
 **Použít** propíše výběr do formuláře, **Zrušit** ho zahodí. Ukládají se nadále
 klíče/ID, takže export a import zůstávají kompatibilní; neznámé hodnoty
