@@ -17,6 +17,7 @@ struct CliArgs {
     mode_info: bool,
     mode_live: bool,
     reset_selection: bool,
+    benchmark: Option<PathBuf>,
     duration_sec: u64,
     save_ppm: Option<PathBuf>,
     save_png: Option<PathBuf>,
@@ -40,6 +41,7 @@ fn print_usage(prog: &str) {
          \x20 --any-screen            Allow Monitor capture even when FISHAO is not running.\n\
          \x20 --reset-selection       Clear saved OS screen capture selection (Wayland).\n\
          \x20 --replay <path>         Run offline replay capture check from a PPM or PNG file.\n\
+         \x20 --benchmark <png>       Run pure-Rust shop segmentation & recognition benchmark on PNG.\n\
          \x20 -h, --help              Show this help."
     );
 }
@@ -52,6 +54,7 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
         mode_info: false,
         mode_live: false,
         reset_selection: false,
+        benchmark: None,
         duration_sec: 5,
         save_ppm: None,
         save_png: None,
@@ -103,12 +106,18 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
             "--data-dir" => out.config.data_dir = Some(PathBuf::from(next(arg, &mut i)?)),
             "--window-title" => out.config.window_title_hint = next(arg, &mut i)?,
             "--replay" => out.replay = Some(PathBuf::from(next(arg, &mut i)?)),
+            "--benchmark" => out.benchmark = Some(PathBuf::from(next(arg, &mut i)?)),
             other => return Err(format!("unknown option '{other}' (try --help)")),
         }
         i += 1;
     }
 
-    if !out.mode_info && !out.mode_live && !out.reset_selection && out.replay.is_none() {
+    if !out.mode_info
+        && !out.mode_live
+        && !out.reset_selection
+        && out.replay.is_none()
+        && out.benchmark.is_none()
+    {
         out.mode_info = true;
     }
     Ok(Some(out))
@@ -167,10 +176,71 @@ struct PushStats {
     prev_push_sec: f64,
 }
 
+fn run_benchmark(png_path: &std::path::Path) -> Result<ExitCode, String> {
+    let img = fishao_hud::RgbImage::load_png(png_path)?;
+    let t0 = Instant::now();
+    let geom = fishao_hud::detect_shop_geometry(&img);
+    let seg_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    println!(
+        "Image: {} ({}x{})",
+        png_path.display(),
+        img.width,
+        img.height
+    );
+    match geom {
+        Some(g) => {
+            println!(
+                "Shop detected in {:.2} ms | frame=({},{},{}x{}) list=({},{},{}x{}) rows={}",
+                seg_ms,
+                g.frame.x,
+                g.frame.y,
+                g.frame.width,
+                g.frame.height,
+                g.list_box.x,
+                g.list_box.y,
+                g.list_box.width,
+                g.list_box.height,
+                g.rows.len()
+            );
+            for r in &g.rows {
+                println!(
+                    "  row {}: rect=({},{},{}x{}) icon=({},{},{}x{}) name=({},{},{}x{}) price=({},{},{}x{})",
+                    r.index,
+                    r.rect.x,
+                    r.rect.y,
+                    r.rect.width,
+                    r.rect.height,
+                    r.icon_rect.x,
+                    r.icon_rect.y,
+                    r.icon_rect.width,
+                    r.icon_rect.height,
+                    r.name_rect.x,
+                    r.name_rect.y,
+                    r.name_rect.width,
+                    r.name_rect.height,
+                    r.price_rect.x,
+                    r.price_rect.y,
+                    r.price_rect.width,
+                    r.price_rect.height
+                );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        None => {
+            println!("No shop detected ({:.2} ms).", seg_ms);
+            Ok(ExitCode::FAILURE)
+        }
+    }
+}
+
 fn run() -> Result<ExitCode, String> {
     let Some(mut args) = parse_args()? else {
         return Ok(ExitCode::SUCCESS);
     };
+
+    if let Some(ref png_path) = args.benchmark {
+        return run_benchmark(png_path);
+    }
 
     let mut backend: Box<dyn CaptureBackend> = if let Some(ref replay_path) = args.replay {
         args.mode_live = true;
