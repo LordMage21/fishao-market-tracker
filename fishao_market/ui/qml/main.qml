@@ -946,7 +946,7 @@ ApplicationWindow {
         title: window.w.exception_title
         modal: true
         width: exceptionEditor.fishId < 0 ? 620 : 840
-        height: exceptionEditor.fishId < 0 ? 240 : 640
+        height: exceptionEditor.fishId < 0 ? 240 : 700
         Behavior on width { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
         Behavior on height { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
         anchors.centerIn: Overlay.overlay
@@ -970,6 +970,8 @@ ApplicationWindow {
             return Number(field.text.replace(",", "."))
         }
         function fmt(value) {
+            if (value === undefined || value === null || value === "")
+                return ""
             return Number(value).toString().replace(".", ",")
         }
         function norm(text) {
@@ -980,6 +982,9 @@ ApplicationWindow {
             d.description = exDescriptionField.text
             if (!ratingInherited) d.rating = ratingValue
             if (!exBaseField.inherited) d.base = exBaseField.number()
+            if (!exSizeMinField.inherited && exSizeMinField.text().length) d.size_min = parseInt(exSizeMinField.text())
+            if (!exSizeAvgField.inherited && exSizeAvgField.text().length) d.size_avg = parseInt(exSizeAvgField.text())
+            if (!exSizeMaxField.inherited && exSizeMaxField.text().length) d.size_max = parseInt(exSizeMaxField.text())
             if (!exFactorField.inherited) d.factor = exFactorField.number()
             if (!exLevelField.inherited) d.level = parseInt(exLevelField.text())
             if (!exBaitsField.inherited) d.baits = exBaitsField.keys()
@@ -1060,6 +1065,15 @@ ApplicationWindow {
             ratingValue = info.rating
             exBaseField.setState(
                 info.baseMode !== "fixed", fmt(info.base), fmt(info.baseReset), fmt(info.baseDefault))
+            exSizeMinField.setState(
+                info.size_minMode !== "fixed", fmt(info.size_min),
+                fmt(info.size_minReset), fmt(info.size_minDefault))
+            exSizeAvgField.setState(
+                info.size_avgMode !== "fixed", fmt(info.size_avg),
+                fmt(info.size_avgReset), fmt(info.size_avgDefault))
+            exSizeMaxField.setState(
+                info.size_maxMode !== "fixed", fmt(info.size_max),
+                fmt(info.size_maxReset), fmt(info.size_maxDefault))
             exFactorField.setState(
                 info.factorMode !== "fixed", fmt(info.factor), fmt(info.factorReset), fmt(info.factorDefault))
             exLevelField.setState(
@@ -1215,6 +1229,59 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 visible: false
                 spacing: 10
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 14
+                    ColumnLayout {
+                        Layout.fillWidth: false
+                        Layout.minimumWidth: 268
+                        Layout.maximumWidth: 268
+                        Layout.preferredWidth: 268
+                        spacing: 4
+                        Label { text: window.w.exception_size_min_field; color: Theme.muted; font.pixelSize: 13 }
+                        EstimateValueField {
+                            id: exSizeMinField
+                            Layout.fillWidth: true
+                            objectName: "exceptionSizeMin"
+                            words: window.w
+                            suffix: " cm"
+                            onChanged: exceptionEditor.changed()
+                        }
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: false
+                        Layout.minimumWidth: 281
+                        Layout.maximumWidth: 281
+                        Layout.preferredWidth: 281
+                        spacing: 4
+                        Label { text: window.w.exception_size_avg_field; color: Theme.muted; font.pixelSize: 13 }
+                        EstimateValueField {
+                            id: exSizeAvgField
+                            Layout.fillWidth: true
+                            objectName: "exceptionSizeAvg"
+                            words: window.w
+                            suffix: " cm"
+                            onChanged: exceptionEditor.changed()
+                        }
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: false
+                        Layout.minimumWidth: 251
+                        Layout.maximumWidth: 251
+                        Layout.preferredWidth: 251
+                        spacing: 4
+                        Label { text: window.w.exception_size_max_field; color: Theme.muted; font.pixelSize: 13 }
+                        EstimateValueField {
+                            id: exSizeMaxField
+                            Layout.fillWidth: true
+                            objectName: "exceptionSizeMax"
+                            words: window.w
+                            suffix: " cm"
+                            onChanged: exceptionEditor.changed()
+                        }
+                    }
+                }
 
                 RowLayout {
                     Layout.fillWidth: true

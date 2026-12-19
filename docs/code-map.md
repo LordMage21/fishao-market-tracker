@@ -24,7 +24,7 @@ main.py
 |---|---|---|
 | Vstupní bod aplikace | [main.py](../main.py) | `main` |
 | Start, cesty, `--check`, logování | [ui/app.py](../fishao_market/ui/app.py) | `main`, `_paths`, `_prefer_portal_file_dialogs`, `_engine`, `_check`, `_StartupLog`, `register_qml_types` |
-| Sdílené typy a datové kontrakty | [types.py](../fishao_market/types.py) | `EstimateConfig`, `ExceptionRule`, `FishMeta`, `FishFactors`, `FishBaits`, `BaitFactors`, `ImageArray`, `QmlMap`, `HudRowDict` |
+| Sdílené typy a datové kontrakty | [types.py](../fishao_market/types.py) | `EstimateConfig`, `ExceptionRule`, `FishMeta`, `FishFactors`, `FishBaits`, `FishSizes`, `BaitFactors`, `ImageArray`, `QmlMap`, `HudRowDict` |
 | Stav UI a API pro QML | [ui/controller.py](../fishao_market/ui/controller.py) | `Market`, `_receive`, `_job`, `syncServer`, `_start_server_sync`, `syncState`, `syncLabel`, `serverSyncAuto`, `setServerSyncAuto`, `pickFile`, `fileDialogFallbackRequested`, `restoreChosen`, `fileAction`, `setExportRange`, `restoreBackup`, `importExceptions`, `resolveExceptionImport`, `statsStart`, `showDefaultEstimate` |
 | Nativní KDE souborový dialog | [ui/kde_dialog.py](../fishao_market/ui/kde_dialog.py) | `is_kde_session`, `is_available`, `THEME_PALETTES`, `render_colors`, `write_theme_colors_file`, `write_theme_config_dir`, `build_command`, `build_child_env`, `normalize_selected_path` |
 | Fronty, start a datové úlohy | [ui/jobs.py](../fishao_market/ui/jobs.py) | `prepare`, `refresh`, `run_job`, `fetch_server_sync`, `tracker`, `sync_catalog`, `load_history` |
@@ -35,7 +35,7 @@ main.py
 | Katalog a synchronizace | [store.py](../fishao_market/store.py), [ui/jobs.py](../fishao_market/ui/jobs.py) | `Store.add_catalog_fish`, `Store.update_catalog_fish`, `sync_catalog` |
 | Wiki, Tracker a Sync klienti | [sources.py](../fishao_market/sources.py) | `fetch_market`, `fetch_estimates`, `fetch_tracker_history`, `fetch_catalog_details`, `fetch_server_sync`, `resolve_sync_url`, `read_tracker_csv` |
 | Parsery a chybové typy | [sources.py](../fishao_market/sources.py) | `parse_market`, `parse_estimates`, `parse_tracker_month`, `parse_server_sync`, `SourceError`, `MarketClosed`, `CatalogChanged` |
-| Vzorec odhadu a metadata | [estimate.py](../fishao_market/estimate.py) | `estimate`, `shiny_estimate`, `default_config`, `load_meta`, `load_factors`, `load_baits` |
+| Vzorec odhadu a metadata | [estimate.py](../fishao_market/estimate.py) | `estimate`, `shiny_estimate`, `default_config`, `load_meta`, `load_factors`, `load_baits`, `load_sizes`, `validate_sizes` |
 | Výjimky odhadu | [fish_exceptions.json](../fishao_market/fish_exceptions.json), [estimate.py](../fishao_market/estimate.py), [ui/controller.py](../fishao_market/ui/controller.py) | `load_exception_document`, `load_exception_file`, `load_builtin_exceptions`, `BUILTIN_EXCEPTIONS`, `normalize_exception`, `effective_exception`, `EXCEPTION_FIELDS`, `exceptionFor`, `exceptionPreview` |
 | Uložení výjimek | [store.py](../fishao_market/store.py) | `read_exception_export`, `Store.estimate_exceptions`, `Store.set_estimate_exception`, `Store.delete_estimate_exception` |
 | Model tabulky | [ui/catalog.py](../fishao_market/ui/catalog.py) | `Catalog`, `_compute_custom`, `replace`, `sortBy` |
@@ -46,7 +46,7 @@ main.py
 | Stav výjimky v UI | [ui/qml/StateBadge.qml](../fishao_market/ui/qml/StateBadge.qml), [ui/qml/EstimateValueField.qml](../fishao_market/ui/qml/EstimateValueField.qml), [ui/qml/BaitPickerField.qml](../fishao_market/ui/qml/BaitPickerField.qml), [ui/qml/BaitPickerDialog.qml](../fishao_market/ui/qml/BaitPickerDialog.qml) | `StateBadge`, `EstimateValueField`, `BaitPickerField`, `BaitPickerDialog`, `reset`, `resetToInherited` |
 | Výpočet cen v UI | [ui/qml/BaitFactorsDialog.qml](../fishao_market/ui/qml/BaitFactorsDialog.qml), [ui/qml/EstimateFormulaDialog.qml](../fishao_market/ui/qml/EstimateFormulaDialog.qml), [ui/qml/DayField.qml](../fishao_market/ui/qml/DayField.qml) | `BaitFactorsDialog`, `EstimateFormulaDialog`, `DayField`, `setValue`, `resetTo`, `applyValues` |
 | Tabulka katalogu | [ui/qml/CatalogPane.qml](../fishao_market/ui/qml/CatalogPane.qml) | `catalogList`, `catalogSearch` |
-| Detail a graf | [ui/qml/DetailPane.qml](../fishao_market/ui/qml/DetailPane.qml), [ui/qml/HistoryChart.qml](../fishao_market/ui/qml/HistoryChart.qml) | `detailPage`, `HistoryChart` |
+| Detail a graf | [ui/qml/DetailPane.qml](../fishao_market/ui/qml/DetailPane.qml), [ui/qml/HistoryChart.qml](../fishao_market/ui/qml/HistoryChart.qml) | `detailPage`, `detailSizeChip`, `HistoryChart` |
 | Herní HUD | [shop/service.py](../fishao_market/shop/service.py), [shop/analyzer.py](../fishao_market/shop/analyzer.py) | `ShopHudService`, `build_hud_rows` |
 | Detekce obchodu a OCR | [shop/detector.py](../fishao_market/shop/detector.py), [shop/ocr.py](../fishao_market/shop/ocr.py) | `detect_shop_geometry`, `segment_shop_rows`, `RapidOcrEngine`, `FishMatcher` |
 | Platformní adaptéry | [shop/platform/](../fishao_market/shop/platform) | `create_capture_backend`, `create_hotkey_backend`, `WindowsCaptureBackend`, `LinuxCaptureBackend` |

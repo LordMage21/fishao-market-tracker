@@ -50,6 +50,7 @@ Kód: [store.py](../fishao_market/store.py) (`SCHEMA`, `TABLES`,
 | `fish_meta_extra` | JSON mapa `{fish_id: [vzácnost, level]}` pro nové a aktualizované ryby. |
 | `fish_factor_extra` | JSON mapa `{fish_id: factor}` pro změny faktoru vůči přibalenému `fish_factors.json`. `1` znamená běžnou rybu. |
 | `fish_bait_extra` | JSON mapa `{fish_id: [klíče návnad]}` pro změny vůči přibalenému `fish_baits.json`. |
+| `fish_size_extra` | JSON mapa `{fish_id: [nejmenší, průměrná, největší]}` délek v cm pro změny vůči přibalenému `fish_sizes.json`. |
 | `rarity_prices_v1` | `1` znamená, že historie už byla jednorázově přepočítána na model vzácnosti v kategorii. |
 | `tracker-month:YYYY-MM` | `1` znamená, že měsíc je uzavřený a znovu se nestahuje. |
 | `market_start` | Volitelný starší údaj o začátku trhu; validuje se, pokud existuje. |
@@ -137,7 +138,7 @@ Záloha se před obnovením validuje:
 - neprázdný a unikátní katalog,
 - platná ID, ceny, dny, časy a zdroje,
 - jazyk a konfigurace vlastního odhadu,
-- data přidaných ryb, jejich metadata, faktory a návnady,
+- data přidaných ryb, jejich metadata, faktory, návnady a velikosti,
 - úplnost každého wiki snímku: dvě ceny pro každou rybu, která v daný den
   už byla v katalogu,
 - odhady pouze pro existující ryby.
@@ -184,7 +185,7 @@ nezávislé volby:
 
 - **Přidat nové ryby z wiki** – zapíše jen ID, která v lokálním katalogu nejsou.
 - **Aktualizovat stávající ryby** – u známých ID obnoví český/anglický název,
-  vzácnost, nejnižší level, faktor vzácnosti a návnady. Historie se nemění.
+  vzácnost, nejnižší level, faktor vzácnosti, návnady a velikosti. Historie se nemění.
 
 Obě volby se provedou z jednoho stažení katalogu. Verzované soubory se stáhnou,
 jen pokud jejich přesná URL ještě není v místní cache; vstupní stránka se vždy
@@ -241,8 +242,10 @@ stáří odpovědi a datum serveru a úplnost vůči lokálnímu katalogu. Výsl
 čerstvou stránku `wiki/fish`, z ní najde hlavní JS soubor, data ryb a české
 překlady; stažené soubory použije z místní cache, pokud už jejich přesná URL
 existuje. Data obsahují názvy, vzácnost, lokace, levely, faktor vzácnosti
-v kategorii a klíče návnad. Level 100 (Lucky Raft) se pro odhad bere jako
-level 0.
+v kategorii, klíče návnad a délky (nejmenší / průměrná / největší v cm).
+Level 100 (Lucky Raft) se pro odhad bere jako level 0. Velikosti se ukládají
+jako přibalená metadata a v aktuálním sync formátu se nepřenášejí přes centrální
+server.
 
 Konkrétní tvary regexů a pořadí kandidátů jsou v kódu; při změně minifikace
 wiki se upraví `fetch_catalog_details()` a jeho testy, ne dokumentace.
@@ -300,8 +303,8 @@ hranice může ve **Výpočtu cen** změnit, výchozí hodnoty zůstávají šir
 `0.6` a `1.5`.
 
 Metadata vzácnosti a nejnižšího levelu jsou v `fish_meta.json`; faktory
-vzácných ryb v `fish_factors.json`, návnady v `fish_baits.json` a systémová
-pravidla výpočtu v `fish_exceptions.json`. Výchozí
+vzácných ryb v `fish_factors.json`, návnady v `fish_baits.json`, velikosti
+v `fish_sizes.json` a systémová pravidla výpočtu v `fish_exceptions.json`. Výchozí
 hodnoty reprodukují odhady Trackeru u všech ryb kromě tří s návnadou Monstrum,
 kde Tracker změnu z 1. 12. 2026 nezahrnuje. Uživatel může konfiguraci změnit;
 ukládá se do databáze i do zálohy a kdykoli ji může obnovit. Násobky jsou kladná
@@ -329,7 +332,9 @@ Kód: [estimate.py](../fishao_market/estimate.py) (`DEFAULT_CONFIG`,
 **Spravovat výjimky…** na hlavní stránce vedle **Výpočet cen** umožňuje pro
 jednu rybu změnit jen vybrané složky výpočtu: hvězdičky a základ, vzácnost
 v kategorii, nejnižší level, návnady, spodní a horní násobek a násobek zářivé ceny.
-U každé položky lze ponechat zděděnou hodnotu, nebo zadat pevnou hodnotu.
+U velikosti jde zvlášť přepsat nejmenší, průměrnou a největší délku; průměr se
+nikdy nedopočítává. U každé položky lze ponechat zděděnou hodnotu, nebo zadat
+pevnou hodnotu.
 Hodnota, která se rovná zděděné, se nepovažuje za změnu a neukládá se.
 
 Platí tři vrstvy:
@@ -386,7 +391,7 @@ Kód: [fishao_market/fish_exceptions.json](../fishao_market/fish_exceptions.json
 
 ```powershell
 py -3 -m scripts.capture_seed   # obnoví seed.json z wiki + Trackeru
-py -3 -m scripts.capture_meta   # obnoví fish_meta.json, fish_factors.json a fish_baits.json z wiki
+py -3 -m scripts.capture_meta   # obnoví fish_meta.json, fish_factors.json, fish_baits.json a fish_sizes.json z wiki
 ```
 
 Skripty mění pouze přibalené soubory v repozitáři, ne uživatelskou databázi.
