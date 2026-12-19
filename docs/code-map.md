@@ -60,6 +60,7 @@ main.py
 | Testy HUDu | [tests/test_shop.py](../tests/test_shop.py) | testy detekce, OCR, layoutu a adaptérů |
 | Centrální C++20 sync server | [server/](../server/README.md) | `Store` (`server/src/store.cpp`), `HttpServer` (`server/src/http_server.cpp`), `SyncScheduler` (`server/src/scheduler.cpp`), `upstream` (`server/src/upstream.cpp`), `deploy/fishao-sync.service`, `tests/test_server.cpp` |
 | Nativní C++20 HUD capture (paralelní vývoj) | [hud_cpp/](../hud_cpp/README.md) | `ICaptureBackend` (`hud_cpp/src/capture/backend.hpp`), `FrameView`/`OwnedFrame` (`hud_cpp/src/capture/types.hpp`), `FileReplayBackend` (`hud_cpp/src/capture/file_replay.cpp`), Linux Wayland PipeWire & X11 XShm (`hud_cpp/src/capture/linux_capture.cpp`), Windows DXGI Monitor & WGC Window (`hud_cpp/src/capture/windows_capture.cpp`), CLI (`hud_cpp/src/main.cpp`) |
+| Nativní Rust HUD capture (paralelní vývoj, bez OpenCV) | [hud_rs/](../hud_rs/README.md) | `CaptureBackend` (`hud_rs/src/capture/mod.rs`), `Frame`/`FrameView`/`CaptureMode` (`hud_rs/src/capture/types.rs`), `FileReplayBackend` (`hud_rs/src/capture/file_replay.rs`), Linux Wayland `ashpd`+`pipewire` & X11 `x11rb` (`hud_rs/src/capture/linux.rs`), Windows WGC+DXGI+GDI (`hud_rs/src/capture/windows.rs`), CLI (`hud_rs/src/main.rs`) |
 | Typová kontrola | [tests/test_typing.py](../tests/test_typing.py), [pyproject.toml](../pyproject.toml) | `TypingTests`, konfigurace `mypy` |
 
 ## Typické změny
