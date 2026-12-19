@@ -73,6 +73,8 @@ ApplicationWindow {
     readonly property var marketCustomConfig: ctrl ? ctrl.customConfig : ({})
     // Qt boundary: QVariantMap from Market.customDefaults.
     readonly property var marketCustomDefaults: ctrl ? ctrl.customDefaults : ({})
+    // Qt boundary: QVariantList of location multiplier rows from Market.locationFactorRows.
+    readonly property var marketLocationFactorRows: ctrl ? ctrl.locationFactorRows : []
     readonly property string marketStatsStart: ctrl ? ctrl.statsStart : ""
     readonly property bool marketShowDefaultEstimate: ctrl ? ctrl.showDefaultEstimate : false
     // ISO days compare lexicographically; an empty field is an open bound.
@@ -780,6 +782,7 @@ ApplicationWindow {
         onClosed: {
             if (formulaDialog.visible) formulaDialog.close()
             if (baitFactorsDialog.visible) baitFactorsDialog.close()
+            if (locationFactorsDialog.visible) locationFactorsDialog.close()
         }
         ColumnLayout {
             anchors.fill: parent; spacing: 10
@@ -829,6 +832,12 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 text: window.w.custom_bait_factors
                 onClicked: baitFactorsDialog.open()
+            }
+            ActionButton {
+                objectName: "customLocationFactors"
+                Layout.fillWidth: true
+                text: window.w.custom_location_factors
+                onClicked: locationFactorsDialog.open()
             }
             RowLayout {
                 Layout.fillWidth: true
@@ -945,7 +954,7 @@ ApplicationWindow {
         objectName: "exceptionEditor"
         title: window.w.exception_title
         modal: true
-        width: exceptionEditor.fishId < 0 ? 620 : 840
+        width: exceptionEditor.fishId < 0 ? 620 : 920
         height: exceptionEditor.fishId < 0 ? 240 : 700
         Behavior on width { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
         Behavior on height { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
@@ -986,8 +995,9 @@ ApplicationWindow {
             if (!exSizeAvgField.inherited && exSizeAvgField.text().length) d.size_avg = parseInt(exSizeAvgField.text())
             if (!exSizeMaxField.inherited && exSizeMaxField.text().length) d.size_max = parseInt(exSizeMaxField.text())
             if (!exFactorField.inherited) d.factor = exFactorField.number()
-            if (!exLevelField.inherited) d.level = parseInt(exLevelField.text())
             if (!exBaitsField.inherited) d.baits = exBaitsField.keys()
+            if (!exLocationsField.inherited) d.locations = exLocationsField.keys()
+            if (!exLocationFactorField.inherited) d.location_factor = exLocationFactorField.number()
             if (!exRangeLowField.inherited) d.range_low = exRangeLowField.number()
             if (!exRangeField.inherited) d.range_high = exRangeField.number()
             if (!exShinyField.inherited) d.shiny = exShinyField.number()
@@ -1076,10 +1086,15 @@ ApplicationWindow {
                 fmt(info.size_maxReset), fmt(info.size_maxDefault))
             exFactorField.setState(
                 info.factorMode !== "fixed", fmt(info.factor), fmt(info.factorReset), fmt(info.factorDefault))
-            exLevelField.setState(
-                info.levelMode !== "fixed", fmt(info.level), fmt(info.levelReset), fmt(info.levelDefault))
             exBaitsField.setState(
                 info.baitsMode !== "fixed", info.baits, info.baitsReset, info.baitsDefault)
+            exLocationsField.options = info.locationOptions || []
+            exLocationsField.setState(
+                info.locationsMode !== "fixed", info.locations,
+                info.locationsReset, info.locationsDefault)
+            exLocationFactorField.setState(
+                info.location_factorMode !== "fixed", fmt(info.location_factor),
+                fmt(info.location_factorReset), fmt(info.location_factorDefault))
             exRangeLowField.setState(
                 info.range_lowMode !== "fixed", fmt(info.range_low),
                 fmt(info.range_lowReset), fmt(info.range_lowDefault))
@@ -1116,6 +1131,7 @@ ApplicationWindow {
         }
         onClosed: {
             if (baitPicker.visible) baitPicker.close()
+            if (locationPicker.visible) locationPicker.close()
         }
         ColumnLayout {
             anchors.fill: parent
@@ -1353,11 +1369,18 @@ ApplicationWindow {
                     spacing: 14
                     ColumnLayout {
                         Layout.fillWidth: false
-                        Layout.minimumWidth: 268
-                        Layout.maximumWidth: 268
-                        Layout.preferredWidth: 268
+                        Layout.minimumWidth: 240
+                        Layout.maximumWidth: 240
+                        Layout.preferredWidth: 240
                         spacing: 4
-                        Label { text: window.w.exception_factor; color: Theme.muted; font.pixelSize: 13 }
+                        Label {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            elide: Text.ElideRight
+                            text: window.w.exception_factor
+                            color: Theme.muted
+                            font.pixelSize: 13
+                        }
                         EstimateValueField {
                             id: exFactorField
                             Layout.fillWidth: true
@@ -1369,24 +1392,28 @@ ApplicationWindow {
                     }
                     ColumnLayout {
                         Layout.fillWidth: false
-                        Layout.minimumWidth: 281
-                        Layout.maximumWidth: 281
-                        Layout.preferredWidth: 281
+                        Layout.minimumWidth: 300
+                        Layout.maximumWidth: 300
+                        Layout.preferredWidth: 300
                         spacing: 4
-                        Label { text: window.w.exception_level_field; color: Theme.muted; font.pixelSize: 13 }
-                        EstimateValueField {
-                            id: exLevelField
+                        Label { text: window.w.exception_locations; color: Theme.muted; font.pixelSize: 13 }
+                        BaitPickerField {
+                            id: exLocationsField
                             Layout.fillWidth: true
-                            objectName: "exceptionLevel"
+                            objectName: "exceptionLocations"
                             words: window.w
+                            fieldLabel: window.w.exception_locations
+                            resetText: window.w.exception_locations_reset
+                            options: []
                             onChanged: exceptionEditor.changed()
+                            onPickerRequested: locationPicker.openFor(exLocationsField.keys())
                         }
                     }
                     ColumnLayout {
                         Layout.fillWidth: false
-                        Layout.minimumWidth: 251
-                        Layout.maximumWidth: 251
-                        Layout.preferredWidth: 251
+                        Layout.minimumWidth: 340
+                        Layout.maximumWidth: 340
+                        Layout.preferredWidth: 340
                         spacing: 4
                         Label { text: window.w.exception_baits; color: Theme.muted; font.pixelSize: 13 }
                         BaitPickerField {
@@ -1405,9 +1432,32 @@ ApplicationWindow {
                     spacing: 14
                     ColumnLayout {
                         Layout.fillWidth: false
-                        Layout.minimumWidth: 200
-                        Layout.maximumWidth: 200
-                        Layout.preferredWidth: 200
+                        Layout.minimumWidth: 216
+                        Layout.maximumWidth: 216
+                        Layout.preferredWidth: 216
+                        spacing: 4
+                        Label {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            elide: Text.ElideRight
+                            text: window.w.exception_location_factor_field
+                            color: Theme.muted
+                            font.pixelSize: 13
+                        }
+                        EstimateValueField {
+                            id: exLocationFactorField
+                            Layout.fillWidth: true
+                            objectName: "exceptionLocationFactor"
+                            words: window.w
+                            suffix: "\u00d7"
+                            onChanged: exceptionEditor.changed()
+                        }
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: false
+                        Layout.minimumWidth: 216
+                        Layout.maximumWidth: 216
+                        Layout.preferredWidth: 216
                         spacing: 4
                         Label {
                             Layout.fillWidth: true
@@ -1428,9 +1478,9 @@ ApplicationWindow {
                     }
                     ColumnLayout {
                         Layout.fillWidth: false
-                        Layout.minimumWidth: 213
-                        Layout.maximumWidth: 213
-                        Layout.preferredWidth: 213
+                        Layout.minimumWidth: 216
+                        Layout.maximumWidth: 216
+                        Layout.preferredWidth: 216
                         spacing: 4
                         Label {
                             Layout.fillWidth: true
@@ -1451,11 +1501,18 @@ ApplicationWindow {
                     }
                     ColumnLayout {
                         Layout.fillWidth: false
-                        Layout.minimumWidth: 387
-                        Layout.maximumWidth: 387
-                        Layout.preferredWidth: 387
+                        Layout.minimumWidth: 216
+                        Layout.maximumWidth: 216
+                        Layout.preferredWidth: 216
                         spacing: 4
-                        Label { text: window.w.exception_shiny_field; color: Theme.muted; font.pixelSize: 13 }
+                        Label {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            elide: Text.ElideRight
+                            text: window.w.exception_shiny_field
+                            color: Theme.muted
+                            font.pixelSize: 13
+                        }
                         EstimateValueField {
                             id: exShinyField
                             Layout.fillWidth: true
@@ -1618,6 +1675,20 @@ ApplicationWindow {
         onApplied: keys => exBaitsField.setSelection(keys)
     }
 
+    BaitPickerDialog {
+        id: locationPicker
+        objectName: "locationPickerDialog"
+        words: window.w
+        options: exLocationsField.options
+        defaultKeys: exLocationsField.defaultKeys
+        titleText: window.w.exception_locations_title
+        noteText: window.w.exception_locations_note
+        resetText: window.w.exception_locations_reset
+        optionPrefix: "locationOption"
+        dialogPrefix: "locationPicker"
+        onApplied: keys => exLocationsField.setSelection(keys)
+    }
+
     BaitFactorsDialog {
         id: baitFactorsDialog
         objectName: "baitFactorsDialog"
@@ -1628,6 +1699,19 @@ ApplicationWindow {
         onApplied: values => {
             if (window.ctrl.saveBaitFactors(values))
                 baitFactorsDialog.close()
+        }
+    }
+
+    LocationFactorsDialog {
+        id: locationFactorsDialog
+        objectName: "locationFactorsDialog"
+        words: window.w
+        rows: window.marketLocationFactorRows
+        defaults: window.marketCustomDefaults["location_factors"] || ({})
+        globalFactor: window.marketCustomConfig["global"] || 0.9
+        onApplied: values => {
+            if (window.ctrl.saveLocationFactors(values))
+                locationFactorsDialog.close()
         }
     }
 

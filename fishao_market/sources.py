@@ -19,7 +19,9 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin, urlsplit
 from urllib.request import Request, urlopen
 
-from .types import FishBaits, FishFactors, FishMeta, FishSizes, PriceRange
+from .types import (
+    FishBaits, FishFactors, FishLocations, FishMeta, FishSizes, LocationCatalog, PriceRange,
+)
 
 WIKI: str = "https://www.fishao.net"
 MARKET_URL: str = f"{WIKI}/wiki/market"
@@ -54,7 +56,9 @@ PriceMap: TypeAlias = dict[int, PriceRange]
 # Czech/English names keyed by fish ID.
 FishNames: TypeAlias = dict[int, tuple[str, str]]
 # Everything a catalog sync needs from the wiki assets.
-CatalogDetails: TypeAlias = tuple[FishNames, FishMeta, FishFactors, FishBaits, FishSizes]
+CatalogDetails: TypeAlias = tuple[
+    FishNames, FishMeta, FishFactors, FishBaits, FishSizes, LocationCatalog, FishLocations,
+]
 # Month batches decoded from the Tracker's daily Firestore documents.
 TrackerRow: TypeAlias = tuple[int, str, int]
 
@@ -532,17 +536,21 @@ def fetch_catalog_details(cache: CatalogAssetCache | None = None) -> CatalogDeta
         ):
             raise ValueError("Incomplete catalog")
 
-        levels: dict[int, int] = {}
-        for location_id, lock in re.findall(
-            r"\{id:(\d+),name:`[^`]*`,lock:(null|\{[^}]*\})", fish[fish_block.end():]
+        location_catalog: LocationCatalog = {}
+        for location_id, name, lock in re.findall(
+            r"\{id:(\d+),name:`([^`]*)`,lock:(null|\{[^}]*\})", fish[fish_block.end():]
         ):
             level = re.search(r"level:(\d+)", lock)
-            levels[int(location_id)] = int(level[1]) if level else 0
+            location_catalog[int(location_id)] = (name, int(level[1]) if level else 0)
+        levels: dict[int, int] = {
+            location_id: value[1] for location_id, value in location_catalog.items()
+        }
 
         meta: FishMeta = {}
         factors: FishFactors = {}
         baits: FishBaits = {}
         sizes: FishSizes = {}
+        fish_locations: FishLocations = {}
         positions = list(re.finditer(rf"\{{id:({NUMBER}),name:`", fish_block[1]))
         for index, match in enumerate(positions):
             fish_id = js_int(match[1])
@@ -575,6 +583,7 @@ def fetch_catalog_details(cache: CatalogAssetCache | None = None) -> CatalogDeta
             sizes[fish_id] = size
             locs = re.search(r"locs:\[([^\]]*)\]", segment)
             locations = [int(value) for value in locs[1].split(",") if value.strip()] if locs else []
+            fish_locations[fish_id] = tuple(locations)
             # Lucky Raft (level 100) behaves as a base location in Tracker estimates.
             location_levels = [0 if levels.get(loc, 0) == 100 else levels.get(loc, 0)
                                for loc in locations]
@@ -588,7 +597,7 @@ def fetch_catalog_details(cache: CatalogAssetCache | None = None) -> CatalogDeta
                 cache.prune((core_url, data_url, cs_url))
             except Exception:
                 pass  # A cache cleanup failure must not discard valid catalog data.
-        return names, meta, factors, baits, sizes
+        return names, meta, factors, baits, sizes, location_catalog, fish_locations
     except (ValueError, TypeError, AttributeError, IndexError) as exc:
         raise SourceError("The wiki catalog format has changed.") from exc
 

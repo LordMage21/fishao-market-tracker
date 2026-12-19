@@ -14,6 +14,8 @@ OUTPUT: Path = Path(__file__).parent.parent / "fishao_market" / "fish_meta.json"
 FACTORS: Path = Path(__file__).parent.parent / "fishao_market" / "fish_factors.json"
 BAITS: Path = Path(__file__).parent.parent / "fishao_market" / "fish_baits.json"
 SIZES: Path = Path(__file__).parent.parent / "fishao_market" / "fish_sizes.json"
+LOCATIONS: Path = Path(__file__).parent.parent / "fishao_market" / "locations.json"
+FISH_LOCATIONS: Path = Path(__file__).parent.parent / "fishao_market" / "fish_locations.json"
 SEED: Path = Path(__file__).parent.parent / "fishao_market" / "seed.json"
 # The catalog writes large IDs in exponent form (``id:1e3``), so a plain
 # ``\d+`` would silently skip those fish.
@@ -38,7 +40,8 @@ def js_int(text: str) -> int:
 
 
 def fetch() -> tuple[
-    dict[int, list[int]], dict[int, float], dict[int, list[str]], dict[int, list[int]]
+    dict[int, list[int]], dict[int, float], dict[int, list[str]], dict[int, list[int]],
+    dict[int, list[object]], dict[int, list[int]],
 ]:
     page = get(f"{WIKI}/wiki/fish?lang=cz")
     core_path = re.search(r'href="(/_app/immutable/nodes/2\.[\w-]+\.js)"', page)
@@ -56,15 +59,19 @@ def fetch() -> tuple[
     end = body.index("],locations:", start)
     block = body[start:end]
     loc_block = body[end + len("],locations:"):]
-    levels = {}
-    for lid, lock in re.findall(r"\{id:(\d+),name:`[^`]*`,lock:(null|\{[^}]*\})", loc_block):
+    locations = {}
+    for lid, name, lock in re.findall(
+        r"\{id:(\d+),name:`([^`]*)`,lock:(null|\{[^}]*\})", loc_block
+    ):
         level = re.search(r"level:(\d+)", lock)
-        levels[int(lid)] = int(level[1]) if level else 0
+        locations[int(lid)] = [name, int(level[1]) if level else 0]
+    levels = {lid: int(value[1]) for lid, value in locations.items()}
 
     result = {}
     factors = {}
     baits = {}
     sizes = {}
+    fish_locations = {}
     positions = list(re.finditer(rf"\{{id:({NUMBER}),name:`", block))
     for index, match in enumerate(positions):
         fish_id = js_int(match[1])
@@ -96,6 +103,7 @@ def fetch() -> tuple[
         sizes[fish_id] = size
         locs = re.search(r"locs:\[([^\]]*)\]", segment)
         ids = [int(value) for value in locs[1].split(",") if value.strip()] if locs else []
+        fish_locations[fish_id] = ids
         # Lucky Raft (level 100) behaves as a base location in Tracker estimates.
         fish_levels = [0 if levels.get(loc, 0) == 100 else levels.get(loc, 0) for loc in ids]
         result[fish_id] = [rating, min(fish_levels) if fish_levels else 0]
@@ -104,11 +112,11 @@ def fetch() -> tuple[
     missing = sorted({row[0] for row in seed["catalog"]} - result.keys())
     if missing:
         raise RuntimeError(f"Metadata missing for fish IDs: {missing}")
-    return result, factors, baits, sizes
+    return result, factors, baits, sizes, locations, fish_locations
 
 
 def main() -> None:
-    fish, factors, baits, sizes = fetch()
+    fish, factors, baits, sizes, locations, fish_locations = fetch()
     captured = datetime.now(UTC).date().isoformat()
     output = {
         "format": 1,
@@ -138,8 +146,24 @@ def main() -> None:
         "fish": {str(fish_id): sizes[fish_id] for fish_id in sorted(sizes)},
     }
     SIZES.write_text(json.dumps(size_output, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    print(f"{len(fish)} fish, {len(factors)} rarity factors, {len(baits)} bait lists "
-          f"and {len(sizes)} size triples written")
+    location_output = {
+        "format": 1,
+        "source": f"{WIKI}/wiki/fish",
+        "captured": captured,
+        "locations": {str(lid): locations[lid] for lid in sorted(locations)},
+    }
+    LOCATIONS.write_text(
+        json.dumps(location_output, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    fish_location_output = {
+        "format": 1,
+        "source": f"{WIKI}/wiki/fish",
+        "captured": captured,
+        "fish": {str(fish_id): fish_locations[fish_id] for fish_id in sorted(fish_locations)},
+    }
+    FISH_LOCATIONS.write_text(
+        json.dumps(fish_location_output, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    print(f"{len(fish)} fish, {len(factors)} rarity factors, {len(baits)} bait lists, "
+          f"{len(sizes)} size triples and {len(locations)} locations written")
 
 
 if __name__ == "__main__":

@@ -30,6 +30,13 @@ FishBaits: TypeAlias = dict[int, tuple[str, ...]]
 # because it is not always the midpoint of the bounds.
 FishSizes: TypeAlias = dict[int, tuple[int, int, int]]
 BaitFactors: TypeAlias = dict[str, float]
+LocationId: TypeAlias = int
+# English wiki name and the player level at which the location unlocks.
+LocationInfo: TypeAlias = tuple[str, int]
+LocationCatalog: TypeAlias = dict[LocationId, LocationInfo]
+FishLocations: TypeAlias = dict[int, tuple[LocationId, ...]]
+# Keyed by the string form of a location ID because the map is stored in JSON.
+LocationFactors: TypeAlias = dict[str, float]
 JsonObject: TypeAlias = dict[str, object]
 QmlMap: TypeAlias = dict[str, object]
 QmlList: TypeAlias = list[QmlMap]
@@ -51,6 +58,7 @@ EstimateConfig = TypedDict(
         "range_high": float,
         "shiny_factor": float,
         "bait_factors": BaitFactors,
+        "location_factors": LocationFactors,
     },
 )
 
@@ -62,7 +70,8 @@ ExceptionRule = TypedDict(
         "rating": int,
         "base": float,
         "factor": float,
-        "level": int,
+        "locations": tuple[int, ...],
+        "location_factor": float,
         "baits": tuple[str, ...],
         "range_low": float,
         "range_high": float,

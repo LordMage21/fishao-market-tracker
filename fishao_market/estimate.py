@@ -3,20 +3,22 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from math import floor, isfinite
 from pathlib import Path
 from typing import cast
 
 from .types import (
     BaitFactors, EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishFactors, FishMeta,
-    FishSizes,
+    FishLocations, FishSizes, LocationCatalog, LocationFactors,
 )
 
 META_PATH: Path = Path(__file__).with_name("fish_meta.json")
 FACTORS_PATH: Path = Path(__file__).with_name("fish_factors.json")
 BAITS_PATH: Path = Path(__file__).with_name("fish_baits.json")
 SIZES_PATH: Path = Path(__file__).with_name("fish_sizes.json")
+LOCATIONS_PATH: Path = Path(__file__).with_name("locations.json")
+FISH_LOCATIONS_PATH: Path = Path(__file__).with_name("fish_locations.json")
 EXCEPTIONS_PATH: Path = Path(__file__).with_name("fish_exceptions.json")
 EXCEPTIONS_FORMAT: int = 2
 # The oldest exceptions document this version still reads. Size fields are
@@ -37,6 +39,9 @@ DEFAULT_CONFIG: EstimateConfig = {
     "range_high": 1.5,
     "shiny_factor": SHINY_FACTOR,
     "bait_factors": {MONSTER_BAIT: 2.0},
+    # Thombani Town (9) and Marshville (10) deviate from their level factor
+    # after the December 2026 rebalance; other locations derive it from level.
+    "location_factors": {"9": 2.7, "10": 3.7},
 }
 
 
@@ -54,6 +59,7 @@ def default_config() -> EstimateConfig:
         "range_high": DEFAULT_CONFIG["range_high"],
         "shiny_factor": DEFAULT_CONFIG["shiny_factor"],
         "bait_factors": dict(DEFAULT_CONFIG["bait_factors"]),
+        "location_factors": dict(DEFAULT_CONFIG["location_factors"]),
     }
 
 
@@ -113,6 +119,17 @@ def _bait_factors(value: object) -> BaitFactors:
     return result
 
 
+def _location_factors(value: object) -> LocationFactors:
+    if not isinstance(value, dict):
+        raise EstimateError("The location multipliers must be an object.")
+    result: LocationFactors = {}
+    for key, item in cast(dict[object, object], value).items():
+        if not isinstance(key, str) or not key.isdecimal() or int(key) <= 0:
+            raise EstimateError("Invalid location multiplier key.")
+        result[key] = _number(item, f"The location {key} multiplier")
+    return result
+
+
 def normalize_config(value: object) -> EstimateConfig:
     if not isinstance(value, dict):
         raise EstimateError("The estimate configuration must be an object.")
@@ -137,6 +154,9 @@ def normalize_config(value: object) -> EstimateConfig:
             "The shiny price multiplier",
         ),
         "bait_factors": bait_factors,
+        # A stored config from before location prices inherits the current defaults.
+        "location_factors": _location_factors(raw["location_factors"])
+        if "location_factors" in raw else dict(DEFAULT_CONFIG["location_factors"]),
     }
     if config["range_high"] < config["range_low"]:
         raise EstimateError("The upper range multiplier must be at least the lower one.")
@@ -193,14 +213,28 @@ def normalize_exception(value: object) -> ExceptionRule:
         raise EstimateError("Invalid exception size.")
     if "factor" in raw:
         result["factor"] = _factor(raw["factor"])
-    if "level" in raw:
-        level = raw["level"]
-        if type(level) is not int:
-            raise EstimateError("Invalid exception location level.")
-        assert isinstance(level, int)  # Narrow the type without changing the check.
-        if level < 0:
-            raise EstimateError("Invalid exception location level.")
-        result["level"] = level
+    if "location_factor" in raw:
+        result["location_factor"] = _number(
+            raw["location_factor"], "The exception location multiplier")
+    if "locations" in raw:
+        locations = raw["locations"]
+        if isinstance(locations, str):
+            locations = [item.strip() for item in locations.split(",") if item.strip()]
+        if not isinstance(locations, (list, tuple)) or len(locations) > 100:
+            raise EstimateError("Invalid exception locations.")
+        cleaned: list[int] = []
+        for item in locations:
+            if isinstance(item, bool) or not isinstance(item, (int, str)):
+                raise EstimateError("Invalid exception locations.")
+            try:
+                location_id = int(item)
+            except (TypeError, ValueError) as exc:
+                raise EstimateError("Invalid exception locations.") from exc
+            if location_id <= 0:
+                raise EstimateError("Invalid exception locations.")
+            if location_id not in cleaned:
+                cleaned.append(location_id)
+        result["locations"] = tuple(cleaned)
     if "baits" in raw:
         baits = raw["baits"]
         if isinstance(baits, str):
@@ -277,6 +311,24 @@ def effective_exception(fish_id: int, user_exceptions: ExceptionMap | None = Non
     return merged or None
 
 
+def location_multiplier(
+    level: int,
+    config: EstimateConfig,
+    locations: Mapping[int, int] | None = None,
+) -> float:
+    """Price multiplier of the cheapest location, or the level fallback."""
+    if locations:
+        # Lucky Raft (level 100) behaves as a base location in Tracker estimates.
+        return min(
+            config["location_factors"].get(
+                str(location),
+                1 + (0 if location_level == 100 else location_level) / config["level_step"],
+            )
+            for location, location_level in locations.items()
+        )
+    return 1 + level / config["level_step"]
+
+
 def estimate(
     rating: int,
     level: int,
@@ -284,29 +336,41 @@ def estimate(
     factor: object = 1.0,
     baits: Collection[str] = (),
     exception: object = None,
+    locations: Mapping[int, int] | None = None,
 ) -> tuple[int, int]:
-    """Default or custom price range for one fish at one location level."""
+    """Default or custom price range for one fish.
+
+    ``locations`` maps the fish's location IDs to their unlock levels; the
+    cheapest location sets the price. Without locations the level formula is
+    used, which also keeps fish missing from the wiki asset working.
+    """
     if type(rating) is not int or not 1 <= rating <= 5:
         raise EstimateError("Rarity must be between 1 and 5.")
     if type(level) is not int or level < 0:
         raise EstimateError("The location level must be a non-negative integer.")
     settings: EstimateConfig = DEFAULT_CONFIG if config is None else normalize_config(config)
     rule = normalize_exception(exception) if exception else None
+    location_factor: float | None = None
     if rule is not None:
         rating = rule.get("rating", rating)
-        level = rule.get("level", level)
         factor = rule.get("factor", factor)
         baits = rule.get("baits", baits)
         base = rule.get("base", settings["base"][rating - 1])
         lower = rule.get("range_low", settings["range_low"])
         upper = rule.get("range_high", settings["range_high"])
+        location_factor = rule.get("location_factor")
+        if "locations" in rule:
+            allowed = set(rule["locations"])
+            locations = {key: value for key, value in (locations or {}).items() if key in allowed}
     else:
         base = settings["base"][rating - 1]
         lower = settings["range_low"]
         upper = settings["range_high"]
     if upper < lower:
         raise EstimateError("The upper range multiplier must be at least the lower one.")
-    raw = settings["global"] * base * (1 + level / settings["level_step"])
+    multiplier = location_factor if location_factor is not None else location_multiplier(
+        level, settings, locations)
+    raw = settings["global"] * base * multiplier
     low = scale_price(floor(raw * lower + 0.5), factor)
     high = scale_price(floor(raw * upper + 0.5), factor)
     if baits:
@@ -329,10 +393,11 @@ def shiny_estimate(
     factor: object = 1.0,
     baits: Collection[str] = (),
     exception: object = None,
+    locations: Mapping[int, int] | None = None,
 ) -> tuple[int, int]:
     """Custom estimate for the shiny variant, using the configured multiplier."""
     settings: EstimateConfig = DEFAULT_CONFIG if config is None else normalize_config(config)
-    low, high = estimate(rating, level, settings, factor, baits, exception)
+    low, high = estimate(rating, level, settings, factor, baits, exception, locations)
     shiny_factor = settings["shiny_factor"]
     if exception:
         shiny_factor = normalize_exception(exception).get("shiny", shiny_factor)
@@ -414,6 +479,47 @@ def load_sizes(path: str | Path = SIZES_PATH) -> FishSizes:
         )
         validate_sizes(minimum, average, maximum)
         result[int(raw_id)] = (minimum, average, maximum)
+    return result
+
+
+def load_locations(path: str | Path = LOCATIONS_PATH) -> LocationCatalog:
+    """Load the bundled location names and unlock levels."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeError) as exc:
+        raise EstimateError("The location catalog could not be read.") from exc
+    if not isinstance(data, dict) or data.get("format") != 1 or not isinstance(data.get("locations"), dict):
+        raise EstimateError("Unsupported location catalog.")
+    result: LocationCatalog = {}
+    for raw_id, value in data["locations"].items():
+        if not isinstance(raw_id, str) or not raw_id.isdecimal():
+            raise EstimateError("Invalid location.")
+        if not isinstance(value, list) or len(value) != 2:
+            raise EstimateError("Invalid location.")
+        name, level = value
+        if not isinstance(name, str) or not name.strip() or len(name) > 80:
+            raise EstimateError("Invalid location name.")
+        if type(level) is not int or level < 0:
+            raise EstimateError("Invalid location level.")
+        result[int(raw_id)] = (name, level)
+    return result
+
+
+def load_fish_locations(path: str | Path = FISH_LOCATIONS_PATH) -> FishLocations:
+    """Load which locations each fish can be caught in."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeError) as exc:
+        raise EstimateError("The fish locations could not be read.") from exc
+    if not isinstance(data, dict) or data.get("format") != 1 or not isinstance(data.get("fish"), dict):
+        raise EstimateError("Unsupported fish locations.")
+    result: FishLocations = {}
+    for raw_id, value in data["fish"].items():
+        if not isinstance(raw_id, str) or not raw_id.isdecimal():
+            raise EstimateError("Invalid fish location.")
+        if not isinstance(value, list) or any(type(item) is not int or item <= 0 for item in value):
+            raise EstimateError("Invalid fish location.")
+        result[int(raw_id)] = tuple(value)
     return result
 
 

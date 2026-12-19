@@ -14,6 +14,9 @@ RowLayout {
     property var options: []
     // Qt boundary: QVariantMap of localized strings (Market.words).
     property var words: ({})
+    // Optional labels so the same picker can select baits or locations.
+    property string fieldLabel: ""
+    property string resetText: ""
     signal changed()
     signal pickerRequested()
 
@@ -71,7 +74,8 @@ RowLayout {
 
     readonly property string previewText: labels(selectedKeys)
     readonly property bool canReset: !sameKeys(selectedKeys, defaultKeys)
-    readonly property string resetLabel: words.exception_baits_reset || "Výchozí návnady"
+    readonly property string resetLabel: root.resetText
+        || words.exception_baits_reset || "Výchozí návnady"
 
     function setState(inherit, value, resetValue, defaultValue) {
         inherited = inherit
@@ -111,7 +115,8 @@ RowLayout {
         hoverEnabled: true
         focusPolicy: Qt.StrongFocus
         onClicked: root.openPicker()
-        Accessible.name: (root.words.exception_baits || "Návnady") + ": " + root.previewText
+        Accessible.name: (root.fieldLabel || root.words.exception_baits || "Návnady")
+                         + ": " + root.previewText
         contentItem: RowLayout {
             spacing: 0
             Text {

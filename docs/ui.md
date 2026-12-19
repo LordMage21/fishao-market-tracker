@@ -104,7 +104,8 @@ ověř minimum 900 px a výchozích 1180 px; testy hledají prvky přes `objectN
 - Detail je stránka v hlavním okně, ne samostatné okno.
 - Jedno kliknutí na řádek otevře detail; `×` nebo `Esc` zavře a ponechá výběr.
 - V řádku nad grafem je přepínač varianty, vzácnost v pěti hvězdách, políčko
-  **V kategorii** (např. `100× vzácnější`), políčko **Návnady** a období.
+  **V kategorii** (např. `100× vzácnější`), políčka **Návnady**, **Lokace**
+  a období.
 - Pod tímto řádkem jsou čtyři karty: Dnešní cena, Proti typické, Typická cena a
   Počet záznamů.
 - Graf zobrazuje celou historii s pevným krokem na den; delší historii posouváš
@@ -122,13 +123,17 @@ Vzorkování pro velké množství bodů je v [timeline.py](../fishao_market/tim
 
 Tlačítko **Výpočet cen** otevře `customDialog`, který je pouze rozcestník:
 obsahuje kalendář **Počítat od**, checkbox **Zobrazit výchozí odhad** a tlačítka
-**Vlastní odhad**, **Násobky návnad** a **Zavřít**. Menu samo neukládá ani
-neresetuje; obě hodnoty se mění okamžitě.
+**Vlastní odhad**, **Násobky návnad**, **Násobky lokací** a **Zavřít**. Menu
+samo neukládá ani neresetuje; obě hodnoty se mění okamžitě.
 
 **Vlastní odhad** otevře `EstimateFormulaDialog` s globálním koeficientem,
 základy, krokem levelu, spodním a horním násobkem a násobkem zářivé ceny. **Násobky
 návnad** otevře `BaitFactorsDialog` se všemi známými návnadami; výchozí násobek
-je `1`, u Monstra `2`, hodnoty pod `1` cenu snižují. U ryby s více návnadami
+je `1`, u Monstra `2`, hodnoty pod `1` cenu snižují. **Násobky lokací** otevře
+`LocationFactorsDialog`: seznam všech lokací s levelem, polem násobku, resetem
+a efektivní hodnotou (`násobek × globální koeficient`). Prázdné pole znamená
+výchozí násobek podle levelu lokace; Thombani Town a Marshville mají vlastní
+výchozí hodnotu. U ryby s více návnadami
 platí nejnižší násobek a chybějící násobek se bere jako `1`. Každý poddialog má
 vlastní **Obnovit výchozí**, **Zrušit** a **Uložit** a ukládá jen svou část;
 menu zůstává otevřené. Výsledný sloupec se dál jmenuje **Vlastní odhad** a
@@ -151,8 +156,10 @@ výjimky se zobrazuje jako **Systémová**, **Vlastní**, nebo
 vlastní stavové popisky.
 
 Editor výjimky má nahoře řádek **Velikost** se třemi poli (nejmenší, průměrná
-a největší délka), pod nímž následuje **Vzácnost** a **Základ ceny**. Průměrná
-délka se zadává samostatně a nikdy se nedopočítává z mezí.
+a největší délka), pod nímž následuje **Vzácnost** a **Základ ceny**. Dále jsou
+ve dvou řádcích **Vzácnost v kategorii**, **Návnady**, **Lokace**, **Vlastní
+násobek lokace**, **Spodní násobek**, **Horní násobek** a **Násobek zářivé ceny**.
+Průměrná délka se zadává samostatně a nikdy se nedopočítává z mezí.
 
 Uživatel může u pole změnit hodnotu nebo ji vrátit tlačítkem pro reset na
 skutečnou výchozí hodnotu ryby. Hodnota, která se rovná zděděné, zůstane šedá
@@ -164,17 +171,18 @@ bez výjimky, aktuální stav a stav po úpravě. Konkrétní hodnoty dodává
 `exceptionPreview`), ukládání [store.py](../fishao_market/store.py)
 (`Store.set_estimate_exception`).
 
-Pole **Návnady** je náhled lokalizovaných názvů. Kliknutí na něj otevře
-`BaitPickerDialog` se všemi známými typy ve dvou sloupcích; tlačítko přepíná
-mezi **Označit vše** a **Odznačit vše**. **Obnovit** vrátí zaškrtnutí na výchozí
-návnady ryby a dialog přitom zůstane otevřený. **Použít** propíše výběr do
-formuláře, **Zrušit** ho zahodí. Ukládají se nadále klíče, takže export a import
-zůstávají kompatibilní; neznámé klíče z importovaných výjimek se v dialogu
-nabídnou jako doplňkové položky. Cenu ovlivňují násobky návnad z **Výpočtu
-cen**; u ryby s více návnadami platí nejnižší násobek.
+Pole **Návnady** a **Lokace** jsou náhledy lokalizovaných názvů. Kliknutí na
+ně otevře `BaitPickerDialog` (sdílený pro oba výběry) se známými typy ve dvou
+sloupcích; tlačítko přepíná mezi **Označit vše** a **Odznačit vše**. **Obnovit**
+vrátí zaškrtnutí na výchozí hodnoty ryby a dialog přitom zůstane otevřený.
+**Použít** propíše výběr do formuláře, **Zrušit** ho zahodí. Ukládají se nadále
+klíče/ID, takže export a import zůstávají kompatibilní; neznámé hodnoty
+z importovaných výjimek se v dialogu nabídnou jako doplňkové položky. Cenu
+ovlivňují násobky návnad a lokací z **Výpočtu cen**; u ryby s více návnadami
+platí nejnižší násobek a u lokací nejlevnější z nich.
 
-Formulář editoru používá pevné šířky sloupců, aby se zachoval asymetrický
-vzhled z návrhu a pole se neroztahovala podle délky hodnot.
+Formulář editoru má šířku 920 px a používá pevné šířky sloupců, aby se zachoval
+asymetrický vzhled z návrhu a pole se neroztahovala podle délky hodnot.
 
 ## Export a import
 
