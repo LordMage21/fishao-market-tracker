@@ -518,6 +518,49 @@ Testy pokrývají filtrovaný export, validaci mezí, sloučení i plnou náhrad
 `importChoice`, `confirmRestore`), [tests/test_market.py](../tests/test_market.py),
 [tests/test_ui.py](../tests/test_ui.py).
 
+## 19. Paralelní vývoj nativního C++20 herního HUDu (fáze 1: snímání obrazovky)
+
+**Kontext:** Stávající herní HUD v Pythonu (`fishao_market/shop/`) používá
+`gst-launch-1.0` PPM rouru na Waylandu, `mss` na X11/Windows a OCR. Cílem je
+postupně vybudovat samostatný nativní C++20 HUD (snímání obrazovky, detekci
+obchodu i vykreslování overlaye) bez rozbití nebo omezení stávající Python verze
+během vývoje.
+
+**Rozhodnutí:** Nativní HUD vzniká odděleně ve složce [hud_cpp/](../hud_cpp/README.md)
+jako samostatný C++20 CMake projekt bez závislosti na Pythonu, Qt nebo OpenCV v
+capture vrstvě. Všechny platformy sdílí jeden kontrakt `ICaptureBackend` a
+zero-copy pohled `FrameView`:
+
+- **Linux Wayland:** nativní D-Bus `ScreenCast` portal (`gio-2.0`) s
+  perzistencí `restore_token` a přímý `libpipewire-0.3` push stream. Vždy žádá
+  o zdroj typu `Window` (okno FISHAO), protože na Waylandu nevzniká žlutý
+  rámeček a kompozitor dodá čistý obraz okna bez našeho overlaye.
+- **Linux X11:** nativní `xcb` + `xcb-shm` (MIT-SHM) + `xcb-randr`.
+- **Windows:** výchozí režim `CaptureMode::Monitor` snímá celý monitor přes
+  **DXGI Desktop Duplication** (s automatickým fallbackem na Win32 GDI `BitBlt`)
+  bez systémového rámečku; volitelný režim `CaptureMode::Window` snímá pouze
+  okno FISHAO přes **Windows Graphics Capture (WGC)** přes standardní Windows SDK
+  WinRT ABI hlavičky (s fallbackem na `PrintWindow`/GDI) a vrací uživatelské
+  upozornění (`mode_warning()`), že starší verze Windows 10 mohou kolem okna
+  zobrazovat žlutý rámeček.
+- **Offline testy:** `FileReplayBackend` nad PPM snímky umožňuje headless testy
+  a vývoj detektoru bez spuštěné hry.
+
+**Důsledky:** Stávající Python HUD v `fishao_market/shop/` zůstává beze změny a
+plně funkční. Nativní capture vrstva se sestavuje a testuje samostatně v CI na
+`ubuntu-latest` i `windows-latest` (MSVC), takže kompatibilitu na Windows lze
+ověřit ještě před stavbou detekce obchodu a overlay rendereru.
+
+**Kód:** [hud_cpp/CMakeLists.txt](../hud_cpp/CMakeLists.txt),
+[hud_cpp/src/capture/types.hpp](../hud_cpp/src/capture/types.hpp),
+[hud_cpp/src/capture/backend.hpp](../hud_cpp/src/capture/backend.hpp),
+[hud_cpp/src/capture/linux_capture.cpp](../hud_cpp/src/capture/linux_capture.cpp),
+[hud_cpp/src/capture/windows_capture.cpp](../hud_cpp/src/capture/windows_capture.cpp),
+[hud_cpp/src/capture/file_replay.cpp](../hud_cpp/src/capture/file_replay.cpp),
+[hud_cpp/src/main.cpp](../hud_cpp/src/main.cpp),
+[hud_cpp/tests/](../hud_cpp/tests/test_capture.cpp).
+
+
 ## 20. Ziskovost bere vyšší z odhadu a pozorovaného maxima
 
 **Kontext:** Cílová cena pro dnešní ziskovost se skládala z pozorovaného maxima
