@@ -24,8 +24,8 @@ from fishao_market.sources import (
     resolve_sync_url,
 )
 from fishao_market.store import (
-    SCHEMA, Fish, Store, StoreError, atomic_json, data_dir, market_day, normalize, read_backup,
-    read_exception_export, validate_backup,
+    SCHEMA, Fish, FishHudMetric, Store, StoreError, atomic_json, data_dir, hud_score_tone,
+    market_day, normalize, read_backup, read_exception_export, validate_backup,
 )
 from fishao_market.types import JsonObject
 
@@ -1119,6 +1119,86 @@ class StoreTests(unittest.TestCase):
         exported["settings"]["server_sync_auto"] = "2"
         with self.assertRaises(StoreError):
             validate_backup(exported)
+
+    def test_hud_metrics_lifecycle_and_migration(self) -> None:
+        self.assertEqual(hud_score_tone(None), "neutral")
+        self.assertEqual(hud_score_tone(90.0), "good")
+        self.assertEqual(hud_score_tone(89.9), "mid")
+        self.assertEqual(hud_score_tone(65.0), "mid")
+        self.assertEqual(hud_score_tone(64.9), "low")
+
+        # Initial store populates both normal and shiny materialized rows.
+        normal: dict[int, FishHudMetric] = self.store.hud_metrics(0)
+        shiny: dict[int, FishHudMetric] = self.store.hud_metrics(1)
+        self.assertIn(14, normal)
+        self.assertIn(14, shiny)
+        self.assertIsNotNone(normal[14].custom_low)
+        self.assertIsNotNone(normal[14].custom_high)
+        self.assertGreater(shiny[14].custom_high or 0, normal[14].custom_high or 0)
+
+        # Price update recomputes today_price, observed range, typical and sale_score.
+        today = market_day().isoformat()
+        self.store.add_manual(14, "2026-12-01", 0, 100)
+        self.store.add_manual(14, today, 0, 200)
+        m = self.store.hud_metrics(0)[14]
+        self.assertEqual(m.today_price, 200)
+        self.assertEqual((m.observed_low, m.observed_high), (100, 200))
+        self.assertEqual(m.typical_price, 150.0)
+        expected_target = max(200, m.custom_high or 0)
+        self.assertEqual(m.sale_target, float(expected_target))
+        self.assertAlmostEqual(m.sale_score or 0.0, min(100.0, 100.0 * 200 / expected_target))
+
+        # stats_start update recomputes observed/typical/sale_target/sale_score.
+        self.store.set_stats_start(today)
+        m_filtered = self.store.hud_metrics(0)[14]
+        self.assertIsNone(m_filtered.observed_low)
+        self.assertIsNone(m_filtered.observed_high)
+        self.assertEqual(m_filtered.typical_price, 200.0)
+
+        # Estimate exception change recomputes custom range and sale_score.
+        self.store.set_estimate_exception(14, {"base": 1000, "range_low": 1.0, "range_high": 1.0})
+        m_exc = self.store.hud_metrics(0)[14]
+        self.assertGreater(m_exc.custom_high or 0, m_filtered.custom_high or 0)
+        self.assertLess(m_exc.sale_score or 100.0, m_filtered.sale_score or 0.0)
+        self.store.delete_estimate_exception(14)
+
+        # Custom estimate config change recomputes metrics.
+        cfg = self.store.custom_estimate_config()
+        cfg["global"] = 50.0
+        self.store.set_custom_estimate(cfg)
+        m_custom = self.store.hud_metrics(0)[14]
+        self.assertGreater(m_custom.custom_high or 0, m_filtered.custom_high or 0)
+
+        # Backup format v2 stays 100% compatible (does not include fish_hud_metrics).
+        backup_path = self.folder / "hud-backup.json"
+        self.store.export(backup_path)
+        raw_backup = json.loads(backup_path.read_text(encoding="utf-8"))
+        self.assertEqual(raw_backup["format"], 2)
+        self.assertNotIn("fish_hud_metrics", raw_backup)
+        validate_backup(raw_backup)
+
+        # Restore (full replace with FK enabled) succeeds and recomputes fish_hud_metrics.
+        other_path = self.folder / "other.sqlite3"
+        with closing(Store(other_path)) as other:
+            other.restore(backup_path, merge=False)
+            restored = other.hud_metrics(0)[14]
+            self.assertEqual(restored.today_price, 200)
+            self.assertEqual(restored.custom_high, m_custom.custom_high)
+
+        # Migration: pre-existing DB without fish_hud_metrics gets table created & populated.
+        legacy_path = self.folder / "legacy.sqlite3"
+        with closing(sqlite3.connect(legacy_path)) as conn:
+            conn.executescript(SCHEMA)
+            conn.execute("DROP TABLE fish_hud_metrics")
+            conn.execute("INSERT INTO catalog VALUES (14, 'Piraňa', 'Piranha')")
+            conn.execute("INSERT INTO estimates VALUES (14, 10, 20)")
+            conn.commit()
+        with closing(Store(legacy_path)) as migrated:
+            mig_normal = migrated.hud_metrics(0)
+            mig_shiny = migrated.hud_metrics(1)
+            self.assertIn(14, mig_normal)
+            self.assertIn(14, mig_shiny)
+            self.assertIsNotNone(mig_normal[14].custom_low)
 
 
 if __name__ == "__main__":

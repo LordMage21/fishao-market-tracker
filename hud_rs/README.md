@@ -110,8 +110,8 @@ cargo build --release
 ```sh
 rustup target add x86_64-pc-windows-msvc
 cd hud_rs
-cargo check --target x86_64-pc-windows-msvc
-cargo check --target x86_64-pc-windows-msvc --all-features
+LIBSQLITE3_SYS_USE_PKG_CONFIG=1 cargo check --target x86_64-pc-windows-msvc
+LIBSQLITE3_SYS_USE_PKG_CONFIG=1 cargo check --target x86_64-pc-windows-msvc --all-features
 ```
 
 ---
@@ -166,4 +166,29 @@ cargo check --target x86_64-pc-windows-msvc --all-features
 
 # Vynucení X11 backendu:
 FISHAO_HUD_LINUX_BACKEND=x11 ./target/release/fishao-hud-rs --live --mode monitor --any-screen --seconds 5
+```
+
+### Živý JSON-lines HUD daemon (`--hud-stream`)
+
+Hlavní aplikace (`ShopHudService`) při stisku **`Ctrl+Alt+H`** (nebo tlačítka
+**Herní HUD**) automaticky spouští `fishao-hud-rs --hud-stream`, pokud je
+binárka i `fishao_market/fish_icon_descriptors.bin` dostupná (přepínatelné přes
+`FISHAO_HUD_ENGINE=auto|rust|python` a `FISHAO_HUD_RUST_BIN`). Databáze
+`fishao.sqlite3` se otevírá výhradně pro čtení (`SQLITE_OPEN_READ_ONLY`) a
+daemon čte předpočítané ceny a skóre přímo z tabulky `fish_hud_metrics`
+(automatický hot-reload přes `PRAGMA data_version`):
+
+```sh
+# Deterministický offline replay stream (vypíše status + frame JSON řádky a skončí):
+./target/release/fishao-hud-rs --hud-stream \
+  --db ~/.local/share/FishaoMarket/fishao.sqlite3 \
+  --descriptors ../fishao_market/fish_icon_descriptors.bin \
+  --replay ../tests/fixtures/shop-new-7rows.png
+
+# Živý stream (běží do zavření stdin nebo Ctrl+C / SIGTERM):
+./target/release/fishao-hud-rs --hud-stream \
+  --db ~/.local/share/FishaoMarket/fishao.sqlite3 \
+  --descriptors ../fishao_market/fish_icon_descriptors.bin \
+  --data-dir ~/.local/share/FishaoMarket \
+  --mode auto --fps 10
 ```
