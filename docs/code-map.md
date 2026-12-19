@@ -59,6 +59,7 @@ main.py
 | Testy KDE dialog adaptéru | [tests/test_kde_dialog.py](../tests/test_kde_dialog.py) | `KdeSessionTests`, `KdeDialogCommandTests`, `KdeThemeRenderTests` (bez PySide6) |
 | Testy HUDu | [tests/test_shop.py](../tests/test_shop.py) | testy detekce, OCR, layoutu a adaptérů |
 | Centrální C++20 sync server | [server/](../server/README.md) | `Store` (`server/src/store.cpp`), `HttpServer` (`server/src/http_server.cpp`), `SyncScheduler` (`server/src/scheduler.cpp`), `upstream` (`server/src/upstream.cpp`), `deploy/fishao-sync.service`, `tests/test_server.cpp` |
+| Nativní C++20 HUD capture (paralelní vývoj) | [hud_cpp/](../hud_cpp/README.md) | `ICaptureBackend` (`hud_cpp/src/capture/backend.hpp`), `FrameView`/`OwnedFrame` (`hud_cpp/src/capture/types.hpp`), `FileReplayBackend` (`hud_cpp/src/capture/file_replay.cpp`), Linux Wayland PipeWire & X11 XShm (`hud_cpp/src/capture/linux_capture.cpp`), Windows DXGI Monitor & WGC Window (`hud_cpp/src/capture/windows_capture.cpp`), CLI (`hud_cpp/src/main.cpp`) |
 | Typová kontrola | [tests/test_typing.py](../tests/test_typing.py), [pyproject.toml](../pyproject.toml) | `TypingTests`, konfigurace `mypy` |
 
 ## Typické změny
