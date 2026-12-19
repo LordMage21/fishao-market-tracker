@@ -10,7 +10,8 @@ from ..estimate import estimate as compute_custom_estimate
 from ..estimate import shiny_estimate as compute_shiny_estimate
 from ..store import Fish
 from ..types import (
-    EstimateConfig, ExceptionMap, FishBaits, HudRowDict, Language, PriceRange,
+    EstimateConfig, ExceptionMap, FishBaits, FishLocations, HudRowDict, Language,
+    LocationCatalog, PriceRange,
 )
 from ..ui.strings import SALE_HIGH_THRESHOLD, sale_score_text, sale_score_tone
 from ..ui.strings import price as format_price
@@ -126,6 +127,8 @@ def _custom_estimate(
     baits: FishBaits | None,
     custom_config: EstimateConfig | None,
     exceptions: ExceptionMap | None,
+    fish_locations: FishLocations | None = None,
+    location_catalog: LocationCatalog | None = None,
 ) -> PriceRange | None:
     """Compute the user's estimate for one HUD row, including exceptions and baits."""
     if custom_config is None or not meta or fish_id not in meta:
@@ -134,8 +137,16 @@ def _custom_estimate(
     factor = factors.get(fish_id, 1.0) if factors else 1.0
     fish_baits = baits.get(fish_id, ()) if baits else ()
     exception = effective_exception(fish_id, exceptions)
+    catalog = location_catalog or {}
+    location_ids = (fish_locations or {}).get(fish_id, ())
+    if exception is not None and "locations" in exception:
+        location_ids = exception["locations"]
+    levels = {
+        location: catalog[location][1]
+        for location in location_ids if location in catalog
+    }
     calculator = compute_shiny_estimate if shiny else compute_custom_estimate
-    return calculator(rating, level, custom_config, factor, fish_baits, exception)
+    return calculator(rating, level, custom_config, factor, fish_baits, exception, levels)
 
 
 def build_hud_rows(
@@ -148,6 +159,8 @@ def build_hud_rows(
     custom_config: EstimateConfig | None = None,
     baits: FishBaits | None = None,
     exceptions: ExceptionMap | None = None,
+    locations: LocationCatalog | None = None,
+    fish_locations: FishLocations | None = None,
     row_count: int | None = None,
 ) -> list[HudRow]:
     """Combine live recognized shop rows with local database statistics.
@@ -184,6 +197,7 @@ def build_hud_rows(
         typical = fish.typical if fish else None
         custom = _custom_estimate(
             item.fish_id, item.shiny, meta, factors, baits, custom_config, exceptions,
+            fish_locations, locations,
         )
 
         # Prefer observed min/max; fall back to the user's estimate for short histories.

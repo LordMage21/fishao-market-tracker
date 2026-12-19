@@ -155,10 +155,11 @@ a žádný sdílený kód nepoužívá linuxové cesty ani příkazy.
   daný den chybí přesný záznam. Přesná data mají přednost a derived hodnoty se
   do databáze neukládají. Výchozí i vlastní odhad se pro zářivou variantu
   násobí (výchozí 3×; vlastní odhad používá konfigurovatelný `shiny_factor`).
-  Výchozí i vlastní odhad používají mapu `bait_factors`; výchozí je
-  `{"monster": 2}`. U ryby s více návnadami platí nejnižší násobek, chybějící
-  násobek se bere jako `1`. Ziskovost bere vyšší z horní hranice vlastního
-  odhadu a pozorovaného maxima.
+  Výchozí i vlastní odhad používají mapy `bait_factors` a `location_factors`;
+  u návnad je výchozí `{"monster": 2}`, u lokací se chybějící násobek počítá
+  z levelu lokace. U ryby s více návnadami nebo lokacemi platí nejnižší násobek,
+  chybějící násobek se bere jako `1`. Ziskovost bere vyšší z horní hranice
+  vlastního odhadu a pozorovaného maxima.
   `stats_start` omezuje jen Pozorované rozpětí a Typickou cenu; počet záznamů a
   historie v grafu zůstávají celé. Výchozí odhad je ve výchozím stavu skrytý,
   ale výpočty ho nepoužívají.

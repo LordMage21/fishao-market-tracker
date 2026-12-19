@@ -116,7 +116,9 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   Základy jsou `5, 15, 40, 120, 400` pro 1★–5★. Cena ryby se vždy losuje
   v rozmezí `0,6`–`1,5` násobku základu; od 14. 12. 2026 hra používá užší
   `0,8`–`1,3`, ale aplikace zůstává u širšího výchozího rozmezí. Vzácnost
-  a nejnižší level lokace jsou přibalené z wiki, takže výpočet funguje offline. `factor` je
+  a nejnižší level lokace jsou přibalené z wiki, takže výpočet funguje offline.
+  Ryba s lokacemi použije nejlevnější z nich (`location_factors`, jinak
+  `1 + level lokace / 40`). `factor` je
   vzácnost v rámci hvězdičkové kategorie z wiki: `1` pro běžnou rybu, `0,01`
   pro stokrát vzácnější. Pro 47 takových ryb se obě hranice vynásobí
   `1 / factor`. Pro tři ryby s **návnadou Monstrum** (`#1000`–`#1002`) se od
@@ -127,14 +129,16 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   levelu, násobek spodní a horní hranice (výchozí `0,6` a `1,5`) a násobek
   zářivé ceny (výchozí `3`);
   **Násobky návnad** mění násobek každé návnady (výchozí `1`, u Monstra `2`).
-  Hodnoty pod `1` cenu snižují; u ryby s více návnadami se použije nejnižší
-  násobek, včetně neupravených návnad s hodnotou `1`. Každý poddialog má vlastní
+  **Násobky lokací** mění násobek každé lokace a zobrazuje efektivní hodnotu po
+  globálním koeficientu. Hodnoty pod `1` cenu snižují; u ryby s více návnadami
+  nebo lokacemi se použije nejnižší násobek, včetně neupravených hodnot `1`. Každý poddialog má vlastní
   **Obnovit výchozí**, **Zrušit** a **Uložit**; menu samo má jen **Zavřít**.
   Nastavení se ukládá i do JSON zálohy. Výsledný sloupec se dál jmenuje
   **Vlastní odhad**.
 - **Spravovat výjimky…** na hlavní stránce vedle **Výpočet cen** umožní pro
   jednu rybu změnit jen vybrané složky výpočtu: hvězdičky a základ, vzácnost
-  v kategorii, nejnižší level, návnady, spodní a horní násobek a násobek zářivé ceny.
+  v kategorii, návnady, lokace, vlastní násobek lokace, spodní a horní násobek
+  a násobek zářivé ceny.
   Velikost ryby má samostatný řádek se třemi poli (nejmenší, průměrná a největší
   délka); průměr se nedopočítává z mezí.
   U každé položky lze ponechat zděděnou hodnotu, nebo zadat pevnou hodnotu.
@@ -145,13 +149,13 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   se spolu s ní.
   Systémová pravidla jsou v `fishao_market/fish_exceptions.json` a používají
   stejný JSON formát jako export uživatelských výjimek. Vestavěná výjimka
-  `#184 Flying Fish` vynechává příplatek za level lokace podle pravidla
-  z 3. 12. 2026; platí pro Výchozí i Vlastní odhad a uživatelská výjimka ji může
-  přepsat. Editor zobrazuje celkový stav **Systémová**, **Vlastní**, nebo
-  **Systémová · Vlastní**. Reset u jednotlivé veličiny vrátí její skutečnou
-  výchozí hodnotu (u Flying Fishe `60`) a potom se vypne; žádné přepínání mezi
-  `0` a `60`. Celkové tlačítko **Obnovit** odstraní uživatelskou úpravu a vrátí
-  systémovou hodnotu (`0`). Výjimky mění jen výpočet, ne katalog ani historii.
+  `#184 Flying Fish` dává rybě vlastní násobek lokace `2,0×` podle pravidla
+  z 19. 12. 2026 (dříve `1,0×`); platí pro Výchozí i Vlastní odhad a uživatelská
+  výjimka ji může přepsat. Editor zobrazuje celkový stav **Systémová**,
+  **Vlastní**, nebo **Systémová · Vlastní**. Reset u jednotlivé veličiny vrátí
+  její skutečnou výchozí hodnotu (u Flying Fishe `2,5`) a potom se vypne; žádné
+  přepínání mezi `2,0` a `2,5`. Celkové tlačítko **Obnovit** odstraní
+  uživatelskou úpravu a vrátí systémovou hodnotu (`2,0`). Výjimky mění jen výpočet, ne katalog ani historii.
 - **Herní HUD (Fishmarket):** tlačítko **Herní HUD** v horní liště HUD připraví,
   ale obrazovku ještě nesnímá. Snímání spustíš a zastavíš globální zkratkou
   **`Ctrl+Alt+H`**: přijdeš k Johnovi, stiskneš zkratku a jakmile otevřeš obchod
@@ -228,7 +232,7 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
 - **Data a zálohy → Synchronizace…** otevře dialog pro ruční obnovu katalogu.
   Volba **Přidat nové ryby z wiki** zapíše jen dosud neznámá ID. Volba
   **Aktualizovat stávající ryby** obnoví u známých ID český i anglický název,
-  hvězdičky, vzácnost v kategorii, návnady a nejnižší level lokace. Obě volby
+  hvězdičky, vzácnost v kategorii, návnady, lokace a nejnižší level lokace. Obě volby
   jdou kombinovat a katalog se přitom stáhne jen jednou. Historie cen zůstane
   zachována. Pokud dnes existuje wiki snímek a přidávají se nové ryby,
   synchronizace rovnou doplní i dnešní ceny, aby snímek zůstal úplný. Ryby,

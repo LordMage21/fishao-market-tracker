@@ -13,5 +13,6 @@ EstimateValueField 1.0 EstimateValueField.qml
 BaitPickerField 1.0 BaitPickerField.qml
 BaitPickerDialog 1.0 BaitPickerDialog.qml
 BaitFactorsDialog 1.0 BaitFactorsDialog.qml
+LocationFactorsDialog 1.0 LocationFactorsDialog.qml
 EstimateFormulaDialog 1.0 EstimateFormulaDialog.qml
 DayField 1.0 DayField.qml

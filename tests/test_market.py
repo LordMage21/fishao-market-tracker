@@ -115,13 +115,15 @@ class SourceTests(unittest.TestCase):
             raise AssertionError(url)
 
         with patch("fishao_market.sources._get", side_effect=fake_get) as get:
-            names, meta, factors, baits, sizes = fetch_catalog_details()
+            names, meta, factors, baits, sizes, locations, fish_locations = fetch_catalog_details()
         self.assertEqual(names[14], ("Piraňa", "Piranha"))
         self.assertEqual(names[1000], ("Žralok", "Greenland Shark"))
         self.assertEqual(meta, {14: (4, 0), 1000: (5, 0)})
         self.assertEqual(factors, {1000: 0.01})
         self.assertEqual(baits, {14: ("fish", "insects")})
         self.assertEqual(sizes, {14: (11, 20, 40), 1000: (1, 2, 3)})
+        self.assertEqual(locations, {2: ("Pond", 0), 7: ("Sea", 0), 10: ("Raft", 100)})
+        self.assertEqual(fish_locations, {14: (2, 10), 1000: (7,)})
         self.assertEqual(get.call_count, 4)
         self.assertTrue(all("14" not in call.args[0] and "1000" not in call.args[0]
                             for call in get.call_args_list))
@@ -203,7 +205,7 @@ class SourceTests(unittest.TestCase):
             raise AssertionError(url)
 
         with patch("fishao_market.sources._get", side_effect=fake_get) as get:
-            names, _, _, _, _ = fetch_catalog_details()
+            names = fetch_catalog_details()[0]
         self.assertEqual(names, {14: ("Piraňa", "Piranha")})
         self.assertEqual(get.call_count, 4)
 
@@ -393,11 +395,16 @@ class StoreTests(unittest.TestCase):
         factors = {14: 0.2, 999: 0.5}
         baits = {14: ("dough",), 999: ("fish", "lures")}
         sizes = {14: (20, 45, 90), 999: (1, 2, 3)}
-        self.assertEqual(self.store.update_catalog_fish(names, meta, factors, baits, sizes, {14}), 1)
+        locations = {14: (1, 9), 999: (1,)}
+        location_catalog = {1: ("Laketown", 0), 9: ("Thombani Town", 80)}
+        self.assertEqual(self.store.update_catalog_fish(
+            names, meta, factors, baits, sizes, locations, location_catalog, {14}), 1)
         self.assertEqual(self.store.fish_meta()[14], (3, 10))
         self.assertEqual(self.store.fish_factors()[14], 0.2)
         self.assertEqual(self.store.fish_baits()[14], ("dough",))
         self.assertEqual(self.store.fish_sizes()[14], (20, 45, 90))
+        self.assertEqual(self.store.fish_locations()[14], (1, 9))
+        self.assertEqual(self.store.locations()[9], ("Thombani Town", 80))
         self.assertEqual(self.store.observation(14, "2026-01-05", 0), (80, "manual"))
         self.assertEqual(self.store.summaries(0)[0].name_cs, "Nová piraňa")
         backup = self.folder / "updated.json"
@@ -409,11 +416,14 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(restored.fish_factors()[14], 0.2)
             self.assertEqual(restored.fish_baits()[14], ("dough",))
             self.assertEqual(restored.fish_sizes()[14], (20, 45, 90))
+            self.assertEqual(restored.fish_locations()[14], (1, 9))
+            self.assertEqual(restored.locations()[9], ("Thombani Town", 80))
             self.assertEqual(restored.observation(14, "2026-01-05", 0), (80, "manual"))
         finally:
             restored.close()
         with self.assertRaises(StoreError):
-            self.store.update_catalog_fish(names, meta, factors, baits, sizes, {14, 999})
+            self.store.update_catalog_fish(
+                names, meta, factors, baits, sizes, locations, location_catalog, {14, 999})
 
     def test_rarity_prices_are_rewritten_once_for_older_days(self) -> None:
         path = self.folder / "rarity.sqlite3"
@@ -620,8 +630,8 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.store.custom_estimate_config()["bait_factors"], {"monster": 1.5})
 
     def test_estimate_exceptions_persist_in_backup_and_can_be_removed(self) -> None:
-        self.store.set_estimate_exception(14, {"level": 0, "description": "test"})
-        self.assertEqual(self.store.estimate_exceptions()[14]["level"], 0)
+        self.store.set_estimate_exception(14, {"location_factor": 2.0, "description": "test"})
+        self.assertEqual(self.store.estimate_exceptions()[14]["location_factor"], 2.0)
         backup = self.folder / "exceptions.json"
         self.store.export(backup)
         self.store.delete_estimate_exception(14)
@@ -632,13 +642,13 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.store.estimate_exceptions(), {})
 
     def test_exception_export_import_roundtrip_and_unknown_fish(self) -> None:
-        self.store.set_estimate_exception(14, {"level": 0, "description": "test"})
+        self.store.set_estimate_exception(14, {"location_factor": 2.0, "description": "test"})
         path = self.folder / "exception-export.json"
         self.store.export_exceptions(path)
         data = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual(data["format"], 2)
         self.assertEqual(data["kind"], "fishao-market-exceptions")
-        self.assertEqual(data["exceptions"]["14"]["level"], 0)
+        self.assertEqual(data["exceptions"]["14"]["location_factor"], 2.0)
         self.assertEqual(read_exception_export(path)[14]["description"], "test")
         self.store.delete_estimate_exception(14)
         report = self.store.import_exceptions(path)
@@ -650,7 +660,7 @@ class StoreTests(unittest.TestCase):
         self.assertTrue(report.applied)
         self.assertEqual((report.added, report.replaced, report.kept), (0, 0, 1))
 
-        data["exceptions"]["999"] = {"level": 5}
+        data["exceptions"]["999"] = {"location_factor": 2.0}
         atomic_json(path, data)
         self.store.delete_estimate_exception(14)
         report = self.store.import_exceptions(path)
@@ -660,51 +670,51 @@ class StoreTests(unittest.TestCase):
         self.assertNotIn(999, self.store.estimate_exceptions())
 
     def test_exception_import_requires_a_conflict_decision(self) -> None:
-        self.store.set_estimate_exception(14, {"level": 10})
+        self.store.set_estimate_exception(14, {"location_factor": 1.5})
         path = self.folder / "exception-conflict.json"
         self.store.export_exceptions(path)
-        self.store.set_estimate_exception(14, {"level": 20})
+        self.store.set_estimate_exception(14, {"location_factor": 2.5})
 
         report = self.store.import_exceptions(path)
         self.assertFalse(report.applied)
         self.assertEqual(report.conflicts, (14,))
-        self.assertEqual(self.store.estimate_exceptions()[14]["level"], 20)
+        self.assertEqual(self.store.estimate_exceptions()[14]["location_factor"], 2.5)
 
         report = self.store.import_exceptions(path, overwrite_conflicts=False)
         self.assertTrue(report.applied)
         self.assertEqual((report.added, report.replaced, report.kept), (0, 0, 1))
-        self.assertEqual(self.store.estimate_exceptions()[14]["level"], 20)
+        self.assertEqual(self.store.estimate_exceptions()[14]["location_factor"], 2.5)
 
         report = self.store.import_exceptions(path, overwrite_conflicts=True)
         self.assertTrue(report.applied)
         self.assertEqual((report.added, report.replaced, report.kept), (0, 1, 0))
-        self.assertEqual(self.store.estimate_exceptions()[14]["level"], 10)
+        self.assertEqual(self.store.estimate_exceptions()[14]["location_factor"], 1.5)
 
     def test_invalid_exception_export_leaves_existing_exceptions(self) -> None:
-        self.store.set_estimate_exception(14, {"level": 10})
+        self.store.set_estimate_exception(14, {"location_factor": 1.5})
         path = self.folder / "bad-exceptions.json"
         atomic_json(path, {"format": 1, "kind": "other", "exceptions": {}})
         with self.assertRaises(StoreError):
             self.store.import_exceptions(path)
-        self.assertEqual(self.store.estimate_exceptions()[14]["level"], 10)
+        self.assertEqual(self.store.estimate_exceptions()[14]["location_factor"], 1.5)
 
         atomic_json(path, {
             "format": 1,
             "kind": "fishao-market-exceptions",
-            "exceptions": {"14": {"level": -1}},
+            "exceptions": {"14": {"location_factor": 0}},
         })
         with self.assertRaises(StoreError):
             self.store.import_exceptions(path)
-        self.assertEqual(self.store.estimate_exceptions()[14]["level"], 10)
+        self.assertEqual(self.store.estimate_exceptions()[14]["location_factor"], 1.5)
 
     def test_exception_export_contains_only_user_overrides(self) -> None:
         path = self.folder / "all-exceptions.json"
         with closing(Store(self.folder / "full.sqlite3")) as store:
             store.export_exceptions(path)
             self.assertEqual(read_exception_export(path), {})
-            store.set_estimate_exception(184, {"level": 60})
+            store.set_estimate_exception(184, {"location_factor": 2.5})
             store.export_exceptions(path)
-            self.assertEqual(read_exception_export(path)[184]["level"], 60)
+            self.assertEqual(read_exception_export(path)[184]["location_factor"], 2.5)
 
     def test_new_catalog_fish_keep_old_wiki_days_valid(self) -> None:
         self.store.add_market(snapshot("2026-01-05"))

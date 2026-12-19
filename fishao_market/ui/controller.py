@@ -18,8 +18,8 @@ from PySide6.QtCore import (
 
 from ..estimate import (
     BUILTIN_EXCEPTIONS, default_config, effective_exception, estimate, load_baits,
-    load_factors, load_meta, load_sizes, normalize_config, normalize_exception, shiny_estimate,
-    validate_sizes,
+    load_factors, load_fish_locations, load_locations, load_meta, load_sizes,
+    location_multiplier, normalize_config, normalize_exception, shiny_estimate, validate_sizes,
 )
 from ..shop.service import ShopHudService
 from ..sources import ServerSyncPayload, resolve_sync_url
@@ -29,8 +29,9 @@ from ..store import (
     FishHistory, market_day, normalize,
 )
 from ..types import (
-    BaitFactors, EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishFactors, FishMeta,
-    FishSizes, Language, Message, PriceRange, QmlList, QmlMap,
+    BaitFactors, EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishFactors,
+    FishLocations, FishMeta, FishSizes, Language, LocationCatalog, LocationFactors, Message,
+    PriceRange, QmlList, QmlMap,
 )
 from . import jobs, kde_dialog
 from .catalog import Catalog
@@ -48,8 +49,8 @@ class ExceptionField(NamedTuple):
     key: str
     summary_label: str | None
     suffix: str
-    kind: Literal["number", "factor", "baits"]
-    summary: Literal["suffix", "label", "factor", "baits"]
+    kind: Literal["number", "factor", "baits", "locations"]
+    summary: Literal["suffix", "label", "factor", "baits", "locations"]
 
 
 EXCEPTION_FIELDS: tuple[ExceptionField, ...] = (
@@ -59,8 +60,9 @@ EXCEPTION_FIELDS: tuple[ExceptionField, ...] = (
     ExceptionField("rating", None, "★", "number", "suffix"),
     ExceptionField("base", "exception_base", "", "number", "label"),
     ExceptionField("factor", None, "×", "factor", "factor"),
-    ExceptionField("level", "exception_level", "", "number", "label"),
     ExceptionField("baits", None, "", "baits", "baits"),
+    ExceptionField("locations", None, "", "locations", "locations"),
+    ExceptionField("location_factor", "exception_location_factor", "×", "number", "label"),
     ExceptionField("range_low", "exception_range_low", "×", "number", "label"),
     ExceptionField("range_high", "exception_range", "×", "number", "label"),
     ExceptionField("shiny", "exception_shiny", "×", "number", "label"),
@@ -176,9 +178,18 @@ class Market(QObject):
             self._sizes: FishSizes = load_sizes()
         except Exception:
             self._sizes = {}
+        try:
+            self._locations: LocationCatalog = load_locations()
+        except Exception:
+            self._locations = {}
+        try:
+            self._fish_locations: FishLocations = load_fish_locations()
+        except Exception:
+            self._fish_locations = {}
         self._list.set_meta(self._meta)
         self._list.set_factors(self._factors)
         self._list.set_baits(self._baits)
+        self._list.set_locations(self._fish_locations, self._locations)
         self._exceptions: ExceptionMap = {}
         self._list.set_exceptions(self._exceptions)
         self._exception_import_path: Path | None = None
@@ -258,6 +269,7 @@ class Market(QObject):
     detailRarityNote = Property(str, lambda self: self._detail_rarity_note(), notify=detailChanged)
     detailBaits = Property(str, lambda self: self._detail_baits(), notify=detailChanged)
     detailSize = Property(str, lambda self: self._detail_size(), notify=detailChanged)
+    detailLocations = Property(str, lambda self: self._detail_locations(), notify=detailChanged)
     detailStats = Property("QVariantMap", lambda self: self._detail_stats(), notify=detailChanged)  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
     customConfig = Property("QVariantMap", lambda self: self._custom, notify=customChanged)  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
     customDefaults = Property("QVariantMap", lambda self: default_config(), constant=True)  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
@@ -275,6 +287,10 @@ class Market(QObject):
                                      notify=exceptionsChanged)
     baitOptions = Property("QVariantList", lambda self: self._bait_options(),  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
                            notify=baitOptionsChanged)
+    locationOptions = Property("QVariantList", lambda self: self._location_options(),  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
+                               notify=stateChanged)
+    locationFactorRows = Property("QVariantList", lambda self: self._location_factor_rows(),  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
+                                  notify=customChanged)
     wikiCooldown = Property(int, lambda self: self._remaining("wiki"), notify=cooldownChanged)
     trackerCooldown = Property(int, lambda self: self._remaining("tracker"), notify=cooldownChanged)
     serverSyncCooldown = Property(int, lambda self: self._remaining("server"), notify=cooldownChanged)
@@ -318,6 +334,14 @@ class Market(QObject):
         minimum, average, maximum = sizes
         return self._words["size_value"].format(min=minimum, avg=average, max=maximum)
 
+    def _detail_locations(self) -> str:
+        locations = self._fish_locations.get(self._detail, ())
+        if not locations:
+            return "—"
+        return ", ".join(
+            self._locations.get(location, (f"#{location}", 0))[0] for location in locations
+        )
+
     def _bait_options(self) -> QmlList:
         """All known bait types in a stable, localized order."""
         keys = list(BAIT_LABELS)
@@ -328,8 +352,55 @@ class Market(QObject):
         keys.extend(sorted(extras))
         return [{"key": key, "label": bait_label(key, self._lang)} for key in keys]
 
+    @staticmethod
+    def _location_rank(location_id: int) -> int:
+        """World map first, then hidden places, tournaments, club and home."""
+        if location_id < 100:
+            return 0
+        if location_id < 200:
+            return 3 if location_id == 112 else 1
+        if location_id < 300:
+            return 2
+        return 4
+
+    def _location_options(self) -> QmlList:
+        """Every known location in map order, for pickers and dialogs."""
+        return [
+            {"key": str(location_id), "label": name, "level": level}
+            for location_id, (name, level) in sorted(
+                self._locations.items(),
+                key=lambda item: (self._location_rank(item[0]), item[0]))
+        ]
+
+    def _location_factor_rows(self) -> QmlList:
+        """Current, fallback and effective multiplier for every location."""
+        config = self._custom
+        rows: QmlList = []
+        known = set(self._locations)
+        extras = sorted(set(int(key) for key in config["location_factors"]) - known)
+        entries = [(location_id, *self._locations[location_id])
+                   for location_id in sorted(
+                       known, key=lambda lid: (self._location_rank(lid), lid))
+                   ] + [(location_id, f"#{location_id}", 0) for location_id in extras]
+        for location_id, name, level in entries:
+            fallback = 1 + (0 if level == 100 else level) / config["level_step"]
+            value = config["location_factors"].get(str(location_id), fallback)
+            rows.append({
+                "key": str(location_id),
+                "label": name,
+                "value": value,
+                "fallback": fallback,
+            })
+        return rows
+
     def _bait_text(self, baits: tuple[str, ...]) -> str:
         labels = ", ".join(bait_label(key, self._lang) for key in baits)
+        return labels or self._words["exception_none"]
+
+    def _location_text(self, locations: tuple[int, ...]) -> str:
+        labels = ", ".join(
+            self._locations.get(location, (f"#{location}", 0))[0] for location in locations
+        )
         return labels or self._words["exception_none"]
 
     def _fish_name(self, fish_id: int) -> str:
@@ -387,6 +458,9 @@ class Market(QObject):
             elif field.summary == "baits":
                 parts.append(self._words["exception_baits_value"].format(
                     baits=self._bait_text(cast("tuple[str, ...]", value))))
+            elif field.summary == "locations":
+                parts.append(self._words["exception_locations_value"].format(
+                    locations=self._location_text(cast("tuple[int, ...]", value))))
             else:
                 assert field.summary_label is not None  # "label" fields name a word key.
                 parts.append(f"{self._words[field.summary_label]} "
@@ -439,6 +513,11 @@ class Market(QObject):
         config = self._custom
         sizes = self._sizes.get(fish_id)
         rating = user.get("rating", builtin.get("rating", fish_rating))
+        locations = tuple(user.get(
+            "locations", builtin.get("locations", self._fish_locations.get(fish_id, ()))))
+        location_levels = {
+            location: self._locations.get(location, ("", 0))[1] for location in locations
+        }
         return {
             "size_min": builtin.get("size_min", sizes[0] if sizes else ""),
             "size_avg": builtin.get("size_avg", sizes[1] if sizes else ""),
@@ -446,8 +525,10 @@ class Market(QObject):
             "rating": builtin.get("rating", fish_rating),
             "base": builtin.get("base", config["base"][rating - 1]),
             "factor": builtin.get("factor", self._factors.get(fish_id, 1.0)),
-            "level": builtin.get("level", fish_level),
             "baits": builtin.get("baits", self._baits.get(fish_id, ())),
+            "locations": builtin.get("locations", self._fish_locations.get(fish_id, ())),
+            "location_factor": builtin.get(
+                "location_factor", location_multiplier(fish_level, config, location_levels)),
             "range_low": builtin.get("range_low", config["range_low"]),
             "range_high": builtin.get("range_high", config["range_high"]),
             "shiny": builtin.get("shiny", config["shiny_factor"]),
@@ -464,8 +545,8 @@ class Market(QObject):
         if clean.get("rating") == resets["rating"]:
             clean.pop("rating", None)
             resets = self._exception_resets(fish_id, cast(ExceptionRule, clean))
-        for key in ("base", "factor", "level", "baits", "range_low", "range_high", "shiny",
-                    "size_min", "size_avg", "size_max"):
+        for key in ("base", "factor", "baits", "locations", "location_factor",
+                    "range_low", "range_high", "shiny", "size_min", "size_avg", "size_max"):
             if key in clean and clean[key] == resets[key]:
                 clean.pop(key)
         return cast(ExceptionRule, clean)
@@ -492,6 +573,7 @@ class Market(QObject):
         fish_factor = self._factors.get(fish_id, 1.0)
         fish_baits = self._baits.get(fish_id, ())
         fish_sizes = self._sizes.get(fish_id)
+        fish_locations = self._fish_locations.get(fish_id, ())
         rating = user.get("rating", builtin.get("rating", fish_rating))
         defaults: QmlMap = {
             "size_min": fish_sizes[0] if fish_sizes else "",
@@ -500,8 +582,12 @@ class Market(QObject):
             "rating": fish_rating,
             "base": config["base"][rating - 1],
             "factor": fish_factor,
-            "level": fish_level,
             "baits": fish_baits,
+            "locations": fish_locations,
+            "location_factor": location_multiplier(fish_level, config, {
+                location: self._locations.get(location, ("", 0))[1]
+                for location in fish_locations
+            }),
             "range_low": config["range_low"],
             "range_high": config["range_high"],
             "shiny": config["shiny_factor"],
@@ -518,6 +604,8 @@ class Market(QObject):
             result[key] = 1 / cast(float, result[key])
         for key in ("baits", "baitsDefault", "baitsReset"):
             result[key] = list(cast("tuple[str, ...]", result[key]))
+        for key in ("locations", "locationsDefault", "locationsReset"):
+            result[key] = list(cast("tuple[int, ...]", result[key]))
         result.update({
             "description": user.get("description", ""),
             "builtinDescription": builtin.get("description", ""),
@@ -531,17 +619,11 @@ class Market(QObject):
         """Normalize a QML exception draft into a validated rule."""
         # QML sends numbers or numeric strings; the casts document that contract.
         data: dict[str, object] = {}
-        for key in ("rating", "base", "range_low", "range_high", "shiny"):
+        for key in ("rating", "base", "range_low", "range_high", "shiny", "location_factor"):
             if key in draft and draft[key] is not None:
                 data[key] = draft[key]
-        if "level" in draft and draft["level"] is not None:
-            try:
-                level = int(cast("int | float | str", draft["level"]))
-            except (TypeError, ValueError) as exc:
-                raise ValueError("Invalid exception location level.") from exc
-            if level != draft["level"]:
-                raise ValueError("Invalid exception location level.")
-            data["level"] = level
+        if "locations" in draft and draft["locations"] is not None:
+            data["locations"] = draft["locations"]
         for key in ("size_min", "size_avg", "size_max"):
             if key in draft and draft[key] is not None:
                 try:
@@ -736,6 +818,7 @@ class Market(QObject):
             self._shop_hud.update_catalog_data(
                 self._rows[0], self._rows[1], self._lang, self._words, self._meta,
                 self._factors, self._custom, self._baits, self._exceptions,
+                self._locations, self._fish_locations,
             )
         self.customChanged.emit()
 
@@ -748,8 +831,15 @@ class Market(QObject):
             return None
         factor = self._factors.get(fish_id, 1.0)
         baits = self._baits.get(fish_id, ())
+        location_ids = self._fish_locations.get(fish_id, ())
+        if exception is not None and "locations" in exception:
+            location_ids = exception["locations"]
+        locations = {
+            location: self._locations[location][1]
+            for location in location_ids if location in self._locations
+        }
         calculator = shiny_estimate if variant else estimate
-        return calculator(meta[0], meta[1], config, factor, baits, exception)
+        return calculator(meta[0], meta[1], config, factor, baits, exception, locations)
 
     def _default_for(self, fish_id: int, variant: int) -> PriceRange | None:
         return self._estimate_for(fish_id, variant, default_config(), effective_exception(fish_id))
@@ -804,6 +894,7 @@ class Market(QObject):
             "range_high": range_high,
             "shiny_factor": shiny_factor,
             "bait_factors": bait_factors,
+            "location_factors": dict(self._custom["location_factors"]),
         }
         return self._save_custom_config(config)
 
@@ -840,6 +931,28 @@ class Market(QObject):
         """Save only the bait multipliers and keep the formula constants."""
         config = normalize_config(self._custom)
         config["bait_factors"] = bait_factors
+        return self._save_custom_config(config)
+
+    @Slot("QVariantMap", result=bool)
+    def saveLocationFactors(self, factors: Mapping[str, object]) -> bool:
+        """Save per-location multipliers, keeping values that differ from the level factor."""
+        config = normalize_config(self._custom)
+        location_factors: LocationFactors = {}
+        for raw_id, value in factors.items():
+            try:
+                location_id = int(raw_id)
+                multiplier = float(cast("int | float | str", value))
+            except (TypeError, ValueError):
+                return False
+            if multiplier <= 0:
+                return False
+            location = self._locations.get(location_id)
+            if location is not None:
+                fallback = 1 + (0 if location[1] == 100 else location[1]) / config["level_step"]
+                if multiplier == fallback:
+                    continue
+            location_factors[str(location_id)] = multiplier
+        config["location_factors"] = location_factors
         return self._save_custom_config(config)
 
     @Slot()
@@ -1341,6 +1454,12 @@ class Market(QObject):
             self.baitOptionsChanged.emit()
         if job.sizes is not None:
             self._sizes = job.sizes
+        if job.locations is not None:
+            self._locations = job.locations
+            self._list.set_locations(self._fish_locations, self._locations)
+        if job.fish_locations is not None:
+            self._fish_locations = job.fish_locations
+            self._list.set_locations(self._fish_locations, self._locations)
         if job.rows is not None:
             self._rows = (self._with_default_estimates(job.rows[0], 0),
                           self._with_default_estimates(job.rows[1], 1))
@@ -1360,6 +1479,7 @@ class Market(QObject):
             self._shop_hud.update_catalog_data(
                 self._rows[0], self._rows[1], self._lang, self._words, self._meta,
                 self._factors, self._custom, self._baits, self._exceptions,
+                self._locations, self._fish_locations,
             )
 
     def _fail(self, key: str, reason: object | None = None) -> None:
@@ -1493,6 +1613,12 @@ class Market(QObject):
             self.baitOptionsChanged.emit()
         if job.sizes is not None:
             self._sizes = job.sizes
+        if job.locations is not None:
+            self._locations = job.locations
+            self._list.set_locations(self._fish_locations, self._locations)
+        if job.fish_locations is not None:
+            self._fish_locations = job.fish_locations
+            self._list.set_locations(self._fish_locations, self._locations)
         if job.custom_config is not None:
             try:
                 self._apply_custom(job.custom_config)
@@ -1553,6 +1679,7 @@ class Market(QObject):
             self._shop_hud.update_catalog_data(
                 self._rows[0], self._rows[1], self._lang, self._words, self._meta,
                 self._factors, self._custom, self._baits, self._exceptions,
+                self._locations, self._fish_locations,
             )
         self.stateChanged.emit()
         if tag == ("job", "startup") and not self._sync_started_once:
