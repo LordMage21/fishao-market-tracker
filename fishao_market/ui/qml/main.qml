@@ -1710,7 +1710,6 @@ ApplicationWindow {
         words: window.w
         rows: window.marketLocationFactorRows
         defaults: window.marketCustomDefaults["location_factors"] || ({})
-        globalFactor: window.marketCustomConfig["global"] || 0.9
         onApplied: values => {
             if (window.ctrl.saveLocationFactors(values))
                 locationFactorsDialog.close()

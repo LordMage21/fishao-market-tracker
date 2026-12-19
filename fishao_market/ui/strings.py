@@ -74,8 +74,6 @@ EXTRA: dict[str, LabelPair] = {
                               "Each location has a price multiplier. The effective value is the multiplier × the global coefficient; an empty field means the default from the location level."),
     "location_factors_invalid": ("Zadej kladné číslo u každé lokace.",
                                  "Enter a positive number for every location."),
-    "location_effective": ("efektivně {value}×", "effective {value}×"),
-    "location_level": ("level {level}", "level {level}"),
     "reset_default": ("Obnovit výchozí", "Reset to default"),
     "custom_saved": ("Výpočet cen uložen.", "Price calculation saved."),
     "custom_reset": ("Výchozí výpočet cen obnoven.", "Default price calculation restored."),

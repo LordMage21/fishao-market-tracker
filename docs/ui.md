@@ -130,10 +130,9 @@ samo neukládá ani neresetuje; obě hodnoty se mění okamžitě.
 základy, krokem levelu, spodním a horním násobkem a násobkem zářivé ceny. **Násobky
 návnad** otevře `BaitFactorsDialog` se všemi známými návnadami; výchozí násobek
 je `1`, u Monstra `2`, hodnoty pod `1` cenu snižují. **Násobky lokací** otevře
-`LocationFactorsDialog`: seznam všech lokací s levelem, polem násobku, resetem
-a efektivní hodnotou (`násobek × globální koeficient`). Prázdné pole znamená
-výchozí násobek podle levelu lokace; Thombani Town a Marshville mají vlastní
-výchozí hodnotu. U ryby s více návnadami
+`LocationFactorsDialog`: dvousloupcový seznam všech lokací s polem násobku
+a resetem. Prázdné pole znamená výchozí násobek podle levelu lokace; Thombani
+Town a Marshville mají vlastní výchozí hodnotu. U ryby s více návnadami
 platí nejnižší násobek a chybějící násobek se bere jako `1`. Každý poddialog má
 vlastní **Obnovit výchozí**, **Zrušit** a **Uložit** a ukládá jen svou část;
 menu zůstává otevřené. Výsledný sloupec se dál jmenuje **Vlastní odhad** a

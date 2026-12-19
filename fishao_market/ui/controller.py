@@ -376,10 +376,8 @@ class Market(QObject):
             rows.append({
                 "key": str(location_id),
                 "label": name,
-                "level": level,
                 "value": value,
                 "fallback": fallback,
-                "effective": value * config["global"],
             })
         return rows
 

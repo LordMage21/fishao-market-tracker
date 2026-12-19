@@ -5,13 +5,12 @@ import QtQuick.Layouts
 
 Dialog {
     id: root
-    // Qt boundary: QVariantList of {key,label,level,value,fallback,effective} rows from Market.locationFactorRows.
+    // Qt boundary: QVariantList of {key,label,value,fallback} rows from Market.locationFactorRows.
     property var rows: []
     // Qt boundary: QVariantMap of localized strings (Market.words).
     property var words: ({})
     // Qt boundary: QVariantMap of location key -> app default multiplier.
     property var defaults: ({})
-    property real globalFactor: 0.9
     // Qt boundary: JavaScript object holding the edited text for each location.
     property var draftValues: ({})
     signal applied(var values)
@@ -53,11 +52,6 @@ Dialog {
         for (var i = 0; i < rows.length; i++)
             values[rows[i].key] = format(defaultFor(rows[i].key))
         draftValues = values
-    }
-
-    function effectiveFor(key) {
-        var value = Number(String(draftFor(key)).replace(",", "."))
-        return isFinite(value) ? format(value * globalFactor) : "—"
     }
 
     function applyValues() {
@@ -116,19 +110,21 @@ Dialog {
             wrapMode: Text.Wrap
         }
 
-        ListView {
+        GridView {
             objectName: "locationFactorList"
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            spacing: 6
+            cellWidth: Math.floor(width / 2)
+            cellHeight: 34
             model: root.rows
             ScrollBar.vertical: ScrollBar {}
             delegate: RowLayout {
                 id: locationRow
-                // Qt boundary: ListView supplies one row map from Market.locationFactorRows.
+                // Qt boundary: GridView supplies one row map from Market.locationFactorRows.
                 required property var modelData
-                width: ListView.view ? ListView.view.width : implicitWidth
+                width: GridView.view ? GridView.view.cellWidth : implicitWidth
+                height: GridView.view ? GridView.view.cellHeight : implicitHeight
                 spacing: 8
                 Label {
                     Layout.fillWidth: true
@@ -137,25 +133,12 @@ Dialog {
                     font.pixelSize: 13
                     elide: Text.ElideRight
                 }
-                Label {
-                    text: (root.words.location_level || "level {level}").replace(
-                        "{level}", locationRow.modelData.level)
-                    color: Theme.muted
-                    font.pixelSize: 12
-                }
                 TextField {
                     objectName: "locationFactor_" + locationRow.modelData.key
                     Layout.preferredWidth: 86
                     text: root.draftFor(locationRow.modelData.key)
                     validator: DoubleValidator { bottom: 0.000001; top: 1000000000 }
                     onTextEdited: root.setValue(locationRow.modelData.key, text)
-                }
-                Label {
-                    Layout.preferredWidth: 96
-                    text: (root.words.location_effective || "effective {value}×").replace(
-                        "{value}", root.effectiveFor(locationRow.modelData.key))
-                    color: Theme.muted
-                    font.pixelSize: 12
                 }
             }
         }
