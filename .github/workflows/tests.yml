@@ -60,3 +60,44 @@ jobs:
 
       - name: Application check
         run: python main.py --check
+
+  hud-cpp:
+    name: C++ HUD capture (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Linux capture dev libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build pkg-config \
+            libpipewire-0.3-dev libglib2.0-dev \
+            libxcb1-dev libxcb-shm0-dev libxcb-randr0-dev
+
+      - name: Configure & build (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cmake -S hud_cpp -B hud_cpp/build -G Ninja
+          cmake --build hud_cpp/build
+
+      - name: Run C++ capture tests (Linux)
+        if: runner.os == 'Linux'
+        run: ctest --test-dir hud_cpp/build --output-on-failure
+
+      - name: Configure & build (Windows MSVC)
+        if: runner.os == 'Windows'
+        run: |
+          cmake -S hud_cpp -B hud_cpp/build
+          cmake --build hud_cpp/build --config Release
+
+      - name: Run C++ capture tests (Windows)
+        if: runner.os == 'Windows'
+        run: ctest --test-dir hud_cpp/build -C Release --output-on-failure
