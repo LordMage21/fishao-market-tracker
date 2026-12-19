@@ -13,8 +13,26 @@ path = "src/lib.rs"
 name = "fishao-hud-rs"
 path = "src/main.rs"
 
+[features]
+default = []
+ocr-ort = ["dep:ort", "dep:ndarray"]
+ocr-ocrs = ["dep:ocrs", "dep:rten", "dep:rten-imageproc"]
+
 [dependencies]
 png = "0.18"
+rapidfuzz = "0.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+unicode-normalization = "0.1"
+
+ndarray = { version = "0.17", optional = true }
+ocrs = { version = "0.14", optional = true }
+ort = { version = "2.0.0-rc.15", optional = true, default-features = false, features = ["std", "ndarray", "load-dynamic", "api-20"] }
+rten = { version = "0.28", optional = true }
+rten-imageproc = { version = "0.28", optional = true }
+
+[dev-dependencies]
+fontdue = "0.9"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.14", features = ["screencast"] }

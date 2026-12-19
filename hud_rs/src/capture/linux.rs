@@ -1191,7 +1191,7 @@ impl X11XShmBackend {
     }
 
     fn read_string_prop(conn: &RustConnection, win: Window, prop: Atom, ty: Atom) -> String {
-        if prop == AtomEnum::NONE.into() || ty == AtomEnum::NONE.into() {
+        if prop == u32::from(AtomEnum::NONE) || ty == u32::from(AtomEnum::NONE) {
             return String::new();
         }
         conn.get_property(false, win, prop, ty, 0, 256)
@@ -1290,7 +1290,7 @@ impl X11XShmBackend {
             candidates.push(active_win);
             seen.insert(active_win);
         }
-        if atoms.net_client_list != AtomEnum::NONE.into() {
+        if atoms.net_client_list != u32::from(AtomEnum::NONE) {
             if let Some(reply) = conn
                 .get_property(false, root, atoms.net_client_list, AtomEnum::WINDOW, 0, 512)
                 .ok()
