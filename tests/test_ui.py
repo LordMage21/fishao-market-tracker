@@ -1091,8 +1091,9 @@ class UiTests(unittest.TestCase):
         meta = {9999: (5, 0)}
         factors = {606: 0.01, 9999: 0.5}
         baits = {9999: ("fish", "lures")}
+        sizes = {9999: (30, 60, 120)}
         with patch("fishao_market.sources.fetch_catalog_details",
-                   return_value=(names, meta, factors, baits)):
+                   return_value=(names, meta, factors, baits, sizes)):
             result = jobs.run_job(self.database, "sync_catalog", ())
         self.assertFalse(result.failed)
         self.assertIn("sync_done", [key for key, _ in result.messages])
@@ -1103,6 +1104,7 @@ class UiTests(unittest.TestCase):
             self.assertEqual(store.fish_factors()[9999], 0.5)
             self.assertEqual(store.fish_factors()[606], 0.01)
             self.assertEqual(store.fish_baits()[9999], ("fish", "lures"))
+            self.assertEqual(store.fish_sizes()[9999], (30, 60, 120))
             row = {item.id: item for item in store.summaries(0)}[9999]
             self.assertEqual(row.days, 0)
 
@@ -1130,7 +1132,7 @@ class UiTests(unittest.TestCase):
         meta = {17: (3, 20)}
         baits = {17: ("dough",)}
         with patch("fishao_market.sources.fetch_catalog_details",
-                   return_value=(names, meta, {}, baits)):
+                   return_value=(names, meta, {}, baits, {17: (20, 50, 100)})):
             result = jobs.run_job(self.database, "sync_catalog", (False, True))
         self.assertFalse(result.failed)
         self.assertEqual(dict(result.messages)["sync_updated"], {"count": 1})
@@ -1170,7 +1172,8 @@ class UiTests(unittest.TestCase):
             ))
         with patch("fishao_market.ui.jobs.datetime", FridayDatetime), \
              patch("fishao_market.sources.fetch_catalog_details",
-                   return_value=({9999: ("Nová ryba", "New fish")}, {9999: (5, 0)}, {}, {})), \
+                   return_value=({9999: ("Nová ryba", "New fish")}, {9999: (5, 0)}, {}, {},
+                                 {9999: (10, 20, 30)})), \
              patch("fishao_market.sources.fetch_market", side_effect=SourceError("offline")):
             result = jobs.run_job(self.database, "sync_catalog", ())
         self.assertFalse(result.failed)
@@ -1335,6 +1338,28 @@ class UiTests(unittest.TestCase):
         self.assertFalse(self.market.saveEstimateException(17, {"range_low": 5}))
         self.assertFalse(self.market.exceptionFor(17)["hasUser"])
 
+    def test_exception_size_fields_are_editable_and_validated(self) -> None:
+        self.start()
+        info = self.market.exceptionFor(17)
+        self.assertEqual((info["size_min"], info["size_avg"], info["size_max"]), (4, 6, 9))
+        self.assertEqual(info["size_minMode"], "default")
+        # One overridden bound is checked against the inherited triple.
+        self.assertEqual(self.market.exceptionPreview(17, {"size_min": 20}), {})
+        self.assertFalse(self.market.saveEstimateException(17, {"size_min": 20}))
+        self.assertTrue(self.market.saveEstimateException(
+            17, {"size_min": 2, "size_avg": 7, "size_max": 30}))
+        pump(lambda: not self.market.busy)
+        info = self.market.exceptionFor(17)
+        self.assertEqual((info["size_min"], info["size_avg"], info["size_max"]), (2, 7, 30))
+        self.assertEqual(info["size_minMode"], "fixed")
+        rows = {row["fishId"]: row for row in self.market.estimateExceptions}
+        self.assertIn("min 2 cm", rows[17]["summary"])
+        # Values equal to the inherited triple are pruned again.
+        self.assertTrue(self.market.saveEstimateException(
+            17, {"size_min": 4, "size_avg": 6, "size_max": 9}))
+        pump(lambda: not self.market.busy)
+        self.assertFalse(self.market.exceptionFor(17)["hasUser"])
+
     def test_default_equal_values_are_not_stored(self) -> None:
         self.start()
         defaults = self.market.exceptionFor(17)
@@ -1383,6 +1408,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(self.market.history.data.estimate, (432, 1080))
         self.assertEqual(self.market.history.custom_estimate, (432, 1080))
         self.assertEqual(self.market.detailBaits, "Monstrum")
+        self.assertEqual(self.market.detailSize, "502–730 cm (Ø 640)")
 
     def test_detail_shows_the_within_rarity_multiplier(self) -> None:
         self.start()
@@ -1391,6 +1417,7 @@ class UiTests(unittest.TestCase):
         self.assertAlmostEqual(self.market.detailFactor, 0.01)
         self.assertEqual(self.market.detailRarityNote, "100× vzácnější")
         self.assertEqual(self.market.detailBaits, "Ryby, Hmyz")
+        self.assertEqual(self.market.detailSize, "13–80 cm (Ø 48)")
         self.assertEqual(self.market.history.data.estimate, (6_500, 16_200))
         custom = self.market.catalog.custom_values[606]
         self.assertEqual(custom, (6_500, 16_200))
@@ -1704,6 +1731,9 @@ class UiTests(unittest.TestCase):
         baits = root.findChild(QObject, "detailBaits")
         self.assertIsNotNone(baits)
         self.assertEqual(baits.property("text"), self.market.detailBaits)
+        size = root.findChild(QObject, "detailSize")
+        self.assertIsNotNone(size)
+        self.assertEqual(size.property("text"), self.market.detailSize)
         for name in ("detailStatToday", "detailStatChange", "detailStatTypical", "detailStatDays"):
             self.assertIsNotNone(root.findChild(QObject, name), name)
         self.assertEqual(root.findChild(QObject, "detailStatDays").property("value"),
