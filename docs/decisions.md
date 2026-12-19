@@ -103,10 +103,12 @@ každého wiki snímku.
 i bez něj a vysvětlit, odkud čísla jsou.
 
 **Rozhodnutí:** Výchozí odhad používá pevné konstanty aplikace. Vlastní odhad
-používá uživatelskou konfiguraci. Oba používají vzácnost, nejnižší level
-lokace, faktor vzácnosti v kategorii a návnady. Základ ceny je
-`global × base[vzácnost] × (1 + level / level_step)`; skutečná cena se losuje
-uniformně mezi `range_low` a `range_high` násobkem tohoto základu. Výchozí
+používá uživatelskou konfiguraci. Oba používají vzácnost, lokace ryby,
+faktor vzácnosti v kategorii a návnady. Základ ceny je
+`global × base[vzácnost] × násobek`, kde násobek je nejlevnější lokace ryby
+(`location_factors[id]`, jinak `1 + level_lokace / level_step`, Lucky Raft
+jako level 0). Bez lokací se použije `1 + level / level_step`. Skutečná cena se
+losuje uniformně mezi `range_low` a `range_high` násobkem tohoto základu. Výchozí
 rozmezí je `0,6–1,5`; od 14. 12. 2026 hra používá `0,8–1,3`, takže obě hranice
 jsou samostatná pole konfigurace i výjimky a uživatel je může změnit. Zářivá
 cena se při čtení
@@ -122,15 +124,20 @@ jednorázový a řídí se příznakem `rarity_prices_v1`.
 předpověď ani garance herních hranic. Rozmezí bylo ověřené na archivu 615 ryb
 z wiki i Trackeru: kvantily pozorovaných cen odpovídají uniformnímu rozdělení
 na zadaném intervalu a střed je `1,05` násobek základu. Konstanty, krok levelu
-`40` i násobek zářivé ceny `3` tím zůstávají potvrzené. Metadata zůstávají
-v přibalených JSON souborech a synchronizace je ukládá jako override mapy.
-Staré konfigurace s `monster_factor` se při načtení převedou na `bait_factors`.
+`40` i násobek zářivé ceny `3` tím zůstávají potvrzené. Násobek lokace je
+před slevou, takže `global` se aplikuje i na něj; v dialogu se zobrazuje
+i efektivní hodnota. Lokace se stejným levelem nelze z cen rozlišit, proto
+mají stejný výchozí násobek a případný rozdíl může nastavit jen uživatel.
+Metadata zůstávají v přibalených JSON souborech a synchronizace je ukládá jako
+override mapy. Staré konfigurace s `monster_factor` se při načtení převedou
+na `bait_factors`.
 
 **Kód:** [estimate.py](../fishao_market/estimate.py) (`DEFAULT_CONFIG`,
-`normalize_config`, `estimate`, `shiny_estimate`, `load_meta`, `load_factors`,
-`load_baits`), [store.py](../fishao_market/store.py)
+`normalize_config`, `estimate`, `location_multiplier`, `load_meta`,
+`load_factors`, `load_baits`, `load_locations`, `load_fish_locations`),
+[store.py](../fishao_market/store.py)
 (`Store._apply_rarity_prices`, `Store.fish_meta`, `Store.fish_factors`,
-`Store.fish_baits`).
+`Store.fish_baits`, `Store.locations`, `Store.fish_locations`).
 
 ## 7. Výjimky mění jen výpočet a mají tři vrstvy
 
@@ -140,16 +147,17 @@ hodnota ryby“ se „systémovou úpravou“.
 
 **Rozhodnutí:** Platí tři vrstvy:
 
-1. **Default** – hodnota z katalogu a konfigurace (např. Flying Fish level 60).
+1. **Default** – hodnota z katalogu a konfigurace (např. Flying Fish násobek
+   lokace `2,5` z levelu 60).
 2. **Systémová výjimka** – pravidlo hry uložené v aplikaci, u Flying Fish
-   `level: 0`.
+   `location_factor: 2.0`.
 3. **Uživatelská výjimka** – volitelná úprava, která má přednost před systémovou.
 
 Výjimky mění pouze výpočet, nikdy katalog ani historii. Reset u jednotlivého
-pole vrátí jeho skutečnou výchozí hodnotu (u Flying Fish `60`); potom se tlačítko
+pole vrátí jeho skutečnou výchozí hodnotu (u Flying Fish `2,5`); potom se tlačítko
 vypne a nedochází k přepínání mezi systémovou a výchozí hodnotou. Celkové tlačítko
 **Obnovit** u výjimky odstraní uživatelskou vrstvu a vrátí systémovou hodnotu
-(`0`). Systémové pravidlo se tedy nemaže, jen se nad něj položí uživatelská
+(`2,0`). Systémové pravidlo se tedy nemaže, jen se nad něj položí uživatelská
 vrstva. Export/import výjimek se týká jen uživatelských výjimek; systémová
 pravidla jsou součástí aplikace. Hodnota, která se rovná zděděné, se nepovažuje
 za změnu a neukládá se jako pevná.
@@ -163,13 +171,14 @@ Jednotlivá pole nemají vlastní stavové popisky ani souhrny s výchozími hod
 Pole obsahuje jen název, hodnotu a reset; stav výjimky nese celkový badge.
 Logika hodnot a souhrnu ve správci je v `EXCEPTION_FIELDS`.
 
-Návnady se v editoru nevybírají volným textem, ale z nabídky známých typů
-v samostatném modálním dialogu. Ukládají se nadále klíče, takže formát exportu
-a importu zůstává kompatibilní; neznámé klíče z importu se zachovají.
-Nastavení **Výpočet cen** (dříve Vlastní odhad) používá mapu násobků
-`bait_factors`; násobky se zadávají v dialogu **Násobky návnad**. U ryby
-s více návnadami platí nejnižší násobek, včetně neupravených návnad s hodnotou
-`1`. Výsledný sloupec se dál jmenuje **Vlastní odhad**.
+Návnady a lokace se v editoru nevybírají volným textem, ale z nabídky známých
+typů v samostatném modálním dialogu. Ukládají se nadále klíče/ID, takže formát
+exportu a importu zůstává kompatibilní; neznámé hodnoty z importu se zachovají.
+Nastavení **Výpočet cen** (dříve Vlastní odhad) používá mapy násobků
+`bait_factors` a `location_factors`; zadávají se v dialozích **Násobky návnad**
+a **Násobky lokací**. U ryby s více návnadami platí nejnižší násobek, u lokací
+nejlevnější z nich, včetně neupravených hodnot `1`. Výsledný sloupec se dál
+jmenuje **Vlastní odhad**.
 
 **Důsledky:** Přidání systémové výjimky znamená zapsat jen skutečně změněné
 hodnoty. Defaulty se nekopírují do uložené výjimky, protože je už zná katalog a
@@ -182,10 +191,12 @@ souhrn ve správci se počítají na jednom místě v controlleru.
 `normalize_exception`, `effective_exception`),
 [ui/controller.py](../fishao_market/ui/controller.py) (`EXCEPTION_FIELDS`,
 `exceptionFor`, `exceptionPreview`, `saveEstimateException`,
-`deleteEstimateException`, `baitOptions`, `saveCustomEstimate`),
+`deleteEstimateException`, `baitOptions`, `locationFactorRows`,
+`saveCustomEstimate`, `saveLocationFactors`),
 [ui/qml/BaitPickerField.qml](../fishao_market/ui/qml/BaitPickerField.qml),
 [ui/qml/BaitPickerDialog.qml](../fishao_market/ui/qml/BaitPickerDialog.qml),
 [ui/qml/BaitFactorsDialog.qml](../fishao_market/ui/qml/BaitFactorsDialog.qml),
+[ui/qml/LocationFactorsDialog.qml](../fishao_market/ui/qml/LocationFactorsDialog.qml),
 [store.py](../fishao_market/store.py) (`Store.estimate_exceptions`,
 `Store.set_estimate_exception`),
 [ui/qml/main.qml](../fishao_market/ui/qml/main.qml),

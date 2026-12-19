@@ -513,6 +513,30 @@ class UiTests(unittest.TestCase):
         self.assertTrue(root.findChild(QObject, "baitFactorsError").property("visible"))
         QMetaObject.invokeMethod(root.findChild(QObject, "baitFactorsCancel"), "click")
         APP.processEvents()
+
+        location_button = root.findChild(QObject, "customLocationFactors")
+        self.assertIsNotNone(location_button)
+        QMetaObject.invokeMethod(location_button, "click")
+        APP.processEvents()
+        location_dialog = root.findChild(QObject, "locationFactorsDialog")
+        self.assertTrue(location_dialog.property("visible"))
+        rows = {row["key"]: row for row in variant(location_dialog.property("rows"))}
+        self.assertEqual(len(rows), 24)
+        self.assertEqual((rows["9"]["value"], rows["9"]["fallback"]), (2.7, 3.0))
+        self.assertEqual((rows["10"]["value"], rows["10"]["fallback"]), (3.7, 4.0))
+        QQmlExpression(engine.rootContext(), location_dialog, "setValue('9', '2.9')").evaluate()
+        QMetaObject.invokeMethod(root.findChild(QObject, "locationFactorsApply"), "click")
+        pump(lambda: not self.market.busy)
+        self.assertFalse(location_dialog.property("visible"))
+        self.assertEqual(self.market.customConfig["location_factors"]["9"], 2.9)
+        QMetaObject.invokeMethod(location_button, "click")
+        APP.processEvents()
+        QMetaObject.invokeMethod(root.findChild(QObject, "locationFactorsReset"), "click")
+        APP.processEvents()
+        QMetaObject.invokeMethod(root.findChild(QObject, "locationFactorsApply"), "click")
+        pump(lambda: not self.market.busy)
+        self.assertEqual(self.market.customConfig["location_factors"], {"9": 2.7, "10": 3.7})
+
         engine.deleteLater()
         APP.processEvents()
 
@@ -558,25 +582,23 @@ class UiTests(unittest.TestCase):
         self.assertTrue(form.property("visible"))
         rating = root.findChild(QObject, "exceptionRating")
         base = root.findChild(QObject, "exceptionBase")
-        level = root.findChild(QObject, "exceptionLevel")
+        location_factor = root.findChild(QObject, "exceptionLocationFactor")
+        locations = root.findChild(QObject, "exceptionLocations")
         preview_default = root.findChild(QObject, "exceptionPreviewDefault")
         preview_before = root.findChild(QObject, "exceptionPreviewBefore")
         preview_after = root.findChild(QObject, "exceptionPreviewAfter")
-        self.assertIsNotNone(rating)
-        self.assertIsNotNone(base)
-        self.assertIsNotNone(level)
-        self.assertIsNotNone(preview_default)
-        self.assertIsNotNone(preview_before)
-        self.assertIsNotNone(preview_after)
+        for item in (rating, base, location_factor, locations,
+                     preview_default, preview_before, preview_after):
+            self.assertIsNotNone(item)
         self.assertEqual(preview_default.property("text"), "Běžné: 20–51 FB")
-        self.assertEqual(preview_before.property("text"), "Běžné: 8–20 FB")
-        self.assertEqual(preview_after.property("text"), "Běžné: 8–20 FB")
-        self.assertEqual(level.property("value"), "0")
-        self.assertEqual(level.property("resetValue"), "0")
-        self.assertEqual(level.property("defaultValue"), "60")
-        self.assertTrue(level.property("inherited"))
-        self.assertTrue(level.property("canReset"))
-        self.assertEqual(level.property("resetLabel"), "Výchozí 60")
+        self.assertEqual(preview_before.property("text"), "Běžné: 16–41 FB")
+        self.assertEqual(preview_after.property("text"), "Běžné: 16–41 FB")
+        self.assertEqual(location_factor.property("value"), "2")
+        self.assertEqual(location_factor.property("resetValue"), "2")
+        self.assertEqual(location_factor.property("defaultValue"), "2,5")
+        self.assertTrue(location_factor.property("inherited"))
+        self.assertTrue(location_factor.property("canReset"))
+        self.assertEqual(location_factor.property("resetLabel"), "Výchozí 2,5×")
         badge = root.findChild(QObject, "exceptionBadge")
         self.assertIsNotNone(badge)
         self.assertEqual(badge.property("state"), "builtin")
@@ -623,7 +645,7 @@ class UiTests(unittest.TestCase):
         from PySide6.QtQml import QQmlExpression
 
         self.start()
-        self.assertTrue(self.market.saveEstimateException(184, {"level": 70}))
+        self.assertTrue(self.market.saveEstimateException(184, {"location_factor": 3.5}))
         pump(lambda: not self.market.busy)
         engine = QQmlApplicationEngine()
         engine.rootContext().setContextProperty("market", self.market)
@@ -631,25 +653,25 @@ class UiTests(unittest.TestCase):
         engine.load(QUrl.fromLocalFile(str(qml)))
         root = engine.rootObjects()[0]
         editor = root.findChild(QObject, "exceptionEditor")
-        level = root.findChild(QObject, "exceptionLevel")
+        location_factor = root.findChild(QObject, "exceptionLocationFactor")
         badge = root.findChild(QObject, "exceptionBadge")
         preview_after = root.findChild(QObject, "exceptionPreviewAfter")
         QQmlExpression(engine.rootContext(), editor, "loadFish(184)").evaluate()
         APP.processEvents()
-        self.assertEqual(level.property("value"), "70")
-        self.assertFalse(level.property("inherited"))
-        self.assertEqual(level.property("resetValue"), "0")
-        self.assertEqual(level.property("defaultValue"), "60")
-        self.assertTrue(level.property("canReset"))
-        self.assertEqual(level.property("resetLabel"), "Výchozí 60")
+        self.assertEqual(location_factor.property("value"), "3,5")
+        self.assertFalse(location_factor.property("inherited"))
+        self.assertEqual(location_factor.property("resetValue"), "2")
+        self.assertEqual(location_factor.property("defaultValue"), "2,5")
+        self.assertTrue(location_factor.property("canReset"))
+        self.assertEqual(location_factor.property("resetLabel"), "Výchozí 2,5×")
         self.assertEqual(badge.property("state"), "builtin_fixed")
         self.assertEqual(badge.property("text"), "Systémová · Vlastní")
-        QMetaObject.invokeMethod(level, "reset")
+        QMetaObject.invokeMethod(location_factor, "reset")
         APP.processEvents()
-        self.assertEqual(level.property("value"), "60")
-        self.assertFalse(level.property("inherited"))
-        self.assertFalse(level.property("canReset"))
-        self.assertEqual(level.property("resetLabel"), "Výchozí 60")
+        self.assertEqual(location_factor.property("value"), "2,5")
+        self.assertFalse(location_factor.property("inherited"))
+        self.assertFalse(location_factor.property("canReset"))
+        self.assertEqual(location_factor.property("resetLabel"), "Výchozí 2,5×")
         self.assertEqual(badge.property("text"), "Systémová · Vlastní")
         self.assertEqual(preview_after.property("text"), "Běžné: 20–51 FB")
         engine.deleteLater()
@@ -666,20 +688,20 @@ class UiTests(unittest.TestCase):
         engine.load(QUrl.fromLocalFile(str(qml)))
         root = engine.rootObjects()[0]
         editor = root.findChild(QObject, "exceptionEditor")
-        level = root.findChild(QObject, "exceptionLevel")
+        location_factor = root.findChild(QObject, "exceptionLocationFactor")
         badge = root.findChild(QObject, "exceptionBadge")
         preview_after = root.findChild(QObject, "exceptionPreviewAfter")
         QQmlExpression(engine.rootContext(), editor, "loadFish(184)").evaluate()
         APP.processEvents()
-        self.assertEqual(level.property("value"), "0")
-        self.assertTrue(level.property("inherited"))
-        self.assertTrue(level.property("canReset"))
-        self.assertEqual(level.property("resetLabel"), "Výchozí 60")
-        QMetaObject.invokeMethod(level, "reset")
+        self.assertEqual(location_factor.property("value"), "2")
+        self.assertTrue(location_factor.property("inherited"))
+        self.assertTrue(location_factor.property("canReset"))
+        self.assertEqual(location_factor.property("resetLabel"), "Výchozí 2,5×")
+        QMetaObject.invokeMethod(location_factor, "reset")
         APP.processEvents()
-        self.assertEqual(level.property("value"), "60")
-        self.assertFalse(level.property("inherited"))
-        self.assertFalse(level.property("canReset"))
+        self.assertEqual(location_factor.property("value"), "2,5")
+        self.assertFalse(location_factor.property("inherited"))
+        self.assertFalse(location_factor.property("canReset"))
         self.assertEqual(badge.property("text"), "Systémová · Vlastní")
         self.assertEqual(preview_after.property("text"), "Běžné: 20–51 FB")
         engine.deleteLater()
@@ -695,7 +717,8 @@ class UiTests(unittest.TestCase):
                 "rating": 3,
                 "base": 12,
                 "factor": 0.5,
-                "level": 0,
+                "locations": [1, 9],
+                "location_factor": 1.8,
                 "baits": ["monster"],
                 "range_low": 0.5,
                 "range_high": 2.0,
@@ -709,8 +732,14 @@ class UiTests(unittest.TestCase):
             self.assertEqual(info["baseMode"], "builtin")
             self.assertEqual((info["factor"], info["factorDefault"], info["factorReset"]), (2.0, 1.0, 2.0))
             self.assertEqual(info["factorMode"], "builtin")
-            self.assertEqual((info["level"], info["levelDefault"], info["levelReset"]), (0, 60, 0))
-            self.assertEqual(info["levelMode"], "builtin")
+            self.assertEqual((info["locations"], info["locationsDefault"], info["locationsReset"]),
+                             ([1, 9], [8], [1, 9]))
+            self.assertEqual(info["locationsMode"], "builtin")
+            self.assertEqual(
+                (info["location_factor"], info["location_factorDefault"],
+                 info["location_factorReset"]),
+                (1.8, 2.5, 1.8))
+            self.assertEqual(info["location_factorMode"], "builtin")
             self.assertEqual((info["baits"], info["baitsDefault"], info["baitsReset"]),
                              (["monster"], ["dough", "insects"], ["monster"]))
             self.assertEqual(info["baitsMode"], "builtin")
@@ -833,13 +862,14 @@ class UiTests(unittest.TestCase):
         pump(lambda: editor.property("width") >= 839)
         APP.processEvents()
         for name, width in {
-            "exceptionBaseInput": 582,
-            "exceptionFactorInput": 232,
-            "exceptionLevelInput": 245,
-            "exceptionBaitsPreview": 215,
-            "exceptionRangeLowInput": 164,
-            "exceptionRangeInput": 177,
-            "exceptionShinyInput": 351,
+            "exceptionBaseInput": 324,
+            "exceptionFactorInput": 288,
+            "exceptionLocationsPreview": 257,
+            "exceptionBaitsPreview": 258,
+            "exceptionLocationFactorInput": 257,
+            "exceptionRangeLowInput": 257,
+            "exceptionRangeInput": 257,
+            "exceptionShinyInput": 257,
         }.items():
             item = root.findChild(QObject, name)
             self.assertIsNotNone(item, name)
@@ -882,6 +912,46 @@ class UiTests(unittest.TestCase):
         engine.deleteLater()
         APP.processEvents()
 
+    def test_exception_location_picker_selects_locations(self) -> None:
+        from PySide6.QtCore import QMetaObject
+        from PySide6.QtQml import QQmlExpression
+
+        engine, root = self.open_exception_ui()
+        editor = root.findChild(QObject, "exceptionEditor")
+        field = root.findChild(QObject, "exceptionLocations")
+        QQmlExpression(engine.rootContext(), editor, "loadFish(17)").evaluate()
+        APP.processEvents()
+        fish_locations = [str(location) for location in self.market.exceptionFor(17)["locationsDefault"]]
+        option_keys = [item["key"] for item in field.property("options")]
+        # Every location is offered, not just the ones the fish lives in by default.
+        self.assertEqual(len(option_keys), 24)
+        # World map first, then hidden places, tournaments, club and home.
+        self.assertLess(option_keys.index("12"), option_keys.index("101"))
+        self.assertLess(option_keys.index("101"), option_keys.index("201"))
+        self.assertLess(option_keys.index("201"), option_keys.index("112"))
+        self.assertLess(option_keys.index("112"), option_keys.index("300"))
+        outside = next(key for key in option_keys if key not in fish_locations)
+        QQmlExpression(engine.rootContext(), field, "openPicker()").evaluate()
+        APP.processEvents()
+        dialog = root.findChild(QObject, "locationPickerDialog")
+        self.assertEqual(dialog.property("title"), "Vybrat lokace")
+        QQmlExpression(engine.rootContext(), dialog, f"setItemChecked('{outside}', true)").evaluate()
+        APP.processEvents()
+        QMetaObject.invokeMethod(root.findChild(QObject, "locationPickerApply"), "click")
+        APP.processEvents()
+        self.assertFalse(field.property("inherited"))
+        engine.deleteLater()
+        APP.processEvents()
+
+    def test_exception_location_outside_defaults_changes_estimate(self) -> None:
+        self.start()
+        self.assertNotIn(9, self.market.exceptionFor(17)["locationsDefault"])
+        self.assertTrue(self.market.saveEstimateException(17, {"locations": [9]}))
+        pump(lambda: not self.market.busy)
+        self.assertEqual(self.market.exceptionFor(17)["locations"], [9])
+        # Thombani Town has its own multiplier, so the estimate moves with it.
+        self.assertEqual(self.market.catalog.custom_values[17], (22, 55))
+
     def test_exception_bait_picker_applies_monster_for_a_builtin_exception(self) -> None:
         from PySide6.QtCore import QMetaObject
         from PySide6.QtQml import QQmlExpression
@@ -909,14 +979,14 @@ class UiTests(unittest.TestCase):
         self.assertEqual(field.property("previewText"), "Monstrum")
         self.assertFalse(field.property("inherited"))
         self.assertEqual(badge.property("state"), "builtin_fixed")
-        self.assertEqual(preview_after.property("text"), "Běžné: 16–40 FB")
+        self.assertEqual(preview_after.property("text"), "Běžné: 32–82 FB")
 
         QMetaObject.invokeMethod(field, "reset")
         APP.processEvents()
         self.assertEqual(field.property("previewText"), "Těsta, Hmyz")
         self.assertTrue(field.property("inherited"))
         self.assertEqual(badge.property("state"), "builtin")
-        self.assertEqual(preview_after.property("text"), "Běžné: 8–20 FB")
+        self.assertEqual(preview_after.property("text"), "Běžné: 16–41 FB")
 
         engine.deleteLater()
         APP.processEvents()
@@ -984,12 +1054,12 @@ class UiTests(unittest.TestCase):
         APP.processEvents()
         self.assertTrue(root.property("mergeHistory"))
 
-        self.assertTrue(self.market.saveEstimateException(17, {"level": 10}))
+        self.assertTrue(self.market.saveEstimateException(17, {"location_factor": 1.5}))
         pump(lambda: not self.market.busy)
         path = self.base / "exceptions.json"
         self.market.fileAction("export_exceptions", QUrl.fromLocalFile(str(path)))
         pump(lambda: not self.market.busy)
-        self.assertEqual(read_exception_export(path)[17]["level"], 10)
+        self.assertEqual(read_exception_export(path)[17]["location_factor"], 1.5)
         dialog = root.findChild(QObject, "exceptionImportConflictDialog")
         keep = root.findChild(QObject, "exceptionImportKeep")
         self.assertIsNotNone(dialog)
@@ -1000,9 +1070,9 @@ class UiTests(unittest.TestCase):
         self.market.importExceptions(QUrl.fromLocalFile(str(path)))
         pump(lambda: not self.market.busy)
         self.assertFalse(dialog.property("visible"))
-        self.assertEqual(self.market.exceptionFor(17)["level"], 10)
+        self.assertEqual(self.market.exceptionFor(17)["location_factor"], 1.5)
 
-        self.assertTrue(self.market.saveEstimateException(17, {"level": 20}))
+        self.assertTrue(self.market.saveEstimateException(17, {"location_factor": 2.0}))
         pump(lambda: not self.market.busy)
         self.market.importExceptions(QUrl.fromLocalFile(str(path)))
         pump(lambda: not self.market.busy)
@@ -1011,7 +1081,7 @@ class UiTests(unittest.TestCase):
         QMetaObject.invokeMethod(keep, "click")
         pump(lambda: not self.market.busy)
         self.assertFalse(dialog.property("visible"))
-        self.assertEqual(self.market.exceptionFor(17)["level"], 20)
+        self.assertEqual(self.market.exceptionFor(17)["location_factor"], 2.0)
         engine.deleteLater()
         APP.processEvents()
 
@@ -1092,8 +1162,10 @@ class UiTests(unittest.TestCase):
         factors = {606: 0.01, 9999: 0.5}
         baits = {9999: ("fish", "lures")}
         sizes = {9999: (30, 60, 120)}
+        locations = {1: ("Laketown", 0)}
+        fish_locations = {9999: (1,)}
         with patch("fishao_market.sources.fetch_catalog_details",
-                   return_value=(names, meta, factors, baits, sizes)):
+                   return_value=(names, meta, factors, baits, sizes, locations, fish_locations)):
             result = jobs.run_job(self.database, "sync_catalog", ())
         self.assertFalse(result.failed)
         self.assertIn("sync_done", [key for key, _ in result.messages])
@@ -1105,6 +1177,7 @@ class UiTests(unittest.TestCase):
             self.assertEqual(store.fish_factors()[606], 0.01)
             self.assertEqual(store.fish_baits()[9999], ("fish", "lures"))
             self.assertEqual(store.fish_sizes()[9999], (30, 60, 120))
+            self.assertEqual(store.fish_locations()[9999], (1,))
             row = {item.id: item for item in store.summaries(0)}[9999]
             self.assertEqual(row.days, 0)
 
@@ -1131,8 +1204,11 @@ class UiTests(unittest.TestCase):
         names = {17: ("Hořavka nová", "New bitterling")}
         meta = {17: (3, 20)}
         baits = {17: ("dough",)}
+        locations = {1: ("Laketown", 0), 8: ("Seagull Harbor", 60)}
+        fish_locations = {17: (8,)}
         with patch("fishao_market.sources.fetch_catalog_details",
-                   return_value=(names, meta, {}, baits, {17: (20, 50, 100)})):
+                   return_value=(names, meta, {}, baits, {17: (20, 50, 100)},
+                                 locations, fish_locations)):
             result = jobs.run_job(self.database, "sync_catalog", (False, True))
         self.assertFalse(result.failed)
         self.assertEqual(dict(result.messages)["sync_updated"], {"count": 1})
@@ -1141,6 +1217,7 @@ class UiTests(unittest.TestCase):
             self.assertEqual({row.id: row for row in store.summaries(0)}[17].name_cs, "Hořavka nová")
             self.assertEqual(store.fish_meta()[17], (3, 20))
             self.assertEqual(store.fish_baits()[17], ("dough",))
+            self.assertEqual(store.fish_locations()[17], (8,))
 
     def test_tracker_options_only_request_selected_parts(self) -> None:
         jobs.prepare(self.database, self.classic)
@@ -1173,7 +1250,7 @@ class UiTests(unittest.TestCase):
         with patch("fishao_market.ui.jobs.datetime", FridayDatetime), \
              patch("fishao_market.sources.fetch_catalog_details",
                    return_value=({9999: ("Nová ryba", "New fish")}, {9999: (5, 0)}, {}, {},
-                                 {9999: (10, 20, 30)})), \
+                                 {9999: (10, 20, 30)}, {1: ("Laketown", 0)}, {9999: (1,)})), \
              patch("fishao_market.sources.fetch_market", side_effect=SourceError("offline")):
             result = jobs.run_job(self.database, "sync_catalog", ())
         self.assertFalse(result.failed)
@@ -1248,55 +1325,57 @@ class UiTests(unittest.TestCase):
 
     def test_estimate_exception_changes_custom_only(self) -> None:
         self.start()
-        self.assertEqual(self.market.catalog.custom_values[184], (8, 20))
-        self.assertEqual(self.market.catalog.rows[184].estimate, (8, 20))
+        self.assertEqual(self.market.catalog.custom_values[184], (16, 41))
+        self.assertEqual(self.market.catalog.rows[184].estimate, (16, 41))
         self.assertIn(184, [row["fishId"] for row in self.market.estimateExceptions])
         options = {row["fishId"]: row for row in self.market.exceptionFishOptions}
         self.assertTrue(options[184]["builtin"])
         self.assertFalse(options[184]["custom"])
         self.assertEqual(options[184]["state"], "builtin")
         info = self.market.exceptionFor(184)
-        self.assertEqual(info["level"], 0)
-        self.assertEqual(info["levelDefault"], 60)
-        self.assertEqual(info["levelReset"], 0)
-        self.assertEqual(info["levelMode"], "builtin")
-        self.assertEqual(info["levelResetMode"], "builtin")
+        self.assertEqual(info["location_factor"], 2.0)
+        self.assertEqual(info["location_factorDefault"], 2.5)
+        self.assertEqual(info["location_factorReset"], 2.0)
+        self.assertEqual(info["location_factorMode"], "builtin")
+        self.assertEqual(info["location_factorResetMode"], "builtin")
         self.assertEqual(info["state"], "builtin")
         self.assertTrue(info["builtin"])
         self.assertFalse(info["hasUser"])
-        preview = self.market.exceptionPreview(184, {"level": 60})
+        preview = self.market.exceptionPreview(184, {"location_factor": 2.5})
         self.assertEqual(preview["default"], "20–51 FB")
         self.assertEqual(preview["shinyDefault"], "60–153 FB")
-        self.assertEqual((preview["before"], preview["after"]), ("8–20 FB", "20–51 FB"))
+        self.assertEqual((preview["before"], preview["after"]), ("16–41 FB", "20–51 FB"))
         self.assertEqual(preview["state"], "builtin_fixed")
-        self.assertEqual(self.market.exceptionPreview(184, {"level": 60.0})["after"], "20–51 FB")
-        self.assertTrue(self.market.saveEstimateException(184, {"level": 60.0, "description": "test"}))
+        self.assertEqual(
+            self.market.exceptionPreview(184, {"location_factor": 2.5})["after"], "20–51 FB")
+        self.assertTrue(self.market.saveEstimateException(
+            184, {"location_factor": 2.5, "description": "test"}))
         pump(lambda: not self.market.busy)
         info = self.market.exceptionFor(184)
         self.assertTrue(info["builtin"])
         self.assertTrue(info["hasUser"])
-        self.assertEqual(info["level"], 60)
-        self.assertEqual(info["levelDefault"], 60)
-        self.assertEqual(info["levelReset"], 0)
-        self.assertEqual(info["levelMode"], "fixed")
+        self.assertEqual(info["location_factor"], 2.5)
+        self.assertEqual(info["location_factorDefault"], 2.5)
+        self.assertEqual(info["location_factorReset"], 2.0)
+        self.assertEqual(info["location_factorMode"], "fixed")
         self.assertEqual(info["state"], "builtin_fixed")
         rows = {row["fishId"]: row for row in self.market.estimateExceptions}
         self.assertTrue(rows[184]["builtin"])
         self.assertTrue(rows[184]["custom"])
         self.assertEqual(rows[184]["state"], "builtin_fixed")
         self.assertEqual(self.market.catalog.custom_values[184], (20, 51))
-        self.assertEqual(self.market.catalog.rows[184].estimate, (8, 20))
+        self.assertEqual(self.market.catalog.rows[184].estimate, (16, 41))
         self.assertTrue(self.market.deleteEstimateException(184))
         pump(lambda: not self.market.busy)
         info = self.market.exceptionFor(184)
         self.assertTrue(info["builtin"])
         self.assertFalse(info["hasUser"])
-        self.assertEqual(info["level"], 0)
-        self.assertEqual(info["levelDefault"], 60)
-        self.assertEqual(info["levelReset"], 0)
-        self.assertEqual(info["levelMode"], "builtin")
+        self.assertEqual(info["location_factor"], 2.0)
+        self.assertEqual(info["location_factorDefault"], 2.5)
+        self.assertEqual(info["location_factorReset"], 2.0)
+        self.assertEqual(info["location_factorMode"], "builtin")
         self.assertEqual(info["state"], "builtin")
-        self.assertEqual(self.market.catalog.custom_values[184], (8, 20))
+        self.assertEqual(self.market.catalog.custom_values[184], (16, 41))
 
     def test_user_exception_baits_are_localized_saved_and_pruned(self) -> None:
         self.start()
@@ -1366,25 +1445,27 @@ class UiTests(unittest.TestCase):
         self.assertTrue(self.market.saveEstimateException(17, {
             "rating": defaults["ratingDefault"],
             "base": defaults["baseDefault"],
-            "level": defaults["levelDefault"],
+            "locations": defaults["locationsDefault"],
+            "location_factor": defaults["location_factorDefault"],
         }))
         pump(lambda: not self.market.busy)
         info = self.market.exceptionFor(17)
         self.assertFalse(info["hasUser"])
         self.assertEqual(info["ratingMode"], "default")
         self.assertEqual(info["baseMode"], "default")
-        self.assertEqual(info["levelMode"], "default")
+        self.assertEqual(info["locationsMode"], "default")
+        self.assertEqual(info["location_factorMode"], "default")
 
-        self.assertTrue(self.market.saveEstimateException(184, {"level": 0}))
+        self.assertTrue(self.market.saveEstimateException(184, {"location_factor": 2.0}))
         pump(lambda: not self.market.busy)
         self.assertFalse(self.market.exceptionFor(184)["hasUser"])
 
-        self.assertTrue(self.market.saveEstimateException(184, {"level": 60}))
+        self.assertTrue(self.market.saveEstimateException(184, {"location_factor": 2.5}))
         pump(lambda: not self.market.busy)
         info = self.market.exceptionFor(184)
         self.assertTrue(info["hasUser"])
-        self.assertEqual(info["level"], 60)
-        self.assertEqual(info["levelMode"], "fixed")
+        self.assertEqual(info["location_factor"], 2.5)
+        self.assertEqual(info["location_factorMode"], "fixed")
 
     def test_legacy_inherited_values_are_ignored(self) -> None:
         jobs.prepare(self.database, self.classic)
@@ -1408,6 +1489,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(self.market.history.data.estimate, (432, 1080))
         self.assertEqual(self.market.history.custom_estimate, (432, 1080))
         self.assertEqual(self.market.detailBaits, "Monstrum")
+        self.assertEqual(self.market.detailLocations, "Club area")
         self.assertEqual(self.market.detailSize, "502–730 cm (Ø 640)")
 
     def test_detail_shows_the_within_rarity_multiplier(self) -> None:

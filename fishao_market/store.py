@@ -18,15 +18,15 @@ from typing import TypeAlias, cast
 
 from .estimate import (
     EXCEPTIONS_FORMAT, EXCEPTIONS_KIND, EstimateError, default_config, load_baits,
-    load_exception_file, load_factors, load_meta, load_sizes, normalize_config,
-    normalize_exception, scale_price, shiny_price,
+    load_exception_file, load_factors, load_fish_locations, load_locations, load_meta,
+    load_sizes, normalize_config, normalize_exception, scale_price, shiny_price,
 )
 from .sources import (
     Estimates, FishNames, MarketSnapshot, ServerSyncPayload, TrackerHistory, utc_stamp,
 )
 from .types import (
     BackupData, CatalogRow, EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishFactors,
-    FishMeta, FishSizes, ObservationRow, PriceRange, SourceName,
+    FishLocations, FishMeta, FishSizes, LocationCatalog, ObservationRow, PriceRange, SourceName,
 )
 
 SEED_PATH: Path = Path(__file__).with_name("seed.json")
@@ -43,6 +43,8 @@ FISH_META_EXTRA_KEY: str = "fish_meta_extra"
 FISH_FACTOR_EXTRA_KEY: str = "fish_factor_extra"
 FISH_BAIT_EXTRA_KEY: str = "fish_bait_extra"
 FISH_SIZE_EXTRA_KEY: str = "fish_size_extra"
+FISH_LOCATION_EXTRA_KEY: str = "fish_location_extra"
+LOCATION_EXTRA_KEY: str = "location_extra"
 ESTIMATE_EXCEPTIONS_KEY: str = "estimate_exceptions"
 SERVER_SYNC_REVISION_KEY: str = "server_sync_revision"
 SERVER_SYNC_AT_KEY: str = "server_sync_at"
@@ -497,6 +499,36 @@ def validate_backup(data: BackupData) -> None:
         except (ValueError, TypeError, json.JSONDecodeError) as exc:
             raise StoreError("Invalid custom fish sizes.") from exc
 
+    if settings.get(FISH_LOCATION_EXTRA_KEY):
+        try:
+            raw_locations = json.loads(settings[FISH_LOCATION_EXTRA_KEY])
+            if not isinstance(raw_locations, dict):
+                raise ValueError
+            for raw_id, value in raw_locations.items():
+                fish_id = int(raw_id)
+                if fish_id not in ids or not isinstance(value, list):
+                    raise ValueError
+                if any(type(item) is not int or item <= 0 for item in value):
+                    raise ValueError
+        except (ValueError, TypeError, json.JSONDecodeError) as exc:
+            raise StoreError("Invalid custom fish locations.") from exc
+
+    if settings.get(LOCATION_EXTRA_KEY):
+        try:
+            raw_catalog = json.loads(settings[LOCATION_EXTRA_KEY])
+            if not isinstance(raw_catalog, dict):
+                raise ValueError
+            for raw_id, value in raw_catalog.items():
+                int(raw_id)
+                if (
+                    not isinstance(value, list) or len(value) != 2
+                    or not isinstance(value[0], str) or not value[0].strip()
+                    or type(value[1]) is not int or value[1] < 0
+                ):
+                    raise ValueError
+        except (ValueError, TypeError, json.JSONDecodeError) as exc:
+            raise StoreError("Invalid custom locations.") from exc
+
     if settings.get(ESTIMATE_EXCEPTIONS_KEY):
         try:
             raw_exceptions = json.loads(settings[ESTIMATE_EXCEPTIONS_KEY])
@@ -922,6 +954,42 @@ class Store:
                 pass
         return sizes
 
+    def locations(self) -> LocationCatalog:
+        """Location names and unlock levels, from the bundle with sync overrides."""
+        catalog = load_locations()
+        raw = self.setting(LOCATION_EXTRA_KEY)
+        if raw:
+            try:
+                extra = json.loads(raw)
+                if isinstance(extra, dict):
+                    for raw_id, value in extra.items():
+                        if (
+                            isinstance(value, list) and len(value) == 2
+                            and isinstance(value[0], str) and value[0].strip()
+                            and type(value[1]) is int and value[1] >= 0
+                        ):
+                            catalog[int(raw_id)] = (value[0], value[1])
+            except (ValueError, TypeError):
+                pass
+        return catalog
+
+    def fish_locations(self) -> FishLocations:
+        """Locations per fish, from the bundle with synchronized overrides."""
+        locations = load_fish_locations()
+        raw = self.setting(FISH_LOCATION_EXTRA_KEY)
+        if raw:
+            try:
+                extra = json.loads(raw)
+                if isinstance(extra, dict):
+                    for raw_id, value in extra.items():
+                        if isinstance(value, list) and all(
+                            type(item) is int and item > 0 for item in value
+                        ):
+                            locations[int(raw_id)] = tuple(value)
+            except (ValueError, TypeError):
+                pass
+        return locations
+
     def _merge_overrides(
         self,
         key: str,
@@ -958,6 +1026,8 @@ class Store:
         factors: FishFactors,
         baits: FishBaits,
         sizes: FishSizes,
+        locations: FishLocations,
+        location_catalog: LocationCatalog,
         ids: Collection[int],
     ) -> int:
         """Refresh names and metadata for existing fish without touching history."""
@@ -991,12 +1061,32 @@ class Store:
                     or not size[0] <= size[1] <= size[2]
                 ):
                     raise StoreError("Invalid size for an existing fish.")
+            fish_location_ids = locations.get(fish_id, ())
+            if (
+                not isinstance(fish_location_ids, (list, tuple))
+                or any(type(item) is not int or item <= 0 for item in fish_location_ids)
+                or any(item not in location_catalog for item in fish_location_ids)
+            ):
+                raise StoreError("Invalid locations for an existing fish.")
+        for location_id, location_value in location_catalog.items():
+            if type(location_id) is not int or location_id <= 0:
+                raise StoreError("Invalid location.")
+            if (
+                not isinstance(location_value, (list, tuple)) or len(location_value) != 2
+                or not isinstance(location_value[0], str) or not location_value[0].strip()
+                or type(location_value[1]) is not int or location_value[1] < 0
+            ):
+                raise StoreError("Invalid location.")
         meta_values = {fish_id: tuple(meta[fish_id]) for fish_id in wanted}
         factor_values = {fish_id: factors.get(fish_id, 1.0) for fish_id in wanted}
         bait_values = {fish_id: tuple(baits.get(fish_id, ())) for fish_id in wanted}
         size_values = {
             fish_id: (sizes[fish_id][0], sizes[fish_id][1], sizes[fish_id][2])
             for fish_id in wanted if fish_id in sizes
+        }
+        location_values = {fish_id: tuple(locations.get(fish_id, ())) for fish_id in wanted}
+        location_catalog_values = {
+            location_id: (value[0], value[1]) for location_id, value in location_catalog.items()
         }
         with self.connection:
             self.connection.executemany(
@@ -1008,6 +1098,10 @@ class Store:
             self._merge_overrides(FISH_BAIT_EXTRA_KEY, bait_values, load_baits(), wanted, _encode_list)
             self._merge_overrides(FISH_SIZE_EXTRA_KEY, size_values, load_sizes(),
                                   size_values.keys(), _encode_list)
+            self._merge_overrides(FISH_LOCATION_EXTRA_KEY, location_values, load_fish_locations(),
+                                  wanted, _encode_list)
+            self._merge_overrides(LOCATION_EXTRA_KEY, location_catalog_values, load_locations(),
+                                  location_catalog_values.keys(), _encode_list)
         return len(wanted)
 
     def _factor_overrides(self, factors: FishFactors, ids: Collection[int]) -> dict[str, float]:
@@ -1368,6 +1462,8 @@ class Store:
         factors: FishFactors | None = None,
         baits: FishBaits | None = None,
         sizes: FishSizes | None = None,
+        locations: FishLocations | None = None,
+        location_catalog: LocationCatalog | None = None,
     ) -> int:
         """Add newly discovered fish and optionally refresh today's wiki prices."""
         added = iso_day(added_day)
@@ -1375,6 +1471,8 @@ class Store:
         factor_values: FishFactors = dict(factors or {})
         bait_values: FishBaits = dict(baits or {})
         size_values: FishSizes = dict(sizes or {})
+        location_values: FishLocations = dict(locations or {})
+        location_catalog_values: LocationCatalog = dict(location_catalog or {})
         if not new_ids or len(new_ids) != len(rows):
             raise StoreError("Invalid new fish rows.")
         existing = self.ids()
@@ -1384,8 +1482,24 @@ class Store:
             raise StoreError("Missing metadata for new fish.")
         if not set(factor_values) <= new_ids or not set(bait_values) <= new_ids:
             raise StoreError("Unexpected metadata for a fish.")
-        if not set(size_values) <= new_ids:
-            raise StoreError("Unexpected size for a fish.")
+        if not set(size_values) <= new_ids or not set(location_values) <= new_ids:
+            raise StoreError("Unexpected metadata for a fish.")
+        for fish_id, location_value in location_values.items():
+            if (
+                not isinstance(location_value, (list, tuple))
+                or any(type(item) is not int or item <= 0 for item in location_value)
+                or any(item not in location_catalog_values for item in location_value)
+            ):
+                raise StoreError("Invalid locations for a new fish.")
+        for location_id, catalog_value in location_catalog_values.items():
+            if type(location_id) is not int or location_id <= 0:
+                raise StoreError("Invalid location.")
+            if (
+                not isinstance(catalog_value, (list, tuple)) or len(catalog_value) != 2
+                or not isinstance(catalog_value[0], str) or not catalog_value[0].strip()
+                or type(catalog_value[1]) is not int or catalog_value[1] < 0
+            ):
+                raise StoreError("Invalid location.")
         for fish_id, name_cs, name_en in rows:
             _integer(fish_id)
             _name(name_cs)
@@ -1436,9 +1550,19 @@ class Store:
         raw_sizes = self.setting(FISH_SIZE_EXTRA_KEY)
         if raw_sizes:
             size_map = json.loads(raw_sizes)
+        location_map: dict[str, list[int]] = {}
+        raw_locations = self.setting(FISH_LOCATION_EXTRA_KEY)
+        if raw_locations:
+            location_map = json.loads(raw_locations)
+        location_catalog_map: dict[str, list[object]] = {}
+        raw_location_catalog = self.setting(LOCATION_EXTRA_KEY)
+        if raw_location_catalog:
+            location_catalog_map = json.loads(raw_location_catalog)
         bundled = load_factors()
         bundled_baits = load_baits()
         bundled_sizes = load_sizes()
+        bundled_locations = load_fish_locations()
+        bundled_location_catalog = load_locations()
         for fish_id in new_ids:
             added_map[str(fish_id)] = added.isoformat()
             meta_map[str(fish_id)] = list(meta[fish_id])
@@ -1451,6 +1575,12 @@ class Store:
             new_size = size_values.get(fish_id)
             if new_size is not None and tuple(new_size) != bundled_sizes.get(fish_id):
                 size_map[str(fish_id)] = list(new_size)
+            fish_locations = tuple(location_values.get(fish_id, ()))
+            if fish_locations != bundled_locations.get(fish_id, ()):
+                location_map[str(fish_id)] = list(fish_locations)
+        for location_id, catalog_value in location_catalog_values.items():
+            if (catalog_value[0], catalog_value[1]) != bundled_location_catalog.get(location_id):
+                location_catalog_map[str(location_id)] = [catalog_value[0], catalog_value[1]]
         with self.connection:
             self.connection.executemany("INSERT INTO catalog VALUES (?,?,?)", rows)
             self._set(CATALOG_ADDED_KEY, json.dumps(added_map, separators=(",", ":"), sort_keys=True))
@@ -1464,6 +1594,12 @@ class Store:
             if size_map:
                 self._set(FISH_SIZE_EXTRA_KEY,
                           json.dumps(size_map, separators=(",", ":"), sort_keys=True))
+            if location_map:
+                self._set(FISH_LOCATION_EXTRA_KEY,
+                          json.dumps(location_map, separators=(",", ":"), sort_keys=True))
+            if location_catalog_map:
+                self._set(LOCATION_EXTRA_KEY,
+                          json.dumps(location_catalog_map, separators=(",", ":"), sort_keys=True))
             if snapshot is not None:
                 self._write_market(snapshot)
         return len(new_ids)

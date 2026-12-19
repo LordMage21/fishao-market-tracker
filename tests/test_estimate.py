@@ -58,6 +58,16 @@ class EstimateTests(unittest.TestCase):
         with self.assertRaises(EstimateError):
             normalize_exception({"range_low": 2, "range_high": 1})
 
+    def test_locations_and_exception_overrides(self) -> None:
+        # Thombani Town (9, level 80) has its own multiplier; Laketown (1) is level 0.
+        self.assertEqual(estimate(2, 0, locations={1: 0}), (8, 20))
+        self.assertEqual(estimate(2, 0, locations={9: 80}), (22, 55))
+        self.assertEqual(estimate(2, 0, locations={1: 0, 9: 80}), (8, 20))
+        self.assertEqual(
+            estimate(2, 0, locations={1: 0, 9: 80}, exception={"locations": (9,)}), (22, 55))
+        self.assertEqual(
+            estimate(2, 0, locations={1: 0}, exception={"location_factor": 2.0}), (16, 41))
+
     def test_shiny_multiplier_defaults_and_is_configurable(self) -> None:
         self.assertEqual(default_config()["shiny_factor"], 3.0)
         self.assertEqual(shiny_price(20), 60)
@@ -136,26 +146,26 @@ class EstimateTests(unittest.TestCase):
         self.assertEqual(estimate(2, 0, custom, baits=("fish", "lures")), (8, 20))
         self.assertEqual(estimate(2, 0, custom, baits=("insects",)), (6, 16))
 
-    def test_builtin_flying_fish_exception_ignores_location_level(self) -> None:
+    def test_builtin_flying_fish_exception_has_its_own_multiplier(self) -> None:
         self.assertEqual(estimate(2, 60), (20, 51))
         exception = effective_exception(184)
-        self.assertEqual(estimate(2, 60, exception=exception), (8, 20))
-        self.assertEqual(shiny_estimate(2, 60, exception=exception), (24, 60))
+        self.assertEqual(estimate(2, 60, exception=exception), (16, 41))
+        self.assertEqual(shiny_estimate(2, 60, exception=exception), (48, 123))
         self.assertIn("Flying Fish", BUILTIN_EXCEPTIONS[184]["description"])
 
     def test_builtin_exceptions_are_json_data(self) -> None:
         self.assertEqual(load_builtin_exceptions(), BUILTIN_EXCEPTIONS)
-        self.assertEqual(load_exception_file(EXCEPTIONS_PATH)[184]["level"], 0)
-        self.assertEqual(read_exception_export(EXCEPTIONS_PATH)[184]["level"], 0)
+        self.assertEqual(load_exception_file(EXCEPTIONS_PATH)[184]["location_factor"], 2.0)
+        self.assertEqual(read_exception_export(EXCEPTIONS_PATH)[184]["location_factor"], 2.0)
         self.assertEqual(json.loads(EXCEPTIONS_PATH.read_text(encoding="utf-8"))["format"], EXCEPTIONS_FORMAT)
 
     def test_exception_document_validation(self) -> None:
         document = {
             "format": 1,
             "kind": "fishao-market-exceptions",
-            "exceptions": {"184": {"level": 0}},
+            "exceptions": {"184": {"location_factor": 2.0}},
         }
-        self.assertEqual(load_exception_document(document)[184]["level"], 0)
+        self.assertEqual(load_exception_document(document)[184]["location_factor"], 2.0)
         current = {
             "format": EXCEPTIONS_FORMAT,
             "kind": "fishao-market-exceptions",
@@ -171,7 +181,7 @@ class EstimateTests(unittest.TestCase):
         with self.assertRaises(EstimateError):
             load_exception_document({
                 "format": 1, "kind": "fishao-market-exceptions",
-                "exceptions": {"x": {"level": 0}},
+                "exceptions": {"x": {"location_factor": 2.0}},
             })
         with self.assertRaises(EstimateError):
             load_exception_document({
@@ -182,9 +192,9 @@ class EstimateTests(unittest.TestCase):
             load_exception_file(EXCEPTIONS_PATH.with_name("missing-exceptions.json"))
 
     def test_exception_keeps_inherited_and_fixed_values_distinct(self) -> None:
-        inherited = effective_exception(184, {184: {"level": 60}})
+        inherited = effective_exception(184, {184: {"location_factor": 2.5}})
         self.assertEqual(estimate(2, 60, exception=inherited), (20, 51))
-        self.assertEqual(effective_exception(184)["level"], 0)
+        self.assertEqual(effective_exception(184)["location_factor"], 2.0)
         custom = {
             "rating": 3,
             "range_low": 0.5,
@@ -200,7 +210,9 @@ class EstimateTests(unittest.TestCase):
         with self.assertRaises(EstimateError):
             normalize_exception({"rating": 6})
         with self.assertRaises(EstimateError):
-            normalize_exception({"level": -1})
+            normalize_exception({"location_factor": 0})
+        with self.assertRaises(EstimateError):
+            normalize_exception({"locations": [0]})
 
     def test_bundled_baits_cover_the_catalog(self) -> None:
         baits = load_baits()

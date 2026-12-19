@@ -14,7 +14,8 @@ from ..estimate import (
 )
 from ..store import Fish, normalize
 from ..types import (
-    EstimateConfig, ExceptionMap, FishBaits, FishFactors, FishMeta, Language, PriceRange,
+    EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishFactors, FishLocations,
+    FishMeta, Language, LocationCatalog, PriceRange,
 )
 from .strings import EXTRA, percent, price, sale_score_text, sale_score_tone
 
@@ -47,6 +48,8 @@ class Catalog(QAbstractListModel):
         self.meta: FishMeta = {}
         self.factors: FishFactors = {}
         self.baits: FishBaits = {}
+        self.fish_locations: FishLocations = {}
+        self.location_catalog: LocationCatalog = {}
         self.custom_values: dict[int, PriceRange] = {}
         self.exceptions: ExceptionMap = {}
         self.custom_config: EstimateConfig = default_config()
@@ -201,6 +204,14 @@ class Catalog(QAbstractListModel):
         if self.visible:
             self.dataChanged.emit(self.index(0), self.index(len(self.visible) - 1), [])
 
+    def set_locations(self, locations: FishLocations, catalog: LocationCatalog) -> None:
+        """Replace locations per fish and their names/levels."""
+        self.fish_locations = dict(locations)
+        self.location_catalog = dict(catalog)
+        self._compute_custom()
+        if self.visible:
+            self.dataChanged.emit(self.index(0), self.index(len(self.visible) - 1), [])
+
     def set_exceptions(self, exceptions: ExceptionMap | None) -> None:
         """Replace the user estimate exceptions that override the custom estimate."""
         self.exceptions = dict(exceptions) if exceptions is not None else {}
@@ -217,10 +228,13 @@ class Catalog(QAbstractListModel):
                 continue
             factor = self.factors.get(fish_id, 1.0)
             baits = self.baits.get(fish_id, ())
+            locations = self._location_levels(fish_id)
             values[fish_id] = (
-                shiny_estimate(meta[0], meta[1], self.custom_config, factor, baits)
+                shiny_estimate(meta[0], meta[1], self.custom_config, factor, baits,
+                               locations=locations)
                 if self.variant
-                else estimate(meta[0], meta[1], self.custom_config, factor, baits)
+                else estimate(meta[0], meta[1], self.custom_config, factor, baits,
+                              locations=locations)
             )
         # Exceptions are rare: apply them after the normal table is built.
         for fish_id in set(self.exceptions) | set(BUILTIN_EXCEPTIONS):
@@ -230,12 +244,26 @@ class Catalog(QAbstractListModel):
             factor = self.factors.get(fish_id, 1.0)
             baits = self.baits.get(fish_id, ())
             exception = effective_exception(fish_id, self.exceptions)
+            locations = self._location_levels(fish_id, exception)
             values[fish_id] = (
-                shiny_estimate(meta[0], meta[1], self.custom_config, factor, baits, exception)
+                shiny_estimate(meta[0], meta[1], self.custom_config, factor, baits, exception,
+                               locations)
                 if self.variant
-                else estimate(meta[0], meta[1], self.custom_config, factor, baits, exception)
+                else estimate(meta[0], meta[1], self.custom_config, factor, baits, exception,
+                              locations)
             )
         self.custom_values = values
+
+    def _location_levels(
+        self, fish_id: int, exception: ExceptionRule | None = None,
+    ) -> dict[int, int]:
+        ids = self.fish_locations.get(fish_id, ())
+        if exception is not None and "locations" in exception:
+            ids = exception["locations"]
+        return {
+            location: self.location_catalog[location][1]
+            for location in ids if location in self.location_catalog
+        }
 
     def replace(self, rows: list[Fish], lang: Language, variant: int | None = None) -> None:
         """Replace all rows, keeping the current sort and filter applied."""
