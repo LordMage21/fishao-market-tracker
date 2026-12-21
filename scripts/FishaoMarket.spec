@@ -9,10 +9,15 @@ package = root / "fishao_market"
 datas, binaries, hiddenimports = collect_all("rapidocr_onnxruntime")
 for filename in ("seed.json", "fish_meta.json", "fish_factors.json", "fish_baits.json",
                  "fish_sizes.json", "locations.json", "fish_locations.json",
-                 "fish_exceptions.json"):
+                 "fish_exceptions.json", "fish_icon_descriptors.bin"):
     datas.append((str(package / filename), "fishao_market"))
 datas.append((str(package / "ui" / "qml"), "fishao_market/ui/qml"))
 datas.append((str(package / "ui" / "assets"), "fishao_market/ui/assets"))
+
+rust_hud_name = "fishao-hud-rs.exe" if sys.platform == "win32" else "fishao-hud-rs"
+rust_hud_bin = root / "hud_rs" / "target" / "release" / rust_hud_name
+if rust_hud_bin.is_file():
+    binaries.append((str(rust_hud_bin), "."))
 
 # RapidFuzz is imported lazily in fishao_market/shop/ocr.py. Its C++
 # extension variants (fuzz_cpp/process_cpp_impl, AVX2/SSE2) are referenced by

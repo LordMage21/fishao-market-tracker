@@ -1,6 +1,9 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
+if command -v cargo >/dev/null 2>&1 && [ -f "hud_rs/Cargo.toml" ]; then
+    cargo build --release --manifest-path hud_rs/Cargo.toml
+fi
 venv="${FISHAO_BUILD_VENV:-.venv-linux}"
 if [ ! -x "$venv/bin/python" ]; then
     "${PYTHON:-python3}" -m venv "$venv"
