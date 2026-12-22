@@ -323,7 +323,9 @@ s `monster_factor` se při načtení převedou na `bait_factors`.
 
 Při zobrazení se **Výchozí odhad** počítá vždy z výchozí konfigurace, zatímco
 **Vlastní odhad** používá uloženou uživatelskou konfiguraci. Ziskovost a ostatní
-výpočty ceny používají horní hranici **Vlastního odhadu**, ne výchozího.
+výpočty ceny používají **Vlastní odhad**, ne výchozí: ziskovost je pozice nabídky
+v pásmu od `min(nejmenší pozorovaná cena, spodní odhad)` do
+`max(pozorované maximum, horní odhad)`.
 Uložené odhady Trackeru zůstávají surové; změna `bait_factors` se projeví bez
 přepisu databáze. Zobrazení výchozího odhadu se řídí `show_default_estimate`;
 skrytí nemění výpočty.

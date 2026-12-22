@@ -84,11 +84,13 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   a stejně se barví: zeleně při navýšení, červeně při snížení. Bez dnešní ceny
   nebo typické ceny je ve sloupci `—`. Nové sloupce jde řadit stejně jako
   ostatní a nevyžadují žádný další požadavek na síť.
-- **Dnešní ziskovost** ukazuje, kolik procent cílové ceny dnešní nabídka dosahuje.
-  Cíl vychází z **Vlastního odhadu** nastaveného uživatelem. Při pozorovaném
-  maximu 100 FB a horním vlastním odhadu 120 FB je cíl 110 FB: nabídka 99 FB
-  dostane **90 %**. Nižší odhad už dosažené maximum nesnižuje. Bez odhadu se
-  používá pozorované maximum; bez srovnatelné historie jen odhad (značka `~`).
+- **Dnešní ziskovost** ukazuje, kde v pásmu možných cen dnešní nabídka leží:
+  `0 %` je spodní hranice pásma, `100 %` horní. Spodní hranice je nižší hodnota
+  ze spodní hranice vlastního odhadu a nejmenší pozorované ceny; horní hranice
+  je vyšší z horního odhadu a pozorovaného maxima. Například při pozorovaném
+  rozpětí 100–150 FB dostane nabídka 100 FB **0 %** a 150 FB **100 %**. Nižší
+  odhad už dosažené maximum nesnižuje. Bez odhadu se používá pozorované rozpětí;
+  bez srovnatelné historie jen odhad (značka `~`).
   Zářivé ryby používají odvozenou cenu z běžné historie, pokud pro ně nemáme
   přesný záznam. Samotný první dnešní záznam nestačí jako reference. Chybějící
   cena nebo cíl se zobrazí jako `—`. Hodnoty od 90 % se zvýrazní zeleně.

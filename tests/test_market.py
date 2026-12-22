@@ -523,28 +523,37 @@ class StoreTests(unittest.TestCase):
         self.store.add_market(snapshot("2026-01-05", 40))
         normal = self.store.summaries(0, today="2026-01-05")[0]
         shiny = self.store.summaries(1, today="2026-01-05")[0]
-        self.assertEqual(normal.sale_score(normal.today), 50)
-        self.assertEqual(shiny.sale_score(shiny.today), 50)
+        # The band is the estimate (20-80) until an observed range exists.
+        self.assertAlmostEqual(normal.sale_score(normal.today), 100 / 3, places=5)
+        self.assertAlmostEqual(shiny.sale_score(shiny.today), 100 / 3, places=5)
         earlier_shiny = self.store.summaries(1, today="2026-01-06")[0]
         self.assertIsNone(earlier_shiny.sale_score(earlier_shiny.today))
-        # The shiny target uses the scaled Tracker upper bound (240), not a blend.
-        self.assertAlmostEqual(earlier_shiny.sale_score(60), 25, places=5)
+        # An offer at the lower estimate edge scores 0 %, not a share of the target.
+        self.assertEqual(earlier_shiny.sale_score(60), 0)
+        self.assertAlmostEqual(earlier_shiny.sale_score(150), 50, places=5)
 
         self.store.add_market(snapshot("2026-01-06", 60))
         normal = self.store.summaries(0, today="2026-01-06")[0]
         self.assertEqual(normal.sale_target, 80)
-        self.assertAlmostEqual(normal.sale_score(63), 78.75, places=5)
-        self.assertAlmostEqual(normal.sale_score(75), 93.75, places=5)
+        self.assertEqual(normal.sale_floor_for(), 20)
+        self.assertAlmostEqual(normal.sale_score(63), 100 * 43 / 60, places=5)
+        self.assertAlmostEqual(normal.sale_score(75), 100 * 55 / 60, places=5)
         self.store.add_market(snapshot("2026-01-07", 100))
         normal = self.store.summaries(0, today="2026-01-07")[0]
         self.assertEqual(normal.sale_target, 100)
-        self.assertEqual(normal.sale_score(99), 99)
+        self.assertEqual(normal.sale_floor_for(), 20)
+        self.assertAlmostEqual(normal.sale_score(99), 100 * 79 / 80, places=5)
+        # A point band has no width: only an offer at or above it is perfect.
+        point = Fish(1, "Ryba", "Fish", (20, 20), None, 20, 1, "2026-01-04")
+        self.assertEqual(point.sale_score(19), 0)
+        self.assertEqual(point.sale_score(20), 100)
 
     def test_sale_score_can_use_the_custom_estimate(self) -> None:
         fish = Fish(1, "Ryba", "Fish", (8, 20), (10, 20), 15, 4, "2026-01-04",
                     today=20, previous=10, change=33.3)
         self.assertEqual(fish.sale_score(20), 100)
-        self.assertAlmostEqual(fish.sale_score(20, (8, 25)), 80, places=5)
+        # floor = min(observed 10, estimate 8) = 8, target = max(20, 25) = 25.
+        self.assertAlmostEqual(fish.sale_score(20, (8, 25)), 100 * 12 / 17, places=5)
 
     def test_market_day_keeps_saturday_on_sunday(self) -> None:
         self.assertEqual(market_day(datetime(2026, 11, 27, 12, tzinfo=UTC)), date(2026, 11, 27))
@@ -1145,8 +1154,12 @@ class StoreTests(unittest.TestCase):
         self.assertEqual((m.observed_low, m.observed_high), (100, 200))
         self.assertEqual(m.typical_price, 150.0)
         expected_target = max(200, m.custom_high or 0)
+        expected_floor = min(100, m.custom_low or 0)
         self.assertEqual(m.sale_target, float(expected_target))
-        self.assertAlmostEqual(m.sale_score or 0.0, min(100.0, 100.0 * 200 / expected_target))
+        self.assertAlmostEqual(
+            m.sale_score or 0.0,
+            min(100.0, 100.0 * (200 - expected_floor) / (expected_target - expected_floor)),
+        )
 
         # stats_start update recomputes observed/typical/sale_target/sale_score.
         self.store.set_stats_start(today)
@@ -1159,7 +1172,7 @@ class StoreTests(unittest.TestCase):
         self.store.set_estimate_exception(14, {"base": 1000, "range_low": 1.0, "range_high": 1.0})
         m_exc = self.store.hud_metrics(0)[14]
         self.assertGreater(m_exc.custom_high or 0, m_filtered.custom_high or 0)
-        self.assertLess(m_exc.sale_score or 100.0, m_filtered.sale_score or 0.0)
+        self.assertLess(m_exc.sale_score or 0.0, m_filtered.sale_score or 0.0)
         self.store.delete_estimate_exception(14)
 
         # Custom estimate config change recomputes metrics.

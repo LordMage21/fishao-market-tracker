@@ -660,33 +660,34 @@ class OcrAndValuationTests(unittest.TestCase):
             custom_config=custom,
         )
         self.assertEqual((hud[0].min_text, hud[0].max_text), ("~11 FB", "~27 FB"))
-        self.assertEqual(hud[0].score_text, "~74,1 %")
-        self.assertAlmostEqual(hud[0].score_value or 0, 74.074074, places=5)
+        # Band 11-27 FB: (20 - 11) / (27 - 11) = 56.25 %.
+        self.assertEqual(hud[0].score_text, "~56,2 %")
+        self.assertAlmostEqual(hud[0].score_value or 0, 56.25, places=5)
 
     def test_sale_score_turns_green_from_90_percent(self) -> None:
         from fishao_market.ui.strings import sale_score_tone
 
-        # target = 100 (observed_high=100, tracker_high=100)
+        # Band 40-100: 90 % of the band is an offer of 94.
         fish = Fish(1, "Ryba", "Fish", (40, 100), (40, 100), 70.0, 5, "2026-11-30", 90, 70, None)
         self.assertEqual(sale_score_tone(fish, None), "")
         self.assertEqual(sale_score_tone(fish, 89), "")
-        self.assertEqual(sale_score_tone(fish, 90), "up")
-        self.assertEqual(sale_score_tone(fish, 91), "up")
+        self.assertEqual(sale_score_tone(fish, 93), "")
+        self.assertEqual(sale_score_tone(fish, 94), "up")
         self.assertEqual(sale_score_tone(fish, 100), "up")
 
         dummy_row = DetectedRow(Rect(0, 0, 400, 120), b"", None)
-        hud_at_89 = build_hud_rows([RecognizedRow(dummy_row, 1, "Fish", 1, False, 89)], {1: fish}, {}, "cs")
-        hud_at_90 = build_hud_rows([RecognizedRow(dummy_row, 1, "Fish", 1, False, 90)], {1: fish}, {}, "cs")
-        self.assertEqual(hud_at_89[0].score_tone, "")
-        self.assertEqual(hud_at_90[0].score_tone, "up")
-        self.assertEqual(hud_at_90[0].to_qml_dict()["scoreTone"], "up")
+        hud_at_93 = build_hud_rows([RecognizedRow(dummy_row, 1, "Fish", 1, False, 93)], {1: fish}, {}, "cs")
+        hud_at_94 = build_hud_rows([RecognizedRow(dummy_row, 1, "Fish", 1, False, 94)], {1: fish}, {}, "cs")
+        self.assertEqual(hud_at_93[0].score_tone, "")
+        self.assertEqual(hud_at_94[0].score_tone, "up")
+        self.assertEqual(hud_at_94[0].to_qml_dict()["scoreTone"], "up")
 
         if HAS_QT:
             from fishao_market.ui.catalog import Catalog
 
             cat = Catalog()
-            fish_low = Fish(2, "Nízká", "Low", (40, 100), (40, 100), 70.0, 5, "2026-11-30", 89, 70, None)
-            fish_high = Fish(3, "Vysoká", "High", (40, 100), (40, 100), 70.0, 5, "2026-11-30", 90, 70, None)
+            fish_low = Fish(2, "Nízká", "Low", (40, 100), (40, 100), 70.0, 5, "2026-11-30", 93, 70, None)
+            fish_high = Fish(3, "Vysoká", "High", (40, 100), (40, 100), 70.0, 5, "2026-11-30", 94, 70, None)
             cat.replace([fish_low, fish_high], "cs", 0)
             tone_role = next(r for r, name in cat._roles.items() if name == "saleTone")
             self.assertEqual(cat.data(cat.index(cat.indexOf(2)), tone_role), "")
@@ -760,10 +761,10 @@ class OcrAndValuationTests(unittest.TestCase):
         self.assertEqual(hud_cs[0].display_name, "Parma obecná")
         self.assertEqual(hud_cs[0].min_text, "22 FB")
         self.assertEqual(hud_cs[0].max_text, "54 FB")
-        self.assertEqual(hud_cs[0].score_text, "51,9 %")
+        self.assertEqual(hud_cs[0].score_text, "18,8 %")
 
         self.assertEqual(hud_cs[1].display_name, "Hořavka duhová")
-        self.assertEqual(hud_cs[1].score_text, "95 %")
+        self.assertEqual(hud_cs[1].score_text, "91,7 %")
 
         # Estimate fallback when observed range is None (< 2 days)
         rec_est = [RecognizedRow(rows[0], 70, "Blackfin Pearlfish", 3, False, 18)]
@@ -771,7 +772,7 @@ class OcrAndValuationTests(unittest.TestCase):
         self.assertTrue(hud_en[0].range_is_estimate)
         self.assertEqual(hud_en[0].min_text, "~8 FB")
         self.assertEqual(hud_en[0].max_text, "~20 FB")
-        self.assertEqual(hud_en[0].score_text, "~90 %")
+        self.assertEqual(hud_en[0].score_text, "~83.3 %")
 
         unreadable = RecognizedRow(rows[0], 70, "Blackfin Pearlfish", 3, False, None)
         self.assertEqual(build_hud_rows([unreadable], normal, {}, "en")[0].score_text, "—")
@@ -2709,11 +2710,11 @@ class ShopHudQtTests(unittest.TestCase):
         self.assertEqual(_tier_for_score(65.0), "mid")
         self.assertEqual(_tier_for_score(64.0), "low")
 
-        # Analyzer agrees: 89% is mid, above 90% is high (target price 28).
+        # Analyzer agrees: band 10-28, so 25 is mid and 27 crosses 90 %.
         fish = Fish(16, "Parma obecná", "Barbel", (10, 20), (10, 28), 20, 4,
                     "2026-01-04", today=20, previous=20)
         dummy_row = DetectedRow(Rect(0, 0, 400, 50), b"", None)
-        for live_price, expected_tier in ((25, "mid"), (26, "high")):
+        for live_price, expected_tier in ((25, "mid"), (27, "high")):
             recognized = [RecognizedRow(dummy_row, 16, "Barbel", 1, False, live_price)]
             rows = build_hud_rows(recognized, {16: fish}, {}, "cs")
             self.assertEqual(rows[0].overlay_tier, expected_tier, live_price)

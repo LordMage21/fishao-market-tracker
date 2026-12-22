@@ -571,18 +571,26 @@ a horní hranice odhadu. Jakmile byl odhad vyšší než maximum, používal se 
 průměr. Nedávné časté změny herních cen ale dělají historii málo spolehlivou,
 takže odhadu je třeba věřit víc než dřívějším pozorováním.
 
-**Rozhodnutí:** Cílová cena je `max(pozorované maximum, horní hranice odhadu)`;
-když jedna složka chybí, použije se druhá. Původní průměrování zůstává v kódu
-zakomentované s vysvětlením, aby byl důvod změny dohledatelný. Týká se tabulky
-i herního HUDu, protože oba používají `Fish.sale_score`.
+**Rozhodnutí:** Horní hrana pásma je `max(pozorované maximum, horní hranice
+odhadu)`; když jedna složka chybí, použije se druhá. Původní průměrování zůstává
+v kódu zakomentované s vysvětlením, aby byl důvod změny dohledatelný.
+Ziskovost je pak pozice nabídky v pásmu, ne podíl k horní hraně:
+`100 × (nabídka − dolní) / (horní − dolní)`, oříznuto na 0–100. Dolní hrana je
+`min(nejmenší pozorovaná cena, spodní hranice odhadu)`; nulové pásmo (obě hrany
+stejné) dává `100 %` jen nabídce na hraně nebo nad ní. Zelená hranice zůstává
+90 %. Týká se tabulky i herního HUDu, protože oba používají `Fish.sale_score`.
 
-**Důsledky:** Cílová cena nikdy neklesne a zobrazené procento se může jen
-snížit; „100 %“ nově vyžaduje dorovnat horní odhad i tam, kde je pozorované
-maximum nižší. Zelená hranice 90 % je proto dosažitelná obtížněji. Změna nemění
-uložená data ani zálohy.
+**Důsledky:** `0 %` teď znamená nejhorší známou cenu a `100 %` nejlepší, takže
+nízká nabídka už nevypadá jako dobrá (dřív minimum pásma ukazovalo i 67–75 %).
+Cena pod pásmem se zobrazí jako `0 %`, nad ním jako `100 %`. Zelená hranice 90 %
+je nově „horních 10 % pásma“, takže je dosažitelná obtížněji než u poměru k cíli.
+Pozorované rozpětí se počítá jen od `stats_start`, takže změna data posune
+i pásmo ziskovosti. Změna nemění uložená data ani zálohy; sloupec `sale_target`
+v materializovaných HUD datech dál nese horní hranu.
 
 **Kód:** [store.py](../fishao_market/store.py) (`Fish.sale_observed_high`,
-`Fish.sale_target_for`, `Fish.sale_score`), [ui/catalog.py](../fishao_market/ui/catalog.py),
+`Fish.sale_target_for`, `Fish.sale_floor_for`, `Fish.sale_score`),
+[ui/catalog.py](../fishao_market/ui/catalog.py),
 [ui/strings.py](../fishao_market/ui/strings.py) (`sale_score_text`,
 `sale_score_tone`), [shop/analyzer.py](../fishao_market/shop/analyzer.py).
 
