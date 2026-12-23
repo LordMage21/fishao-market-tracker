@@ -319,8 +319,8 @@ class UiTests(unittest.TestCase):
         def value(name: str) -> object:
             return catalog.data(catalog.index(catalog.indexOf(1)), roles[name])
 
-        self.assertEqual(value("saleText"), "74,1 %")
-        self.assertIn("z cílových 27 FB", value("saleHint"))
+        self.assertEqual(value("saleText"), "58,8 %")
+        self.assertIn("v pásmu 10 FB–27 FB", value("saleHint"))
         self.assertIn("Horní vlastní odhad: 27 FB", value("saleHint"))
 
     def test_today_and_change_columns_format_and_sort(self) -> None:
@@ -346,9 +346,9 @@ class UiTests(unittest.TestCase):
         self.assertEqual((value(3, "todayText"), value(3, "changeText")), ("—", "—"))
         self.assertEqual((value(3, "todayTone"), value(3, "changeTone")), ("", ""))
         self.assertEqual(value(2, "saleText"), "100 %")
-        self.assertEqual(value(1, "saleText"), "50 %")
+        self.assertEqual(value(1, "saleText"), "16,7 %")
         self.assertEqual(value(3, "saleText"), "—")
-        self.assertIn("10 FB z cílových 20 FB", value(1, "saleHint"))
+        self.assertIn("10 FB v pásmu 8 FB–20 FB", value(1, "saleHint"))
         catalog.sortBy("sale")
         self.assertEqual(catalog.visible, [2, 1, 3])
         catalog.sortBy("sale")

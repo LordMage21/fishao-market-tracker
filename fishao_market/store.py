@@ -161,12 +161,30 @@ class Fish:
         """The target using the catalog estimate; callers with a custom estimate use ``sale_target_for``."""
         return self.sale_target_for()
 
+    def sale_floor_for(self, estimate: PriceRange | None = None) -> float | None:
+        """The lower edge of the sale band: the lower of the estimate and observed minimum.
+
+        A price below this edge scores 0 %; the upper edge is ``sale_target_for``.
+        """
+        observed = self.observed[0] if self.observed else None
+        lower = (estimate if estimate is not None else self.estimate)
+        bound = lower[0] if lower else None
+        if observed is None:
+            return bound
+        if bound is None:
+            return observed
+        return min(observed, bound)
+
     def sale_score(self, offer: float | None, estimate: PriceRange | None = None) -> float | None:
-        """How good a live offer is against the chosen estimate's sale target."""
+        """Where a live offer sits between the sale floor and the target, 0–100 %."""
         target = self.sale_target_for(estimate)
         if offer is None or not target:
             return None
-        return max(0, min(100, 100 * offer / target))
+        floor_value = self.sale_floor_for(estimate)
+        if floor_value is None or target <= floor_value:
+            # A point band has no width: only an offer at or above it is perfect.
+            return 100 if offer >= target else 0
+        return max(0, min(100, 100 * (offer - floor_value) / (target - floor_value)))
 
 
 @dataclass(frozen=True)
