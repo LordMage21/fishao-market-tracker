@@ -19,6 +19,7 @@ ocr-ort = ["dep:ort", "dep:ndarray"]
 ocr-ocrs = ["dep:ocrs", "dep:rten", "dep:rten-imageproc"]
 
 [dependencies]
+fontdue = "0.9"
 png = "0.18"
 rapidfuzz = "0.5"
 rusqlite = { version = "0.32", features = ["bundled"] }
@@ -32,15 +33,12 @@ ort = { version = "2.0.0-rc.15", optional = true, default-features = false, feat
 rten = { version = "0.28", optional = true }
 rten-imageproc = { version = "0.28", optional = true }
 
-[dev-dependencies]
-fontdue = "0.9"
-
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.14", features = ["screencast"] }
 libc = "0.2"
 pipewire = "0.10"
 tokio = { version = "1", features = ["rt", "time"] }
-x11rb = { version = "0.14", features = ["shm", "randr"] }
+x11rb = { version = "0.14", features = ["shm", "randr", "shape"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.101", features = [

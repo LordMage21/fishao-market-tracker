@@ -230,10 +230,10 @@ class ShopHudService(QObject):
     _hotkeyPressed = Signal()
     _hotkeyError = Signal(str)
     _frameArrived = Signal(int)
-    _rustStatus = Signal(object)
-    _rustFrame = Signal(object)
-    _rustError = Signal(str)
-    _rustExited = Signal(int)
+    _rustStatus = Signal(int, object)
+    _rustFrame = Signal(int, object)
+    _rustError = Signal(int, str)
+    _rustExited = Signal(int, int)
 
     ACTIVE_POLL_MS: int = 16
     POLL_MS: int = 100
@@ -268,6 +268,9 @@ class ShopHudService(QObject):
         self._rust_descriptors: Path | None = rust_descriptors
         self._rust_proc: RustHudProcess | None = None
         self._rust_active: bool = False
+        self._rust_native_overlay: bool = False
+        self._rust_epoch: int = 0
+        self._rust_launch_settings: tuple[str, int, str] = ("", 100, "")
         self._rust_status: RustStreamStatus | None = None
         self._rust_last_rows: tuple[RustStreamRow, ...] = ()
         self._capture: CaptureBackend | None = capture_backend
@@ -444,6 +447,8 @@ class ShopHudService(QObject):
         self._overlay_present_in_capture = bool(value)
 
     def _use_qml_window(self) -> bool:
+        if self._rust_native_overlay:
+            return False
         return self._wayland_overlay is None or not getattr(self._wayland_overlay, "available", False)
 
     @property
@@ -459,6 +464,8 @@ class ShopHudService(QObject):
         self._hud_style = style
         self._worker_hud_style = style
         self._last_wayland_present_key = None
+        if self._rust_native_overlay and self._rust_proc is not None:
+            self._rust_proc.set_style(style)
         self.hudStyleChanged.emit()
         self._refresh_overlay_present()
         if (
@@ -510,6 +517,8 @@ class ShopHudService(QObject):
         if value == self._hud_opacity:
             return
         self._hud_opacity = value
+        if self._rust_native_overlay and self._rust_proc is not None:
+            self._rust_proc.set_opacity(value)
         self.hudOpacityChanged.emit()
         self._last_wayland_present_key = None
         if self._shop_open:
@@ -563,6 +572,8 @@ class ShopHudService(QObject):
         return result
 
     def _backend_label(self) -> str:
+        if self._rust_native_overlay and self._rust_status is not None:
+            return f"Rust HUD · {self._rust_status.overlay_backend}"
         if not self._use_qml_window():
             base = self._words.get(
                 "hud_diag_wayland",
@@ -752,11 +763,18 @@ class ShopHudService(QObject):
         fish_locations: FishLocations | None = None,
     ) -> None:
         """Keep the HUD synchronized with Market's catalog, prices and language."""
+        prev_lang = self._lang
         self._normal_rows = {f.id: f for f in normal_rows}
         self._shiny_rows = {f.id: f for f in shiny_rows}
         self._matcher = FishMatcher(normal_rows) if normal_rows else None
         self._lang = cast(Language, lang)
         self._words = dict(words)
+        if (
+            self._rust_native_overlay
+            and self._rust_proc is not None
+            and self._lang != prev_lang
+        ):
+            self._rust_proc.set_lang(self._lang)
         if meta is not None:
             self._meta = dict(meta)
         if factors is not None:
@@ -777,8 +795,15 @@ class ShopHudService(QObject):
         self.stateChanged.emit()
 
     def set_language(self, lang: str, words: dict[str, str]) -> None:
+        prev_lang = self._lang
         self._lang = cast(Language, lang)
         self._words = dict(words)
+        if (
+            self._rust_native_overlay
+            and self._rust_proc is not None
+            and self._lang != prev_lang
+        ):
+            self._rust_proc.set_lang(self._lang)
         if self._shop_open and (self._last_recognized or self._rust_last_rows):
             self._rebuild_rows()
         self.stateChanged.emit()
@@ -839,6 +864,11 @@ class ShopHudService(QObject):
         )
         return resolve_hud_engine(binary, descriptors)
 
+    @staticmethod
+    def _want_rust_native_overlay() -> bool:
+        raw = os.environ.get("FISHAO_HUD_NATIVE_OVERLAY", "1").strip().lower()
+        return raw not in ("0", "false", "no", "off")
+
     def _start_rust_scanning(self) -> bool:
         binary = self._rust_binary if self._rust_binary is not None else find_rust_hud_binary()
         descriptors = (
@@ -849,18 +879,29 @@ class ShopHudService(QObject):
         db_path = self._db_path
         if binary is None or descriptors is None or db_path is None:
             return False
+        self._rust_epoch += 1
+        epoch = self._rust_epoch
+        launch_style = self._hud_style
+        launch_opacity = self._hud_opacity
+        launch_lang = self._lang
         proc = RustHudProcess(
             binary,
             db_path,
             descriptors,
             data_dir=self._data_dir,
-            on_status=lambda status: self._rustStatus.emit(status),
-            on_frame=lambda frame: self._rustFrame.emit(frame),
-            on_error=lambda message: self._rustError.emit(message),
-            on_exit=lambda code: self._rustExited.emit(code),
+            native_overlay=self._want_rust_native_overlay(),
+            hud_style=launch_style,
+            hud_opacity=launch_opacity,
+            lang=launch_lang,
+            on_status=lambda status: self._rustStatus.emit(epoch, status),
+            on_frame=lambda frame: self._rustFrame.emit(epoch, frame),
+            on_error=lambda message: self._rustError.emit(epoch, message),
+            on_exit=lambda code: self._rustExited.emit(epoch, code),
         )
         self._rust_proc = proc
         self._rust_active = True
+        self._rust_native_overlay = False
+        self._rust_launch_settings = (launch_style, launch_opacity, launch_lang)
         self._rust_status = None
         self._rust_last_rows = ()
         self._scanning = True
@@ -873,6 +914,7 @@ class ShopHudService(QObject):
         except Exception as exc:
             self._rust_proc = None
             self._rust_active = False
+            self._rust_native_overlay = False
             self._scanning = False
             self._awaiting_capture = False
             self._debug(f"Rust HUD launch failed, falling back to Python: {exc!r}")
@@ -880,14 +922,42 @@ class ShopHudService(QObject):
         self.stateChanged.emit()
         return True
 
-    @Slot(object)
-    def _on_rust_status(self, status_obj: object) -> None:
-        if self._closed or not self._enabled or not self._scanning or not self._rust_active:
+    @Slot(int, object)
+    def _on_rust_status(self, epoch: int, status_obj: object) -> None:
+        if (
+            self._closed
+            or not self._enabled
+            or not self._scanning
+            or not self._rust_active
+            or epoch != self._rust_epoch
+        ):
             return
         if isinstance(status_obj, RustStreamStatus):
             self._rust_status = status_obj
+            self._rust_native_overlay = bool(status_obj.overlay_backend)
+            if self._rust_native_overlay:
+                if self._wayland_overlay is not None:
+                    try:
+                        self._wayland_overlay.hide()
+                    except Exception:
+                        pass
+                self._wayland_overlay_present = False
+                self._overlay_present_in_capture = False
+                self._last_wayland_present_key = None
+                # Re-sync any style/opacity/language changes made while waiting for startup.
+                if self._rust_proc is not None:
+                    launch_style, launch_opacity, launch_lang = self._rust_launch_settings
+                    if self._hud_style != launch_style:
+                        self._rust_proc.set_style(self._hud_style)
+                    if self._hud_opacity != launch_opacity:
+                        self._rust_proc.set_opacity(self._hud_opacity)
+                    if self._lang != launch_lang:
+                        self._rust_proc.set_lang(self._lang)
+            else:
+                self._probe_wayland_overlay()
             self._debug(
                 f"rust status: backend={status_obj.backend!r} mode={status_obj.active_mode!r} "
+                f"overlay_backend={status_obj.overlay_backend!r} "
                 f"db_fish={status_obj.db_fish} descriptors={status_obj.descriptors}"
             )
         self._awaiting_capture = False
@@ -895,9 +965,15 @@ class ShopHudService(QObject):
             self._status_key = "hud_watching"
         self.stateChanged.emit()
 
-    @Slot(object)
-    def _on_rust_frame(self, frame_obj: object) -> None:
-        if self._closed or not self._enabled or not self._scanning or not self._rust_active:
+    @Slot(int, object)
+    def _on_rust_frame(self, epoch: int, frame_obj: object) -> None:
+        if (
+            self._closed
+            or not self._enabled
+            or not self._scanning
+            or not self._rust_active
+            or epoch != self._rust_epoch
+        ):
             return
         if not isinstance(frame_obj, RustStreamFrame):
             return
@@ -961,20 +1037,21 @@ class ShopHudService(QObject):
         self._reassert_win_topmost()
         self.stateChanged.emit()
 
-    @Slot(str)
-    def _on_rust_error(self, message: str) -> None:
-        if self._closed or not self._rust_active:
+    @Slot(int, str)
+    def _on_rust_error(self, epoch: int, message: str) -> None:
+        if self._closed or not self._rust_active or epoch != self._rust_epoch:
             return
         self._error = message
         self.stateChanged.emit()
 
-    @Slot(int)
-    def _on_rust_exit(self, code: int) -> None:
-        if self._closed or not self._rust_active:
+    @Slot(int, int)
+    def _on_rust_exit(self, epoch: int, code: int) -> None:
+        if self._closed or not self._rust_active or epoch != self._rust_epoch:
             return
         self._debug(f"rust hud exited unexpectedly with code={code}")
         self._rust_proc = None
         self._rust_active = False
+        self._rust_native_overlay = False
         self._rust_status = None
         self._rust_last_rows = ()
         self._scanning = False
@@ -987,10 +1064,12 @@ class ShopHudService(QObject):
     def _start_scanning(self) -> None:
         if self._scanning:
             return
-        self._probe_wayland_overlay()
         if self._select_engine() == "rust":
+            if not self._want_rust_native_overlay():
+                self._probe_wayland_overlay()
             if self._start_rust_scanning():
                 return
+        self._probe_wayland_overlay()
         if self._capture is None and not self._capture_custom:
             self._capture = create_capture_backend(self._data_dir)
         if self._capture is None:
@@ -1056,8 +1135,10 @@ class ShopHudService(QObject):
         was_scanning = self._scanning
         self._scanning = False
         rust_proc = self._rust_proc
+        self._rust_epoch += 1
         self._rust_proc = None
         self._rust_active = False
+        self._rust_native_overlay = False
         self._rust_status = None
         self._rust_last_rows = ()
         if rust_proc is not None:
@@ -2290,6 +2371,17 @@ class ShopHudService(QObject):
         return True
 
     def _present_wayland(self) -> None:
+        if self._rust_native_overlay:
+            if self._wayland_overlay is not None:
+                try:
+                    self._wayland_overlay.hide()
+                except Exception:
+                    pass
+            self._wayland_overlay_present = False
+            self._overlay_present_in_capture = False
+            self._wayland_just_painted = False
+            self._last_wayland_present_key = None
+            return
         if self._wayland_overlay is None or not getattr(self._wayland_overlay, "available", False):
             return
         if not self._shop_open:

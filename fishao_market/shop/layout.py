@@ -26,6 +26,14 @@ def _body_height(list_box: Rect, row_count: int) -> int:
     count = max(1, min(row_count, HUD_MAX_VISIBLE_ROWS))
     if count == 7:
         return list_box.height
+    if count < 7 and list_box.width > 0:
+        # Rust segment.rs crops list_box tightly to the visible rows
+        # (standard row height ~ 0.0984 * width); avoid shrinking it twice.
+        expected_row_h = list_box.width * 0.0984
+        expected_full_h = expected_row_h * 7.0
+        expected_rows_h = expected_row_h * count
+        if abs(list_box.height - expected_rows_h) < abs(list_box.height - expected_full_h):
+            return list_box.height
     return round(list_box.height * (count / 7.0))
 
 

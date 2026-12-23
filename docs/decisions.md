@@ -727,3 +727,61 @@ takže nezůstávají žádné zombie procesy.
 [hud_rs/src/main.rs](../hud_rs/src/main.rs),
 [hud_rs/tests/hud_stream_tests.rs](../hud_rs/tests/hud_stream_tests.rs),
 [tests/test_rust_bridge.py](../tests/test_rust_bridge.py).
+
+## 24. Nativní rustový modulární HUD overlay („1 kostička × N → 1 stabilní 7-slotový canvas“)
+
+**Kontext:** Přestože snímání, segmentace 1–7 řádků a rozpoznávání ryb (`FMD2`)
+už běžely v Rustu (rozhodnutí č. 23), samotné vykreslování overlaye stále šlo
+přes JSON rouru do Pythonu, Qt `QPainter` / QML a jednorázové `wl_shm` buffery.
+To způsobovalo zpoždění zejména u překryvových stylů (`inline_pills`,
+`corner_gauge`), kompozitorové resize/unmap animace při změně počtu řádků a
+dvojí zmenšování výšky při méně než 7 viditelných rybách (Pythoní `_body_height`
+násobilo už oříznutý `list_box` z Rustu podruhé poměrem `N / 7`).
+
+**Rozhodnutí:** Celé vykreslování i zobrazování overlaye se přesouvá do nativní
+Rust binárky `fishao-hud-rs` (`--hud-stream --native-overlay`):
+
+1. **Modulární 1-řádkový renderer (`hud_rs/src/overlay/render.rs`, `layout.rs`):**
+   všech 4 stylů (`inline_pills`, `corner_gauge`, `floating_tabs`, `side_panel`)
+   se skládá z jedné znovupoužitelné řádkové „kostičky“ podle přesných souřadnic
+   `DetectedRow.rect` pro `1..7` viditelných ryb (referenční návrhy v
+   `docs/images/hud-tiles/`). Pure-Rust premultiplied ARGB32 (`[B, G, R, A]`)
+   rasterizace s `fontdue` bez OpenCV a bez Qt.
+2. **Stabilní 7-slotový canvas bez animací:** nativní overlay drží stálou výšku
+   pro 7 slotů (`7 × list_box.width × 0.0984`); nevyužité sloty `(N+1..7)` a
+   stav zavřeného obchodu se pouze vymažou na `alpha = 0` (`0x00000000`).
+   Kompozitor (KWin/Wayland, X11, Win32) tak při filtrování `7 → 2 → 1` ryb
+   nikdy nespouští resize ani map/unmap animace.
+3. **Nativní multiplatformní click-through backendy (`hud_rs/src/overlay/`):**
+   - **Linux Wayland (`wayland.rs`):** čistý Rust `zwlr_layer_shell_v1` s
+     double-buffered `wl_shm` ringem (2 recyklované `memfd` buffery), prázdným
+     `wl_region` a nulovým znovuvytvářením surface.
+   - **Linux X11 (`x11.rs`):** 32-bit ARGB override-redirect okno přes `x11rb` +
+     prázdný `SHAPE` input region.
+   - **Windows (`windows.rs`):** Win32 `WS_EX_LAYERED | WS_EX_TRANSPARENT |
+     WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW`, recyklovaná 32bpp
+     DIB sekce, `UpdateLayeredWindow(ULW_ALPHA)` a `WDA_EXCLUDEFROMCAPTURE`.
+4. **Živé řízení přes `stdin` a čistý fallback:** hlavní PySide6/QML aplikace
+   při aktivním nativním Rust overlayi neotevírá QML ani Python Wayland okno a
+   změny stylu, průhlednosti a jazyka posílá živě JSON příkazy na `stdin`
+   (`set_style`, `set_opacity`, `set_lang`). Pro režim `Monitor` maskuje
+   `hash_rgb_grid` footprint překryvových stylů. Opt-out je možný přes
+   `FISHAO_HUD_NATIVE_OVERLAY=0` a opravené `_body_height` v `layout.py` zajišťuje
+   správnou výšku `< 7` řádků i v Python fallbacku.
+
+**Důsledky:** Překreslení všech 4 stylů probíhá v jednotkách milisekund přímo v
+Rust procesu bez Python/Qt režie a bez animací při změně počtu řádků `1..7`.
+Offline kontrola vizuálu je možná příkazem `--replay <png> --render-preview <out.png>`.
+
+**Kód:** [hud_rs/src/overlay/mod.rs](../hud_rs/src/overlay/mod.rs),
+[hud_rs/src/overlay/layout.rs](../hud_rs/src/overlay/layout.rs),
+[hud_rs/src/overlay/render.rs](../hud_rs/src/overlay/render.rs),
+[hud_rs/src/overlay/wayland.rs](../hud_rs/src/overlay/wayland.rs),
+[hud_rs/src/overlay/x11.rs](../hud_rs/src/overlay/x11.rs),
+[hud_rs/src/overlay/windows.rs](../hud_rs/src/overlay/windows.rs),
+[hud_rs/src/shop/stream.rs](../hud_rs/src/shop/stream.rs),
+[hud_rs/src/main.rs](../hud_rs/src/main.rs),
+[fishao_market/shop/rust_bridge.py](../fishao_market/shop/rust_bridge.py),
+[fishao_market/shop/service.py](../fishao_market/shop/service.py),
+[fishao_market/shop/layout.py](../fishao_market/shop/layout.py),
+[docs/images/hud-tiles/](../docs/images/hud-tiles/).
