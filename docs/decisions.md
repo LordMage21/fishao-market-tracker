@@ -592,7 +592,8 @@ v materializovaných HUD datech dál nese horní hranu.
 `Fish.sale_target_for`, `Fish.sale_floor_for`, `Fish.sale_score`),
 [ui/catalog.py](../fishao_market/ui/catalog.py),
 [ui/strings.py](../fishao_market/ui/strings.py) (`sale_score_text`,
-`sale_score_tone`), [shop/analyzer.py](../fishao_market/shop/analyzer.py).
+`sale_score_tone`), [shop/analyzer.py](../fishao_market/shop/analyzer.py),
+[hud_rs/src/shop/db.rs](../hud_rs/src/shop/db.rs) (`compute_live_score`).
 
 ## 21. Paralelní vývoj nativního C++20 herního HUDu (fáze 1: snímání obrazovky)
 
