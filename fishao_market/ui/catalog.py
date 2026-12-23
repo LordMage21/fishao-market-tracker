@@ -105,7 +105,8 @@ class Catalog(QAbstractListModel):
         if name == "saleHint":
             return EXTRA["sale_hint"][self.lang == "en"].format(
                 offer=price(row.today, self.lang),
-                target=price(row.sale_target_for(custom), self.lang),
+                low=price(row.sale_floor_for(custom), self.lang),
+                high=price(row.sale_target_for(custom), self.lang),
                 observed=price(row.sale_observed_high, self.lang),
                 custom=price(custom[1] if custom else None, self.lang),
             )

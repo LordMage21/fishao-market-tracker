@@ -40,8 +40,10 @@ pub struct FishHudMetric {
     pub sale_score_tone: String,
 }
 
-/// Compute live profitability against the DB's precomputed `sale_target`.
+/// Compute live profitability inside the normalized sale band matching Python's `Fish.sale_score`.
 ///
+/// The band runs from `min(observed_low, custom_low)` (0 %) to `sale_target` (100 %);
+/// a zero-width/point band scores 100 % only for offers at or above `sale_target`.
 /// Falls back to the DB's precomputed `sale_score` & `sale_score_tone` when
 /// `live_price` is unavailable or `sale_target` is missing/non-positive.
 pub fn compute_live_score(
@@ -50,7 +52,25 @@ pub fn compute_live_score(
 ) -> (Option<f64>, String) {
     if let (Some(price), Some(target)) = (live_price, metric.sale_target) {
         if target > 0.0 {
-            let score = (100.0 * price as f64 / target).clamp(0.0, 100.0);
+            let floor = match (metric.observed_low, metric.custom_low) {
+                (Some(obs), Some(cust)) => Some(obs.min(cust) as f64),
+                (Some(obs), None) => Some(obs as f64),
+                (None, Some(cust)) => Some(cust as f64),
+                (None, None) => None,
+            };
+            let score = match floor {
+                Some(f) if target > f => {
+                    (100.0 * (price as f64 - f) / (target - f)).clamp(0.0, 100.0)
+                }
+                // A point band (or missing floor) has no width: only >= target is 100 %.
+                _ => {
+                    if (price as f64) >= target {
+                        100.0
+                    } else {
+                        0.0
+                    }
+                }
+            };
             return (Some(score), score_tone(Some(score)).to_owned());
         }
     }

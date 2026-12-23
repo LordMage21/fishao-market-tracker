@@ -90,12 +90,14 @@ Windows. Moving history between Windows and Linux works via JSON backups.
   `(today − typical) / typical × 100` using the same color coding. When either
   price is missing, the column shows `—`. Both columns are sortable and require
   no extra network requests.
-- **Today's sale value** shows what percentage of the target price today's offer
-  reaches. The target is based on the user's **Custom estimate**. For example,
-  with an observed maximum of 100 FB and an upper custom estimate of 120 FB, the
-  target is 110 FB, so an offer of 99 FB scores **90%**. A lower estimate never
-  pulls down an already observed maximum. Without an estimate, the observed
-  maximum is used; without comparable history, only the estimate is used (marked
+- **Today's sale value** shows where today's offer sits inside the sale band:
+  `0%` is the band's lower edge, `100%` its upper edge. The lower edge is the
+  lower of the custom estimate's bottom and the smallest observed price; the
+  upper edge is the higher of the estimate's top and the observed maximum. For
+  example, with an observed range of 100–150 FB the offer of 100 FB scores
+  **0%** and 150 FB scores **100%**. A lower estimate never pulls down an
+  already observed maximum. Without an estimate, the observed range is used;
+  without comparable history, only the estimate is used (marked
   with `~`). Shiny fish fall back to the price derived from regular history when
   no exact shiny record exists. A single first-day record is not enough as a
   reference. Missing prices or targets show `—`. Values from 90% upward are
