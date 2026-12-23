@@ -95,6 +95,7 @@ class RustStreamStatus:
     warning: str
     db_fish: int
     descriptors: int
+    overlay_backend: str = ""
 
 
 @dataclass(frozen=True)
@@ -186,6 +187,7 @@ def parse_stream_line(line: str) -> RustStreamStatus | RustStreamFrame | str | N
             warning=str(raw.get("warning") or ""),
             db_fish=_opt_int(raw.get("db_fish")) or 0,
             descriptors=_opt_int(raw.get("descriptors")) or 0,
+            overlay_backend=str(raw.get("overlay_backend") or ""),
         )
     if kind == "error":
         return str(raw.get("message") or "Unknown Rust HUD error")
@@ -356,7 +358,11 @@ class RustHudProcess:
         *,
         data_dir: Path | None = None,
         mode: str = "auto",
-        fps: int = 10,
+        fps: int = 30,
+        native_overlay: bool = True,
+        hud_style: str = "side_panel",
+        hud_opacity: int = 100,
+        lang: str = "cs",
         window_title: str | None = None,
         replay_path: Path | None = None,
         on_status: Callable[[RustStreamStatus], None] | None = None,
@@ -369,7 +375,11 @@ class RustHudProcess:
         self._descriptors_path: Path = descriptors_path
         self._data_dir: Path | None = data_dir
         self._mode: str = mode
-        self._fps: int = max(1, min(30, int(fps)))
+        self._fps: int = max(1, min(60, int(fps)))
+        self._native_overlay: bool = bool(native_overlay)
+        self._hud_style: str = hud_style
+        self._hud_opacity: int = max(30, min(100, int(hud_opacity)))
+        self._lang: str = lang
         self._window_title: str | None = window_title
         self._replay_path: Path | None = replay_path
         self._on_status: Callable[[RustStreamStatus], None] | None = on_status
@@ -403,7 +413,53 @@ class RustHudProcess:
             cmd.extend(["--window-title", self._window_title])
         if self._replay_path is not None:
             cmd.extend(["--replay", str(self._replay_path)])
+        if self._native_overlay:
+            cmd.extend([
+                "--native-overlay",
+                "--style",
+                self._hud_style,
+                "--opacity",
+                str(self._hud_opacity),
+                "--lang",
+                self._lang,
+            ])
         return cmd
+
+    def send_command(self, payload: dict[str, object]) -> bool:
+        """Send one JSON command line to the running Rust daemon's stdin."""
+        try:
+            line = json.dumps(payload, separators=(",", ":")) + "\n"
+        except (TypeError, ValueError):
+            return False
+        with self._lock:
+            proc = self._proc
+            if self._stopping or proc is None or proc.poll() is not None:
+                return False
+            stdin = proc.stdin
+            if stdin is None:
+                return False
+            try:
+                stdin.write(line)
+                stdin.flush()
+                return True
+            except (OSError, ValueError):
+                return False
+
+    def set_style(self, style: str) -> bool:
+        """Forward a live HUD style change to the Rust native overlay."""
+        self._hud_style = style
+        return self.send_command({"cmd": "set_style", "style": style})
+
+    def set_opacity(self, opacity: int) -> bool:
+        """Forward a live HUD opacity change (30..100) to the Rust native overlay."""
+        value = max(30, min(100, int(opacity)))
+        self._hud_opacity = value
+        return self.send_command({"cmd": "set_opacity", "opacity": value})
+
+    def set_lang(self, lang: str) -> bool:
+        """Forward a live language change to the Rust native overlay."""
+        self._lang = lang
+        return self.send_command({"cmd": "set_lang", "lang": lang})
 
     def is_running(self) -> bool:
         with self._lock:

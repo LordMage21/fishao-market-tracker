@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use fishao_hud::{
     capture::{monotonic_seconds, write_frame_png, write_frame_ppm},
     create_platform_capture_backend, run_hud_stream, CaptureBackend, CaptureConfig, CaptureMode,
-    FileReplayBackend, GameWindowInfo, PixelFormat, StreamConfig,
+    FileReplayBackend, GameWindowInfo, HudLang, HudStyle, PixelFormat, StreamConfig,
 };
 
 struct CliArgs {
@@ -26,6 +26,11 @@ struct CliArgs {
     save_ppm: Option<PathBuf>,
     save_png: Option<PathBuf>,
     replay: Option<PathBuf>,
+    native_overlay: bool,
+    style: HudStyle,
+    opacity: u8,
+    lang: HudLang,
+    render_preview: Option<PathBuf>,
     config: CaptureConfig,
 }
 
@@ -37,10 +42,15 @@ fn print_usage(prog: &str) {
          \x20 --hud-stream            Run live JSON-lines HUD daemon (reads SQLite + FMD2).\n\
          \x20 --db <sqlite-path>      Path to fishao.sqlite3 (required for --hud-stream).\n\
          \x20 --descriptors <fmd2>    Path to fish_icon_descriptors.bin (required for --hud-stream).\n\
+         \x20 --native-overlay        Render native click-through HUD overlay in --hud-stream.\n\
+         \x20 --style <name>          HUD style: inline_pills|corner_gauge|floating_tabs|side_panel.\n\
+         \x20 --opacity <30..100>     Overlay opacity percentage (default: 100).\n\
+         \x20 --lang <cs|en>          HUD language (default: cs).\n\
+         \x20 --render-preview <png>  Composite overlay onto --replay frame and save as PNG.\n\
          \x20 --mode auto|window|monitor\n\
          \x20                         Capture mode (default: auto = prefer window, fallback to monitor).\n\
          \x20 --seconds N             Live capture duration in seconds (default: 5).\n\
-         \x20 --fps N                 Target max FPS (default: 60 for --live, 10 for --hud-stream).\n\
+         \x20 --fps N                 Target max FPS (default: 60 --live, 30 --native-overlay, 10 --hud-stream).\n\
          \x20 --save-ppm <path>       Save the first non-empty frame as a PPM (P6) image.\n\
          \x20 --save-png <path>       Save the first non-empty frame as a PNG image.\n\
          \x20 --data-dir <path>       Directory for persisted Wayland ScreenCast restore token.\n\
@@ -70,6 +80,11 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
         save_ppm: None,
         save_png: None,
         replay: None,
+        native_overlay: false,
+        style: HudStyle::default(),
+        opacity: 100,
+        lang: HudLang::default(),
+        render_preview: None,
         config: CaptureConfig::default(),
     };
 
@@ -91,6 +106,7 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
             "--info" => out.mode_info = true,
             "--live" => out.mode_live = true,
             "--hud-stream" => out.mode_stream = true,
+            "--native-overlay" => out.native_overlay = true,
             "--reset-selection" => out.reset_selection = true,
             "--any-screen" => out.config.allow_without_game = true,
             "--mode" => {
@@ -99,6 +115,32 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
                     format!("unknown --mode value '{raw}' (use auto, window, or monitor)")
                 })?;
             }
+            "--style" => {
+                let raw = next(arg, &mut i)?;
+                out.style = HudStyle::parse(&raw).ok_or_else(|| {
+                    format!(
+                        "unknown --style value '{raw}' (use inline_pills, corner_gauge, floating_tabs, or side_panel)"
+                    )
+                })?;
+            }
+            "--opacity" => {
+                let raw = next(arg, &mut i)?;
+                let parsed = raw
+                    .parse::<i64>()
+                    .map_err(|_| format!("invalid --opacity value '{raw}'"))?;
+                out.opacity = parsed.clamp(30, 100) as u8;
+            }
+            "--lang" => {
+                let raw = next(arg, &mut i)?;
+                out.lang = match raw.trim().to_ascii_lowercase().as_str() {
+                    "cs" => HudLang::Cs,
+                    "en" => HudLang::En,
+                    _ => {
+                        return Err(format!("unknown --lang value '{raw}' (use cs or en)"));
+                    }
+                };
+            }
+            "--render-preview" => out.render_preview = Some(PathBuf::from(next(arg, &mut i)?)),
             "--seconds" => {
                 let raw = next(arg, &mut i)?;
                 out.duration_sec = raw
@@ -266,13 +308,19 @@ fn run() -> Result<ExitCode, String> {
         let descriptors_path = args
             .descriptors_path
             .ok_or_else(|| "--hud-stream requires --descriptors <fmd2-path>".to_owned())?;
-        let fps = args.fps_override.unwrap_or(10).clamp(1, 30);
+        let default_fps = if args.native_overlay { 30 } else { 10 };
+        let fps = args.fps_override.unwrap_or(default_fps).clamp(1, 60);
         return run_hud_stream(StreamConfig {
             db_path,
             descriptors_path,
             replay_path: args.replay,
             capture_config: args.config,
             fps,
+            native_overlay: args.native_overlay,
+            style: args.style,
+            opacity: args.opacity,
+            lang: args.lang,
+            render_preview: args.render_preview,
         });
     }
 

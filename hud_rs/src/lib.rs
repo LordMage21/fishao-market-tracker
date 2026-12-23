@@ -3,12 +3,17 @@
 //! No Python, Qt, GStreamer, or OpenCV dependencies are required.
 
 pub mod capture;
+pub mod overlay;
 pub mod shop;
 
 pub use capture::{
     create_platform_capture_backend, BackendInfo, CaptureBackend, CaptureConfig, CaptureError,
     CaptureMode, ErrorCallback, FileReplayBackend, Frame, FrameCallback, FrameView, GameWindowInfo,
     PixelFormat, ReadyCallback, Rect,
+};
+pub use overlay::{
+    HudLang, HudStyle, NullOverlayBackend, OverlayBackend, OverlayCanvas, OverlayPlacement,
+    OverlayRow,
 };
 pub use shop::{
     analyze_frame_to_event, compute_live_score, detect_shop_geometry, run_hud_stream,
