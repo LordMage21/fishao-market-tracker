@@ -57,8 +57,9 @@ fn create_test_db(path: &std::path::Path, fish_ids: &[(u16, &str, &str)]) {
     for (idx, &(id, name_cs, name_en)) in fish_ids.iter().enumerate() {
         let base = 100i64 + (idx as i64) * 20;
         let today = base + 10;
+        let floor = (base - 20) as f64;
         let target = (base + 50) as f64;
-        let score = (100.0 * today as f64 / target).clamp(0.0, 100.0);
+        let score = (100.0 * (today as f64 - floor) / (target - floor)).clamp(0.0, 100.0);
         let tone = if score >= 90.0 {
             "good"
         } else if score >= 65.0 {
@@ -130,18 +131,34 @@ fn db_reads_metrics_live_score_and_hot_reloads() {
     assert_eq!(score_none, m.sale_score);
     assert_eq!(tone_none, m.sale_score_tone);
 
-    // Override when live_price is known.
-    let (score_high, tone_high) = compute_live_score(Some(140), m);
-    assert!((score_high.unwrap() - 93.333_333_3).abs() < 0.01);
+    // Override when live_price is known (band floor = min(90, 80) = 80, target = 150).
+    let (score_high, tone_high) = compute_live_score(Some(145), m);
+    assert!((score_high.unwrap() - (100.0 * 65.0 / 70.0)).abs() < 0.01);
     assert_eq!(tone_high, "good");
 
-    let (score_mid, tone_mid) = compute_live_score(Some(105), m);
-    assert!((score_mid.unwrap() - 70.0).abs() < 0.01);
+    let (score_mid, tone_mid) = compute_live_score(Some(130), m);
+    assert!((score_mid.unwrap() - (100.0 * 50.0 / 70.0)).abs() < 0.01);
     assert_eq!(tone_mid, "mid");
 
-    let (score_low, tone_low) = compute_live_score(Some(60), m);
-    assert!((score_low.unwrap() - 40.0).abs() < 0.01);
+    let (score_low, tone_low) = compute_live_score(Some(100), m);
+    assert!((score_low.unwrap() - (100.0 * 20.0 / 70.0)).abs() < 0.01);
     assert_eq!(tone_low, "low");
+
+    // Offers at or below floor clamp to 0 %; offers at or above target clamp to 100 %.
+    let (score_below, tone_below) = compute_live_score(Some(60), m);
+    assert_eq!(score_below, Some(0.0));
+    assert_eq!(tone_below, "low");
+
+    let (score_above, tone_above) = compute_live_score(Some(160), m);
+    assert_eq!(score_above, Some(100.0));
+    assert_eq!(tone_above, "good");
+
+    // Zero-width/point band: only offers >= target score 100 %.
+    let mut point_metric = m.clone();
+    point_metric.observed_low = None;
+    point_metric.custom_low = Some(150);
+    assert_eq!(compute_live_score(Some(149), &point_metric), (Some(0.0), "low".to_owned()));
+    assert_eq!(compute_live_score(Some(150), &point_metric), (Some(100.0), "good".to_owned()));
 
     // Shiny variant lookup.
     let s = db.get(525, true).expect("shiny metric");

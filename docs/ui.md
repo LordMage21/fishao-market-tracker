@@ -136,7 +136,8 @@ Town a Marshville mají vlastní výchozí hodnotu. U ryby s více návnadami
 platí nejnižší násobek a chybějící násobek se bere jako `1`. Každý poddialog má
 vlastní **Obnovit výchozí**, **Zrušit** a **Uložit** a ukládá jen svou část;
 menu zůstává otevřené. Výsledný sloupec se dál jmenuje **Vlastní odhad** a
-ziskovost bere vyšší z jeho horní hranice a pozorovaného maxima. Staré
+ziskovost je pozice nabídky v pásmu od `min(nejmenší pozorovaná cena, spodní
+odhad)` do `max(pozorované maximum, horní odhad)`. Staré
 konfigurace s `monster_factor` se při načtení převedou na `bait_factors`.
 
 Kalendář omezuje pouze Pozorované rozpětí a Typickou cenu (a navazující změnu
