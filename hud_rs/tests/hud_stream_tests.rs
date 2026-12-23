@@ -3,9 +3,13 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use fishao_hud::capture::read_png_file;
+use fishao_hud::overlay::{HudLang, HudStyle};
 use fishao_hud::shop::db::{compute_live_score, FishHudDb};
 use fishao_hud::shop::icon_matcher::IconMatcher;
-use fishao_hud::shop::stream::{analyze_frame_to_event, FrameMeta};
+use fishao_hud::shop::stream::{
+    analyze_frame_to_event, parse_control_command, ControlCommand, FrameMeta,
+};
 use fishao_hud::shop::RgbImage;
 use rusqlite::Connection;
 
@@ -269,6 +273,177 @@ fn hud_stream_replay_emits_7_rows_with_exact_db_metrics() {
             row["sale_score_tone"].as_str(),
             Some(expected.sale_score_tone.as_str())
         );
+    }
+
+    let _ = fs::remove_file(&db_path);
+}
+
+#[test]
+fn parse_control_command_handles_all_commands_and_rejects_invalid() {
+    assert_eq!(
+        parse_control_command(r#"{"cmd":"set_style","style":"inline_pills"}"#),
+        Some(ControlCommand::SetStyle(HudStyle::InlinePills))
+    );
+    assert_eq!(
+        parse_control_command(r#"{"cmd":"set_style","style":"corner_gauge"}"#),
+        Some(ControlCommand::SetStyle(HudStyle::CornerGauge))
+    );
+    assert_eq!(
+        parse_control_command(r#"{"cmd":"set_style","style":"floating_tabs"}"#),
+        Some(ControlCommand::SetStyle(HudStyle::FloatingTabs))
+    );
+    assert_eq!(
+        parse_control_command(r#"{"cmd":"set_style","style":"side_panel"}"#),
+        Some(ControlCommand::SetStyle(HudStyle::SidePanel))
+    );
+    assert_eq!(
+        parse_control_command(r#"{"cmd":"set_style","style":"unknown"}"#),
+        None
+    );
+
+    assert_eq!(
+        parse_control_command(r#"{"cmd":"set_opacity","opacity":75}"#),
+        Some(ControlCommand::SetOpacity(75))
+    );
+    assert_eq!(
+        parse_control_command(r#"{"cmd":"set_opacity","opacity":10}"#),
+        Some(ControlCommand::SetOpacity(30))
+    );
+    assert_eq!(
+        parse_control_command(r#"{"cmd":"set_opacity","opacity":150}"#),
+        Some(ControlCommand::SetOpacity(100))
+    );
+    assert_eq!(
+        parse_control_command(r#"{"cmd":"set_opacity","opacity":-5}"#),
+        Some(ControlCommand::SetOpacity(30))
+    );
+    assert_eq!(
+        parse_control_command(r#"{"cmd":"set_opacity","opacity":"80"}"#),
+        None
+    );
+
+    assert_eq!(
+        parse_control_command(r#"{"cmd":"set_lang","lang":"en"}"#),
+        Some(ControlCommand::SetLang(HudLang::En))
+    );
+    assert_eq!(
+        parse_control_command(r#"{"cmd":"set_lang","lang":"CS"}"#),
+        Some(ControlCommand::SetLang(HudLang::Cs))
+    );
+    assert_eq!(
+        parse_control_command(r#"{"cmd":"set_lang","lang":"de"}"#),
+        None
+    );
+
+    assert_eq!(
+        parse_control_command(r#"{"cmd":"quit"}"#),
+        Some(ControlCommand::Quit)
+    );
+
+    assert_eq!(parse_control_command(""), None);
+    assert_eq!(parse_control_command("   \n"), None);
+    assert_eq!(parse_control_command("not json"), None);
+    assert_eq!(parse_control_command("{}"), None);
+    assert_eq!(parse_control_command(r#"{"cmd":"bogus"}"#), None);
+}
+
+#[test]
+fn hud_stream_replay_render_preview_writes_valid_png_for_inline_and_side_panel() {
+    let fixture = repo_root().join("tests/fixtures/shop-new-7rows.png");
+    let descriptors = repo_root().join("fishao_market/fish_icon_descriptors.bin");
+    let seed = repo_root().join("fishao_market/seed.json");
+    if !fixture.exists() || !descriptors.exists() || !seed.exists() {
+        eprintln!("skipping render-preview test: fixture/descriptors/seed missing");
+        return;
+    }
+
+    let seed_json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&seed).expect("read seed.json"))
+            .expect("parse seed.json");
+    let catalog_rows = seed_json["catalog"].as_array().expect("catalog array");
+    let owned_fish: Vec<(u16, String, String)> = catalog_rows
+        .iter()
+        .map(|row| {
+            (
+                row[0].as_u64().unwrap() as u16,
+                row[1].as_str().unwrap().to_owned(),
+                row[2].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    let borrowed: Vec<(u16, &str, &str)> = owned_fish
+        .iter()
+        .map(|(id, cs, en)| (*id, cs.as_str(), en.as_str()))
+        .collect();
+
+    let db_path = temp_db_path("preview");
+    create_test_db(&db_path, &borrowed);
+
+    let orig = read_png_file(&fixture).expect("read fixture png");
+    let bin = env!("CARGO_BIN_EXE_fishao-hud-rs");
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+
+    for style in ["inline_pills", "side_panel"] {
+        let preview_path = std::env::temp_dir().join(format!(
+            "fishao_hud_preview_{style}_{}_{nanos}.png",
+            std::process::id()
+        ));
+        let _ = fs::remove_file(&preview_path);
+
+        let output = Command::new(bin)
+            .args([
+                "--hud-stream",
+                "--replay",
+                fixture.to_str().unwrap(),
+                "--db",
+                db_path.to_str().unwrap(),
+                "--descriptors",
+                descriptors.to_str().unwrap(),
+                "--style",
+                style,
+                "--opacity",
+                "90",
+                "--lang",
+                "en",
+                "--render-preview",
+                preview_path.to_str().unwrap(),
+            ])
+            .output()
+            .expect("spawn fishao-hud-rs --render-preview");
+
+        assert!(
+            output.status.success(),
+            "fishao-hud-rs failed for style={style}: stderr={}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+
+        let meta = fs::metadata(&preview_path).expect("preview PNG exists");
+        assert!(meta.len() > 0, "preview PNG must be non-empty for {style}");
+
+        let rendered = read_png_file(&preview_path).expect("decode preview PNG");
+        assert_eq!(rendered.width, orig.width);
+        assert_eq!(rendered.height, orig.height);
+        assert_ne!(
+            rendered.pixels, orig.pixels,
+            "preview PNG for {style} should composite visible overlay pixels"
+        );
+
+        let stdout = String::from_utf8(output.stdout).expect("utf-8 stdout");
+        let lines: Vec<&str> = stdout.lines().filter(|l| !l.trim().is_empty()).collect();
+        assert_eq!(lines.len(), 2, "expected status + frame JSON for {style}");
+
+        let status: serde_json::Value = serde_json::from_str(lines[0]).expect("parse status JSON");
+        assert_eq!(status["type"], "status");
+        assert_eq!(status["db_fish"], 615);
+
+        let frame: serde_json::Value = serde_json::from_str(lines[1]).expect("parse frame JSON");
+        assert_eq!(frame["type"], "frame");
+        assert_eq!(frame["shop_open"], true);
+        assert_eq!(frame["rows"].as_array().expect("rows array").len(), 7);
+
+        let _ = fs::remove_file(&preview_path);
     }
 
     let _ = fs::remove_file(&db_path);

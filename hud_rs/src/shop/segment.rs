@@ -488,7 +488,10 @@ pub fn detect_shop_geometry(img: &RgbImage) -> Option<ShopGeometry> {
     }
 
     let fy0 = awning.y.saturating_sub((aw * 0.055).round() as u32);
-    let fy1 = (list_y1 + (lw as f32 * 0.075).round() as u32).min(h);
+    // Keep outer shop frame bottom static (full 7-row dialog height) even when
+    // fewer than 7 fish rows are currently visible inside the list box.
+    let full_list_bottom = (list_y0 + (std_row_h * 7.0).round() as u32).max(list_y1);
+    let fy1 = (full_list_bottom + (lw as f32 * 0.075).round() as u32).min(h);
 
     let list_box = Rect {
         x: list_x0 as i32,

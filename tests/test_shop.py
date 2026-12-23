@@ -541,6 +541,36 @@ class DetectorAndLayoutTests(unittest.TestCase):
                 compute_hud_rect(0, 0, geom, 7, style="side_panel"),
             )
 
+    def test_compute_hud_rect_does_not_double_shrink_cropped_list_box(self) -> None:
+        # Rust segment.rs crops list_box directly to the visible rows
+        # (standard row height ~ 0.0984 * width), so 2 rows has height ~ 90 px.
+        cropped_lb = Rect(120, 120, 460, round(460 * 0.0984 * 2))
+        cropped_geom = ShopGeometry(
+            frame=Rect(100, 60, 500, 220),
+            list_box=cropped_lb,
+            title_box=Rect(100, 60, 500, 60),
+            frame_width=1280,
+            frame_height=720,
+        )
+        cropped_rect = compute_hud_rect(
+            0, 0, cropped_geom, row_count=2, dpr=1.0, style=HUD_STYLE_FLOATING_TABS
+        )
+        self.assertEqual(cropped_rect.height, cropped_lb.height)
+
+        # A full 7-row-tall list_box with row_count=2 still scales down by 2/7.
+        full_lb = Rect(120, 120, 460, round(460 * 0.0984 * 7))
+        full_geom = ShopGeometry(
+            frame=Rect(100, 60, 500, 420),
+            list_box=full_lb,
+            title_box=Rect(100, 60, 500, 60),
+            frame_width=1280,
+            frame_height=720,
+        )
+        full_rect = compute_hud_rect(
+            0, 0, full_geom, row_count=2, dpr=1.0, style=HUD_STYLE_FLOATING_TABS
+        )
+        self.assertEqual(full_rect.height, round(full_lb.height * (2 / 7.0)))
+
     def test_grid_frame_diff_helpers(self) -> None:
         shop_a = _make_synthetic_shop_frame(1920, 1080, shift_fish=0)
         shop_b = _make_synthetic_shop_frame(1920, 1080, shift_fish=25)
