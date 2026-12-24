@@ -92,6 +92,11 @@ class EstimateTests(unittest.TestCase):
             estimate(2, 0, locations={1: 0, 9: 80}, exception={"locations": (9,)}), (29, 47))
         self.assertEqual(
             estimate(2, 0, locations={1: 0}, exception={"location_factor": 2.0}), (22, 35))
+        # A custom multiplier of exactly 1 means "no override": use the locations.
+        self.assertEqual(
+            estimate(2, 0, locations={8: 60}, exception={"location_factor": 1.0}), (27, 44))
+        self.assertEqual(
+            estimate(2, 0, locations={8: 60}, exception={"location_factor": 2.0}), (22, 35))
 
     def test_defaults_come_from_the_bundled_json_files(self) -> None:
         loaded = load_default_config()

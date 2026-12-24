@@ -153,18 +153,20 @@ hodnota ryby“ se „systémovou úpravou“.
 
 **Rozhodnutí:** Platí tři vrstvy:
 
-1. **Default** – hodnota z katalogu a konfigurace (např. Flying Fish násobek
-   lokace `2,5` z levelu 60).
+1. **Default** – hodnota z katalogu a konfigurace. Vlastní násobek lokace má
+   výchozí `1`, což znamená „žádný vlastní násobek“: použije se násobek
+   nejlevnější lokace ryby (u Flying Fish Seagull Harbor `2,5`).
 2. **Systémová výjimka** – pravidlo hry uložené v aplikaci, u Flying Fish
-   `location_factor: 2.0`.
+   `location_factor: 2.0`, který přebije násobek lokace.
 3. **Uživatelská výjimka** – volitelná úprava, která má přednost před systémovou.
 
 Výjimky mění pouze výpočet, nikdy katalog ani historii. Reset u jednotlivého
-pole vrátí jeho skutečnou výchozí hodnotu (u Flying Fish `2,5`); potom se tlačítko
+pole vrátí jeho skutečnou výchozí hodnotu (`1` i u Flying Fish); potom se tlačítko
 vypne a nedochází k přepínání mezi systémovou a výchozí hodnotou. Celkové tlačítko
 **Obnovit** u výjimky odstraní uživatelskou vrstvu a vrátí systémovou hodnotu
 (`2,0`). Systémové pravidlo se tedy nemaže, jen se nad něj položí uživatelská
-vrstva. Export/import výjimek se týká jen uživatelských výjimek; systémová
+vrstva. Vlastní násobek různý od `1` má přednost před lokacemi ryby; hodnota
+přesně `1` znamená použít lokace. Export/import výjimek se týká jen uživatelských výjimek; systémová
 pravidla jsou součástí aplikace. Hodnota, která se rovná zděděné, se nepovažuje
 za změnu a neukládá se jako pevná.
 

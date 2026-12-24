@@ -19,7 +19,7 @@ from PySide6.QtCore import (
 from ..estimate import (
     BUILTIN_EXCEPTIONS, DEFAULT_STATS_FROM, default_config, effective_exception, estimate,
     load_baits, load_factors, load_fish_locations, load_locations, load_meta, load_sizes,
-    location_multiplier, normalize_config, normalize_exception, shiny_estimate, validate_sizes,
+    normalize_config, normalize_exception, shiny_estimate, validate_sizes,
 )
 from ..hud.service import ShopHudService
 from ..sources import ServerSyncPayload, resolve_sync_url
@@ -516,11 +516,6 @@ class Market(QObject):
         config = self._custom
         sizes = self._sizes.get(fish_id)
         rating = user.get("rating", builtin.get("rating", fish_rating))
-        locations = tuple(user.get(
-            "locations", builtin.get("locations", self._fish_locations.get(fish_id, ()))))
-        location_levels = {
-            location: self._locations.get(location, ("", 0))[1] for location in locations
-        }
         return {
             "size_min": builtin.get("size_min", sizes[0] if sizes else ""),
             "size_avg": builtin.get("size_avg", sizes[1] if sizes else ""),
@@ -530,8 +525,8 @@ class Market(QObject):
             "factor": builtin.get("factor", self._factors.get(fish_id, 1.0)),
             "baits": builtin.get("baits", self._baits.get(fish_id, ())),
             "locations": builtin.get("locations", self._fish_locations.get(fish_id, ())),
-            "location_factor": builtin.get(
-                "location_factor", location_multiplier(fish_level, config, location_levels)),
+            # 1 means "no custom multiplier": the fish's locations apply.
+            "location_factor": builtin.get("location_factor", 1.0),
             "range_low": builtin.get("range_low", config["range_low"]),
             "range_high": builtin.get("range_high", config["range_high"]),
             "shiny": builtin.get("shiny", config["shiny_factor"]),
@@ -587,10 +582,8 @@ class Market(QObject):
             "factor": fish_factor,
             "baits": fish_baits,
             "locations": fish_locations,
-            "location_factor": location_multiplier(fish_level, config, {
-                location: self._locations.get(location, ("", 0))[1]
-                for location in fish_locations
-            }),
+            # 1 means "no custom multiplier": the fish's locations apply.
+            "location_factor": 1.0,
             "range_low": config["range_low"],
             "range_high": config["range_high"],
             "shiny": config["shiny_factor"],

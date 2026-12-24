@@ -354,7 +354,7 @@ Platí tři vrstvy:
 1. **Default ryby** – katalog a konfigurace. U Flying Fish je to level `60`.
 2. **Systémová výjimka** – pravidlo hry v
    [fish_exceptions.json](../fishao_market/fish_exceptions.json). U Flying Fish
-   `level: 0`.
+   `location_factor: 2.0`.
 3. **Uživatelská výjimka** – volitelná pevná hodnota, která má přednost.
 
 Systémová pravidla jsou data, ne kód. `fish_exceptions.json` používá stejný
@@ -365,14 +365,15 @@ Novou herní výjimku tedy stačí přidat do JSON, ne do Pythonu nebo QML. Soub
 vytvořený správcem lze použít jako systémová pravidla i importovat jako
 uživatelské výjimky.
 
-Vestavěná výjimka `#184 Flying Fish` nastavuje vlastní násobek lokace `2,0×`
-(podle pravidla z 19. 12. 2026; dříve `1,0×`). Platí pro Výchozí i Vlastní
-odhad. Uživatelská výjimka ji může přepsat nebo vypnout. Samotná systémová
-výjimka zůstává uložená jako `level: 0`. Reset u pole vrátí skutečnou výchozí
-hodnotu (u Flying Fish `60`) a potom se vypne; nedochází k přepínání mezi
-systémovou a výchozí hodnotou. Celkové tlačítko **Obnovit** u výjimky odstraní
-uživatelskou vrstvu a vrátí systémovou hodnotu `0`. Systémové pravidlo se přitom
-nemaže. Výjimky mění pouze výpočet, nikoli katalog ani historii. Uživatelské
+Vlastní násobek lokace má výchozí hodnotu `1`, což znamená „žádný vlastní
+násobek“ a použije se násobek nejlevnější lokace ryby. Jiná hodnota než `1`
+násobek lokace přebije. Vestavěná výjimka `#184 Flying Fish` nastavuje vlastní
+násobek lokace `2,0×` (podle pravidla z 19. 12. 2026; dříve `1,0×`), takže
+přebije Seagull Harbor (`2,5×`). Platí pro Výchozí i Vlastní odhad. Uživatelská
+výjimka ji může přepsat nebo vypnout. Reset u pole vrátí skutečnou výchozí
+hodnotu (`1`) a potom se vypne; nedochází k přepínání mezi systémovou a výchozí
+hodnotou. Celkové tlačítko **Obnovit** u výjimky odstraní uživatelskou vrstvu
+a vrátí systémovou hodnotu (`2,0`). Systémové pravidlo se přitom nemaže. Výjimky mění pouze výpočet, nikoli katalog ani historii. Uživatelské
 výjimky se ukládají do `estimate_exceptions` a jsou součástí JSON zálohy.
 
 Editor výjimky vybírá rybu přímo v horním poli; nabídka se otevírá přes
