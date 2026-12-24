@@ -125,11 +125,10 @@ a žádný sdílený kód nepoužívá linuxové cesty ani příkazy.
   takže tam snímání zastaví zkratka nebo ukončení hry.
 - HUD je výhradně nativní Rust engine (`fishao-hud-rs --hud-stream
   --native-overlay`), který spouští `fishao_market/hud/service.py` po stisku
-  zkratky. Podporuje 7řádkový obchod; detekce, FMD2 rozpoznání ryb, čtení ceny a
-  počtu, výpočet skóre z `fish_hud_metrics` i vykreslení všech 4 stylů běží v
-  Rustu. Při nezměněném snímku se analýza přeskočí pomocí hash gridu. Změna
-  pozadí/hoveru ani celkové ceny vpravo se nepočítá, změna jména nebo jednotkové
-  ceny ano.
+  zkratky. Podporuje 7řádkový obchod; detekce, FMD2 rozpoznání ryb, načtení
+  min/max/výhodnosti z `fish_hud_metrics` i vykreslení všech 4 stylů běží v
+  Rustu. Čísla ze obrazovky se nečtou. Při nezměněném snímku se analýza přeskočí
+  pomocí hash gridu.
 
 ## Chybový model
 

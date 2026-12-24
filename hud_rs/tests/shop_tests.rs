@@ -1,9 +1,8 @@
 use std::path::PathBuf;
 
 use fishao_hud::shop::{
-    decode_fmd2, detect_shop_geometry, encode_fmd2, orange_price_mask, recognize_count,
-    recognize_price, soft_rgb_yellow, srgb_to_lab, FishDescriptor, IconMatcher, RgbImage,
-    RgbaImage, FMD2_HEADER_LEN, FMD2_RECORD_LEN,
+    decode_fmd2, detect_shop_geometry, encode_fmd2, srgb_to_lab, FishDescriptor, IconMatcher,
+    RgbImage, RgbaImage, FMD2_HEADER_LEN, FMD2_RECORD_LEN,
 };
 
 fn repo_root() -> PathBuf {
@@ -20,52 +19,6 @@ fn fill_rect(img: &mut RgbImage, x0: i32, y0: i32, x1: i32, y1: i32, rgb: [u8; 3
             img.set_pixel(x, y, rgb);
         }
     }
-}
-
-#[test]
-fn fixture_prices_and_counts_are_recognized() {
-    let fixture = repo_root().join("tests/fixtures/shop-new-7rows.png");
-    let img = RgbImage::load_png(&fixture).expect("load fixture");
-    let geom = detect_shop_geometry(&img).expect("detect shop");
-    assert_eq!(geom.rows.len(), 7);
-    let prices: Vec<Option<u32>> = geom
-        .rows
-        .iter()
-        .map(|row| recognize_price(&img, row.price_rect))
-        .collect();
-    let counts: Vec<Option<u32>> = geom
-        .rows
-        .iter()
-        .map(|row| recognize_count(&img, row))
-        .collect();
-    assert_eq!(
-        prices,
-        vec![Some(39), Some(32), Some(28), Some(19), Some(19), Some(18), Some(16)]
-    );
-    assert_eq!(
-        counts,
-        vec![Some(1), Some(1), Some(5), Some(9), Some(18), Some(1), Some(2)]
-    );
-}
-
-#[test]
-fn soft_rgb_yellow_and_orange_price_mask_isolate_ink() {
-    // Yellow fill with brown outline on cream background.
-    let mut img = RgbImage::filled(40, 20, [248, 241, 224]);
-    fill_rect(&mut img, 9, 4, 21, 16, [84, 49, 1]);
-    fill_rect(&mut img, 11, 6, 19, 14, [251, 206, 0]);
-    let masked = soft_rgb_yellow(&img);
-    assert!(masked.width > 0 && masked.height > 0);
-    // Center pixel should be dark ink (low gray value), border should be white (255).
-    assert!(masked.pixel(masked.width / 2, masked.height / 2)[0] < 40);
-    assert_eq!(masked.pixel(0, 0), [255, 255, 255]);
-
-    // Orange price digit on cream background.
-    let mut pimg = RgbImage::filled(40, 20, [248, 241, 224]);
-    fill_rect(&mut pimg, 12, 6, 20, 14, [253, 137, 50]);
-    let pmasked = orange_price_mask(&pimg);
-    assert!(pmasked.pixel(pmasked.width / 2, pmasked.height / 2)[0] < 60);
-    assert_eq!(pmasked.pixel(0, 0), [255, 255, 255]);
 }
 
 #[test]

@@ -8,7 +8,7 @@
 //!   height from `list_box.width * 0.0984` rather than `list_box.height`.
 
 use crate::capture::Rect;
-use crate::shop::text_mask::RgbImage;
+use crate::shop::image::RgbImage;
 
 /// Detected outer shop frame, inner cream fish list box, and segmented rows.
 #[derive(Debug, Clone)]
@@ -28,8 +28,6 @@ pub struct DetectedRow {
     pub icon_rect: Rect,
     /// Yellow fish-name text rectangle (`x = 0.258..0.585 * rw`, `y = 0.06..0.54 * rh`).
     pub name_rect: Rect,
-    /// Orange unit-price digit rectangle.
-    pub price_rect: Rect,
     /// Row index (0-based from top).
     pub index: usize,
 }
@@ -53,17 +51,10 @@ impl DetectedRow {
             width: (rw * (0.585 - 0.258)).round().max(8.0) as i32,
             height: (rh * (0.54 - 0.06)).round().max(6.0) as i32,
         };
-        let price_rect = Rect {
-            x: rx + (rw * 0.415).round() as i32,
-            y: ry + (rh * 0.52).round() as i32,
-            width: (rw * (0.59 - 0.415)).round().max(8.0) as i32,
-            height: (rh * (0.94 - 0.52)).round().max(6.0) as i32,
-        };
         Self {
             rect,
             icon_rect,
             name_rect,
-            price_rect,
             index,
         }
     }
@@ -716,52 +707,11 @@ pub fn segment_shop_rows(img: &RgbImage, list_box: Rect, std_row_h: f32) -> Vec<
             }
         }
 
-        let mut det = DetectedRow::from_row_rect(row_rect, rows.len());
-        det.price_rect = find_unit_price_box(img, row_rect);
-        rows.push(det);
+        rows.push(DetectedRow::from_row_rect(row_rect, rows.len()));
         if rows.len() >= 7 {
             break;
         }
     }
 
     rows
-}
-
-/// Locate the orange unit-price digit area to the right of the green banknote icon.
-fn find_unit_price_box(img: &RgbImage, row_rect: Rect) -> Rect {
-    let rh = row_rect.height as f32;
-    let rw = row_rect.width as f32;
-    let sy0 = (row_rect.y + (rh * 0.52).round() as i32).max(0) as u32;
-    let sy1 = (row_rect.y + (rh * 0.94).round() as i32).min(img.height as i32) as u32;
-    let sx0 = (row_rect.x + (rw * 0.30).round() as i32).max(0) as u32;
-    let sx1 = (row_rect.x + (rw * 0.56).round() as i32).min(img.width as i32) as u32;
-
-    let mut px0 = row_rect.x + (rw * 0.415).round() as i32;
-    if sy1 > sy0 && sx1 > sx0 {
-        let min_hits = ((sy1 - sy0) / 10).max(2);
-        let mut last_green_x = None;
-        for x in sx0..sx1 {
-            let mut hits = 0u32;
-            for y in sy0..sy1 {
-                let (r, g, b) = px_i16(img, x, y);
-                if g > 105 && (g - r) > 22 && (g - b) > 12 {
-                    hits += 1;
-                }
-            }
-            if hits >= min_hits {
-                last_green_x = Some(x);
-            }
-        }
-        if let Some(gx) = last_green_x {
-            px0 = (gx + 1) as i32;
-        }
-    }
-    let px1 =
-        (row_rect.x + (rw * 0.59).round() as i32).min(px0 + (rw * 0.14).round().max(36.0) as i32);
-    Rect {
-        x: px0,
-        y: sy0 as i32,
-        width: (px1 - px0).max(8),
-        height: (sy1.saturating_sub(sy0) as i32).max(8),
-    }
 }

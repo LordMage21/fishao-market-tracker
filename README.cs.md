@@ -166,9 +166,10 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   **`Ctrl+Alt+H`**: přijdeš k Johnovi, stiskneš zkratku a jakmile otevřeš obchod
   (`NAŠE DNEŠNÍ CENY` / `OUR TODAY'S PRICES`), objeví se napravo kompaktní
   click-through panel se sedmi řádky: **obrázek ryby → jméno → minimum →
-  výhodnost → maximum**. Výhodnost používá jednotkovou cenu u zelené bankovky
-  (hodnoty od 90 % se zvýrazní zeleně); při nečitelné ceně ukáže `—`.
-  Po zavření obchodu panel zmizí, snímání ale běží dál; druhé
+  výhodnost → maximum**. Minimum, maximum i výhodnost se berou přímo z místních
+  metrik aplikace (výhodnost od 90 % se zvýrazní zeleně; chybějící hodnoty
+  ukážou `—`); HUD ceny ze obrazovky nečte. Po zavření obchodu panel zmizí,
+  snímání ale běží dál; druhé
   stisknutí zkratky ho zastaví. Na Windows a X11 se snímání pauzne, když hra
   ztratí fokus nebo se minimalizuje; po ukončení hry se samo zastaví a HUD
   zůstane připravený. Wayland neumí portabilně zjistit aktivní okno, takže tam
@@ -181,9 +182,9 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
     keyboard hook** a nedostává ostatní klávesy, jen oznámení o této zkratce.
   - Funguje 100 % pasivně ze snímku okna (nezasahuje do hry, paměti ani sítě).
     HUD engine je přibalená nativní Rust binárka `fishao-hud-rs`: offline páruje
-    ikony ryb (`FMD2`), čte jednotkovou cenu a počet kusů ze snímku a ceny/skóre
-    načítá read-only z místní SQLite databáze. Nepotřebuje Python OCR, OpenCV
-    ani GStreamer.
+    ikony ryb (`FMD2`) a minimum, maximum i výhodnost načítá read-only z místních
+    metrik v SQLite databázi. Žádná čísla ze obrazovky nečte. Nepotřebuje Python
+    OCR, OpenCV ani GStreamer.
   - **Windows:** automaticky najde okno `FISHAO - Reborn` a zobrazí nativní
     průhledný click-through overlay. Souřadnice se přepočítávají podle DPI
     monitoru (125 %, 150 %, … se nepomíchají) a HUD je vyloučený ze snímání

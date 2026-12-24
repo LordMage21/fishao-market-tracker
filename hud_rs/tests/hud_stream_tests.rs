@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use fishao_hud::capture::read_png_file;
 use fishao_hud::overlay::{HudLang, HudStyle};
-use fishao_hud::shop::db::{compute_live_score, FishHudDb};
+use fishao_hud::shop::db::FishHudDb;
 use fishao_hud::shop::icon_matcher::IconMatcher;
 use fishao_hud::shop::stream::{
     analyze_frame_to_event, parse_control_command, ControlCommand, FrameMeta,
@@ -114,7 +114,7 @@ fn create_test_db(path: &std::path::Path, fish_ids: &[(u16, &str, &str)]) {
 }
 
 #[test]
-fn db_reads_metrics_live_score_and_hot_reloads() {
+fn db_reads_metrics_and_hot_reloads() {
     let db_path = temp_db_path("reload");
     create_test_db(&db_path, &[(525, "Kapr lysec", "Mirror Carp")]);
 
@@ -123,52 +123,20 @@ fn db_reads_metrics_live_score_and_hot_reloads() {
     let m = db.get(525, false).expect("normal metric");
     assert_eq!(m.name_cs, "Kapr lysec");
     assert_eq!(m.name_en, "Mirror Carp");
-    assert_eq!(m.today_price, Some(110));
-    assert_eq!(m.sale_target, Some(150.0));
+    assert_eq!(m.observed_low, Some(90));
+    assert_eq!(m.observed_high, Some(150));
+    assert_eq!(m.custom_low, Some(80));
+    assert_eq!(m.custom_high, Some(140));
+    let saved_score = m.sale_score.expect("precomputed score");
+    assert!((saved_score - (100.0 * 30.0 / 70.0)).abs() < 0.01);
+    assert_eq!(m.sale_score_tone, "low");
 
-    // Precomputed fallback when live_price is None.
-    let (score_none, tone_none) = compute_live_score(None, m);
-    assert_eq!(score_none, m.sale_score);
-    assert_eq!(tone_none, m.sale_score_tone);
-
-    // Override when live_price is known (band floor = min(90, 80) = 80, target = 150).
-    let (score_high, tone_high) = compute_live_score(Some(145), m);
-    assert!((score_high.unwrap() - (100.0 * 65.0 / 70.0)).abs() < 0.01);
-    assert_eq!(tone_high, "good");
-
-    let (score_mid, tone_mid) = compute_live_score(Some(130), m);
-    assert!((score_mid.unwrap() - (100.0 * 50.0 / 70.0)).abs() < 0.01);
-    assert_eq!(tone_mid, "mid");
-
-    let (score_low, tone_low) = compute_live_score(Some(100), m);
-    assert!((score_low.unwrap() - (100.0 * 20.0 / 70.0)).abs() < 0.01);
-    assert_eq!(tone_low, "low");
-
-    // Offers at or below floor clamp to 0 %; offers at or above target clamp to 100 %.
-    let (score_below, tone_below) = compute_live_score(Some(60), m);
-    assert_eq!(score_below, Some(0.0));
-    assert_eq!(tone_below, "low");
-
-    let (score_above, tone_above) = compute_live_score(Some(160), m);
-    assert_eq!(score_above, Some(100.0));
-    assert_eq!(tone_above, "good");
-
-    // Zero-width/point band: only offers >= target score 100 %.
-    let mut point_metric = m.clone();
-    point_metric.observed_low = None;
-    point_metric.custom_low = Some(150);
-    assert_eq!(compute_live_score(Some(149), &point_metric), (Some(0.0), "low".to_owned()));
-    assert_eq!(compute_live_score(Some(150), &point_metric), (Some(100.0), "good".to_owned()));
-
-    // Shiny variant lookup.
     let s = db.get(525, true).expect("shiny metric");
     assert!(s.shiny);
-    assert_eq!(s.today_price, Some(330));
+    assert_eq!(s.sale_score, m.sale_score);
 
-    // No-op reload when DB unchanged.
     assert!(!db.reload_if_changed().expect("unchanged reload"));
 
-    // Mutate DB through a separate writer connection -> PRAGMA data_version changes!
     {
         let writer = Connection::open(&db_path).expect("open writer");
         writer
@@ -181,7 +149,6 @@ fn db_reads_metrics_live_score_and_hot_reloads() {
     }
     assert!(db.reload_if_changed().expect("detect change and reload"));
     let updated = db.get(525, false).expect("updated metric");
-    assert_eq!(updated.today_price, Some(150));
     assert_eq!(updated.sale_score, Some(100.0));
     assert_eq!(updated.sale_score_tone, "good");
 
@@ -283,15 +250,66 @@ fn hud_stream_replay_emits_7_rows_with_exact_db_metrics() {
         let expected = db.get(fid, false).expect("fish in DB");
         assert_eq!(row["name_cs"].as_str(), Some(expected.name_cs.as_str()));
         assert_eq!(row["name_en"].as_str(), Some(expected.name_en.as_str()));
-        assert_eq!(row["today_price"].as_i64(), expected.today_price);
-        assert_eq!(row["sale_target"].as_f64(), expected.sale_target);
-        let live_price = row["live_price"].as_i64();
-        assert!(live_price.is_some(), "row {idx} should recognize a live price");
-        let (score, tone) = compute_live_score(live_price, expected);
-        assert_eq!(row["sale_score"].as_f64(), score);
-        assert_eq!(row["sale_score_tone"].as_str(), Some(tone.as_str()));
-        assert!(row["count"].as_u64().is_some(), "row {idx} should recognize a count");
+        assert_eq!(row["observed_low"].as_i64(), expected.observed_low);
+        assert_eq!(row["observed_high"].as_i64(), expected.observed_high);
+        assert_eq!(row["custom_low"].as_i64(), expected.custom_low);
+        assert_eq!(row["custom_high"].as_i64(), expected.custom_high);
+        assert_eq!(row["sale_score"].as_f64(), expected.sale_score);
+        assert_eq!(
+            row["sale_score_tone"].as_str(),
+            Some(expected.sale_score_tone.as_str())
+        );
+        assert!(row.get("live_price").is_none());
+        assert!(row.get("count").is_none());
+        assert!(row.get("today_price").is_none());
+        assert!(row.get("sale_target").is_none());
     }
+
+    let _ = fs::remove_file(&db_path);
+}
+
+#[test]
+fn rainbow_trout_uses_database_sale_score() {
+    let fixture = repo_root().join("tests/fixtures/shop-new-7rows.png");
+    let descriptors = repo_root().join("fishao_market/fish_icon_descriptors.bin");
+    if !fixture.exists() || !descriptors.exists() {
+        eprintln!("skipping rainbow trout regression test: fixture/descriptors missing");
+        return;
+    }
+
+    let db_path = temp_db_path("trout58");
+    create_test_db(&db_path, &[(58, "Pstruh duhový", "Rainbow Trout")]);
+    {
+        let conn = Connection::open(&db_path).expect("open writer");
+        conn.execute(
+            "UPDATE fish_hud_metrics SET observed_low=11, observed_high=18, typical_price=15.0, \
+             custom_low=11, custom_high=18, sale_target=18.0, sale_score=57.142857142857146, \
+             sale_score_tone='low' WHERE fish_id=58 AND shiny=0",
+            [],
+        )
+        .expect("update trout metric");
+    }
+
+    let img = RgbImage::load_png(&fixture).expect("load fixture");
+    let matcher = IconMatcher::from_fmd2_file(&descriptors).expect("load FMD2");
+    let db = FishHudDb::open(&db_path).expect("open db");
+    let meta = FrameMeta {
+        frame_width: img.width,
+        frame_height: img.height,
+        dpr: 1.0,
+        ..FrameMeta::default()
+    };
+    let event = analyze_frame_to_event(&img, &matcher, &db, &meta);
+    let row = event
+        .rows
+        .iter()
+        .find(|row| row.fish_id == 58)
+        .expect("Rainbow Trout row");
+    assert_eq!(row.observed_low, Some(11));
+    assert_eq!(row.observed_high, Some(18));
+    let score = row.sale_score.expect("database score");
+    assert!((score - 57.142857142857146).abs() < 1e-6);
+    assert_eq!(row.sale_score_tone, "low");
 
     let _ = fs::remove_file(&db_path);
 }

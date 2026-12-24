@@ -263,7 +263,7 @@ fn run_benchmark(png_path: &std::path::Path) -> Result<ExitCode, String> {
             );
             for r in &g.rows {
                 println!(
-                    "  row {}: rect=({},{},{}x{}) icon=({},{},{}x{}) name=({},{},{}x{}) price=({},{},{}x{})",
+                    "  row {}: rect=({},{},{}x{}) icon=({},{},{}x{}) name=({},{},{}x{})",
                     r.index,
                     r.rect.x,
                     r.rect.y,
@@ -276,11 +276,7 @@ fn run_benchmark(png_path: &std::path::Path) -> Result<ExitCode, String> {
                     r.name_rect.x,
                     r.name_rect.y,
                     r.name_rect.width,
-                    r.name_rect.height,
-                    r.price_rect.x,
-                    r.price_rect.y,
-                    r.price_rect.width,
-                    r.price_rect.height
+                    r.name_rect.height
                 );
             }
             Ok(ExitCode::SUCCESS)

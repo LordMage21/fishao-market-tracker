@@ -22,11 +22,10 @@ adaptérem v `fishao_market/hud/hotkey.py`.
 - **Rozpoznávání ryb (`src/shop/icon_matcher.rs`):** čistě Rustový `FMD2`
   matcher (sRGB → CIELAB, silueta + Lab + histogram) nad
   `fishao_market/fish_icon_descriptors.bin` (615 ryb, offline).
-- **Čtení ceny a počtu (`src/shop/row_ocr.rs`):** lehký template recognizer
-  oranžové jednotkové ceny a tmavého počtu kusů v řádku; žádný ML model.
 - **SQLite metriky (`src/shop/db.rs`):** read-only čtečka `fishao.sqlite3`
-  (`fish_hud_metrics`) s hot-reloadem přes `PRAGMA data_version` a živým
-  výpočtem skóre z přečtené ceny.
+  (`fish_hud_metrics`) s hot-reloadem přes `PRAGMA data_version`. HUD bere
+  min, max a výhodnost přímo z těchto předpočítaných metrik; čísla ze obrazovky
+  nečte.
 - **JSON-lines daemon + nativní overlay (`src/shop/stream.rs`,
   `src/overlay/`):** všech 5 stylů se skládá z jedné řádkové kostičky a kreslí
   do stabilního 7-slotového canvasu v backendu Wayland `zwlr_layer_shell_v1`,

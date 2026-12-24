@@ -600,8 +600,8 @@ v materializovaných HUD datech dál nese horní hranu.
 [ui/catalog.py](../fishao_market/ui/catalog.py),
 [ui/strings.py](../fishao_market/ui/strings.py) (`sale_score_text`,
 `sale_score_tone`), [hud_rs/src/shop/db.rs](../hud_rs/src/shop/db.rs)
-(`compute_live_score`), [hud_rs/src/shop/row_ocr.rs](../hud_rs/src/shop/row_ocr.rs)
-(`recognize_price`, `recognize_count`).
+(`FishHudMetric.sale_score`, `sale_score_tone`). HUD zobrazuje předpočítané
+skóre přímo z `fish_hud_metrics`; žádná čísla ze obrazovky nečte.
 
 ## 21. C++20 prototyp HUD capture (zrušeno před prvním release)
 
@@ -679,10 +679,11 @@ Python zůstává jen jako tenký launcher a držitel platformní globální zkr
    (`rusqlite` s `bundled`) otevírá `fishao.sqlite3` jen pro čtení
    (`SQLITE_OPEN_READ_ONLY | SQLITE_OPEN_NO_MUTEX`, `busy_timeout=200ms`) a přes
    `PRAGMA data_version` + mtime automaticky hot-reloaduje změny z hlavní
-   aplikace. Modul `shop/stream.rs` (`--hud-stream`) posílá kompaktní JSON-lines
-   události (`status`, `frame`, `error`) s deduplikací snímků, podporuje
-   deterministický `--replay` režim a čistě se ukončí při zavření `stdin` nebo
-   na signál (`SIGINT`/`SIGTERM`).
+   aplikace. Modul `shop/stream.rs` (`--hud-stream`) páruje ikony ryb (`FMD2`)
+   a bere min/max/výhodnost přímo z `fish_hud_metrics`; čísla ze obrazovky
+   nečte. Posílá kompaktní JSON-lines události (`status`, `frame`, `error`)
+   s deduplikací snímků, podporuje deterministický `--replay` režim a čistě se
+   ukončí při zavření `stdin` nebo na signál (`SIGINT`/`SIGTERM`).
 3. **Python bridge (`fishao_market/hud/rust_bridge.py`):** `ShopHudService`
    spustí `fishao-hud-rs --hud-stream --native-overlay` při stisku globální
    zkratky (`Ctrl+Alt+H`); zkratku registruje platformní adaptér
@@ -691,10 +692,10 @@ Python zůstává jen jako tenký launcher a držitel platformní globální zkr
    přímo do nativního Rust overlaye a v `diagnosticsText` se zobrazí prefix
    `Rust HUD ·`.
 
-**Důsledky:** Rozpoznávání a obohacování cen pro 615 ryb běží nativně v Rustu
-bez OpenCV a bez duplikace cenové logiky; přepočet všech 1 230 řádků v SQLite
-trvá ~20 ms. Zastavení snímání nebo zavření aplikace zavře `stdin` podprocesu,
-takže nezůstávají žádné zombie procesy.
+**Důsledky:** Rozpoznávání ryb a načítání metrik pro 615 ryb běží nativně v
+Rustu bez OpenCV a bez duplikace cenové logiky; přepočet všech 1 230 řádků v
+SQLite trvá ~20 ms. Zastavení snímání nebo zavření aplikace zavře `stdin`
+podprocesu, takže nezůstávají žádné zombie procesy.
 
 **Kód:** [fishao_market/store.py](../fishao_market/store.py)
 (`FishHudMetric`, `hud_score_tone`, `Store.refresh_hud_metrics`,
@@ -774,8 +775,10 @@ vydání.
 **Rozhodnutí:** Před prvním release bylo odstraněno:
 - `hud_cpp/` jako mrtvý prototyp, celý Pythoní HUD engine `fishao_market/shop/`
   (detekce, OCR, renderer, QML okno) i jeho závislosti; HUD engine je jen
-  `hud_rs/` včetně nativního overlaye a numerického rozpoznávání ceny/počtu;
-  globální zkratka zůstává v tenkém Python adaptéru `fishao_market/hud/hotkey.py`,
+  `hud_rs/` včetně nativního overlaye. HUD rozpoznává pouze rybu (`FMD2` ikona)
+  a min/max/výhodnost bere z `fish_hud_metrics`; žádné rozpoznávání ceny ani
+  počtu ze screenshotu neexistuje. Globální zkratka zůstává v tenkém Python
+  adaptéru `fishao_market/hud/hotkey.py`,
 - zpětné kompatibility: migrace DB v1→v2, přebírání `quick.sqlite3` a
   `market.sqlite3`, záloha/výjimky formátu 1, `monster_factor`, `market_start`,
   jednorázový příznak `rarity_prices_v1`, fallback čtení DB bez `fish_hud_metrics`

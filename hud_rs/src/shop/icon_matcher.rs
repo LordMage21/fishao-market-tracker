@@ -12,9 +12,7 @@ use std::collections::VecDeque;
 use std::fs;
 use std::path::Path;
 
-use crate::shop::segment::DetectedRow;
-use crate::shop::text_mask::{RgbImage, RgbaImage};
-use crate::shop::{FishRecognizer, RowPrediction};
+use crate::shop::image::{RgbImage, RgbaImage};
 
 pub const FMD2_MAGIC: [u8; 4] = *b"FMD2";
 pub const FMD2_VERSION: u16 = 2;
@@ -775,58 +773,3 @@ fn weighted_lab_dist_24x12(
     }
 }
 
-/// [`FishRecognizer`] adapter backed by [`IconMatcher`].
-pub struct IconMatcherRecognizer {
-    matcher: IconMatcher,
-}
-
-impl IconMatcherRecognizer {
-    pub fn new(matcher: IconMatcher) -> Self {
-        Self { matcher }
-    }
-
-    pub fn from_fmd2_file<P: AsRef<Path>>(path: P) -> Result<Self, String> {
-        Ok(Self::new(IconMatcher::from_fmd2_file(path)?))
-    }
-
-    pub fn matcher(&self) -> &IconMatcher {
-        &self.matcher
-    }
-}
-
-impl FishRecognizer for IconMatcherRecognizer {
-    fn name(&self) -> &'static str {
-        "icon-matcher-fmd2"
-    }
-
-    fn recognize_rows(&self, frame: &RgbImage, rows: &[DetectedRow]) -> Vec<RowPrediction> {
-        rows.iter()
-            .map(|row| {
-                let slot = frame.crop(row.icon_rect);
-                let best = self.matcher.match_shop_slot(&slot, 1).into_iter().next();
-                let count = crate::shop::row_ocr::recognize_count(frame, row);
-                let price = crate::shop::row_ocr::recognize_price(frame, row.price_rect);
-                match best {
-                    Some(m) => RowPrediction {
-                        row_index: row.index,
-                        fish_id: Some(m.fish_id),
-                        raw_text: format!("icon_dist={:.4}", m.distance),
-                        confidence: m.confidence,
-                        count,
-                        shiny: false,
-                        price,
-                    },
-                    None => RowPrediction {
-                        row_index: row.index,
-                        fish_id: None,
-                        raw_text: String::new(),
-                        confidence: 0.0,
-                        count,
-                        shiny: false,
-                        price,
-                    },
-                }
-            })
-            .collect()
-    }
-}
