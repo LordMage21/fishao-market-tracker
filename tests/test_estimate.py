@@ -9,10 +9,11 @@ from tempfile import TemporaryDirectory
 
 from fishao_market.estimate import (
     BUILTIN_EXCEPTIONS, DEFAULT_CONFIG, EXCEPTIONS_FORMAT, EXCEPTIONS_PATH, EstimateError,
-    default_config, effective_exception, estimate, load_baits, load_builtin_exceptions,
-    load_exception_document, load_exception_file, load_factors, load_meta, load_sizes,
-    normalize_config, normalize_exception, rarity_multiplier, shiny_estimate, shiny_price,
-    validate_sizes,
+    default_config, effective_exception, estimate, load_bait_multipliers, load_baits,
+    load_builtin_exceptions, load_default_config, load_exception_document,
+    load_exception_file, load_factors, load_locations, load_location_multipliers, load_meta,
+    load_sizes, normalize_config, normalize_exception, rarity_multiplier, shiny_estimate,
+    shiny_price, validate_sizes,
 )
 from fishao_market.store import SEED_PATH, read_exception_export
 from fishao_market.ui.strings import BAIT_LABELS
@@ -67,6 +68,46 @@ class EstimateTests(unittest.TestCase):
             estimate(2, 0, locations={1: 0, 9: 80}, exception={"locations": (9,)}), (22, 55))
         self.assertEqual(
             estimate(2, 0, locations={1: 0}, exception={"location_factor": 2.0}), (16, 41))
+
+    def test_defaults_come_from_the_bundled_json_files(self) -> None:
+        loaded = load_default_config()
+        self.assertEqual(loaded, DEFAULT_CONFIG)
+        self.assertEqual(loaded["global"], 0.9)
+        self.assertEqual(loaded["base"], [5.0, 15.0, 40.0, 120.0, 400.0])
+        self.assertEqual(loaded["level_step"], 40.0)
+        self.assertEqual((loaded["range_low"], loaded["range_high"]), (0.6, 1.5))
+        self.assertEqual(loaded["shiny_factor"], 3.0)
+        self.assertEqual(load_bait_multipliers(), {"monster": 2.0})
+        factors = load_location_multipliers()
+        self.assertEqual(set(factors), {str(location_id) for location_id in load_locations()})
+        self.assertEqual(len(factors), 24)
+        self.assertEqual(factors["9"], 2.7)
+        self.assertEqual(factors["10"], 3.7)
+        self.assertEqual(factors["4"], 1.25)
+        self.assertEqual(factors["12"], 1.0)
+
+    def test_defaults_documents_are_validated(self) -> None:
+        with TemporaryDirectory() as folder:
+            bait_path = Path(folder) / "bait_multipliers.json"
+            bait_path.write_text(json.dumps(
+                {"format": 1, "kind": "fishao-market-bait-multipliers",
+                 "factors": {"monster": 0}}), encoding="utf-8")
+            with self.assertRaises(EstimateError):
+                load_bait_multipliers(bait_path)
+
+            location_path = Path(folder) / "location_multipliers.json"
+            entry = {"id": 9, "name": "Thombani Town", "factor": 2.7}
+            location_path.write_text(json.dumps(
+                {"format": 1, "kind": "fishao-market-location-multipliers",
+                 "locations": [entry, entry]}), encoding="utf-8")
+            with self.assertRaises(EstimateError):
+                load_location_multipliers(location_path)
+
+            location_path.write_text(json.dumps(
+                {"format": 2, "kind": "fishao-market-location-multipliers",
+                 "locations": [entry]}), encoding="utf-8")
+            with self.assertRaises(EstimateError):
+                load_location_multipliers(location_path)
 
     def test_shiny_multiplier_defaults_and_is_configurable(self) -> None:
         self.assertEqual(default_config()["shiny_factor"], 3.0)

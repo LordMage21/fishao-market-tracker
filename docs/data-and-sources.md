@@ -284,6 +284,13 @@ bait_factors = {monster: 2}           # výchozí násobek; 1 = bez vlivu
 location_factors = {9: 2.7, 10: 3.7}  # Thombani Town, Marshville
 ```
 
+Výchozí hodnoty nejsou v kódu, ale ve třech přibalených JSON souborech:
+`price_defaults.json` (vzorec), `bait_multipliers.json` (násobky návnad)
+a `location_multipliers.json` (plný seznam 24 lokací v pořadí mapy).
+Správce je při updatu marketu upraví a commitne; aplikace je načítá při startu.
+Násobky lokací a návnad se negenerují z wiki (na rozdíl od metadat přes
+`capture_meta`) – jde o balanční údaje z oznámení vývojářů.
+
 Výpočet:
 
 ```text

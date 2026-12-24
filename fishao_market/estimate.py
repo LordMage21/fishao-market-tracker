@@ -19,30 +19,22 @@ BAITS_PATH: Path = Path(__file__).with_name("fish_baits.json")
 SIZES_PATH: Path = Path(__file__).with_name("fish_sizes.json")
 LOCATIONS_PATH: Path = Path(__file__).with_name("locations.json")
 FISH_LOCATIONS_PATH: Path = Path(__file__).with_name("fish_locations.json")
+PRICE_DEFAULTS_PATH: Path = Path(__file__).with_name("price_defaults.json")
+BAIT_MULTIPLIERS_PATH: Path = Path(__file__).with_name("bait_multipliers.json")
+LOCATION_MULTIPLIERS_PATH: Path = Path(__file__).with_name("location_multipliers.json")
 EXCEPTIONS_PATH: Path = Path(__file__).with_name("fish_exceptions.json")
 EXCEPTIONS_FORMAT: int = 2
 # The oldest exceptions document this version still reads. Size fields are
 # optional, so a format 1 document (written before they existed) stays valid.
 EXCEPTIONS_FORMAT_MIN: int = 1
 EXCEPTIONS_KIND: str = "fishao-market-exceptions"
-SHINY_FACTOR: float = 3.0
 MONSTER_BAIT: str = "monster"
-# ``base`` is the fish's expected price before the random price roll: the
-# market price is uniform between ``range_low`` and ``range_high`` times it.
-# The 615-fish market archive confirms both bounds; since 14 Dec 2026 the game
-# uses 0.8-1.3, but the wider 0.6-1.5 stays the app default.
-DEFAULT_CONFIG: EstimateConfig = {
-    "global": 0.9,
-    "base": [5, 15, 40, 120, 400],
-    "level_step": 40,
-    "range_low": 0.6,
-    "range_high": 1.5,
-    "shiny_factor": SHINY_FACTOR,
-    "bait_factors": {MONSTER_BAIT: 2.0},
-    # Thombani Town (9) and Marshville (10) deviate from their level factor
-    # after the December 2026 rebalance; other locations derive it from level.
-    "location_factors": {"9": 2.7, "10": 3.7},
-}
+# Built-in price defaults are bundled data (see load_default_config below), so
+# a game balance update is an edit to these JSON files, not a code change.
+DEFAULTS_FORMAT: int = 1
+PRICE_DEFAULTS_KIND: str = "fishao-market-price-defaults"
+BAIT_MULTIPLIERS_KIND: str = "fishao-market-bait-multipliers"
+LOCATION_MULTIPLIERS_KIND: str = "fishao-market-location-multipliers"
 
 
 class EstimateError(ValueError):
@@ -141,7 +133,8 @@ def normalize_config(value: object) -> EstimateConfig:
         bait_factors = _bait_factors(raw["bait_factors"])
     else:
         # Configurations saved before per-bait multipliers only knew Monster.
-        legacy = raw.get("monster_factor", DEFAULT_CONFIG["bait_factors"].get(MONSTER_BAIT, 1.0))
+        legacy = raw["monster_factor"] if "monster_factor" in raw else \
+            DEFAULT_CONFIG["bait_factors"].get(MONSTER_BAIT, 1.0)
         bait_factors = _bait_factors({MONSTER_BAIT: legacy})
     config: EstimateConfig = {
         "global": _number(raw.get("global"), "The global coefficient"),
@@ -149,8 +142,9 @@ def normalize_config(value: object) -> EstimateConfig:
         "level_step": _number(raw.get("level_step"), "The level step"),
         "range_low": _number(raw.get("range_low"), "The lower range multiplier"),
         "range_high": _number(raw.get("range_high"), "The upper range multiplier"),
+        # A stored config from before the shiny multiplier inherits the bundled default.
         "shiny_factor": _number(
-            raw.get("shiny_factor", SHINY_FACTOR),
+            raw["shiny_factor"] if "shiny_factor" in raw else DEFAULT_CONFIG["shiny_factor"],
             "The shiny price multiplier",
         ),
         "bait_factors": bait_factors,
@@ -163,6 +157,89 @@ def normalize_config(value: object) -> EstimateConfig:
     if config["shiny_factor"] < 1:
         raise EstimateError("The shiny price multiplier must be at least 1.")
     return config
+
+
+def _defaults_document(path: str | Path, kind: str, label: str) -> dict[str, object]:
+    """Read one versioned built-in defaults document."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeError) as exc:
+        raise EstimateError(f"The {label} could not be read.") from exc
+    if not isinstance(data, dict) or data.get("format") != DEFAULTS_FORMAT or data.get("kind") != kind:
+        raise EstimateError(f"Unsupported {label}.")
+    return cast(dict[str, object], data)
+
+
+def _load_price_formula(path: str | Path = PRICE_DEFAULTS_PATH) -> dict[str, object]:
+    """Validate the scalar constants of the bundled formula defaults."""
+    document = _defaults_document(path, PRICE_DEFAULTS_KIND, "price defaults")
+    formula: dict[str, object] = {"base": document.get("base")}
+    for key, name in (
+        ("global", "The global coefficient"),
+        ("level_step", "The level step"),
+        ("range_low", "The lower range multiplier"),
+        ("range_high", "The upper range multiplier"),
+        ("shiny_factor", "The shiny price multiplier"),
+    ):
+        formula[key] = _number(document.get(key), name)
+    return formula
+
+
+def load_bait_multipliers(path: str | Path = BAIT_MULTIPLIERS_PATH) -> BaitFactors:
+    """Load the bundled default bait multipliers; unlisted baits default to 1."""
+    document = _defaults_document(path, BAIT_MULTIPLIERS_KIND, "bait multipliers")
+    return _bait_factors(document.get("factors"))
+
+
+def load_location_multipliers(path: str | Path = LOCATION_MULTIPLIERS_PATH) -> LocationFactors:
+    """Load every location's bundled default multiplier, before the global coefficient.
+
+    Each entry also carries the location name for maintainers editing the file;
+    only the ID and factor are used. Thombani Town and Marshville deviate from
+    their level factor after the December 2026 rebalance.
+    """
+    document = _defaults_document(path, LOCATION_MULTIPLIERS_KIND, "location multipliers")
+    raw_locations = document.get("locations")
+    if not isinstance(raw_locations, list) or not raw_locations:
+        raise EstimateError("The location multipliers are empty.")
+    result: LocationFactors = {}
+    for entry in cast(list[object], raw_locations):
+        if not isinstance(entry, dict):
+            raise EstimateError("Invalid location multiplier.")
+        fields = cast(dict[str, object], entry)
+        location_id = fields.get("id")
+        if type(location_id) is not int or location_id <= 0 or str(location_id) in result:
+            raise EstimateError("Invalid location multiplier.")
+        name = fields.get("name")
+        if not isinstance(name, str) or not name.strip() or len(name) > 80:
+            raise EstimateError("Invalid location multiplier name.")
+        result[str(location_id)] = _number(
+            fields.get("factor"), f"The location {location_id} multiplier")
+    return result
+
+
+def load_default_config(
+    price_path: str | Path = PRICE_DEFAULTS_PATH,
+    bait_path: str | Path = BAIT_MULTIPLIERS_PATH,
+    location_path: str | Path = LOCATION_MULTIPLIERS_PATH,
+) -> EstimateConfig:
+    """Assemble and validate the built-in estimate configuration from the bundled JSON files.
+
+    ``base`` is the fish's expected price before the random price roll: the
+    market price is uniform between ``range_low`` and ``range_high`` times it.
+    The 615-fish market archive confirms both bounds; since 14 Dec 2026 the game
+    uses 0.8-1.3, but the wider 0.6-1.5 stays the app default.
+    """
+    raw: dict[str, object] = {
+        **_load_price_formula(price_path),
+        "bait_factors": load_bait_multipliers(bait_path),
+        "location_factors": load_location_multipliers(location_path),
+    }
+    return normalize_config(raw)
+
+
+# Bundled game balance is data, not code: edit the three defaults JSON files.
+DEFAULT_CONFIG: EstimateConfig = load_default_config()
 
 
 def normalize_exception(value: object) -> ExceptionRule:
@@ -381,7 +458,7 @@ def estimate(
     return low, high
 
 
-def shiny_price(value: int | float, factor: float = SHINY_FACTOR) -> int:
+def shiny_price(value: int | float, factor: float = DEFAULT_CONFIG["shiny_factor"]) -> int:
     """Return the shiny price derived from a regular price."""
     return floor(value * factor + 0.5)
 

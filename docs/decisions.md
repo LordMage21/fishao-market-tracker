@@ -128,13 +128,17 @@ na zadaném intervalu a střed je `1,05` násobek základu. Konstanty, krok leve
 před slevou, takže `global` se aplikuje i na něj; v dialogu se zobrazuje
 i efektivní hodnota. Lokace se stejným levelem nelze z cen rozlišit, proto
 mají stejný výchozí násobek a případný rozdíl může nastavit jen uživatel.
-Metadata zůstávají v přibalených JSON souborech a synchronizace je ukládá jako
-override mapy. Staré konfigurace s `monster_factor` se při načtení převedou
-na `bait_factors`.
+Výchozí hodnoty jsou přibalená data ve třech JSON souborech
+(`price_defaults.json`, `bait_multipliers.json`, `location_multipliers.json`),
+které aplikace načítá při startu; správce je tak při updatu marketu upraví
+jedním commitem a release je obsahuje. Metadata zůstávají v přibalených JSON
+souborech a synchronizace je ukládá jako override mapy. Staré konfigurace
+s `monster_factor` se při načtení převedou na `bait_factors`.
 
 **Kód:** [estimate.py](../fishao_market/estimate.py) (`DEFAULT_CONFIG`,
 `normalize_config`, `estimate`, `location_multiplier`, `load_meta`,
-`load_factors`, `load_baits`, `load_locations`, `load_fish_locations`),
+`load_factors`, `load_baits`, `load_locations`, `load_fish_locations`,
+`load_default_config`, `load_bait_multipliers`, `load_location_multipliers`),
 [store.py](../fishao_market/store.py)
 (`Store._apply_rarity_prices`, `Store.fish_meta`, `Store.fish_factors`,
 `Store.fish_baits`, `Store.locations`, `Store.fish_locations`).
