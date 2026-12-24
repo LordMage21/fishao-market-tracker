@@ -105,15 +105,24 @@ class RealShopFixtureTests(unittest.TestCase):
         )
         self.assertEqual([row.fish_id for row in recognized], list(EXPECTED_IDS))
 
-        # Production valuation data comes from the offline seed Store.
+        # Production valuation data comes from the offline seed Store. The seed
+        # is catalog-only, so valuation uses the bundled defaults like the app.
         with tempfile.TemporaryDirectory() as folder:
             store = Store(Path(folder) / "fishao.sqlite3")
             try:
                 normal = {fish.id: fish for fish in store.summaries(0)}
+                meta = store.fish_meta()
+                factors = store.fish_factors()
+                baits = store.fish_baits()
+                config = store.custom_estimate_config()
+                locations = store.locations()
+                fish_locations = store.fish_locations()
             finally:
                 store.close()
 
-        hud_rows = build_hud_rows(recognized, normal, {}, "en", row_count=7)
+        hud_rows = build_hud_rows(
+            recognized, normal, {}, "en", meta, factors, config, baits, {},
+            locations, fish_locations, row_count=7)
         self.assertEqual([row.fish_id for row in hud_rows], list(EXPECTED_IDS))
         for row, price in zip(hud_rows, EXPECTED_PRICES):
             with self.subTest(fish_id=row.fish_id):

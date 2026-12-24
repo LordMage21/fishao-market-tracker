@@ -109,7 +109,8 @@ faktor vzácnosti v kategorii a návnady. Základ ceny je
 (`location_factors[id]`, jinak `1 + level_lokace / level_step`, Lucky Raft
 jako level 0). Bez lokací se použije `1 + level / level_step`. Skutečná cena se
 losuje uniformně mezi `range_low` a `range_high` násobkem tohoto základu. Výchozí
-rozmezí je `0,6–1,5`; od 14. 12. 2026 hra používá `0,8–1,3`, takže obě hranice
+rozmezí je aktuální herní `0,8–1,3` (od 14. 12. 2026; dřívější širší `0,6–1,5`
+zůstává dostupné v nastavení), takže obě hranice
 jsou samostatná pole konfigurace i výjimky a uživatel je může změnit. Zářivá
 cena se při čtení
 odvozuje jako `round(3 × běžná cena)`, pokud pro daný den není přesný záznam;
@@ -128,13 +129,17 @@ na zadaném intervalu a střed je `1,05` násobek základu. Konstanty, krok leve
 před slevou, takže `global` se aplikuje i na něj; v dialogu se zobrazuje
 i efektivní hodnota. Lokace se stejným levelem nelze z cen rozlišit, proto
 mají stejný výchozí násobek a případný rozdíl může nastavit jen uživatel.
-Metadata zůstávají v přibalených JSON souborech a synchronizace je ukládá jako
-override mapy. Staré konfigurace s `monster_factor` se při načtení převedou
-na `bait_factors`.
+Výchozí hodnoty jsou přibalená data ve třech JSON souborech
+(`price_defaults.json`, `bait_multipliers.json`, `location_multipliers.json`),
+které aplikace načítá při startu; správce je tak při updatu marketu upraví
+jedním commitem a release je obsahuje. Metadata zůstávají v přibalených JSON
+souborech a synchronizace je ukládá jako override mapy. Staré konfigurace
+s `monster_factor` se při načtení převedou na `bait_factors`.
 
 **Kód:** [estimate.py](../fishao_market/estimate.py) (`DEFAULT_CONFIG`,
 `normalize_config`, `estimate`, `location_multiplier`, `load_meta`,
-`load_factors`, `load_baits`, `load_locations`, `load_fish_locations`),
+`load_factors`, `load_baits`, `load_locations`, `load_fish_locations`,
+`load_default_config`, `load_bait_multipliers`, `load_location_multipliers`),
 [store.py](../fishao_market/store.py)
 (`Store._apply_rarity_prices`, `Store.fish_meta`, `Store.fish_factors`,
 `Store.fish_baits`, `Store.locations`, `Store.fish_locations`).
@@ -378,8 +383,10 @@ vrstva, ale nemá zaplňovat tabulku a graf, pokud ho uživatel nechce vidět.
 **Rozhodnutí:** `stats_start` je volitelný ISO den, od kterého se včetně počítají
 Pozorované rozpětí a Typická cena. Omezuje jen statistiky a hodnoty z nich
 odvozené (změna vs typická, ziskovost); počet záznamů a celá čára historie
-zůstávají. V grafu se datum vyznačí svislou čarou. Prázdná hodnota znamená celou
-historii.
+zůstávají. V grafu se datum vyznačí svislou čarou. Chybějící nastavení použije
+výchozí den z `price_defaults.json` (`stats_from`; `null` znamená celou
+historii), prázdná uložená hodnota je vědomá volba celé historie. Kalendář
+výchozí den zvýrazňuje a tlačítko **Výchozí den** ho nastaví jedním klikem.
 
 `show_default_estimate` je ve výchozím stavu `0`. Řídí pouze zobrazení výchozího
 odhadu v tabulce a grafu; výpočty výchozí odhad nepoužívají. Ziskovost a ostatní

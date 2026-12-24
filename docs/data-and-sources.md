@@ -43,7 +43,7 @@ Kód: [store.py](../fishao_market/store.py) (`SCHEMA`, `TABLES`,
 | `language` | `cs` nebo `en`. |
 | `estimates_at` | UTC čas posledního úspěšného načtení odhadů Trackeru. |
 | `custom_estimate` | JSON konfigurace výpočtu cen (dříve vlastního odhadu). |
-| `stats_start` | ISO den, od kterého se počítají Pozorované rozpětí a Typická cena; prázdný = celá historie. |
+| `stats_start` | ISO den, od kterého se počítají Pozorované rozpětí a Typická cena. Chybějící klíč = výchozí den z `price_defaults.json` (`stats_from`); prázdná hodnota = vědomě celá historie. |
 | `show_default_estimate` | `1` zobrazuje výchozí odhad v tabulce a grafu; výchozí je `0`. |
 | `estimate_exceptions` | JSON mapa `{fish_id: pravidlo}` pro uživatelské výjimky výpočtu ceny. Chybějící klíč znamená „použít systémovou nebo výchozí hodnotu“; hodnota rovná zděděné se neukládá jako pevná. |
 | `catalog_added` | JSON mapa `{fish_id: "YYYY-MM-DD"}` pro ryby přidané synchronizací. |
@@ -86,8 +86,8 @@ i v JSON záloze. Starší záloha bez příznaku se při obnovení přepočít�
 jako databáze.
 
 Přepočet se týká běžné i zářivé varianty a zdrojů `wiki`, `manual` i `tracker`.
-Surová přibalená data v `seed.json` zůstávají ve starém modelu a přepočet
-proběhne až v lokální databázi. Pozdější změna faktoru při synchronizaci už
+Proběhne při prvním otevření starší lokální databáze (u nové databáze ze
+sedu, který je jen katalog, nemá co přepočítávat). Pozdější změna faktoru při synchronizaci už
 historii nepřepisuje; nový faktor se použije pro vlastní odhad a pro ceny
 zapsané od 1. 12. 2026 dál.
 
@@ -277,12 +277,20 @@ Nastavení **Výpočet cen** (dříve Vlastní odhad) je menu se dvěma poddialo
 global       = 0.9
 base         = [5, 15, 40, 120, 400] # 1★–5★
 level_step   = 40
-range_low    = 0.6
-range_high   = 1.5
+range_low    = 0.8
+range_high   = 1.3
 shiny_factor = 3                     # násobek zářivé ceny
 bait_factors = {monster: 2}           # výchozí násobek; 1 = bez vlivu
 location_factors = {9: 2.7, 10: 3.7}  # Thombani Town, Marshville
 ```
+
+Výchozí hodnoty nejsou v kódu, ale ve třech přibalených JSON souborech
+v `fishao_market/defaults/`: `price_defaults.json` (vzorec),
+`bait_multipliers.json` (násobky návnad) a `location_multipliers.json`
+(plný seznam 24 lokací v pořadí mapy).
+Správce je při updatu marketu upraví a commitne; aplikace je načítá při startu.
+Násobky lokací a návnad se negenerují z wiki (na rozdíl od metadat přes
+`capture_meta`) – jde o balanční údaje z oznámení vývojářů.
 
 Výpočet:
 
@@ -300,10 +308,8 @@ shiny = round_half_up(shiny_factor × low/high)
 ```
 
 `raw` je očekávaná cena ryby; hra z ní losuje uniformně mezi `range_low` a
-`range_high`. Rozmezí `0.6–1.5` ověřuje archiv 615 ryb z wiki i Trackeru.
-Od 14. 12. 2026 vývojář rozsah zúžil na `0.8–1.3`; uživatel si proto obě
-hranice může ve **Výpočtu cen** změnit, výchozí hodnoty zůstávají širší
-`0.6` a `1.5`.
+`range_high`. Od 14. 12. 2026 se používá rozsah `0.8–1.3`; uživatel si obě
+hranice může ve **Výpočtu cen** změnit (např. zpět na širší `0.6`–`1.5`).
 
 U ryby s lokacemi se místo levelu použije násobek nejlevnější lokace:
 `location_factors[id]`, jinak `1 + level_lokace / level_step` (Lucky Raft
@@ -332,7 +338,11 @@ skrytí nemění výpočty.
 
 Pozorované rozpětí a Typická cena se počítají od `stats_start` (včetně).
 Počet záznamů a čára historie v grafu zůstávají celé; zvolené datum se v grafu
-vyznačí svislou čarou. Prázdný `stats_start` znamená celou historii.
+vyznačí svislou čarou. Bez uloženého nastavení se použije výchozí den
+z `defaults/price_defaults.json` (`stats_from`, právě `2026-12-14`; `null`
+znamená celou historii); prázdná uložená hodnota je volba celé historie.
+V kalendáři je výchozí den označený barvou a lze ho nastavit tlačítkem
+**Výchozí den**.
 
 Kód: [estimate.py](../fishao_market/estimate.py) (`DEFAULT_CONFIG`,
 `normalize_config`, `estimate`, `shiny_estimate`), [store.py](../fishao_market/store.py)
@@ -402,7 +412,7 @@ Kód: [fishao_market/fish_exceptions.json](../fishao_market/fish_exceptions.json
 ## Údržbové skripty
 
 ```powershell
-py -3 -m scripts.capture_seed   # obnoví seed.json z wiki + Trackeru
+py -3 -m scripts.capture_seed   # obnoví katalogový seed.json z wiki
 py -3 -m scripts.capture_meta   # obnoví fish_meta.json, fish_factors.json, fish_baits.json, fish_sizes.json, locations.json a fish_locations.json z wiki
 ```
 

@@ -17,6 +17,9 @@ Item {
     property var words: ({})
     property string buttonObjectName: "dayFieldButton"
     property string dialogObjectName: "dayFieldDialog"
+    property string defaultButtonObjectName: "dayDefaultButton"
+    // ISO day offered as the statistics default; empty hides the button and marking.
+    property string defaultDay: ""
     property string placeholder: words.stats_all_days || "Všechny dny"
     signal picked(string day)
     signal cleared()
@@ -39,7 +42,8 @@ Item {
     }
 
     function openPicker() {
-        var selected = value.length > 0 ? dateValue(value) : new Date()
+        var selected = value.length > 0 ? dateValue(value)
+            : (defaultDay.length > 0 ? dateValue(defaultDay) : new Date())
         shownYear = selected.getFullYear()
         shownMonth = selected.getMonth()
         calendarDialog.open()
@@ -196,6 +200,42 @@ Item {
                             && date.getMonth() === monthGrid.month)
                         root.chooseDate(date)
                 }
+                delegate: Item {
+                    id: dayCell
+                    // MonthGrid supplies day/month/year/today; selection is our own value.
+                    required property int day
+                    required property int month
+                    required property int year
+                    required property bool today
+                    readonly property bool isSelected: root.value.length > 0
+                        && day === root.dateValue(root.value).getDate()
+                        && month === root.dateValue(root.value).getMonth()
+                        && year === root.dateValue(root.value).getFullYear()
+                    readonly property bool isDefault: root.defaultDay.length > 0
+                        && day === root.dateValue(root.defaultDay).getDate()
+                        && month === root.dateValue(root.defaultDay).getMonth()
+                        && year === root.dateValue(root.defaultDay).getFullYear()
+                    readonly property bool inMonth: month === root.shownMonth
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: 32; height: 32; radius: 16
+                        color: dayCell.isSelected ? Theme.accent
+                               : dayCell.isDefault ? Theme.mint : "transparent"
+                        border.color: dayCell.isDefault && !dayCell.isSelected
+                                      ? Theme.accent : "transparent"
+                        border.width: 1
+                    }
+                    Text {
+                        anchors.centerIn: parent
+                        text: dayCell.day
+                        color: dayCell.isSelected ? Theme.paper
+                               : dayCell.isDefault ? Theme.teal
+                               : dayCell.inMonth ? Theme.ink : Theme.muted
+                        font.pixelSize: 13
+                        font.weight: (dayCell.isSelected || dayCell.isDefault)
+                                     ? Font.DemiBold : Font.Normal
+                    }
+                }
             }
             RowLayout {
                 Layout.fillWidth: true
@@ -203,6 +243,15 @@ Item {
                     text: root.placeholder
                     onClicked: {
                         root.cleared()
+                        calendarDialog.close()
+                    }
+                }
+                ActionButton {
+                    objectName: root.defaultButtonObjectName
+                    visible: root.defaultDay.length > 0
+                    text: root.words.stats_default_day || "Výchozí den"
+                    onClicked: {
+                        root.picked(root.defaultDay)
                         calendarDialog.close()
                     }
                 }

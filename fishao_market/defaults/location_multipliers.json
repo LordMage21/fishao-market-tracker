@@ -1,0 +1,127 @@
+{
+ "format": 1,
+ "kind": "fishao-market-location-multipliers",
+ "note": "Built-in default location price multipliers (before the global coefficient). Thombani Town and Marshville deviate from their level factor.",
+ "locations": [
+  {
+   "id": 1,
+   "name": "Laketown",
+   "factor": 1.0
+  },
+  {
+   "id": 2,
+   "name": "Rio Tropical",
+   "factor": 1.0
+  },
+  {
+   "id": 3,
+   "name": "Pinheira Beach",
+   "factor": 1.0
+  },
+  {
+   "id": 4,
+   "name": "Cool Mountain",
+   "factor": 1.25
+  },
+  {
+   "id": 5,
+   "name": "Mystic Desert",
+   "factor": 1.5
+  },
+  {
+   "id": 6,
+   "name": "Sibiri City",
+   "factor": 1.0
+  },
+  {
+   "id": 7,
+   "name": "Aquayama",
+   "factor": 2.0
+  },
+  {
+   "id": 8,
+   "name": "Seagull Harbor",
+   "factor": 2.5
+  },
+  {
+   "id": 9,
+   "name": "Thombani Town",
+   "factor": 2.7
+  },
+  {
+   "id": 10,
+   "name": "Marshville",
+   "factor": 3.7
+  },
+  {
+   "id": 11,
+   "name": "Palm island",
+   "factor": 1.0
+  },
+  {
+   "id": 12,
+   "name": "Lucky Raft",
+   "factor": 1.0
+  },
+  {
+   "id": 101,
+   "name": "Trout Farm",
+   "factor": 1.0
+  },
+  {
+   "id": 104,
+   "name": "Pyramid",
+   "factor": 1.0
+  },
+  {
+   "id": 108,
+   "name": "Lost Valley",
+   "factor": 1.0
+  },
+  {
+   "id": 110,
+   "name": "Little Rio",
+   "factor": 1.0
+  },
+  {
+   "id": 111,
+   "name": "Pirate Cave",
+   "factor": 1.0
+  },
+  {
+   "id": 113,
+   "name": "Furniture Factory",
+   "factor": 1.0
+  },
+  {
+   "id": 201,
+   "name": "Boat On Sea tournament",
+   "factor": 1.0
+  },
+  {
+   "id": 202,
+   "name": "Lake Run tournament",
+   "factor": 1.0
+  },
+  {
+   "id": 203,
+   "name": "Race tournament",
+   "factor": 1.0
+  },
+  {
+   "id": 204,
+   "name": "Moray tournament",
+   "factor": 1.0
+  },
+  {
+   "id": 112,
+   "name": "Club area",
+   "factor": 1.0
+  },
+  {
+   "id": 300,
+   "name": "Home backyard",
+   "factor": 1.0
+  }
+ ]
+}
