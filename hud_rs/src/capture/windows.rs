@@ -68,7 +68,7 @@ const PW_RENDERFULLCONTENT_FLAG: PRINT_WINDOW_FLAGS = PRINT_WINDOW_FLAGS(0x0000_
 const MIN_VALID_DPI: u32 = 48;
 const MAX_VALID_DPI: u32 = 960;
 
-// Kept in sync with fishao_market/shop/platform/windows.py and hud_cpp.
+// Kept in sync with the platform capture contract.
 const EXCLUDED_TITLE_SUBSTRINGS: &[&str] = &[
     "market",
     "wiki",

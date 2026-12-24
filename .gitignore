@@ -18,8 +18,6 @@ venv/
 # Build & packaging
 build/
 server/build/
-hud_cpp/build/
-hud_cpp/build-*/
 hud_rs/target/
 dist/
 *.spec

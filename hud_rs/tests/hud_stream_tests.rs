@@ -285,11 +285,12 @@ fn hud_stream_replay_emits_7_rows_with_exact_db_metrics() {
         assert_eq!(row["name_en"].as_str(), Some(expected.name_en.as_str()));
         assert_eq!(row["today_price"].as_i64(), expected.today_price);
         assert_eq!(row["sale_target"].as_f64(), expected.sale_target);
-        assert_eq!(row["sale_score"].as_f64(), expected.sale_score);
-        assert_eq!(
-            row["sale_score_tone"].as_str(),
-            Some(expected.sale_score_tone.as_str())
-        );
+        let live_price = row["live_price"].as_i64();
+        assert!(live_price.is_some(), "row {idx} should recognize a live price");
+        let (score, tone) = compute_live_score(live_price, expected);
+        assert_eq!(row["sale_score"].as_f64(), score);
+        assert_eq!(row["sale_score_tone"].as_str(), Some(tone.as_str()));
+        assert!(row["count"].as_u64().is_some(), "row {idx} should recognize a count");
     }
 
     let _ = fs::remove_file(&db_path);

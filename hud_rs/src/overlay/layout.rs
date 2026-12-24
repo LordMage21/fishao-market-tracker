@@ -29,7 +29,7 @@ pub fn stable_seven_slot_height(list_box: Rect) -> i32 {
 }
 
 /// Resolve the right-docked width using the safe right-margin rules from
-/// `fishao_market/shop/layout.py` so the overlay avoids right-side game HUD icons.
+/// the legacy Python layout so the overlay avoids right-side game HUD icons.
 fn dock_right_width(
     frame_right: i32,
     frame_w: i32,
@@ -145,7 +145,7 @@ pub fn compute_overlay_placement(
 
 /// Full-frame rectangles covered by in-shop overlays (`InlinePills`, `CornerGauge`).
 ///
-/// Mirrors the relative element positions in `fishao_market/shop/layout.py` plus
+/// Compares the relative element positions with the legacy Python layout plus
 /// 3px antialiasing padding so Monitor-mode frame hashing can mask overlay pixels
 /// without triggering false change events. Docked styles (`FloatingTabs`,
 /// `SidePanel`) return an empty vector.
