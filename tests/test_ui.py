@@ -439,7 +439,7 @@ class UiTests(unittest.TestCase):
         APP.processEvents()
         self.assertEqual(formula_button.property("text"), "Vlastní odhad")
         self.assertEqual(bait_button.property("text"), "Násobky návnad")
-        self.assertEqual(stats_start.property("value"), "")
+        self.assertEqual(stats_start.property("value"), "2026-12-14")
         self.assertFalse(show_default.property("checked"))
         QMetaObject.invokeMethod(show_default, "click")
         APP.processEvents()
@@ -452,8 +452,14 @@ class UiTests(unittest.TestCase):
         APP.processEvents()
         calendar = root.findChild(QObject, "statsStartDialog")
         self.assertTrue(calendar.property("visible"))
-        QMetaObject.invokeMethod(calendar, "close")
-        APP.processEvents()
+        default_button = root.findChild(QObject, "statsDefaultDayButton")
+        self.assertIsNotNone(default_button)
+        self.assertEqual(default_button.property("text"), "Výchozí den")
+        QMetaObject.invokeMethod(default_button, "click")
+        pump(lambda: not self.market.busy)
+        self.assertFalse(calendar.property("visible"))
+        self.assertEqual(self.market.statsStart, "2026-12-14")
+        self.assertEqual(stats_start.property("value"), "2026-12-14")
 
         QMetaObject.invokeMethod(formula_button, "click")
         APP.processEvents()
@@ -535,7 +541,11 @@ class UiTests(unittest.TestCase):
         APP.processEvents()
         QMetaObject.invokeMethod(root.findChild(QObject, "locationFactorsApply"), "click")
         pump(lambda: not self.market.busy)
-        self.assertEqual(self.market.customConfig["location_factors"], {"9": 2.7, "10": 3.7})
+        from fishao_market.estimate import default_config
+
+        self.assertEqual(
+            self.market.customConfig["location_factors"],
+            default_config()["location_factors"])
 
         engine.deleteLater()
         APP.processEvents()
@@ -1273,6 +1283,8 @@ class UiTests(unittest.TestCase):
     def test_detail_always_shows_the_full_history_and_close_keeps_selection(self) -> None:
         self.add_history()
         self.start()
+        self.market.setStatsStart("")
+        pump(lambda: not self.market.busy)
         self.market.setShowDefaultEstimate(True)
         self.market.selectFish(17)
         self.open_fish()
@@ -1522,7 +1534,9 @@ class UiTests(unittest.TestCase):
         self.assertIn("16-11-2026", frame["statsLine"]["label"])
         self.market.setStatsStart("")
         pump(lambda: not self.market.busy)
-        pump(lambda: not self.market.historyLoading)
+        pump(lambda: not self.market.historyLoading
+             and bool(history.frame(800).get("runs"))
+             and not history.frame(800).get("statsLine"))
         self.assertFalse(history.frame(800)["statsLine"])
 
     def test_chart_scale_covers_the_whole_history_with_stats_start(self) -> None:
@@ -1585,6 +1599,8 @@ class UiTests(unittest.TestCase):
     def test_detail_variant_switch_keeps_separate_histories(self) -> None:
         self.add_history()
         self.start()
+        self.market.setStatsStart("")
+        pump(lambda: not self.market.busy)
         self.open_fish()
         regular = self.market.history.pointCount
         stats = self.market.detailStats

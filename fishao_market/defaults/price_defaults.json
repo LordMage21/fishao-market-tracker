@@ -13,5 +13,6 @@
  "level_step": 40,
  "range_low": 0.6,
  "range_high": 1.5,
- "shiny_factor": 3.0
+ "shiny_factor": 3.0,
+ "stats_from": "2026-12-14"
 }

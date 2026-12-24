@@ -52,7 +52,7 @@ class History(QObject):
         self.custom_estimate: PriceRange | None = None
         self.observed: PriceRange | None = None
         self.typical: int | float | None = None
-        self.stats_start: str = ""
+        self.stats_start: str | None = None
         self.show_default_estimate: bool = True
         self.load(FishHistory((), None))
 
@@ -80,7 +80,7 @@ class History(QObject):
         ]
         self.observed, self.typical = price_stats(stats_prices)
 
-    def set_stats_start(self, day: str) -> None:
+    def set_stats_start(self, day: str | None) -> None:
         """Limit observed/typical statistics while keeping the chart history intact."""
         self.stats_start = day
         self._recompute_stats()

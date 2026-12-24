@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Collection, Mapping
+from datetime import date
 from math import floor, isfinite
 from pathlib import Path
 from typing import cast
@@ -154,6 +155,14 @@ def normalize_config(value: object) -> EstimateConfig:
         "location_factors": _location_factors(raw["location_factors"])
         if "location_factors" in raw else dict(DEFAULT_CONFIG["location_factors"]),
     }
+    # Canonical form: a stored config may hold only deviations from the
+    # defaults, so missing locations inherit them and compare equal.
+    try:
+        expanded = dict(DEFAULT_CONFIG["location_factors"])
+    except NameError:  # while assembling DEFAULT_CONFIG itself
+        expanded = {}
+    expanded.update(config["location_factors"])
+    config["location_factors"] = expanded
     if config["range_high"] < config["range_low"]:
         raise EstimateError("The upper range multiplier must be at least the lower one.")
     if config["shiny_factor"] < 1:
@@ -240,8 +249,29 @@ def load_default_config(
     return normalize_config(raw)
 
 
+def load_stats_from(path: str | Path = PRICE_DEFAULTS_PATH) -> str | None:
+    """Default first statistics day from the bundled defaults, or None for all history.
+
+    A missing key or an explicit JSON null means the whole history.
+    """
+    document = _defaults_document(path, PRICE_DEFAULTS_KIND, "price defaults")
+    raw = document.get("stats_from")
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise EstimateError("Invalid default statistics start.")
+    try:
+        parsed = date.fromisoformat(raw)
+    except ValueError as exc:
+        raise EstimateError("Invalid default statistics start.") from exc
+    if parsed.isoformat() != raw:
+        raise EstimateError("Invalid default statistics start.")
+    return raw
+
+
 # Bundled game balance is data, not code: edit the three defaults JSON files.
 DEFAULT_CONFIG: EstimateConfig = load_default_config()
+DEFAULT_STATS_FROM: str | None = load_stats_from()
 
 
 def normalize_exception(value: object) -> ExceptionRule:

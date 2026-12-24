@@ -572,7 +572,17 @@ class StoreTests(unittest.TestCase):
 
     def test_stats_settings_persist_and_survive_restore(self) -> None:
         self.assertFalse(self.store.show_default_estimate())
-        self.assertEqual(self.store.stats_start(), "")
+        # Unset falls back to the bundled default day; an explicit clear stores
+        # the whole history and survives a backup round-trip.
+        self.assertEqual(self.store.stats_start(), "2026-12-14")
+        self.assertIsNone(self.store.set_stats_start(""))
+        self.assertIsNone(self.store.stats_start())
+        backup = self.folder / "stats-whole.json"
+        self.store.export(backup)
+        self.store.set_stats_start("2026-01-02")
+        self.store.restore(backup)
+        self.assertIsNone(self.store.stats_start())
+
         self.store.set_show_default_estimate(True)
         self.store.set_stats_start("2026-01-02")
         self.assertTrue(self.store.show_default_estimate())
@@ -1147,6 +1157,7 @@ class StoreTests(unittest.TestCase):
 
         # Price update recomputes today_price, observed range, typical and sale_score.
         today = market_day().isoformat()
+        self.store.set_stats_start(None)
         self.store.add_manual(14, "2026-12-01", 0, 100)
         self.store.add_manual(14, today, 0, 200)
         m = self.store.hud_metrics(0)[14]

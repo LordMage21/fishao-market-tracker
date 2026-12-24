@@ -72,7 +72,9 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
 
 - **Pozorované rozpětí** je minimum až maximum od dvou zaznamenaných tržních
   dnů. **Typická cena** je medián ze záznamů od data **Počítat od** (výchozí
-  celá historie). Nejde o předpověď dnešní ceny ani o garantované hranice hry.
+  den je poslední změna cenového modelu, v kalendáři označený a nastavitelný
+  tlačítkem **Výchozí den**; vymazáním jde přepnout na celou historii). Nejde
+  o předpověď dnešní ceny ani o garantované hranice hry.
   V grafu se min., max. a medián zobrazují jako vodorovné čáry, zvolené datum
   jako svislá čára a odhad jako samostatný pás. Čára historie zůstává celá;
   statistiky se počítají jen od zvoleného dne a odhad se do nich nezapočítává.

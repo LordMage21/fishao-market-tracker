@@ -382,8 +382,10 @@ vrstva, ale nemá zaplňovat tabulku a graf, pokud ho uživatel nechce vidět.
 **Rozhodnutí:** `stats_start` je volitelný ISO den, od kterého se včetně počítají
 Pozorované rozpětí a Typická cena. Omezuje jen statistiky a hodnoty z nich
 odvozené (změna vs typická, ziskovost); počet záznamů a celá čára historie
-zůstávají. V grafu se datum vyznačí svislou čarou. Prázdná hodnota znamená celou
-historii.
+zůstávají. V grafu se datum vyznačí svislou čarou. Chybějící nastavení použije
+výchozí den z `price_defaults.json` (`stats_from`; `null` znamená celou
+historii), prázdná uložená hodnota je vědomá volba celé historie. Kalendář
+výchozí den zvýrazňuje a tlačítko **Výchozí den** ho nastaví jedním klikem.
 
 `show_default_estimate` je ve výchozím stavu `0`. Řídí pouze zobrazení výchozího
 odhadu v tabulce a grafu; výpočty výchozí odhad nepoužívají. Ziskovost a ostatní

@@ -12,7 +12,8 @@ from fishao_market.estimate import (
     default_config, effective_exception, estimate, load_bait_multipliers, load_baits,
     load_builtin_exceptions, load_default_config, load_exception_document,
     load_exception_file, load_factors, load_locations, load_location_multipliers, load_meta,
-    load_sizes, normalize_config, normalize_exception, rarity_multiplier, shiny_estimate,
+    load_sizes, load_stats_from, normalize_config, normalize_exception, rarity_multiplier,
+    shiny_estimate,
     shiny_price, validate_sizes,
 )
 from fishao_market.store import SEED_PATH, read_exception_export
@@ -85,6 +86,29 @@ class EstimateTests(unittest.TestCase):
         self.assertEqual(factors["10"], 3.7)
         self.assertEqual(factors["4"], 1.25)
         self.assertEqual(factors["12"], 1.0)
+        # A stored config holding only deviations expands back to the defaults,
+        # while an explicit deviation from a default stays a deviation.
+        sparse = default_config()
+        sparse["location_factors"] = {"9": 2.7, "10": 3.7}
+        self.assertEqual(normalize_config(sparse), default_config())
+        deviating = default_config()
+        deviating["location_factors"] = {"9": 3.0}
+        self.assertEqual(normalize_config(deviating)["location_factors"]["9"], 3.0)
+        self.assertNotEqual(normalize_config(deviating), default_config())
+
+    def test_stats_from_default_comes_from_the_bundled_json(self) -> None:
+        self.assertEqual(load_stats_from(), "2026-12-14")
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "price_defaults.json"
+            path.write_text(json.dumps(
+                {"format": 1, "kind": "fishao-market-price-defaults",
+                 "stats_from": None}), encoding="utf-8")
+            self.assertIsNone(load_stats_from(path))
+            path.write_text(json.dumps(
+                {"format": 1, "kind": "fishao-market-price-defaults",
+                 "stats_from": "14.12.2026"}), encoding="utf-8")
+            with self.assertRaises(EstimateError):
+                load_stats_from(path)
 
     def test_defaults_documents_are_validated(self) -> None:
         with TemporaryDirectory() as folder:

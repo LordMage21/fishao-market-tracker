@@ -76,7 +76,9 @@ Windows. Moving history between Windows and Linux works via JSON backups.
 
 - **Observed range** shows the minimum to maximum once at least two market days
   have been recorded. **Typical price** is the median of records starting from
-  the **Calculate from** date (the entire history by default). Neither is a
+  the **Calculate from** date (the default is the last pricing-model change,
+  marked in the calendar and settable with **Default day**; clearing it uses
+  the entire history). Neither is a
   forecast of today's price nor a guaranteed in-game limit. On the chart, min,
   max, and median are shown as horizontal lines, the selected start date as a
   vertical line, and the estimate as a separate shaded band. The full history
