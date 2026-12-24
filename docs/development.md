@@ -281,8 +281,8 @@ py -3 -m scripts.capture_seed
 py -3 -m scripts.capture_meta
 ```
 
-- `capture_seed` stáhne aktuální katalog, odhady a wiki snímek a přepíše
-  `fishao_market/seed.json`. Vyžaduje otevřený trh.
+- `capture_seed` stáhne aktuální katalog a přepíše `fishao_market/seed.json`.
+  Seed je záměrně jen katalog — bez historie cen i odhadů.
 - `capture_meta` obnoví `fishao_market/fish_meta.json`, `fish_factors.json`,
   `fish_baits.json`, `fish_sizes.json`, `locations.json` a `fish_locations.json`
   z wiki assetů.

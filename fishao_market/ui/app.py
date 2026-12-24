@@ -212,6 +212,13 @@ def _check() -> int:
     outcome: _CheckOutcome = {"code": 1, "error": None}
     with TemporaryDirectory() as folder:
         base = Path(folder)
+        # The bundled seed is catalog-only; give the chart one price to draw.
+        from contextlib import closing
+
+        from ..store import Store
+
+        with closing(Store(base / "fishao.sqlite3")) as store:
+            store.add_manual(17, "2026-12-19", 0, 20)
         market = Market(base / "fishao.sqlite3", base / "market.sqlite3", auto_sync=False)
         engine = _engine(market)
         if engine is None:
@@ -256,7 +263,7 @@ def _check() -> int:
                     QTimer.singleShot(20, pump2)
                     return
                 if market.history.pointCount < 1:
-                    raise RuntimeError("The seed history did not load.")
+                    raise RuntimeError("The chart history did not load.")
                 if hasattr(market.history, "zoom") or hasattr(market.history, "fit"):
                     raise RuntimeError("The fixed chart still exposes zoom controls.")
                 frame = market.history.frame(800)

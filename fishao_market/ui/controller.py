@@ -17,8 +17,8 @@ from PySide6.QtCore import (
 )
 
 from ..estimate import (
-    BUILTIN_EXCEPTIONS, default_config, effective_exception, estimate, load_baits,
-    load_factors, load_fish_locations, load_locations, load_meta, load_sizes,
+    BUILTIN_EXCEPTIONS, DEFAULT_STATS_FROM, default_config, effective_exception, estimate,
+    load_baits, load_factors, load_fish_locations, load_locations, load_meta, load_sizes,
     location_multiplier, normalize_config, normalize_exception, shiny_estimate, validate_sizes,
 )
 from ..shop.service import ShopHudService
@@ -201,7 +201,7 @@ class Market(QObject):
         self._file_dialog_state: dict[str, bool] | None = None
         self._last_dialog_dir: Path | None = None
         self._custom: EstimateConfig = default_config()
-        self._stats_start: str = ""
+        self._stats_start: str | None = None
         self._show_default_estimate: bool = False
         # Inclusive day range for the next prices export; empty means open.
         self._export_range: tuple[str, str] = ("", "")
@@ -277,7 +277,8 @@ class Market(QObject):
     detailStats = Property("QVariantMap", lambda self: self._detail_stats(), notify=detailChanged)  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
     customConfig = Property("QVariantMap", lambda self: self._custom, notify=customChanged)  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
     customDefaults = Property("QVariantMap", lambda self: default_config(), constant=True)  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
-    statsStart = Property(str, lambda self: self._stats_start, notify=statsChanged)
+    statsStart = Property(str, lambda self: self._stats_start or "", notify=statsChanged)
+    statsDefaultDay = Property(str, lambda self: DEFAULT_STATS_FROM or "", constant=True)
     showDefaultEstimate = Property(
         bool, lambda self: self._show_default_estimate, notify=displayChanged,
     )
@@ -939,8 +940,9 @@ class Market(QObject):
 
     @Slot("QVariantMap", result=bool)
     def saveLocationFactors(self, factors: Mapping[str, object]) -> bool:
-        """Save per-location multipliers, keeping values that differ from the level factor."""
+        """Save per-location multipliers, keeping values that differ from the defaults."""
         config = normalize_config(self._custom)
+        defaults = default_config()["location_factors"]
         location_factors: LocationFactors = {}
         for raw_id, value in factors.items():
             try:
@@ -950,11 +952,8 @@ class Market(QObject):
                 return False
             if multiplier <= 0:
                 return False
-            location = self._locations.get(location_id)
-            if location is not None:
-                fallback = 1 + (0 if location[1] == 100 else location[1]) / config["level_step"]
-                if multiplier == fallback:
-                    continue
+            if multiplier == defaults.get(str(location_id)):
+                continue
             location_factors[str(location_id)] = multiplier
         config["location_factors"] = location_factors
         return self._save_custom_config(config)
@@ -1583,7 +1582,7 @@ class Market(QObject):
                 key = "exception_export_failed"
             self._fail(key, error)
             return
-        if job.stats_start is not None:
+        if job.has_stats_start:
             self._stats_start = job.stats_start
             self._history.set_stats_start(self._stats_start)
             self.statsChanged.emit()

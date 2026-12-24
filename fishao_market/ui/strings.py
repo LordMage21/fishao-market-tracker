@@ -58,6 +58,7 @@ EXTRA: dict[str, LabelPair] = {
                          "Choose the part you want to configure. Each part is saved separately."),
     "custom_close": ("Zavřít", "Close"),
     "stats_from": ("Počítat od", "Calculate from"),
+    "stats_default_day": ("Výchozí den", "Default day"),
     "stats_all_days": ("Všechny dny", "All days"),
     "stats_pick_day": ("Vybrat datum", "Pick a date"),
     "stats_show_default": ("Zobrazit výchozí odhad", "Show default estimate"),

@@ -1,0 +1,8 @@
+{
+ "format": 1,
+ "kind": "fishao-market-bait-multipliers",
+ "note": "Built-in default bait price multipliers; baits not listed default to 1.",
+ "factors": {
+  "monster": 2.0
+ }
+}

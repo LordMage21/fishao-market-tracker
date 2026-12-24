@@ -1,0 +1,18 @@
+{
+ "format": 1,
+ "kind": "fishao-market-price-defaults",
+ "note": "Built-in price formula constants. Edit and commit to react to a game update; user overrides live in the local database.",
+ "global": 0.9,
+ "base": [
+  5,
+  15,
+  40,
+  120,
+  400
+ ],
+ "level_step": 40,
+ "range_low": 0.8,
+ "range_high": 1.3,
+ "shiny_factor": 3.0,
+ "stats_from": "2026-12-14"
+}

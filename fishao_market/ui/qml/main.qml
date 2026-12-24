@@ -78,6 +78,7 @@ ApplicationWindow {
     // Qt boundary: QVariantList of location multiplier rows from Market.locationFactorRows.
     readonly property var marketLocationFactorRows: ctrl ? ctrl.locationFactorRows : []
     readonly property string marketStatsStart: ctrl ? ctrl.statsStart : ""
+    readonly property string marketStatsDefaultDay: ctrl ? ctrl.statsDefaultDay : ""
     readonly property bool marketShowDefaultEstimate: ctrl ? ctrl.showDefaultEstimate : false
     // ISO days compare lexicographically; an empty field is an open bound.
     readonly property bool invalidExportRange: exportFromField.value.length > 0
@@ -808,8 +809,10 @@ ApplicationWindow {
                         objectName: "statsStartField"
                         buttonObjectName: "statsStartButton"
                         dialogObjectName: "statsStartDialog"
+                        defaultButtonObjectName: "statsDefaultDayButton"
                         Layout.fillWidth: true
                         words: window.w
+                        defaultDay: window.marketStatsDefaultDay
                         value: window.marketStatsStart
                         onPicked: day => window.ctrl.setStatsStart(day)
                         onCleared: window.ctrl.setStatsStart("")

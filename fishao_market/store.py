@@ -17,10 +17,10 @@ from tempfile import NamedTemporaryFile
 from typing import TypeAlias, cast
 
 from .estimate import (
-    BUILTIN_EXCEPTIONS, EXCEPTIONS_FORMAT, EXCEPTIONS_KIND, EstimateError, default_config,
-    effective_exception, estimate, load_baits, load_exception_file, load_factors,
-    load_fish_locations, load_locations, load_meta, load_sizes, normalize_config,
-    normalize_exception, scale_price, shiny_estimate, shiny_price,
+    BUILTIN_EXCEPTIONS, DEFAULT_STATS_FROM, EXCEPTIONS_FORMAT, EXCEPTIONS_KIND, EstimateError,
+    default_config, effective_exception, estimate, load_baits, load_exception_file,
+    load_factors, load_fish_locations, load_locations, load_meta, load_sizes,
+    normalize_config, normalize_exception, scale_price, shiny_estimate, shiny_price,
 )
 from .sources import (
     Estimates, FishNames, MarketSnapshot, ServerSyncPayload, TrackerHistory, utc_stamp,
@@ -802,25 +802,29 @@ class Store:
             self._set("hud_auto_arm", "1" if enabled else "0")
         return enabled
 
-    def stats_start(self) -> str:
-        """First day included in observed/typical statistics, or empty for all history."""
-        raw = self.setting(STATS_START_KEY)
+    def stats_start(self) -> str | None:
+        """First statistics day, or None for the whole history.
+
+        A missing setting falls back to the bundled default day; a present
+        empty value is the user's explicit choice of the whole history.
+        """
+        row = self.connection.execute(
+            "SELECT value FROM settings WHERE key=?", (STATS_START_KEY,)).fetchone()
+        if row is None:
+            return DEFAULT_STATS_FROM
+        raw = row[0]
         if not raw:
-            return ""
+            return None
         try:
             return iso_day(raw).isoformat()
         except StoreError:
-            return ""
+            return DEFAULT_STATS_FROM
 
-    def set_stats_start(self, day: str) -> str:
-        value = day.strip()
-        if value:
-            value = iso_day(value).isoformat()
+    def set_stats_start(self, day: str | None) -> str | None:
+        """Store an explicit statistics start; None means the whole history."""
+        value = iso_day(day.strip()).isoformat() if day and day.strip() else None
         with self.connection:
-            if value:
-                self._set(STATS_START_KEY, value)
-            else:
-                self.connection.execute("DELETE FROM settings WHERE key=?", (STATS_START_KEY,))
+            self._set(STATS_START_KEY, value or "")
             self._write_hud_metrics()
         return value
 
@@ -1804,7 +1808,7 @@ class Store:
             return changed
 
     def summaries(
-        self, shiny: int, today: str | None = None, stats_start: str = "",
+        self, shiny: int, today: str | None = None, stats_start: str | None = None,
     ) -> list[Fish]:
         """Catalog rows with per-day prices, ranges and today's change.
 
