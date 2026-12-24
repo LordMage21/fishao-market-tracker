@@ -24,8 +24,6 @@ from typing import TYPE_CHECKING, Protocol, TypeAlias, cast
 if TYPE_CHECKING:
     from PySide6.QtCore import QAbstractNativeEventFilter, QByteArray, QCoreApplication
 
-    from .windows import Win32Dll
-
 DEFAULT_HOTKEY: str = "Ctrl+Alt+H"
 PORTAL_APP_ID: str = "net.fishao.Market"
 
@@ -271,6 +269,14 @@ class UnavailableHotkeyBackend:
     def unregister(self) -> None:
         """No-op; nothing was ever registered."""
         return None
+
+
+class Win32Dll(Protocol):
+    """Minimal user32 surface used by the Windows shortcut backend."""
+
+    def RegisterHotKey(self, hwnd: object, hotkey_id: int, modifiers: int, vk: int) -> bool: ...
+
+    def UnregisterHotKey(self, hwnd: object, hotkey_id: int) -> bool: ...
 
 
 class WindowsHotkeyBackend:

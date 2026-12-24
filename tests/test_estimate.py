@@ -66,7 +66,9 @@ class EstimateTests(unittest.TestCase):
         self.assertEqual(estimate(2, 0), (11, 18))
         with self.assertRaises(EstimateError):
             normalize_config({"global": float("nan"), "base": [1, 2, 3, 4, 5],
-                              "level_step": 40, "range_low": 0.6, "range_high": 1.5})
+                              "level_step": 40, "range_low": 0.6, "range_high": 1.5,
+                              "shiny_factor": 3, "bait_factors": {"monster": 2},
+                              "location_factors": {"1": 1.0}})
 
     def test_price_range_uses_separate_lower_and_upper_multipliers(self) -> None:
         self.assertEqual((default_config()["range_low"], default_config()["range_high"]),
@@ -166,25 +168,24 @@ class EstimateTests(unittest.TestCase):
 
     def test_config_validation(self) -> None:
         self.assertEqual(normalize_config(DEFAULT_CONFIG)["base"][4], 400)
-        self.assertEqual(
-            normalize_config({"global": 1, "base": [1, 2, 3, 4, 5],
-                              "level_step": 40, "range_low": 0.6,
-                              "range_high": 1.5})["bait_factors"]["monster"],
-            2.0,
-        )
-        legacy = default_config()
-        legacy.pop("bait_factors")
+        complete = {"global": 1, "base": [1, 2, 3, 4, 5], "level_step": 40,
+                    "range_low": 0.6, "range_high": 1.5, "shiny_factor": 3,
+                    "bait_factors": {"monster": 2}, "location_factors": {"1": 1.0}}
+        self.assertEqual(normalize_config(complete)["bait_factors"]["monster"], 2.0)
+        for missing in ("bait_factors", "shiny_factor", "location_factors"):
+            partial = dict(complete)
+            partial.pop(missing)
+            with self.assertRaises(EstimateError, msg=missing):
+                normalize_config(partial)
+        legacy = dict(complete)
         legacy["monster_factor"] = 0.5
-        self.assertEqual(normalize_config(legacy)["bait_factors"]["monster"], 0.5)
+        with self.assertRaises(EstimateError):
+            normalize_config(legacy)
         for invalid in (
-            {"global": 0, "base": [1, 2, 3, 4, 5], "level_step": 40,
-             "range_low": 0.6, "range_high": 1.5},
-            {"global": 1, "base": [1, 2, 3, 4], "level_step": 40,
-             "range_low": 0.6, "range_high": 1.5},
-            {"global": 1, "base": [1, 2, 3, 4, 5], "level_step": 40,
-             "range_low": 0.6, "range_high": 0.5},
-            {"global": True, "base": [1, 2, 3, 4, 5], "level_step": 40,
-             "range_low": 0.6, "range_high": 1.5},
+            {**complete, "global": 0},
+            {**complete, "base": [1, 2, 3, 4]},
+            {**complete, "range_low": 0.6, "range_high": 0.5},
+            {**complete, "global": True},
             {**default_config(), "bait_factors": []},
             {**default_config(), "bait_factors": {"monster": 0}},
             {**default_config(), "bait_factors": {"": 2}},
@@ -247,11 +248,13 @@ class EstimateTests(unittest.TestCase):
 
     def test_exception_document_validation(self) -> None:
         document = {
-            "format": 1,
+            "format": EXCEPTIONS_FORMAT,
             "kind": "fishao-market-exceptions",
             "exceptions": {"184": {"location_factor": 2.0}},
         }
         self.assertEqual(load_exception_document(document)[184]["location_factor"], 2.0)
+        with self.assertRaises(EstimateError):
+            load_exception_document({**document, "format": 1})
         current = {
             "format": EXCEPTIONS_FORMAT,
             "kind": "fishao-market-exceptions",
@@ -263,15 +266,15 @@ class EstimateTests(unittest.TestCase):
         with self.assertRaises(EstimateError):
             load_exception_document({})
         with self.assertRaises(EstimateError):
-            load_exception_document({"format": 1, "kind": "other", "exceptions": {}})
+            load_exception_document({"format": 2, "kind": "other", "exceptions": {}})
         with self.assertRaises(EstimateError):
             load_exception_document({
-                "format": 1, "kind": "fishao-market-exceptions",
+                "format": 2, "kind": "fishao-market-exceptions",
                 "exceptions": {"x": {"location_factor": 2.0}},
             })
         with self.assertRaises(EstimateError):
             load_exception_document({
-                "format": 1, "kind": "fishao-market-exceptions",
+                "format": 2, "kind": "fishao-market-exceptions",
                 "exceptions": {"184": {}},
             })
         with self.assertRaises(EstimateError):

@@ -9,7 +9,7 @@ use rusqlite::{Connection, OpenFlags};
 
 /// Threshold matching `fishao_market/ui/strings.py` (`SALE_HIGH_THRESHOLD`).
 pub const SALE_HIGH_THRESHOLD: f64 = 90.0;
-/// Threshold matching `fishao_market/shop/analyzer.py` (`overlay_tier == "mid"`).
+/// Lower threshold for the mid sale-score tone.
 pub const SALE_MID_THRESHOLD: f64 = 65.0;
 
 /// Classify a 0..100 sale score matching Python's `hud_score_tone`.
@@ -142,131 +142,79 @@ impl FishHudDb {
 
     /// Force a full read of `catalog` joined with `fish_hud_metrics`.
     pub fn reload_all(&mut self) -> Result<(), String> {
-        let has_metrics: bool = self
-            .conn
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='fish_hud_metrics')",
-                [],
-                |row| row.get(0),
-            )
-            .map_err(|e| format!("failed to inspect SQLite schema: {e}"))?;
-
         let mut normal = HashMap::new();
         let mut shiny = HashMap::new();
 
-        if has_metrics {
-            let mut stmt = self
-                .conn
-                .prepare(
-                    "SELECT c.id, c.name_cs, c.name_en, m.shiny, \
-                            m.today_price, m.observed_low, m.observed_high, m.typical_price, \
-                            m.custom_low, m.custom_high, m.sale_target, m.sale_score, \
-                            COALESCE(m.sale_score_tone, 'neutral') \
-                     FROM catalog c \
-                     LEFT JOIN fish_hud_metrics m ON m.fish_id = c.id",
-                )
-                .map_err(|e| format!("failed to prepare fish_hud_metrics query: {e}"))?;
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT c.id, c.name_cs, c.name_en, m.shiny, \
+                        m.today_price, m.observed_low, m.observed_high, m.typical_price, \
+                        m.custom_low, m.custom_high, m.sale_target, m.sale_score, \
+                        COALESCE(m.sale_score_tone, 'neutral') \
+                 FROM catalog c \
+                 LEFT JOIN fish_hud_metrics m ON m.fish_id = c.id",
+            )
+            .map_err(|e| format!("failed to prepare fish_hud_metrics query: {e}"))?;
 
-            let rows = stmt
-                .query_map([], |row| {
-                    let raw_id: i64 = row.get(0)?;
-                    let fish_id = u16::try_from(raw_id).unwrap_or(0);
-                    let name_cs: String = row.get(1)?;
-                    let name_en: String = row.get(2)?;
-                    let shiny_opt: Option<i64> = row.get(3)?;
-                    let today_price: Option<i64> = row.get(4)?;
-                    let observed_low: Option<i64> = row.get(5)?;
-                    let observed_high: Option<i64> = row.get(6)?;
-                    let typical_price: Option<f64> = row.get(7)?;
-                    let custom_low: Option<i64> = row.get(8)?;
-                    let custom_high: Option<i64> = row.get(9)?;
-                    let sale_target: Option<f64> = row.get(10)?;
-                    let sale_score: Option<f64> = row.get(11)?;
-                    let sale_score_tone: String = row.get(12)?;
-                    Ok((
-                        shiny_opt,
-                        FishHudMetric {
-                            fish_id,
-                            shiny: shiny_opt == Some(1),
-                            name_cs,
-                            name_en,
-                            today_price,
-                            observed_low,
-                            observed_high,
-                            typical_price,
-                            custom_low,
-                            custom_high,
-                            sale_target,
-                            sale_score,
-                            sale_score_tone,
-                        },
-                    ))
-                })
-                .map_err(|e| format!("failed to query fish_hud_metrics: {e}"))?;
+        let rows = stmt
+            .query_map([], |row| {
+                let raw_id: i64 = row.get(0)?;
+                let fish_id = u16::try_from(raw_id).unwrap_or(0);
+                let name_cs: String = row.get(1)?;
+                let name_en: String = row.get(2)?;
+                let shiny_opt: Option<i64> = row.get(3)?;
+                let today_price: Option<i64> = row.get(4)?;
+                let observed_low: Option<i64> = row.get(5)?;
+                let observed_high: Option<i64> = row.get(6)?;
+                let typical_price: Option<f64> = row.get(7)?;
+                let custom_low: Option<i64> = row.get(8)?;
+                let custom_high: Option<i64> = row.get(9)?;
+                let sale_target: Option<f64> = row.get(10)?;
+                let sale_score: Option<f64> = row.get(11)?;
+                let sale_score_tone: String = row.get(12)?;
+                Ok((
+                    shiny_opt,
+                    FishHudMetric {
+                        fish_id,
+                        shiny: shiny_opt == Some(1),
+                        name_cs,
+                        name_en,
+                        today_price,
+                        observed_low,
+                        observed_high,
+                        typical_price,
+                        custom_low,
+                        custom_high,
+                        sale_target,
+                        sale_score,
+                        sale_score_tone,
+                    },
+                ))
+            })
+            .map_err(|e| format!("failed to query fish_hud_metrics: {e}"))?;
 
-            for item in rows {
-                let (shiny_opt, metric) =
-                    item.map_err(|e| format!("failed to decode fish_hud_metrics row: {e}"))?;
-                if metric.fish_id == 0 {
-                    continue;
-                }
-                match shiny_opt {
-                    Some(1) => {
-                        shiny.insert(metric.fish_id, metric);
-                    }
-                    Some(0) => {
-                        normal.insert(metric.fish_id, metric);
-                    }
-                    _ => {
-                        let mut shiny_placeholder = metric.clone();
-                        shiny_placeholder.shiny = true;
-                        normal.entry(metric.fish_id).or_insert(metric);
-                        shiny
-                            .entry(shiny_placeholder.fish_id)
-                            .or_insert(shiny_placeholder);
-                    }
-                }
+        for item in rows {
+            let (shiny_opt, metric) =
+                item.map_err(|e| format!("failed to decode fish_hud_metrics row: {e}"))?;
+            if metric.fish_id == 0 {
+                continue;
             }
-        } else {
-            // Backward-compatible fallback for older DBs before migration.
-            let mut stmt = self
-                .conn
-                .prepare("SELECT id, name_cs, name_en FROM catalog")
-                .map_err(|e| format!("failed to prepare catalog query: {e}"))?;
-            let rows = stmt
-                .query_map([], |row| {
-                    let raw_id: i64 = row.get(0)?;
-                    let fish_id = u16::try_from(raw_id).unwrap_or(0);
-                    let name_cs: String = row.get(1)?;
-                    let name_en: String = row.get(2)?;
-                    Ok((fish_id, name_cs, name_en))
-                })
-                .map_err(|e| format!("failed to query catalog: {e}"))?;
-            for item in rows {
-                let (fish_id, name_cs, name_en) =
-                    item.map_err(|e| format!("failed to decode catalog row: {e}"))?;
-                if fish_id == 0 {
-                    continue;
+            match shiny_opt {
+                Some(1) => {
+                    shiny.insert(metric.fish_id, metric);
                 }
-                let base = FishHudMetric {
-                    fish_id,
-                    shiny: false,
-                    name_cs,
-                    name_en,
-                    today_price: None,
-                    observed_low: None,
-                    observed_high: None,
-                    typical_price: None,
-                    custom_low: None,
-                    custom_high: None,
-                    sale_target: None,
-                    sale_score: None,
-                    sale_score_tone: "neutral".to_owned(),
-                };
-                let mut shiny_base = base.clone();
-                shiny_base.shiny = true;
-                normal.insert(fish_id, base);
-                shiny.insert(fish_id, shiny_base);
+                Some(0) => {
+                    normal.insert(metric.fish_id, metric);
+                }
+                _ => {
+                    let mut shiny_placeholder = metric.clone();
+                    shiny_placeholder.shiny = true;
+                    normal.entry(metric.fish_id).or_insert(metric);
+                    shiny
+                        .entry(shiny_placeholder.fish_id)
+                        .or_insert(shiny_placeholder);
+                }
             }
         }
 

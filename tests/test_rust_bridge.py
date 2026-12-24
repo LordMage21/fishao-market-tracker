@@ -1,147 +1,92 @@
-"""Unit and integration tests for the Rust HUD subprocess bridge."""
+"""Tests for the Rust HUD subprocess bridge and the thin Qt service."""
 
 from __future__ import annotations
 
-import json
 import os
-import stat
 import tempfile
 import unittest
-from collections.abc import Callable
-from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from fishao_market.shop.detector import Rect, ShopGeometry
-from fishao_market.shop.platform.hotkey import HotkeyBackend
-from fishao_market.shop.rust_bridge import (
+from fishao_market.hud.hotkey import HotkeyBackend
+from fishao_market.hud.rust_bridge import (
+    HudFrame,
+    HudStatus,
     RustHudProcess,
-    RustStreamFrame,
-    RustStreamRow,
-    RustStreamStatus,
-    build_hud_rows_from_rust,
     find_descriptors_path,
     find_rust_hud_binary,
+    is_usable_binary,
     parse_stream_line,
-    resolve_hud_engine,
 )
-from fishao_market.store import Store
 
 try:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtGui import QGuiApplication
 
-    from fishao_market.shop.service import ShopHudService
+    from fishao_market.hud.service import ShopHudService
 
     HAS_QT: bool = True
-except Exception:
-    HAS_QT: bool = False
+except Exception:  # pragma: no cover - PySide6 is optional for non-UI tests
+    HAS_QT = False
 
 
-class _FakeHotkeyBackend(HotkeyBackend):
-    """In-memory hotkey backend for headless ``ShopHudService`` tests."""
-
+class _FakeHotkey(HotkeyBackend):
     text: str = "Ctrl+Alt+H"
     error: str = ""
 
-    def __init__(self) -> None:
+    def __init__(self, fail: bool = False) -> None:
+        self.fail: bool = fail
         self.registered: bool = False
-        self.callback: Callable[[], None] | None = None
+        self.callback: object | None = None
+        self.on_error: object | None = None
 
-    def register(
-        self,
-        callback: Callable[[], None],
-        on_error: Callable[[str], None] | None = None,
-    ) -> bool:
-        del on_error
+    def register(self, callback: object, on_error: object | None = None) -> bool:
+        if self.fail:
+            self.error = "shortcut taken"
+            return False
         self.registered = True
         self.callback = callback
+        self.on_error = on_error
         return True
 
     def unregister(self) -> None:
         self.registered = False
         self.callback = None
-
-
-class _FakeWaylandOverlay:
-    """Minimal Wayland overlay stub verifying Python never paints over Rust HUD."""
-
-    def __init__(self) -> None:
-        self.available: bool = True
-        self.last_error: str = ""
-        self.last_surface_created_at: float = 0.0
-        self.show_calls: int = 0
-        self.hide_calls: int = 0
-
-    def connect(self) -> bool:
-        return True
-
-    def show_argb(
-        self,
-        argb_bytes: bytes,
-        x: int,
-        y: int,
-        width: int,
-        height: int,
-        monitor_x: int | None = None,
-        monitor_y: int | None = None,
-    ) -> bool:
-        del argb_bytes, x, y, width, height, monitor_x, monitor_y
-        self.show_calls += 1
-        return True
-
-    def hide(self) -> None:
-        self.hide_calls += 1
-
-    def close(self) -> None:
-        pass
-
-    def destroy_surface(self) -> None:
-        pass
+        self.on_error = None
 
 
 class _FakeRustProcess:
-    """Fake ``RustHudProcess`` driving ``ShopHudService`` callbacks directly."""
+    instances: list[_FakeRustProcess] = []
 
-    def __init__(
-        self,
-        binary: Path,
-        db_path: Path,
-        descriptors_path: Path,
-        *,
-        data_dir: Path | None = None,
-        mode: str = "auto",
-        fps: int = 30,
-        native_overlay: bool = True,
-        hud_style: str = "side_panel",
-        hud_opacity: int = 100,
-        lang: str = "cs",
-        window_title: str | None = None,
-        replay_path: Path | None = None,
-        on_status: Callable[[RustStreamStatus], None] | None = None,
-        on_frame: Callable[[RustStreamFrame], None] | None = None,
-        on_error: Callable[[str], None] | None = None,
-        on_exit: Callable[[int], None] | None = None,
-    ) -> None:
+    def __init__(self, binary: Path, db_path: Path, descriptors: Path, **kwargs: object) -> None:
         self.binary: Path = binary
         self.db_path: Path = db_path
-        self.descriptors_path: Path = descriptors_path
-        self.data_dir: Path | None = data_dir
-        self.mode: str = mode
-        self.fps: int = fps
-        self.native_overlay: bool = native_overlay
-        self.hud_style: str = hud_style
-        self.hud_opacity: int = hud_opacity
-        self.lang: str = lang
-        self.window_title: str | None = window_title
-        self.replay_path: Path | None = replay_path
-        self.on_status: Callable[[RustStreamStatus], None] | None = on_status
-        self.on_frame: Callable[[RustStreamFrame], None] | None = on_frame
-        self.on_error: Callable[[str], None] | None = on_error
-        self.on_exit: Callable[[int], None] | None = on_exit
+        self.descriptors: Path = descriptors
+        self.options: dict[str, object] = dict(kwargs)
         self.started: bool = False
         self.stopped: bool = False
-        self.commands: list[tuple[str, object]] = []
+        self.commands: list[dict[str, object]] = []
+        self.reset_result: bool = True
+        _FakeRustProcess.instances.append(self)
+
+    def build_command(self) -> list[str]:
+        return ["fishao-hud-rs", "--hud-stream"]
+
+    def send_command(self, payload: dict[str, object]) -> bool:
+        self.commands.append(payload)
+        return True
+
+    def set_style(self, style: str) -> bool:
+        return self.send_command({"cmd": "set_style", "style": style})
+
+    def set_opacity(self, opacity: int) -> bool:
+        return self.send_command({"cmd": "set_opacity", "opacity": opacity})
+
+    def set_lang(self, lang: str) -> bool:
+        return self.send_command({"cmd": "set_lang", "lang": lang})
+
+    def reset_selection(self) -> bool:
+        return self.reset_result
 
     def start(self) -> None:
         self.started = True
@@ -150,549 +95,203 @@ class _FakeRustProcess:
         del timeout
         self.stopped = True
 
-    def set_style(self, style: str) -> bool:
-        self.hud_style = style
-        self.commands.append(("set_style", style))
-        return True
-
-    def set_opacity(self, opacity: int) -> bool:
-        self.hud_opacity = opacity
-        self.commands.append(("set_opacity", opacity))
-        return True
-
-    def set_lang(self, lang: str) -> bool:
-        self.lang = lang
-        self.commands.append(("set_lang", lang))
-        return True
-
-
-def _make_executable(path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(b"#!/bin/sh\nexit 0\n")
-    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    def is_running(self) -> bool:
+        return self.started and not self.stopped
 
 
 class RustBridgeTests(unittest.TestCase):
-    """Tests for binary discovery, engine selection, parsing and row formatting."""
+    def test_parse_status_frame_error_and_garbage(self) -> None:
+        status = parse_stream_line(
+            '{"type":"status","backend":"x11","active_mode":"monitor","warning":"w",'
+            '"db_fish":615,"descriptors":615,"overlay_backend":"x11-shm"}'
+        )
+        self.assertEqual(
+            status,
+            HudStatus("x11", "monitor", "w", 615, 615, "x11-shm"),
+        )
+        frame = parse_stream_line(
+            '{"type":"frame","shop_open":true,"rows":[{"fish_id":17},{"fish_id":0}]}'
+        )
+        self.assertEqual(frame, HudFrame(shop_open=True, row_count=2, recognized_count=1))
+        closed = parse_stream_line('{"type":"frame","shop_open":false,"rows":[]}')
+        self.assertEqual(closed, HudFrame(shop_open=False, row_count=0, recognized_count=0))
+        self.assertEqual(parse_stream_line('{"type":"error","message":"boom"}'), "boom")
+        self.assertEqual(parse_stream_line('{"type":"error"}'), "Unknown Rust HUD error")
+        self.assertIsNone(parse_stream_line("not json"))
+        self.assertIsNone(parse_stream_line(""))
+        self.assertIsNone(parse_stream_line('{"type":"unknown"}'))
 
-    def test_find_rust_binary_and_engine_selection(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            exe_name = "fishao-hud-rs.exe" if os.name == "nt" else "fishao-hud-rs"
-            debug_bin = root / "hud_rs" / "target" / "debug" / exe_name
-            release_bin = root / "hud_rs" / "target" / "release" / exe_name
+    def test_binary_and_descriptor_discovery(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            exe = root / ("fishao-hud-rs.exe" if os.name == "nt" else "fishao-hud-rs")
+            exe.parent.mkdir(parents=True, exist_ok=True)
+            exe.write_bytes(b"bin")
+            if os.name != "nt":
+                exe.chmod(0o755)
+            self.assertTrue(is_usable_binary(exe))
+            release = root / "hud_rs" / "target" / "release" / exe.name
+            release.parent.mkdir(parents=True, exist_ok=True)
+            release.write_bytes(b"bin")
+            if os.name != "nt":
+                release.chmod(0o755)
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("FISHAO_HUD_RUST_BIN", None)
+                os.environ.pop("FISHAO_HUD_DESCRIPTORS", None)
+                self.assertEqual(find_rust_hud_binary(root), release)
+
             desc = root / "fishao_market" / "fish_icon_descriptors.bin"
             desc.parent.mkdir(parents=True, exist_ok=True)
-            desc.write_bytes(b"FMD2")
+            desc.write_bytes(b"desc")
+            self.assertEqual(find_descriptors_path(root), desc)
 
-            with patch.dict(os.environ, {"FISHAO_HUD_RUST_BIN": ""}, clear=False):
+            with patch.dict(os.environ, {"FISHAO_HUD_RUST_BIN": str(root / "missing")}):
                 self.assertIsNone(find_rust_hud_binary(root))
-                _make_executable(debug_bin)
-                self.assertEqual(find_rust_hud_binary(root), debug_bin)
-                _make_executable(release_bin)
-                self.assertEqual(find_rust_hud_binary(root), release_bin)
+            with patch.dict(os.environ, {"FISHAO_HUD_DESCRIPTORS": str(root / "missing")}):
+                self.assertIsNone(find_descriptors_path(root))
 
-            with patch.dict(os.environ, {"FISHAO_HUD_RUST_BIN": str(debug_bin)}, clear=False):
-                self.assertEqual(find_rust_hud_binary(root), debug_bin)
-
-            with patch.dict(os.environ, {"FISHAO_HUD_DESCRIPTORS": str(desc)}, clear=False):
-                self.assertEqual(find_descriptors_path(root), desc)
-
-            with patch.dict(os.environ, {"FISHAO_HUD_ENGINE": "auto"}, clear=False):
-                self.assertEqual(resolve_hud_engine(release_bin, desc), "rust")
-                self.assertEqual(resolve_hud_engine(None, desc), "python")
-                self.assertEqual(resolve_hud_engine(release_bin, None), "python")
-
-            with patch.dict(os.environ, {"FISHAO_HUD_ENGINE": "python"}, clear=False):
-                self.assertEqual(resolve_hud_engine(release_bin, desc), "python")
-
-            with patch.dict(os.environ, {"FISHAO_HUD_ENGINE": "rust"}, clear=False):
-                self.assertEqual(resolve_hud_engine(release_bin, desc), "rust")
-                self.assertEqual(resolve_hud_engine(None, desc), "python")
-
-    def test_parse_stream_lines_and_build_hud_rows(self) -> None:
-        self.assertIsNone(parse_stream_line(""))
-        self.assertIsNone(parse_stream_line("{not json"))
-        self.assertEqual(
-            parse_stream_line(json.dumps({"type": "error", "message": "boom"})),
-            "boom",
-        )
-
-        status = parse_stream_line(
-            json.dumps({
-                "type": "status",
-                "backend": "file-replay",
-                "active_mode": "window",
-                "warning": "note",
-                "db_fish": 615,
-                "descriptors": 615,
-            })
-        )
-        self.assertIsInstance(status, RustStreamStatus)
-        assert isinstance(status, RustStreamStatus)
-        self.assertEqual(status.backend, "file-replay")
-        self.assertEqual(status.db_fish, 615)
-        self.assertEqual(status.overlay_backend, "")
-
-        native_status = parse_stream_line(
-            json.dumps({
-                "type": "status",
-                "backend": "wayland-pipewire",
-                "active_mode": "window",
-                "warning": "",
-                "db_fish": 615,
-                "descriptors": 615,
-                "overlay_backend": "wayland-layer-shell",
-            })
-        )
-        self.assertIsInstance(native_status, RustStreamStatus)
-        assert isinstance(native_status, RustStreamStatus)
-        self.assertEqual(native_status.overlay_backend, "wayland-layer-shell")
-
-        null_overlay_status = parse_stream_line(
-            json.dumps({
-                "type": "status",
-                "backend": "file-replay",
-                "active_mode": "window",
-                "warning": "",
-                "db_fish": 615,
-                "descriptors": 615,
-                "overlay_backend": None,
-            })
-        )
-        assert isinstance(null_overlay_status, RustStreamStatus)
-        self.assertEqual(null_overlay_status.overlay_backend, "")
-
-        frame_payload = {
-            "type": "frame",
-            "shop_open": True,
-            "frame": [100, 50, 500, 400],
-            "list_box": [120, 110, 460, 320],
-            "title_box": [100, 50, 500, 60],
-            "frame_width": 1280,
-            "frame_height": 720,
-            "origin_x": 0,
-            "origin_y": 0,
-            "dpr": 1.25,
-            "monitor_x": 0,
-            "monitor_y": 0,
-            "monitor_name": "DP-1",
-            "rows": [
-                {
-                    "row_index": 0,
-                    "rect": [120, 110, 460, 45],
-                    "fish_id": 525,
-                    "name_cs": "Kapr lysec",
-                    "name_en": "Mirror Carp",
-                    "shiny": False,
-                    "confidence": 0.96,
-                    "live_price": None,
-                    "count": None,
-                    "today_price": 210,
-                    "observed_low": 156,
-                    "observed_high": 229,
-                    "typical_price": 180.0,
-                    "custom_low": 114,
-                    "custom_high": 190,
-                    "sale_target": 229.0,
-                    "sale_score": 91.7,
-                    "sale_score_tone": "good",
-                },
-                {
-                    "row_index": 1,
-                    "rect": [120, 155, 460, 45],
-                    "fish_id": 14,
-                    "name_cs": "Piraňa",
-                    "name_en": "Piranha",
-                    "shiny": False,
-                    "confidence": 0.91,
-                    "live_price": None,
-                    "count": 2,
-                    "today_price": 120,
-                    "observed_low": None,
-                    "observed_high": None,
-                    "typical_price": None,
-                    "custom_low": 100,
-                    "custom_high": 180,
-                    "sale_target": 180.0,
-                    "sale_score": 66.7,
-                    "sale_score_tone": "mid",
-                },
-                {
-                    "row_index": 2,
-                    "rect": [120, 200, 460, 45],
-                    "fish_id": 0,
-                    "name_cs": "",
-                    "name_en": "",
-                    "shiny": False,
-                    "confidence": 0.0,
-                },
-            ],
-        }
-        frame = parse_stream_line(json.dumps(frame_payload))
-        self.assertIsInstance(frame, RustStreamFrame)
-        assert isinstance(frame, RustStreamFrame)
-        self.assertTrue(frame.shop_open)
-        self.assertEqual(frame.dpr, 1.25)
-        self.assertIsNotNone(frame.geometry)
-        self.assertEqual(len(frame.rows), 3)
-
-        rows_cs = build_hud_rows_from_rust(frame.rows, "cs")
-        self.assertEqual(rows_cs[0].name, "Kapr lysec")
-        self.assertEqual(rows_cs[0].score_tone, "up")
-        self.assertEqual(rows_cs[0].overlay_tier, "high")
-        self.assertFalse(rows_cs[0].range_is_estimate)
-        self.assertEqual(rows_cs[0].compact_range_text, "156–229")
-        self.assertEqual(rows_cs[0].score_text, "91,7 %")
-
-        self.assertEqual(rows_cs[1].name, "Piraňa")
-        self.assertEqual(rows_cs[1].score_tone, "")
-        self.assertEqual(rows_cs[1].overlay_tier, "mid")
-        self.assertTrue(rows_cs[1].range_is_estimate)
-        self.assertEqual(rows_cs[1].compact_range_text, "~100–180")
-        self.assertEqual(rows_cs[1].score_text, "~66,7 %")
-        self.assertEqual(rows_cs[2].fish_id, 0)
-
-        rows_en = build_hud_rows_from_rust(frame.rows, "en")
-        self.assertEqual(rows_en[0].name, "Mirror Carp")
-        self.assertEqual(rows_en[0].score_text, "91.7 %")
-
-    def test_build_command_flags(self) -> None:
-        proc = RustHudProcess(
-            Path("/bin/fishao-hud-rs"),
-            Path("/tmp/fishao.sqlite3"),
-            Path("/tmp/fish_icon_descriptors.bin"),
-            data_dir=Path("/tmp/data"),
-            mode="auto",
-            fps=60,
-            hud_style="floating_tabs",
-            hud_opacity=85,
-            lang="en",
-            window_title="FISHAO",
-            replay_path=Path("/tmp/frame.png"),
-        )
-        cmd = proc.build_command()
-        self.assertIn("--hud-stream", cmd)
-        self.assertIn("--db", cmd)
-        self.assertIn("--descriptors", cmd)
-        self.assertIn("--data-dir", cmd)
-        self.assertIn("--replay", cmd)
-        self.assertEqual(cmd[cmd.index("--fps") + 1], "60")
-        self.assertIn("--native-overlay", cmd)
-        self.assertEqual(cmd[cmd.index("--style") + 1], "floating_tabs")
-        self.assertEqual(cmd[cmd.index("--opacity") + 1], "85")
-        self.assertEqual(cmd[cmd.index("--lang") + 1], "en")
-
-        fallback_proc = RustHudProcess(
-            Path("/bin/fishao-hud-rs"),
-            Path("/tmp/fishao.sqlite3"),
-            Path("/tmp/fish_icon_descriptors.bin"),
-            native_overlay=False,
-        )
-        fallback_cmd = fallback_proc.build_command()
-        self.assertEqual(fallback_cmd[fallback_cmd.index("--fps") + 1], "30")
-        self.assertNotIn("--native-overlay", fallback_cmd)
-        self.assertFalse(fallback_proc.set_style("inline_pills"))
-        self.assertFalse(fallback_proc.set_opacity(70))
-        self.assertFalse(fallback_proc.set_lang("en"))
-
-    @unittest.skipUnless(HAS_QT, "PySide6 is required for ShopHudService integration test")
-    def test_shop_hud_service_routes_shortcut_to_rust_engine(self) -> None:
-        app = QGuiApplication.instance()
-        if app is None:
-            app = QGuiApplication([])
-
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            fake_bin = root / "fishao-hud-rs"
-            _make_executable(fake_bin)
-            fake_desc = root / "fish_icon_descriptors.bin"
-            fake_desc.write_bytes(b"FMD2")
-            db_path = root / "fishao.sqlite3"
-            with closing(Store(db_path)):
-                pass
-
-            created: list[_FakeRustProcess] = []
-
-            def _factory(*args: object, **kwargs: object) -> _FakeRustProcess:
-                inst = _FakeRustProcess(*args, **kwargs)  # type: ignore[arg-type]
-                created.append(inst)
-                return inst
-
-            hotkey = _FakeHotkeyBackend()
-            svc = ShopHudService(
-                data_dir=root,
-                db_path=db_path,
-                rust_binary=fake_bin,
-                rust_descriptors=fake_desc,
-                hotkey_backend=hotkey,
+    def test_build_command_always_uses_native_overlay(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            binary = base / "fishao-hud-rs.exe"
+            db = base / "fishao.sqlite3"
+            desc = base / "descriptors.bin"
+            proc = RustHudProcess(
+                binary,
+                db,
+                desc,
+                data_dir=base,
+                hud_style="inline_pills",
+                hud_opacity=70,
+                lang="en",
+                window_title="FISHAO",
             )
-            self.addCleanup(svc.shutdown)
+            cmd = proc.build_command()
+            self.assertEqual(cmd[0], str(binary))
+            self.assertIn("--hud-stream", cmd)
+            self.assertIn("--native-overlay", cmd)
+            self.assertEqual(cmd[cmd.index("--style") + 1], "inline_pills")
+            self.assertEqual(cmd[cmd.index("--opacity") + 1], "70")
+            self.assertEqual(cmd[cmd.index("--lang") + 1], "en")
+            self.assertEqual(cmd[cmd.index("--window-title") + 1], "FISHAO")
+            self.assertEqual(cmd[cmd.index("--data-dir") + 1], str(base))
 
-            with (
-                patch.dict(os.environ, {"FISHAO_HUD_ENGINE": "auto"}, clear=False),
-                patch("fishao_market.shop.service.RustHudProcess", side_effect=_factory),
-            ):
-                svc.setEnabled(True)
-                self.assertTrue(hotkey.registered)
-                svc.toggleScanning()
-                self.assertEqual(len(created), 1)
-                proc = created[0]
-                self.assertTrue(proc.started)
-                self.assertIn("Rust HUD", str(svc.diagnosticsText))
 
-                assert proc.on_status is not None
-                proc.on_status(RustStreamStatus("file-replay", "window", "", 615, 615))
-                app.processEvents()
+@unittest.skipUnless(HAS_QT, "PySide6 is not available")
+class HudServiceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app: QGuiApplication = QGuiApplication.instance() or QGuiApplication(["tests"])
 
-                assert proc.on_frame is not None
-                proc.on_frame(
-                    RustStreamFrame(
-                        shop_open=True,
-                        geometry=ShopGeometry(
-                            frame=Rect(100, 60, 500, 420),
-                            list_box=Rect(120, 120, 460, 320),
-                            title_box=Rect(100, 60, 500, 60),
-                            frame_width=1280,
-                            frame_height=720,
-                        ),
-                        origin_x=0,
-                        origin_y=0,
-                        dpr=1.0,
-                        monitor_x=0,
-                        monitor_y=0,
-                        monitor_name="offscreen",
-                        rows=(
-                            RustStreamRow(
-                                row_index=0,
-                                rect=Rect(120, 120, 460, 45),
-                                fish_id=525,
-                                name_cs="Kapr lysec",
-                                name_en="Mirror Carp",
-                                shiny=False,
-                                confidence=0.95,
-                                live_price=None,
-                                count=None,
-                                today_price=210,
-                                observed_low=156,
-                                observed_high=229,
-                                typical_price=180.0,
-                                custom_low=114,
-                                custom_high=190,
-                                sale_target=229.0,
-                                sale_score=91.7,
-                                sale_score_tone="good",
-                            ),
-                        ),
-                    )
-                )
-                app.processEvents()
-                self.assertTrue(bool(svc.shopOpen))
-                self.assertEqual(len(svc.rows), 1)
-                self.assertEqual(svc.rows[0]["name"], "Kapr lysec")
-                self.assertEqual(svc.rows[0]["scoreTone"], "up")
+    def setUp(self) -> None:
+        _FakeRustProcess.instances.clear()
+        self.temp: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory()
+        self.base: Path = Path(self.temp.name)
+        self.binary: Path = self.base / "fishao-hud-rs.exe"
+        self.binary.write_bytes(b"bin")
+        if os.name != "nt":
+            self.binary.chmod(0o755)
+        self.descriptors: Path = self.base / "descriptors.bin"
+        self.descriptors.write_bytes(b"fmd2")
+        self.db: Path = self.base / "fishao.sqlite3"
 
-                svc.set_language("en", {})
-                self.assertEqual(svc.rows[0]["name"], "Mirror Carp")
+    def tearDown(self) -> None:
+        self.temp.cleanup()
 
-                svc.toggleScanning()
-                self.assertTrue(proc.stopped)
-                self.assertFalse(bool(svc.scanning))
-                self.assertFalse(bool(svc.shopOpen))
-                self.assertEqual(proc.commands, [])
+    def _service(self, hotkey: _FakeHotkey | None = None) -> ShopHudService:
+        return ShopHudService(
+            data_dir=self.base,
+            db_path=self.db,
+            rust_binary=self.binary,
+            rust_descriptors=self.descriptors,
+            hotkey_backend=hotkey or _FakeHotkey(),
+        )
 
-    @unittest.skipUnless(HAS_QT, "PySide6 is required for ShopHudService integration test")
-    def test_shop_hud_service_native_overlay_forwards_live_controls(self) -> None:
-        app = QGuiApplication.instance()
-        if app is None:
-            app = QGuiApplication([])
+    def test_enable_registers_hotkey_and_toggle_starts_and_stops_rust(self) -> None:
+        hotkey = _FakeHotkey()
+        service = self._service(hotkey)
+        service.set_language("en", {"hud_ready": "ready {hotkey}", "hud_watching": "watching",
+                                   "hud_open": "open", "hud_off": "off",
+                                   "hud_button_off": "off", "hud_button_ready": "ready",
+                                   "hud_button_scanning": "scanning", "hud_error": "error",
+                                   "hud_capture_reset": "reset"})
+        self.assertEqual(service.buttonText, "off")
+        service.setEnabled(True)
+        self.assertTrue(bool(service.enabled))
+        self.assertTrue(hotkey.registered)
+        self.assertEqual(service.buttonText, "ready")
+        self.assertIn("Ctrl+Alt+H", service.statusText)
 
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            fake_bin = root / "fishao-hud-rs"
-            _make_executable(fake_bin)
-            fake_desc = root / "fish_icon_descriptors.bin"
-            fake_desc.write_bytes(b"FMD2")
-            db_path = root / "fishao.sqlite3"
-            with closing(Store(db_path)):
-                pass
+        with patch("fishao_market.hud.service.RustHudProcess", _FakeRustProcess):
+            service.toggleScanning()
+            self.app.processEvents()
+            self.assertTrue(bool(service.scanning))
+            self.assertEqual(len(_FakeRustProcess.instances), 1)
+            fake = _FakeRustProcess.instances[0]
+            self.assertTrue(fake.started)
+            self.assertEqual(fake.options["hud_style"], "side_panel")
+            self.assertEqual(fake.options["lang"], "en")
 
-            created: list[_FakeRustProcess] = []
+            status_cb = fake.options["on_status"]
+            frame_cb = fake.options["on_frame"]
+            assert callable(status_cb)
+            assert callable(frame_cb)
+            status_cb(HudStatus("x11", "monitor", "", 615, 615, "x11-shm"))
+            frame_cb(HudFrame(shop_open=True, row_count=7, recognized_count=6))
+            self.app.processEvents()
+            self.assertTrue(bool(service.shopOpen))
+            self.assertEqual(service.diagnosticsText, "6/7 · Rust HUD · x11-shm")
 
-            def _factory(*args: object, **kwargs: object) -> _FakeRustProcess:
-                inst = _FakeRustProcess(*args, **kwargs)  # type: ignore[arg-type]
-                created.append(inst)
-                return inst
+            service.set_hud_style("corner_gauge")
+            service.set_hud_opacity(65)
+            service.set_language("cs", {"hud_watching": "hledam"})
+            self.assertIn({"cmd": "set_style", "style": "corner_gauge"}, fake.commands)
+            self.assertIn({"cmd": "set_opacity", "opacity": 65}, fake.commands)
+            self.assertIn({"cmd": "set_lang", "lang": "cs"}, fake.commands)
 
-            wayland = _FakeWaylandOverlay()
-            hotkey = _FakeHotkeyBackend()
-            svc = ShopHudService(
-                data_dir=root,
-                db_path=db_path,
-                rust_binary=fake_bin,
-                rust_descriptors=fake_desc,
-                wayland_overlay=wayland,
-                hotkey_backend=hotkey,
-            )
-            self.addCleanup(svc.shutdown)
+            service.toggleScanning()
+            self.assertTrue(fake.stopped)
+            self.assertFalse(bool(service.scanning))
+            self.assertFalse(bool(service.shopOpen))
 
-            with (
-                patch.dict(
-                    os.environ,
-                    {"FISHAO_HUD_ENGINE": "auto", "FISHAO_HUD_NATIVE_OVERLAY": "1"},
-                    clear=False,
-                ),
-                patch("fishao_market.shop.service.RustHudProcess", side_effect=_factory),
-            ):
-                svc.setEnabled(True)
-                svc.toggleScanning()
-                self.assertEqual(len(created), 1)
-                proc = created[0]
-                self.assertTrue(proc.native_overlay)
+        service.shutdown()
+        self.assertFalse(hotkey.registered)
 
-                assert proc.on_status is not None
-                proc.on_status(
-                    RustStreamStatus(
-                        "wayland-pipewire",
-                        "window",
-                        "",
-                        615,
-                        615,
-                        overlay_backend="wayland-layer-shell",
-                    )
-                )
-                app.processEvents()
-                self.assertFalse(bool(svc.useQmlWindow))
-                self.assertIn("Rust HUD", str(svc.diagnosticsText))
-                self.assertIn("wayland-layer-shell", str(svc.diagnosticsText))
-                self.assertEqual(wayland.show_calls, 0)
+    def test_missing_binary_reports_localized_error(self) -> None:
+        service = ShopHudService(
+            data_dir=self.base,
+            db_path=self.db,
+            rust_binary=self.base / "missing.exe",
+            rust_descriptors=self.descriptors,
+            hotkey_backend=_FakeHotkey(),
+        )
+        service.set_language("en", {
+            "hud_ready": "ready", "hud_engine_missing": "engine missing",
+            "hud_error": "error", "hud_watching": "watching", "hud_open": "open",
+            "hud_button_off": "off", "hud_button_ready": "ready",
+            "hud_button_scanning": "scanning", "hud_off": "off",
+        })
+        service.setEnabled(True)
+        service.toggleScanning()
+        self.assertFalse(bool(service.scanning))
+        self.assertIn("engine missing", service.statusText)
 
-                assert proc.on_frame is not None
-                proc.on_frame(
-                    RustStreamFrame(
-                        shop_open=True,
-                        geometry=ShopGeometry(
-                            frame=Rect(100, 60, 500, 420),
-                            list_box=Rect(120, 120, 460, 320),
-                            title_box=Rect(100, 60, 500, 60),
-                            frame_width=1280,
-                            frame_height=720,
-                        ),
-                        origin_x=0,
-                        origin_y=0,
-                        dpr=1.0,
-                        monitor_x=0,
-                        monitor_y=0,
-                        monitor_name="offscreen",
-                        rows=(
-                            RustStreamRow(
-                                row_index=0,
-                                rect=Rect(120, 120, 460, 45),
-                                fish_id=525,
-                                name_cs="Kapr lysec",
-                                name_en="Mirror Carp",
-                                shiny=False,
-                                confidence=0.95,
-                                live_price=None,
-                                count=None,
-                                today_price=210,
-                                observed_low=156,
-                                observed_high=229,
-                                typical_price=180.0,
-                                custom_low=114,
-                                custom_high=190,
-                                sale_target=229.0,
-                                sale_score=91.7,
-                                sale_score_tone="good",
-                            ),
-                        ),
-                    )
-                )
-                app.processEvents()
-                self.assertTrue(bool(svc.shopOpen))
-                self.assertEqual(wayland.show_calls, 0)
-                self.assertIn("1/1", str(svc.diagnosticsText))
-                self.assertIn("wayland-layer-shell", str(svc.diagnosticsText))
+    def test_hotkey_failure_disables_hud(self) -> None:
+        service = self._service(_FakeHotkey(fail=True))
+        service.set_language("en", {"hud_hotkey_unavailable": "no shortcut",
+                                    "hud_error": "error", "hud_off": "off"})
+        service.setEnabled(True)
+        self.assertFalse(bool(service.enabled))
+        self.assertIn("shortcut taken", service.statusText)
+        self.assertFalse(bool(service.scanning))
 
-                svc.set_hud_style("floating_tabs")
-                svc.set_hud_opacity(72)
-                svc.set_language("en", {})
-                svc.update_catalog_data([], [], "cs", {})
-                self.assertEqual(
-                    proc.commands,
-                    [
-                        ("set_style", "floating_tabs"),
-                        ("set_opacity", 72),
-                        ("set_lang", "en"),
-                        ("set_lang", "cs"),
-                    ],
-                )
-                self.assertEqual(wayland.show_calls, 0)
-
-                svc.toggleScanning()
-                self.assertTrue(proc.stopped)
-                self.assertFalse(svc._rust_native_overlay)
-
-    @unittest.skipUnless(HAS_QT, "PySide6 is required for ShopHudService integration test")
-    def test_shop_hud_service_opt_out_and_empty_overlay_fallback(self) -> None:
-        app = QGuiApplication.instance()
-        if app is None:
-            app = QGuiApplication([])
-
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            fake_bin = root / "fishao-hud-rs"
-            _make_executable(fake_bin)
-            fake_desc = root / "fish_icon_descriptors.bin"
-            fake_desc.write_bytes(b"FMD2")
-            db_path = root / "fishao.sqlite3"
-            with closing(Store(db_path)):
-                pass
-
-            created: list[_FakeRustProcess] = []
-
-            def _factory(*args: object, **kwargs: object) -> _FakeRustProcess:
-                inst = _FakeRustProcess(*args, **kwargs)  # type: ignore[arg-type]
-                created.append(inst)
-                return inst
-
-            svc = ShopHudService(
-                data_dir=root,
-                db_path=db_path,
-                rust_binary=fake_bin,
-                rust_descriptors=fake_desc,
-                hotkey_backend=_FakeHotkeyBackend(),
-            )
-            self.addCleanup(svc.shutdown)
-
-            with (
-                patch.dict(
-                    os.environ,
-                    {"FISHAO_HUD_ENGINE": "auto", "FISHAO_HUD_NATIVE_OVERLAY": "0"},
-                    clear=False,
-                ),
-                patch("fishao_market.shop.service.RustHudProcess", side_effect=_factory),
-                patch.object(svc, "_probe_wayland_overlay") as probe_mock,
-            ):
-                svc.setEnabled(True)
-                svc.toggleScanning()
-                self.assertEqual(len(created), 1)
-                proc = created[0]
-                self.assertFalse(proc.native_overlay)
-                probe_mock.assert_called_once()
-
-                assert proc.on_status is not None
-                proc.on_status(
-                    RustStreamStatus("file-replay", "window", "", 615, 615, overlay_backend="")
-                )
-                app.processEvents()
-                self.assertTrue(bool(svc.useQmlWindow))
-                self.assertFalse(svc._rust_native_overlay)
-                svc.set_hud_style("floating_tabs")
-                svc.set_hud_opacity(72)
-                svc.set_language("en", {})
-                self.assertEqual(proc.commands, [])
-                svc.toggleScanning()
+    def test_reset_capture_selection_uses_binary_cli(self) -> None:
+        service = self._service()
+        service.set_language("en", {"hud_capture_reset": "reset done"})
+        with patch("fishao_market.hud.service.RustHudProcess", _FakeRustProcess):
+            self.assertTrue(service.resetCaptureSelection())
+            self.assertEqual(service.statusText, "reset done")
+            self.assertEqual(len(_FakeRustProcess.instances), 1)
 
 
 if __name__ == "__main__":

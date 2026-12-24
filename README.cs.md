@@ -26,7 +26,9 @@ funkcích začni v [mapě kódu](docs/code-map.md), důvody rozhodnutí najdeš 
 - **Bez Pythonu:** spusť `dist\windows\FishaoMarket\FishaoMarket.exe`.
   Přenosná je celá složka `FishaoMarket`, ne jediný soubor. Pokud běží stará
   verze, nejprve ji zavři.
-- **Ze zdrojů:** s Pythonem 3.11+ spusť `run.cmd`, nebo po instalaci závislostí
+- **Ze zdrojů:** s Pythonem 3.11+ a Rustem (`cargo`) nejdřív sestav nativní HUD
+  binárku příkazem `cargo build --release --manifest-path hud_rs\Cargo.toml`,
+  potom spusť `run.cmd`, nebo po instalaci závislostí
   `py -3 -m pip install -r requirements.txt` přímo `py -3 main.py`.
 
 **Linux**
@@ -34,9 +36,10 @@ funkcích začni v [mapě kódu](docs/code-map.md), důvody rozhodnutí najdeš 
 - **Binárka:** spusť `./dist/linux/FishaoMarket/FishaoMarket`. Pokud při
   kopírování zmizelo právo ke spuštění, nastav ho příkazem
   `chmod +x dist/linux/FishaoMarket/FishaoMarket`.
-- **Ze zdrojů:** s Pythonem 3.11+ spusť `sh run.sh`, nebo po instalaci
-  závislostí `python3 -m pip install -r requirements.txt` přímo
-  `python3 main.py`.
+- **Ze zdrojů:** s Pythonem 3.11+ a Rustem (`cargo`) nejdřív sestav nativní HUD
+  binárku příkazem `cargo build --release --manifest-path hud_rs/Cargo.toml`,
+  potom spusť `sh run.sh`, nebo po instalaci závislostí
+  `python3 -m pip install -r requirements.txt` přímo `python3 main.py`.
 
 Data jsou v `$XDG_DATA_HOME/FishaoMarket` (výchozí je
 `~/.local/share/FishaoMarket`), na Windows v `%LOCALAPPDATA%\FishaoMarket`.
@@ -176,27 +179,28 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   - Zkratka je registrovaná nativně (`RegisterHotKey` na Windows, `XGrabKey` na
     X11, `GlobalShortcuts` portál na Waylandu). Aplikace **neinstaluje globální
     keyboard hook** a nedostává ostatní klávesy, jen oznámení o této zkratce.
-  - Funguje 100 % pasivně ze snímku okna (nezasahuje do hry, paměti ani sítě) a
-    offline OCR (`rapidocr-onnxruntime`) se spouští jen při otevřeném obchodě a
-    při změně seznamu.
-  - **Windows:** automaticky najde okno `FISHAO - Reborn` a zobrazí průhledné
-    click-through okno (`ShopHudWindow.qml`). Souřadnice se přepočítávají podle
-    DPI monitoru (125 %, 150 %, … se nepomíchají) a HUD je vyloučený ze snímání
+  - Funguje 100 % pasivně ze snímku okna (nezasahuje do hry, paměti ani sítě).
+    HUD engine je přibalená nativní Rust binárka `fishao-hud-rs`: offline páruje
+    ikony ryb (`FMD2`), čte jednotkovou cenu a počet kusů ze snímku a ceny/skóre
+    načítá read-only z místní SQLite databáze. Nepotřebuje Python OCR, OpenCV
+    ani GStreamer.
+  - **Windows:** automaticky najde okno `FISHAO - Reborn` a zobrazí nativní
+    průhledný click-through overlay. Souřadnice se přepočítávají podle DPI
+    monitoru (125 %, 150 %, … se nepomíchají) a HUD je vyloučený ze snímání
     obrazovky (`WDA_EXCLUDEFROMCAPTURE`), takže se detektor nevidí sám.
-  - **Linux (Wayland / X11):** na Waylandu používá nativní `xdg-desktop-portal`
-    (jednorázový výběr monitoru/okna hry + `gst-launch-1.0` PipeWire stream) a
-    `zwlr_layer_shell_v1` overlay; na X11 používá `mss` a Qt okno. Globální
-    zkratka na Waylandu jde přes `org.freedesktop.portal.GlobalShortcuts` (při
-    spuštění mimo sandbox si aplikace zaregistruje `app_id` `net.fishao.Market`
-    přes `org.freedesktop.host.portal.Registry` a skrytý `.desktop` záznam);
-    pokud ji portál nebo kompozitor nepodporuje, aplikace to oznámí a HUD nepustí.
+  - **Linux (Wayland / X11):** na Waylandu Rust engine používá nativní
+    `xdg-desktop-portal` ScreenCast (jednorázový výběr monitoru/okna hry +
+    PipeWire stream) a `zwlr_layer_shell_v1` overlay; na X11 používá nativní X11
+    snímání a override-redirect ARGB overlay. Globální zkratka na Waylandu jde
+    přes `org.freedesktop.portal.GlobalShortcuts` (při spuštění mimo sandbox si
+    aplikace zaregistruje `app_id` `net.fishao.Market` přes
+    `org.freedesktop.host.portal.Registry` a skrytý `.desktop` záznam); pokud ji
+    portál nebo kompozitor nepodporuje, aplikace to oznámí a HUD nepustí.
     - Wayland overlay vyžaduje kompozitor s `zwlr_layer_shell_v1` (KDE Plasma,
-      Hyprland, Sway, …). Na GNOME se HUD zobrazí jako běžné Qt okno a nad
-      fullscreen hrou nemusí zůstat navrchu.
-    - Na X11 se snímá monitor, na kterém leží okno hry (hledá se přes `xdotool`,
-      pokud je nainstalovaný). Monitor lze vynutit proměnnou
-      `FISHAO_X11_MONITOR` s indexem podle `mss` (`1` = první monitor, `0` =
-      všechny dohromady); bez `xdotool` se použije primární monitor.
+      Hyprland, Sway, …); bez něj HUD nahlásí chybu.
+    - Na X11 běží snímání i overlay nativně přes `x11rb`; pomocný `xdotool`
+      není potřeba. Backend lze vynutit přes
+      `FISHAO_HUD_LINUX_BACKEND=wayland|x11`.
 - **Aktualizovat ceny z wiki** načte celý trh jedním požadavkem a uloží ceny
   za aktuální tržní den v UTC. Opakované kliknutí ve stejný den dnešní snímek
   nahradí novějšími cenami. Zavřený trh, chybějící ryby a stará odpověď historii
@@ -258,20 +262,17 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   **Výjimky odhadu** načtou samostatný soubor s výjimkami: nové výjimky
   přidají, neznámé ryby přeskočí a u konfliktu se zeptají, zda přepsat
   stávající výjimky importovanými, nebo je ponechat. Databáze se jmenuje
-  `fishao.sqlite3`; starší databázi `quick.sqlite3` aplikace při prvním spuštění
-  bezpečně převezme (přes SQLite backup API) a původní soubor ponechá jako
-  zálohu. Databáze z původní Tk verze
-  (`market.sqlite3`) zůstává nedotčená a použije se jen tehdy, když ještě
-  neexistuje žádná data této aplikace.
+  `fishao.sqlite3`; první release zakládá jen aktuální schéma a starší
+  databázové soubory nepřebírá.
 
 Základ aplikace obsahuje jen katalog: 615 názvů z [wiki remaku](https://www.fishao.net/wiki/fish)
 a přibalená metadata vzácnosti a lokací pro vlastní odhad včetně 47 faktorů
 vzácnějších ryb. Nová databáze začíná bez historie cen i odhadů z Trackeru;
 ty přijdou s první synchronizací a do té doby se odhady počítají z přibalených
-výchozích hodnot. Při prvním
-otevření starší databáze aplikace jednorázově přepočítá ceny a odhady těchto
-47 ryb do 30. 11. 2026 včetně; od 1. 12. 2026 už trh používá nový model a uložené
-ceny se dál nemění. Úplná historie se buduje místně; minulá data se nedopočítávají
+výchozích hodnot. Ceny a odhady těchto 47 ryb do 30. 11. 2026 včetně se při
+importu ze zdrojů přepočítají na model vzácnosti; od 1. 12. 2026 už trh používá
+nový model a uložené ceny se dál nemění. Úplná historie se buduje místně;
+minulá data se nedopočítávají
 ze změny v procentech. Pokud některý web změní formát nebo katalog, uložená data
 zůstávají dostupná, ale čtečku může být potřeba upravit.
 

@@ -52,7 +52,6 @@ SERVER_SYNC_AT_KEY: str = "server_sync_at"
 SERVER_SYNC_AUTO_KEY: str = "server_sync_auto"
 DEFAULT_SERVER_SYNC_AUTO: bool = True
 RARITY_PRICE_START: str = "2026-12-01"  # First market day with within-rarity pricing.
-RARITY_PRICE_KEY: str = "rarity_prices_v1"
 THEMES: tuple[str, ...] = ("deep_ocean", "dark_wood", "alpine_lake")
 DEFAULT_THEME: str = "alpine_lake"
 HUD_STYLES: tuple[str, ...] = ("inline_pills", "corner_gauge", "floating_tabs", "side_panel")
@@ -400,7 +399,7 @@ def validate_backup(data: BackupData) -> None:
     if (
         not isinstance(data, dict)
         or type(data.get("format")) is not int
-        or data["format"] not in (1, FORMAT)
+        or data["format"] != FORMAT
     ):
         raise StoreError("Unsupported backup version.")
     for table, cols in TABLES.items():
@@ -428,8 +427,6 @@ def validate_backup(data: BackupData) -> None:
             raise StoreError("Invalid settings.")
     if "hud_auto_arm" in settings and settings["hud_auto_arm"] not in ("0", "1"):
         raise StoreError("Invalid settings.")
-    if settings.get("market_start"):
-        iso_day(settings["market_start"])
     if settings.get("estimates_at"):
         _stamp(settings["estimates_at"])
     if settings.get(SERVER_SYNC_AT_KEY):
@@ -624,9 +621,7 @@ def validate_backup(data: BackupData) -> None:
             raise StoreError("Invalid wiki snapshot date.")
         wiki_days[day] = stamp
     wiki_counts: defaultdict[str, int] = defaultdict(int)
-    sources = (
-        ("wiki", "manual", "tracker") if cast(int, data["format"]) >= 2 else ("wiki", "manual")
-    )
+    sources = ("wiki", "manual", "tracker")
     seen.clear()
     for fish_id, day, shiny, price, source, stamp in cast(list[ObservationRow], data["observations"]):
         _integer(fish_id)
@@ -675,38 +670,21 @@ class Store:
         self.connection = sqlite3.connect(path, timeout=5)
         try:
             self.connection.execute("PRAGMA foreign_keys=ON")
-            self._upgrade()
+            self._prepare_schema()
             if not self.ids():
                 self._replace(read_backup(seed))
-            self._apply_rarity_prices()
-            self._ensure_hud_metrics()
         except Exception:
             self.close()
             raise
 
-    def _upgrade(self) -> None:
+    def _prepare_schema(self) -> None:
+        """Create the current schema; databases from future versions are rejected."""
         version_row = self.connection.execute("PRAGMA user_version").fetchone()
         assert version_row is not None
         version = cast(int, version_row[0])
         if version > FORMAT:
             raise StoreError("This database requires a newer version of FISHAO Market.")
-        exists = self.connection.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='observations'"
-        ).fetchone()
-        if version < 2 and exists:
-            self.connection.executescript(
-                "BEGIN IMMEDIATE;"
-                "ALTER TABLE observations RENAME TO old_observations;"
-                + OBSERVATIONS_SCHEMA
-                + "INSERT INTO observations SELECT * FROM old_observations;"
-                "DROP TABLE old_observations;"
-                "PRAGMA user_version=2;"
-                "COMMIT;"
-            )
         self.connection.executescript(SCHEMA + f"PRAGMA user_version={FORMAT};")
-        # Remove the marker used by the retired bundled Tracker archive.
-        with self.connection:
-            self.connection.execute("DELETE FROM settings WHERE key GLOB 'tracker-bundle:*'")
 
     def close(self) -> None:
         self.connection.close()
@@ -720,12 +698,9 @@ class Store:
 
     def source_asset(self, url: str) -> str | None:
         """A locally cached, immutable wiki catalog asset, keyed by its exact URL."""
-        try:
-            row = self.connection.execute(
-                "SELECT body FROM source_assets WHERE url=?", (url,)
-            ).fetchone()
-        except sqlite3.OperationalError:
-            return None  # A read-only database created before the cache table existed.
+        row = self.connection.execute(
+            "SELECT body FROM source_assets WHERE url=?", (url,)
+        ).fetchone()
         return row[0] if row else None
 
     def save_source_asset(self, url: str, body: str) -> None:
@@ -1202,33 +1177,6 @@ class Store:
                           json.dumps(overrides, separators=(",", ":"), sort_keys=True))
             else:
                 self.connection.execute("DELETE FROM settings WHERE key=?", (FISH_FACTOR_EXTRA_KEY,))
-            self._write_hud_metrics()
-
-    def _apply_rarity_prices(self) -> None:
-        """One-time rewrite of pre-2026-12-01 prices to the current rarity model."""
-        if self.setting(RARITY_PRICE_KEY):
-            return
-        factors = {fish_id: factor for fish_id, factor in self.fish_factors().items() if factor < 1}
-        with self.connection:
-            for fish_id, factor in factors.items():
-                rows: list[tuple[int, int, int]] = self.connection.execute(
-                    "SELECT day,shiny,price FROM observations WHERE fish_id=? AND day<?",
-                    (fish_id, RARITY_PRICE_START),
-                ).fetchall()
-                self.connection.executemany(
-                    "UPDATE observations SET price=? WHERE fish_id=? AND day=? AND shiny=?",
-                    [(scale_price(price, factor), fish_id, day, shiny)
-                     for day, shiny, price in rows],
-                )
-                estimate = self.connection.execute(
-                    "SELECT low,high FROM estimates WHERE fish_id=?", (fish_id,)
-                ).fetchone()
-                if estimate is not None:
-                    self.connection.execute(
-                        "UPDATE estimates SET low=?,high=? WHERE fish_id=?",
-                        (scale_price(estimate[0], factor), scale_price(estimate[1], factor), fish_id),
-                    )
-            self._set(RARITY_PRICE_KEY, "1")
             self._write_hud_metrics()
 
     def catalog_added_ids(self) -> set[int]:
@@ -1862,16 +1810,6 @@ class Store:
             ))
         return result
 
-    def _ensure_hud_metrics(self) -> None:
-        """Populate ``fish_hud_metrics`` on startup/upgrade when missing or incomplete."""
-        catalog_row = self.connection.execute("SELECT COUNT(*) FROM catalog").fetchone()
-        metrics_row = self.connection.execute("SELECT COUNT(*) FROM fish_hud_metrics").fetchone()
-        expected = (cast(int, catalog_row[0]) if catalog_row is not None else 0) * 2
-        actual = cast(int, metrics_row[0]) if metrics_row is not None else 0
-        if actual != expected:
-            with self.connection:
-                self._write_hud_metrics()
-
     def _write_hud_metrics(self, today: str | None = None) -> int:
         """Replace ``fish_hud_metrics`` inside the caller's active SQLite transaction."""
         today_day = today or market_day().isoformat()
@@ -2072,4 +2010,3 @@ class Store:
             settings = cast(dict[str, str], data["settings"])
             self.connection.executemany("INSERT INTO settings VALUES (?,?)", settings.items())
             self._write_hud_metrics()
-        self._apply_rarity_prices()

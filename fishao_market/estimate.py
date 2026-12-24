@@ -27,11 +27,7 @@ BAIT_MULTIPLIERS_PATH: Path = DEFAULTS_DIR / "bait_multipliers.json"
 LOCATION_MULTIPLIERS_PATH: Path = DEFAULTS_DIR / "location_multipliers.json"
 EXCEPTIONS_PATH: Path = Path(__file__).with_name("fish_exceptions.json")
 EXCEPTIONS_FORMAT: int = 2
-# The oldest exceptions document this version still reads. Size fields are
-# optional, so a format 1 document (written before they existed) stays valid.
-EXCEPTIONS_FORMAT_MIN: int = 1
 EXCEPTIONS_KIND: str = "fishao-market-exceptions"
-MONSTER_BAIT: str = "monster"
 # Built-in price defaults are bundled data (see load_default_config below), so
 # a game balance update is an edit to these JSON files, not a code change.
 DEFAULTS_FORMAT: int = 1
@@ -129,31 +125,32 @@ def normalize_config(value: object) -> EstimateConfig:
     if not isinstance(value, dict):
         raise EstimateError("The estimate configuration must be an object.")
     raw = cast(dict[str, object], value)
+    allowed = {
+        "global", "base", "level_step", "range_low", "range_high", "shiny_factor",
+        "bait_factors", "location_factors",
+    }
+    unknown = sorted(set(raw) - allowed)
+    if unknown:
+        raise EstimateError(f"Unknown estimate configuration field: {unknown[0]}.")
     base = raw.get("base")
     if not isinstance(base, (list, tuple)) or len(base) != 5:
         raise EstimateError("The estimate needs five rarity bases.")
-    if "bait_factors" in raw:
-        bait_factors = _bait_factors(raw["bait_factors"])
-    else:
-        # Configurations saved before per-bait multipliers only knew Monster.
-        legacy = raw["monster_factor"] if "monster_factor" in raw else \
-            DEFAULT_CONFIG["bait_factors"].get(MONSTER_BAIT, 1.0)
-        bait_factors = _bait_factors({MONSTER_BAIT: legacy})
+    if "bait_factors" not in raw:
+        raise EstimateError("The estimate is missing bait multipliers.")
+    bait_factors = _bait_factors(raw["bait_factors"])
+    if "shiny_factor" not in raw:
+        raise EstimateError("The estimate is missing the shiny price multiplier.")
+    if "location_factors" not in raw:
+        raise EstimateError("The estimate is missing location multipliers.")
     config: EstimateConfig = {
         "global": _number(raw.get("global"), "The global coefficient"),
         "base": [_number(item, f"The rarity {index + 1} base") for index, item in enumerate(base)],
         "level_step": _number(raw.get("level_step"), "The level step"),
         "range_low": _number(raw.get("range_low"), "The lower range multiplier"),
         "range_high": _number(raw.get("range_high"), "The upper range multiplier"),
-        # A stored config from before the shiny multiplier inherits the bundled default.
-        "shiny_factor": _number(
-            raw["shiny_factor"] if "shiny_factor" in raw else DEFAULT_CONFIG["shiny_factor"],
-            "The shiny price multiplier",
-        ),
+        "shiny_factor": _number(raw["shiny_factor"], "The shiny price multiplier"),
         "bait_factors": bait_factors,
-        # A stored config from before location prices inherits the current defaults.
-        "location_factors": _location_factors(raw["location_factors"])
-        if "location_factors" in raw else dict(DEFAULT_CONFIG["location_factors"]),
+        "location_factors": _location_factors(raw["location_factors"]),
     }
     # Canonical form: a stored config may hold only deviations from the
     # defaults, so missing locations inherit them and compare equal.
@@ -283,6 +280,14 @@ def normalize_exception(value: object) -> ExceptionRule:
     if not isinstance(value, dict):
         raise EstimateError("The estimate exception must be an object.")
     raw = cast(dict[str, object], value)
+    allowed = {
+        "rating", "base", "factor", "locations", "location_factor", "baits",
+        "range_low", "range_high", "shiny", "size_min", "size_avg", "size_max",
+        "description",
+    }
+    unknown = sorted(set(raw) - allowed)
+    if unknown:
+        raise EstimateError(f"Unknown exception field: {unknown[0]}.")
     result: ExceptionRule = {}
     if "rating" in raw:
         rating = raw["rating"]
@@ -366,7 +371,7 @@ def load_exception_document(data: object) -> ExceptionMap:
     if (
         not isinstance(data, dict)
         or type(data.get("format")) is not int
-        or not EXCEPTIONS_FORMAT_MIN <= data["format"] <= EXCEPTIONS_FORMAT
+        or data["format"] != EXCEPTIONS_FORMAT
         or data.get("kind") != EXCEPTIONS_KIND
     ):
         raise EstimateError("This is not a FISHAO estimate exceptions document.")
