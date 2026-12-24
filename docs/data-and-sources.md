@@ -11,10 +11,8 @@ v [mapě kódu](code-map.md).
 | Windows | `%LOCALAPPDATA%\FishaoMarket` |
 | Linux | `$XDG_DATA_HOME/FishaoMarket`, výchozí `~/.local/share/FishaoMarket` |
 
-Hlavní databáze je `fishao.sqlite3`. Starší `quick.sqlite3` se při prvním
-startu jednorázově převezme přes SQLite backup API a zůstane jako bezpečnostní
-kopie. Databáze z původní Tk verze (`market.sqlite3`) se použije jen jako zdroj
-při vytváření úplně první databáze a zůstává nedotčená.
+Databáze je `fishao.sqlite3`. První release zakládá jen aktuální schéma a
+nepřebírá žádné starší databázové soubory.
 
 Kód: [ui/app.py](../fishao_market/ui/app.py) (`_paths`),
 [store.py](../fishao_market/store.py) (`data_dir`).
@@ -34,7 +32,7 @@ Kód: [ui/app.py](../fishao_market/ui/app.py) (`_paths`),
 `manual` nebo `tracker`. Cena musí být kladná a nejvýše `1_000_000_000`.
 
 Kód: [store.py](../fishao_market/store.py) (`SCHEMA`, `TABLES`,
-`Store._upgrade`).
+`Store._prepare_schema`).
 
 ### Význam settingů
 
@@ -53,9 +51,7 @@ Kód: [store.py](../fishao_market/store.py) (`SCHEMA`, `TABLES`,
 | `fish_size_extra` | JSON mapa `{fish_id: [nejmenší, průměrná, největší]}` délek v cm pro změny vůči přibalenému `fish_sizes.json`. |
 | `fish_location_extra` | JSON mapa `{fish_id: [id lokací]}` pro změny vůči přibalenému `fish_locations.json`. |
 | `location_extra` | JSON mapa `{location_id: [název, level]}` pro změny vůči přibalenému `locations.json`. |
-| `rarity_prices_v1` | `1` znamená, že historie už byla jednorázově přepočítána na model vzácnosti v kategorii. |
 | `tracker-month:YYYY-MM` | `1` znamená, že měsíc je uzavřený a znovu se nestahuje. |
-| `market_start` | Volitelný starší údaj o začátku trhu; validuje se, pokud existuje. |
 
 Kód: [store.py](../fishao_market/store.py) (`Store.setting`, `Store._set`,
 `ESTIMATE_EXCEPTIONS_KEY`).
@@ -74,26 +70,20 @@ Kód: [store.py](../fishao_market/store.py) (`Store.setting`, `Store._set`,
 Kód: [store.py](../fishao_market/store.py) (`Store.add_market`,
 `Store.add_manual`, `Store.add_tracker_history`, `market_day`).
 
-### Přepočet historie na vzácnost v kategorii
+### Přepočet cen na vzácnost v kategorii při importu
 
 FISHAO Market od **1. 12. 2026** oceňuje ryby i podle toho, jak jsou vzácné vůči
-ostatním rybám stejné hvězdičkové kategorie. Aplikace proto při prvním otevření
-starší databáze jednorázově vynásobí všechny ceny a odhady 47 dotčených ryb
-přepočtem `round_half_up(cena / factor)`, ale jen pro dny **do 30. 11. 2026**
-včetně. Ceny od 1. 12. 2026 jsou už v novém modelu a zůstanou beze změny.
-Příznak `rarity_prices_v1` zaručí, že se přepočet nikdy nezopakuje; přenáší se
-i v JSON záloze. Starší záloha bez příznaku se při obnovení přepočítá stejně
-jako databáze.
+ostatním rybám stejné hvězdičkové kategorie. Ceny a odhady 47 dotčených ryb,
+které přijdou ze zdroje dat s datem **do 30. 11. 2026** včetně, se při importu
+přepočítají `round_half_up(cena / factor)`; ceny od 1. 12. 2026 jsou už v novém
+modelu. Přepočet se týká běžné i zářivé varianty a zdrojů `wiki`, `manual` i
+`tracker`. Nejde o migraci starší databáze: nová databáze vzniká z catalog-only
+seedu a starší databáze se nepřebírají. Pozdější změna faktoru při synchronizaci
+historii nepřepisuje; nový faktor se použije pro vlastní odhad a ceny zapsané od
+1. 12. 2026 dál.
 
-Přepočet se týká běžné i zářivé varianty a zdrojů `wiki`, `manual` i `tracker`.
-Proběhne při prvním otevření starší lokální databáze (u nové databáze ze
-sedu, který je jen katalog, nemá co přepočítávat). Pozdější změna faktoru při synchronizaci už
-historii nepřepisuje; nový faktor se použije pro vlastní odhad a pro ceny
-zapsané od 1. 12. 2026 dál.
-
-Kód: [store.py](../fishao_market/store.py) (`RARITY_PRICE_START`,
-`Store._apply_rarity_prices`), [estimate.py](../fishao_market/estimate.py)
-(`scale_price`).
+Kód: [store.py](../fishao_market/store.py) (`RARITY_PRICE_START`, importní
+cesty), [estimate.py](../fishao_market/estimate.py) (`scale_price`).
 
 ## Odvozené hodnoty v tabulce
 
@@ -324,8 +314,8 @@ hodnoty reprodukují odhady Trackeru u všech ryb kromě tří s návnadou Monst
 kde Tracker změnu z 1. 12. 2026 nezahrnuje. Uživatel může konfiguraci změnit;
 ukládá se do databáze i do zálohy a kdykoli ji může obnovit. Násobky jsou kladná
 čísla, výchozí `1`; hodnota pod `1` cenu snižuje. U ryby s více návnadami platí
-nejnižší násobek a chybějící násobek se bere jako `1`. Staré konfigurace
-s `monster_factor` se při načtení převedou na `bait_factors`.
+nejnižší násobek a chybějící násobek se bere jako `1`. Konfigurace musí být
+kompletní včetně `bait_factors` a `location_factors`.
 
 Při zobrazení se **Výchozí odhad** počítá vždy z výchozí konfigurace, zatímco
 **Vlastní odhad** používá uloženou uživatelskou konfiguraci. Ziskovost a ostatní

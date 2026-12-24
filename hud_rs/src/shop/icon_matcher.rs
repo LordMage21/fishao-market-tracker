@@ -804,24 +804,26 @@ impl FishRecognizer for IconMatcherRecognizer {
             .map(|row| {
                 let slot = frame.crop(row.icon_rect);
                 let best = self.matcher.match_shop_slot(&slot, 1).into_iter().next();
+                let count = crate::shop::row_ocr::recognize_count(frame, row);
+                let price = crate::shop::row_ocr::recognize_price(frame, row.price_rect);
                 match best {
                     Some(m) => RowPrediction {
                         row_index: row.index,
                         fish_id: Some(m.fish_id),
                         raw_text: format!("icon_dist={:.4}", m.distance),
                         confidence: m.confidence,
-                        count: None,
+                        count,
                         shiny: false,
-                        price: None,
+                        price,
                     },
                     None => RowPrediction {
                         row_index: row.index,
                         fish_id: None,
                         raw_text: String::new(),
                         confidence: 0.0,
-                        count: None,
+                        count,
                         shiny: false,
-                        price: None,
+                        price,
                     },
                 }
             })

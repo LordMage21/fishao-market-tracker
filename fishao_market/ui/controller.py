@@ -21,7 +21,7 @@ from ..estimate import (
     load_baits, load_factors, load_fish_locations, load_locations, load_meta, load_sizes,
     location_multiplier, normalize_config, normalize_exception, shiny_estimate, validate_sizes,
 )
-from ..shop.service import ShopHudService
+from ..hud.service import ShopHudService
 from ..sources import ServerSyncPayload, resolve_sync_url
 from ..store import (
     DEFAULT_HUD_AUTO_ARM, DEFAULT_HUD_OPACITY, DEFAULT_HUD_STYLE, DEFAULT_SERVER_SYNC_AUTO,
@@ -141,14 +141,12 @@ class Market(QObject):
     def __init__(
         self,
         path: Path,
-        classic: Path,
         *,
         sync_url: str | None = None,
         auto_sync: bool | None = None,
     ) -> None:
         super().__init__()
         self.path: Path = path
-        self.classic: Path = classic
         self._sync_url: str = resolve_sync_url(sync_url)
         self._auto_sync_override: bool | None = auto_sync
         self._server_sync_auto: bool = (
@@ -780,7 +778,7 @@ class Market(QObject):
     @Slot()
     def start(self) -> None:
         """Prepare and load the local database on first use."""
-        self._submit(self._writer, ("job", "startup"), jobs.prepare, self.path, self.classic)
+        self._submit(self._writer, ("job", "startup"), jobs.prepare, self.path)
 
     def _submit(
         self,
@@ -819,12 +817,6 @@ class Market(QObject):
         self._list.set_custom(self._custom)
         if self._detail >= 0:
             self._history.set_custom_estimate(self._custom_for(self._detail))
-        if self._rows[0]:
-            self._shop_hud.update_catalog_data(
-                self._rows[0], self._rows[1], self._lang, self._words, self._meta,
-                self._factors, self._custom, self._baits, self._exceptions,
-                self._locations, self._fish_locations,
-            )
         self.customChanged.emit()
 
     def _estimate_for(
@@ -1210,9 +1202,6 @@ class Market(QObject):
         if action not in ("csv", "export", "export_exceptions", "restore") or not url.isLocalFile():
             return
         path = Path(url.toLocalFile())
-        if action in ("export", "export_exceptions") and path.resolve() == self.classic.resolve():
-            self._fail("backup_failed")
-            return
         if action == "export" and any(self._export_range):
             self._job(action, path, *self._export_range)
         else:
@@ -1478,13 +1467,6 @@ class Market(QObject):
                 self._read()
             elif self._detail >= 0:
                 self.closeDetail()
-        if self._rows[0]:
-            self._shop_hud.update_catalog_data(
-                self._rows[0], self._rows[1], self._lang, self._words, self._meta,
-                self._factors, self._custom, self._baits, self._exceptions,
-                self._locations, self._fish_locations,
-            )
-
     def _fail(self, key: str, reason: object | None = None) -> None:
         self._error = True
         self._messages = [(key, {"reason": str(reason)} if reason else {})]
@@ -1678,12 +1660,6 @@ class Market(QObject):
                     pass
         else:
             self._auto_arm_applied = True
-        if self._rows[0]:
-            self._shop_hud.update_catalog_data(
-                self._rows[0], self._rows[1], self._lang, self._words, self._meta,
-                self._factors, self._custom, self._baits, self._exceptions,
-                self._locations, self._fish_locations,
-            )
         self.stateChanged.emit()
         if tag == ("job", "startup") and not self._sync_started_once:
             self._sync_started_once = True

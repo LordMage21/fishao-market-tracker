@@ -29,7 +29,14 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libegl1 libgl1 libgomp1 libxkbcommon-x11-0 libxcb-cursor0 \
             libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 \
-            libxcb-shape0 libxcb-xinerama0
+            libxcb-shape0 libxcb-xinerama0 \
+            pkg-config libpipewire-0.3-dev libclang-dev
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build native HUD
+        run: cargo build --release --locked --manifest-path hud_rs/Cargo.toml
 
       - uses: actions/setup-python@v7
         with:
@@ -61,47 +68,6 @@ jobs:
       - name: Application check
         run: python main.py --check
 
-  hud-cpp:
-    name: C++ HUD capture (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Install Linux capture dev libraries
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            cmake ninja-build pkg-config \
-            libpipewire-0.3-dev libglib2.0-dev \
-            libxcb1-dev libxcb-shm0-dev libxcb-randr0-dev
-
-      - name: Configure & build (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          cmake -S hud_cpp -B hud_cpp/build -G Ninja
-          cmake --build hud_cpp/build
-
-      - name: Run C++ capture tests (Linux)
-        if: runner.os == 'Linux'
-        run: ctest --test-dir hud_cpp/build --output-on-failure
-
-      - name: Configure & build (Windows MSVC)
-        if: runner.os == 'Windows'
-        run: |
-          cmake -S hud_cpp -B hud_cpp/build
-          cmake --build hud_cpp/build --config Release
-
-      - name: Run C++ capture tests (Windows)
-        if: runner.os == 'Windows'
-        run: ctest --test-dir hud_cpp/build -C Release --output-on-failure
-
   hud-rs:
     name: Rust HUD capture (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -124,10 +90,10 @@ jobs:
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Run Rust capture tests
+      - name: Run Rust HUD tests
         working-directory: hud_rs
-        run: cargo test --locked || cargo test
+        run: cargo test --locked
 
-      - name: Build Rust capture release binary
+      - name: Build Rust HUD release binary
         working-directory: hud_rs
-        run: cargo build --release
+        run: cargo build --release --locked

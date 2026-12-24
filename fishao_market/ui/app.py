@@ -19,26 +19,11 @@ if TYPE_CHECKING:
     from .controller import Market
 
 
-def _paths() -> tuple[Path, Path]:
-    """Return the live and legacy database paths, handover included."""
-    from contextlib import closing
-    import sqlite3
+def _paths() -> Path:
+    """Return the FISHAO Market database path in the user's data directory."""
+    from ..store import data_dir
 
-    from ..store import Store, data_dir
-
-    base = data_dir()
-    current = base / "fishao.sqlite3"
-    legacy = base / "quick.sqlite3"
-    # One-time handover from the former preview database. A SQLite backup keeps
-    # committed WAL pages; the legacy file stays as a safety copy.
-    if not current.exists() and legacy.exists():
-        try:
-            with closing(Store(legacy, read_only=True)) as old, \
-                    closing(sqlite3.connect(current)) as new:
-                old.connection.backup(new)
-        except (OSError, sqlite3.Error):
-            current = legacy
-    return current, base / "market.sqlite3"
+    return data_dir() / "fishao.sqlite3"
 
 
 class _StartupLog:
@@ -149,7 +134,7 @@ def register_qml_types() -> None:
     from PySide6.QtCore import QObject
     from PySide6.QtQml import qmlRegisterUncreatableType
 
-    from ..shop.service import ShopHudService
+    from ..hud.service import ShopHudService
     from .catalog import Catalog
     from .controller import Market
     from .history import History
@@ -219,7 +204,7 @@ def _check() -> int:
 
         with closing(Store(base / "fishao.sqlite3")) as store:
             store.add_manual(17, "2026-12-19", 0, 20)
-        market = Market(base / "fishao.sqlite3", base / "market.sqlite3", auto_sync=False)
+        market = Market(base / "fishao.sqlite3", auto_sync=False)
         engine = _engine(market)
         if engine is None:
             return 1
@@ -282,17 +267,12 @@ def _check() -> int:
                     raise RuntimeError("The QML catalog widgets are missing.")
                 if root.findChild(QObject, "hudToggle") is None:
                     raise RuntimeError("The QML HUD toggle widget is missing.")
-                if getattr(sys, "frozen", False):
-                    import numpy as np
-                    from PIL import Image, ImageDraw, ImageFont
-                    from ..shop.ocr import RapidOcrEngine
+                from ..hud.rust_bridge import find_descriptors_path, find_rust_hud_binary
 
-                    sample = Image.new("RGB", (180, 64), "white")
-                    ImageDraw.Draw(sample).text((12, 4), "Sell: 23", fill="black",
-                                                font=ImageFont.load_default(size=38))
-                    boxes = RapidOcrEngine().read(np.asarray(sample))
-                    if "23" not in " ".join(box.text for box in boxes):
-                        raise RuntimeError("Bundled OCR did not recognize the test price.")
+                if find_rust_hud_binary() is None:
+                    raise RuntimeError("The native HUD binary (fishao-hud-rs) is missing.")
+                if find_descriptors_path() is None:
+                    raise RuntimeError("The bundled FMD2 descriptors are missing.")
                 print("check ok:", market.catalog.rowCount(), "fish,",
                       market.history.pointCount, "points for fish #17")
                 finish()
@@ -322,10 +302,10 @@ def main(argv: list[str] | None = None) -> int:
     app = _make_app(sys.argv)
     from .controller import Market
 
-    database, classic = _paths()
+    database = _paths()
     if log:
-        log("app created; data:", database, "classic:", classic)
-    market = Market(database, classic)
+        log("app created; data:", database)
+    market = Market(database)
     if log:
         log("market created")
     engine = _engine(market)

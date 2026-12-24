@@ -206,8 +206,7 @@ class UiTests(unittest.TestCase):
         self.addCleanup(self.folder.cleanup)
         self.base = Path(self.folder.name)
         self.database = self.base / "fishao.sqlite3"
-        self.classic = self.base / "market.sqlite3"
-        self.market = Market(self.database, self.classic)
+        self.market = Market(self.database)
         self.addCleanup(self.market.shutdown)
 
     def start(self) -> None:
@@ -247,34 +246,8 @@ class UiTests(unittest.TestCase):
                     added += 1
                 day += timedelta(days=1)
 
-    def test_first_run_copies_the_classic_database_and_keeps_the_database(self) -> None:
-        with closing(Store(self.classic)) as classic:
-            classic.add_manual(17, "2026-11-24", 0, 42)
-        jobs.prepare(self.database, self.classic)
-        with closing(Store(self.database, read_only=True)) as database:
-            self.assertEqual(database.observation(17, "2026-11-24", 0), (42, "manual"))
-        second = jobs.prepare(self.database, self.classic)
-        with closing(Store(self.database, read_only=True)) as database:
-            self.assertEqual(database.observation(17, "2026-11-24", 0), (42, "manual"))
-            self.assertEqual(len(database.summaries(0)), len(second.rows[0]))
-
-    def test_legacy_database_is_taken_over_without_losing_rows(self) -> None:
-        appdata = self.base / "appdata"
-        legacy = appdata / "FishaoMarket" / "quick.sqlite3"
-        legacy.parent.mkdir(parents=True)
-        with closing(Store(legacy)) as store:
-            store.connection.execute("PRAGMA journal_mode=WAL")
-            store.add_manual(17, "2026-11-11", 0, 77)
-        with patch.dict(os.environ, {"LOCALAPPDATA": str(appdata), "XDG_DATA_HOME": str(appdata)}):
-            current, _ = _paths()
-        self.assertEqual(current, legacy.with_name("fishao.sqlite3"))
-        self.assertTrue(current.is_file())
-        self.assertTrue(legacy.is_file())  # the old file stays as a safety copy
-        with closing(Store(current, read_only=True)) as store:
-            self.assertEqual(store.observation(17, "2026-11-11", 0), (77, "manual"))
-
-    def test_first_run_without_classic_seeds_the_catalog(self) -> None:
-        result = jobs.prepare(self.database, self.classic)
+    def test_first_run_seeds_the_catalog(self) -> None:
+        result = jobs.prepare(self.database)
         self.assertEqual(len(result.rows[0]), 615)
         with closing(Store(self.database, read_only=True)) as database:
             self.assertIsNone(database.observation(17, "2026-11-10", 0))
@@ -1166,7 +1139,7 @@ class UiTests(unittest.TestCase):
             self.assertEqual(calls, ["wiki", "tracker", "sync_catalog", "tracker"])
 
     def test_sync_catalog_adds_new_fish(self) -> None:
-        jobs.prepare(self.database, self.classic)
+        jobs.prepare(self.database)
         names = {9999: ("Nová ryba", "New fish")}
         meta = {9999: (5, 0)}
         factors = {606: 0.01, 9999: 0.5}
@@ -1208,7 +1181,7 @@ class UiTests(unittest.TestCase):
             self.assertIsNone(rows[9999].estimate)
 
     def test_sync_catalog_updates_existing_fish_without_touching_history(self) -> None:
-        jobs.prepare(self.database, self.classic)
+        jobs.prepare(self.database)
         with closing(Store(self.database, read_only=True)) as store:
             before = store.fish_history(17, 0).observations
         names = {17: ("Hořavka nová", "New bitterling")}
@@ -1230,7 +1203,7 @@ class UiTests(unittest.TestCase):
             self.assertEqual(store.fish_locations()[17], (8,))
 
     def test_tracker_options_only_request_selected_parts(self) -> None:
-        jobs.prepare(self.database, self.classic)
+        jobs.prepare(self.database)
         stamp = "2026-11-26T12:00:00+00:00"
         with closing(Store(self.database, read_only=True)) as store:
             ids = store.ids()
@@ -1250,7 +1223,7 @@ class UiTests(unittest.TestCase):
             history.assert_not_called()
 
     def test_sync_catalog_defers_new_fish_when_today_prices_fail(self) -> None:
-        jobs.prepare(self.database, self.classic)
+        jobs.prepare(self.database)
         with closing(Store(self.database)) as store:
             ids = store.ids()
             store.add_market(MarketSnapshot(
@@ -1479,14 +1452,6 @@ class UiTests(unittest.TestCase):
         self.assertEqual(info["location_factor"], 2.5)
         self.assertEqual(info["location_factorMode"], "fixed")
 
-    def test_legacy_inherited_values_are_ignored(self) -> None:
-        jobs.prepare(self.database, self.classic)
-        with closing(Store(self.database)) as store:
-            store.set_estimate_exception(17, {"level": 0})
-        self.start()
-        self.assertNotIn(17, [row["fishId"] for row in self.market.estimateExceptions])
-        self.assertFalse(self.market.exceptionFor(17)["hasUser"])
-
     def test_monster_bait_scales_default_estimate(self) -> None:
         self.start()
         roles = {name: role for role, name in self.market.catalog._roles.items()}
@@ -1621,7 +1586,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(self.market.history.pointCount, regular)
 
     def test_jobs_manual_language_and_tracker_parts(self) -> None:
-        jobs.prepare(self.database, self.classic)
+        jobs.prepare(self.database)
         # manual entry validates the day and stores the price
         out = jobs.run_job(self.database, "manual", (17, "2026-11-11", 0, 33, False))
         self.assertEqual(out.messages[0][0], "manual_done")
@@ -1651,7 +1616,7 @@ class UiTests(unittest.TestCase):
         self.assertIn("tracker_estimates_done", keys)
 
     def test_wiki_same_day_refresh_and_catalog_change_message(self) -> None:
-        jobs.prepare(self.database, self.classic)
+        jobs.prepare(self.database)
         with closing(Store(self.database, read_only=True)) as store:
             ids = store.ids()
         day, stamp = "2026-11-27", "2026-11-27T12:00:00+00:00"
@@ -1708,7 +1673,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(self.market.catalog.rowCount(), 615)
 
     def test_chart_scrolls_with_a_fixed_day_width(self) -> None:
-        jobs.prepare(self.database, self.classic)
+        jobs.prepare(self.database)
         with closing(Store(self.database)) as store:
             day = date(2026, 1, 1)
             for index in range(60):
@@ -1863,7 +1828,7 @@ class UiTests(unittest.TestCase):
 
 
     def test_store_theme_and_hud_style_persistence_and_rejection(self) -> None:
-        jobs.prepare(self.database, self.classic)
+        jobs.prepare(self.database)
         with closing(Store(self.database)) as store:
             for theme in THEMES:
                 self.assertEqual(store.set_theme(theme), theme)
@@ -1952,7 +1917,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(market.hudStyle, "corner_gauge")
 
         # A fresh Market on the same database restores both settings cleanly.
-        second = Market(self.database, self.classic)
+        second = Market(self.database)
         self.addCleanup(second.shutdown)
         second.start()
         pump(lambda: second.ready)
@@ -2014,7 +1979,7 @@ class UiTests(unittest.TestCase):
             self.assertEqual(problems, [])
 
     def test_store_hud_opacity_and_auto_arm_persistence_and_rejection(self) -> None:
-        jobs.prepare(self.database, self.classic)
+        jobs.prepare(self.database)
         with closing(Store(self.database)) as store:
             self.assertEqual(store.hud_opacity(), 100)
             self.assertFalse(store.hud_auto_arm())
@@ -2132,8 +2097,8 @@ class UiTests(unittest.TestCase):
             def unregister(self) -> None:
                 pass
 
-        with patch("fishao_market.shop.service.create_hotkey_backend", return_value=FakeHotkey()):
-            second = Market(self.database, self.classic)
+        with patch("fishao_market.hud.service.create_hotkey_backend", return_value=FakeHotkey()):
+            second = Market(self.database)
             self.addCleanup(second.shutdown)
             second.start()
             pump(lambda: second.ready)
@@ -2402,7 +2367,7 @@ class UiTests(unittest.TestCase):
         )
         for name, code, status in variants:
             with self.subTest(variant=name):
-                market = Market(self.database, self.classic)
+                market = Market(self.database)
                 self.addCleanup(market.shutdown)
                 fallbacks, restored = [], []
                 market.fileDialogFallbackRequested.connect(fallbacks.append)
@@ -2573,7 +2538,6 @@ class UiTests(unittest.TestCase):
                 base = Path(folder)
                 ctrl = Market(
                     base / "fishao.sqlite3",
-                    base / "market.sqlite3",
                     sync_url=f"http://127.0.0.1:{port}",
                     auto_sync=True,
                 )
@@ -2604,7 +2568,6 @@ class UiTests(unittest.TestCase):
             base = Path(folder)
             offline = Market(
                 base / "fishao.sqlite3",
-                base / "market.sqlite3",
                 sync_url=f"http://127.0.0.1:{closed_port}",
                 auto_sync=True,
             )
@@ -2633,13 +2596,12 @@ class UiTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             base = Path(folder)
             db_path = base / "fishao.sqlite3"
-            classic_path = base / "market.sqlite3"
-            jobs.prepare(db_path, classic_path)
+            jobs.prepare(db_path)
             with closing(Store(db_path)) as store:
                 store.add_manual(17, "2026-11-11", 0, 42)
                 ids = store.ids()
 
-            ctrl = Market(db_path, classic_path, sync_url=f"http://127.0.0.1:{closed_port}")
+            ctrl = Market(db_path, sync_url=f"http://127.0.0.1:{closed_port}")
             try:
                 ctrl.start()
                 pump(lambda: ctrl.ready and ctrl.syncState == "offline")
@@ -2685,11 +2647,10 @@ class UiTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as folder:
                 base = Path(folder)
                 db_path = base / "fishao.sqlite3"
-                classic_path = base / "market.sqlite3"
-                jobs.prepare(db_path, classic_path)
+                jobs.prepare(db_path)
                 with closing(Store(db_path)) as store:
                     store.add_manual(17, "2026-11-11", 0, 55)
-                ctrl = Market(db_path, classic_path, sync_url=f"http://127.0.0.1:{port}")
+                ctrl = Market(db_path, sync_url=f"http://127.0.0.1:{port}")
                 try:
                     ctrl.start()
                     pump(lambda: ctrl.ready and ctrl.syncState == "offline")
@@ -2740,8 +2701,7 @@ class UiTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as folder:
                 base = Path(folder)
                 db_path = base / "fishao.sqlite3"
-                classic_path = base / "market.sqlite3"
-                jobs.prepare(db_path, classic_path)
+                jobs.prepare(db_path)
                 with closing(Store(db_path)) as store:
                     store.apply_server_sync(ServerSyncPayload(
                         revision=6,
@@ -2753,7 +2713,7 @@ class UiTests(unittest.TestCase):
                         wiki_days=(("2026-12-15", "2026-12-15T12:00:00+00:00"),),
                         observations=((17, "2026-12-15", 0, 44, "wiki", "2026-12-15T12:00:00+00:00"),),
                     ))
-                ctrl = Market(db_path, classic_path, sync_url=f"http://127.0.0.1:{port}")
+                ctrl = Market(db_path, sync_url=f"http://127.0.0.1:{port}")
                 try:
                     ctrl.start()
                     pump(lambda: ctrl.ready and ctrl.syncState == "synced")
@@ -2789,12 +2749,11 @@ class UiTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as folder:
                 base = Path(folder)
                 db_path = base / "fishao.sqlite3"
-                classic_path = base / "market.sqlite3"
-                jobs.prepare(db_path, classic_path)
+                jobs.prepare(db_path)
                 with closing(Store(db_path)) as store:
                     store.set_server_sync_auto(False)
 
-                ctrl = Market(db_path, classic_path, sync_url=f"http://127.0.0.1:{port}")
+                ctrl = Market(db_path, sync_url=f"http://127.0.0.1:{port}")
                 try:
                     ctrl.start()
                     pump(lambda: ctrl.ready)
@@ -2872,7 +2831,6 @@ class UiTests(unittest.TestCase):
                 base = Path(folder)
                 ctrl = Market(
                     base / "fishao.sqlite3",
-                    base / "market.sqlite3",
                     sync_url=f"http://127.0.0.1:{port}",
                 )
                 try:

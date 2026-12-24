@@ -1,24 +1,13 @@
 """Shared type aliases and typed dictionaries for FISHAO Market.
 
 The module intentionally contains no runtime data, network access or Qt code.
-Everything here is importable by the domain layer, the UI adapters and the
-offline shop HUD without creating a dependency between them.
+Everything here is importable by the domain layer and the UI adapters without
+creating a dependency between them.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal, TypedDict, TypeAlias
-
-if TYPE_CHECKING:
-    import numpy as np
-    from numpy.typing import NDArray
-
-    # RGB image used by the shop detector and OCR.  The alias keeps numpy's
-    # shape parameter out of every annotation while still rejecting object
-    # arrays at type-check time.
-    ImageArray: TypeAlias = NDArray[np.uint8]
-else:  # pragma: no cover - imported only for runtime annotation names
-    ImageArray = object
+from typing import Literal, TypedDict, TypeAlias
 
 Language: TypeAlias = Literal["cs", "en"]
 SourceName: TypeAlias = Literal["wiki", "manual", "tracker", "derived"]
@@ -84,27 +73,6 @@ ExceptionRule = TypedDict(
     total=False,
 )
 ExceptionMap: TypeAlias = dict[int, ExceptionRule]
-
-
-class HudRowDict(TypedDict):
-    """One JSON-compatible HUD row passed to QML."""
-
-    fishId: int
-    name: str
-    displayName: str
-    count: int
-    shiny: bool
-    livePrice: int
-    minText: str
-    scoreText: str
-    scoreTone: str
-    scoreValue: float | None
-    compactRangeText: str
-    overlayTier: str
-    isPlaceholder: bool
-    maxText: str
-    rangeIsEstimate: bool
-    thumbnail: str
 
 
 BackupData: TypeAlias = dict[str, object]

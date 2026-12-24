@@ -27,9 +27,10 @@ guidelines. To find files and symbols quickly, start with the
 - **Without Python:** run `dist\windows\FishaoMarket\FishaoMarket.exe`.
   The entire `FishaoMarket` folder is portable, not just a single file. If an
   older version is running, close it first.
-- **From source:** with Python 3.11+, run `run.cmd`, or after installing
-  dependencies with `py -3 -m pip install -r requirements.txt`, run
-  `py -3 main.py`.
+- **From source:** with Python 3.11+ and Rust (`cargo`), first build the native
+  HUD binary with `cargo build --release --manifest-path hud_rs\Cargo.toml`,
+  then run `run.cmd`, or after installing dependencies with
+  `py -3 -m pip install -r requirements.txt`, run `py -3 main.py`.
 
 **Linux**
 
@@ -188,27 +189,29 @@ Windows. Moving history between Windows and Linux works via JSON backups.
     global keyboard hook** and never receives other keystrokes—only
     notifications for this shortcut.
   - It works 100% passively from window/screen captures (never touches game
-    memory, files, or network), and offline OCR (`rapidocr-onnxruntime`) runs
-    only while the shop is open and its list changes.
+    memory, files, or network). The HUD engine is the bundled native Rust
+    binary `fishao-hud-rs`: it matches fish icons offline (`FMD2`), reads the
+    unit price and stack count from the captured frame, and reads prices/scores
+    from the local SQLite database in read-only mode. No Python OCR, OpenCV, or
+    GStreamer is required.
   - **Windows:** automatically finds the `FISHAO - Reborn` window and shows a
-    transparent click-through overlay (`ShopHudWindow.qml`). Coordinates scale
-    with monitor DPI (125%, 150%, etc.), and the HUD is excluded from screen
-    capture (`WDA_EXCLUDEFROMCAPTURE`) so the detector never sees itself.
-  - **Linux (Wayland / X11):** on Wayland, uses the native `xdg-desktop-portal`
-    (one-time monitor/window picker + `gst-launch-1.0` PipeWire stream) and a
-    `zwlr_layer_shell_v1` overlay; on X11, uses `mss` and a Qt window. Global
-    shortcuts on Wayland go through `org.freedesktop.portal.GlobalShortcuts`
-    (when run outside a sandbox, the app registers `app_id` `net.fishao.Market`
-    via `org.freedesktop.host.portal.Registry` and a hidden `.desktop` entry);
-    if the portal or compositor does not support it, the app notifies you and
-    does not start the HUD.
+    native transparent click-through overlay. Coordinates scale with monitor
+    DPI (125%, 150%, etc.), and the HUD is excluded from screen capture
+    (`WDA_EXCLUDEFROMCAPTURE`) so the detector never sees itself.
+  - **Linux (Wayland / X11):** on Wayland, the Rust engine uses the native
+    `xdg-desktop-portal` ScreenCast (one-time monitor/window picker + PipeWire
+    stream) and a `zwlr_layer_shell_v1` overlay; on X11, it uses native X11
+    capture and an override-redirect ARGB overlay. Global shortcuts on Wayland
+    go through `org.freedesktop.portal.GlobalShortcuts` (when run outside a
+    sandbox, the app registers `app_id` `net.fishao.Market` via
+    `org.freedesktop.host.portal.Registry` and a hidden `.desktop` entry); if
+    the portal or compositor does not support it, the app notifies you and does
+    not start the HUD.
     - The Wayland overlay requires a compositor supporting `zwlr_layer_shell_v1`
-      (KDE Plasma, Hyprland, Sway, …). On GNOME, the HUD falls back to a regular
-      Qt window and may not stay above a fullscreen game.
-    - On X11, the app captures the monitor containing the game window (located
-      via `xdotool` if installed). You can force a monitor with
-      `FISHAO_X11_MONITOR` using the `mss` index (`1` = first monitor, `0` = all
-      combined); without `xdotool`, the primary monitor is used.
+      (KDE Plasma, Hyprland, Sway, …); without it the HUD reports an error.
+    - On X11, capture and overlay run natively through `x11rb`; the helper
+      `xdotool` is not required. You can force the Linux backend with
+      `FISHAO_HUD_LINUX_BACKEND=wayland|x11`.
 - **Update wiki prices** loads the entire market in a single request and saves
   prices for the current UTC market day. Clicking again on the same day replaces
   today's snapshot with newer prices. A closed market, missing fish, or stale
@@ -268,21 +271,19 @@ Windows. Moving history between Windows and Linux works via JSON backups.
   local settings and estimates stay, unchecked the backup replaces all data.
   **Estimate exceptions** adds new exceptions, skips unknown fish, and asks
   whether to overwrite or keep existing ones on conflict. The database file is
-  `fishao.sqlite3`; an older `quick.sqlite3` is
-  safely migrated on first launch (via the SQLite backup API) while keeping the
-  original file as a backup. The legacy Tk database (`market.sqlite3`) is left
-  untouched and used only when no data for this app exists yet.
+  `fishao.sqlite3`; this first release starts a fresh current schema and does
+  not take over any older database files.
 
 The bundled baseline is catalog-only: 615 fish names from the
 [remake wiki](https://www.fishao.net/wiki/fish) plus bundled rarity and
 location metadata for custom estimates and 47 rarer-fish factors. A fresh
 database starts without price history or Tracker estimates; those arrive
 through the first synchronization, and estimates are computed from the
-bundled defaults until then. On
-first open of an older database, the app performs a one-time recalculation of
-prices and estimates for those 47 fish through November 30, 2026 inclusive; from
-December 1, 2026 onward the market uses the new model and saved prices are not
-altered further. Full history is built locally—past prices are never
+bundled defaults until then. Prices and estimates dated
+through November 30, 2026 that arrive from sources are converted to the
+within-tier rarity model on import; from December 1, 2026 onward the market uses
+the new model and saved prices are not altered further. Full history is built
+locally—past prices are never
 back-calculated from percentage changes. If an upstream site changes its format
 or catalog, saved data remains accessible, though the parser may need an update.
 

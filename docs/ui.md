@@ -24,7 +24,6 @@ Pythonem je v [rozhodnutích](decisions.md); soubory a symboly v [mapě kódu](c
 | [qml/RarityStars.qml](../fishao_market/ui/qml/RarityStars.qml) | Pět hvězd pro vzácnost, plné zlaté a prázdné šedé. |
 | [qml/Theme.qml](../fishao_market/ui/qml/Theme.qml) | Barevná paleta a základní vizuální konstanty. |
 | [qml/SettingsDialog.qml](../fishao_market/ui/qml/SettingsDialog.qml) | Modální dialog Nastavení: vzhled, styl a průhlednost HUDu, automatické vyzbrojení HUDu a přepínač automatické synchronizace ze serveru (`serverSyncAuto`). |
-| [qml/ShopHudWindow.qml](../fishao_market/ui/qml/ShopHudWindow.qml) | Pasivní bezrámečkové click-through HUD okno v designu herního obchodu (Windows / X11). |
 | [qml/qmldir](../fishao_market/ui/qml/qmldir) | Registrace QML modulu. |
 
 `Market` se do QML vkládá jako kontextová proměnná `market`. QML nesmí
@@ -63,8 +62,9 @@ pro QML. Drží stav, fronty úloh a cooldowny; samotnou práci předává do
 | `status`, `sourceLine` | Textový stav a datum posledních zdrojů. |
 | `shopHud` | Stav HUDu: `enabled`, `scanning`, `shopOpen`, `buttonText`, `hotkeyText`, `statusText`. |
 
-HUD zobrazuje 7 řádků 1:1 s novým obchodem; pokud OCR jednu rybu nerozpozná,
-zůstane na jejím místě prázdný slot, aby se ostatní řádky neposunuly.
+HUD kreslí nativní Rust overlay (žádné QML okno) a zobrazuje až 7 řádků 1:1
+s novým obchodem; pokud jednu rybu nerozpozná, zůstane na jejím místě prázdný
+slot, aby se ostatní řádky neposunuly.
 
 ### Akce
 
@@ -137,8 +137,8 @@ platí nejnižší násobek a chybějící násobek se bere jako `1`. Každý po
 vlastní **Obnovit výchozí**, **Zrušit** a **Uložit** a ukládá jen svou část;
 menu zůstává otevřené. Výsledný sloupec se dál jmenuje **Vlastní odhad** a
 ziskovost je pozice nabídky v pásmu od `min(nejmenší pozorovaná cena, spodní
-odhad)` do `max(pozorované maximum, horní odhad)`. Staré
-konfigurace s `monster_factor` se při načtení převedou na `bait_factors`.
+odhad)` do `max(pozorované maximum, horní odhad)`. Konfigurace musí být
+kompletní včetně `bait_factors` a `location_factors`.
 
 Kalendář omezuje pouze Pozorované rozpětí a Typickou cenu (a navazující změnu
 a ziskovost); čára historie zůstává celá a zvolené datum je v grafu vyznačené

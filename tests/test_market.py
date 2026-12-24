@@ -365,7 +365,7 @@ class StoreTests(unittest.TestCase):
         self.folder = Path(temp.name)
         seed = self.folder / "seed.json"
         atomic_json(seed, {
-            "format": 1, "catalog": [[14, "Piraňa obecná", "Piranha"]],
+            "format": 2, "catalog": [[14, "Piraňa obecná", "Piranha"]],
             "estimates": [[14, 20, 80]], "wiki_days": [], "observations": [],
             "settings": {"language": "cs"},
         })
@@ -425,39 +425,6 @@ class StoreTests(unittest.TestCase):
             self.store.update_catalog_fish(
                 names, meta, factors, baits, sizes, locations, location_catalog, {14, 999})
 
-    def test_rarity_prices_are_rewritten_once_for_older_days(self) -> None:
-        path = self.folder / "rarity.sqlite3"
-        # The bundled seed is catalog-only now, so this legacy rewrite gets
-        # its own fixture: one pre-change day for the 100x rarer Senegal Bichir.
-        bundled = json.loads(Path(SEED_PATH).read_text(encoding="utf-8"))
-        bichir = next(row for row in bundled["catalog"] if row[0] == 606)
-        stamp = "2026-11-26T17:56:51+00:00"
-        seed_path = self.folder / "rarity-seed.json"
-        atomic_json(seed_path, {
-            "format": 1,
-            "catalog": [bichir],
-            "estimates": [[606, 65, 162]],
-            "wiki_days": [["2026-11-26", stamp]],
-            "observations": [
-                [606, "2026-11-26", 0, 161, "wiki", stamp],
-                [606, "2026-11-26", 1, 483, "wiki", stamp],
-            ],
-            "settings": {"language": "cs"},
-        })
-        with closing(Store(path, seed_path)) as store:
-            # Senegal Bichir is 100x rarer than ordinary 4-star fish.
-            self.assertEqual(store.fish_factors()[606], 0.01)
-            history = store.fish_history(606, 0)
-            self.assertEqual(history.observations[0].price, 16_100)
-            self.assertEqual(store.fish_history(606, 1).observations[0].price, 48_300)
-            self.assertEqual(history.estimate, (6_500, 16_200))
-            store.add_manual(606, "2026-12-01", 0, 500)
-        with closing(Store(path)) as store:
-            # Reopening must not apply the multiplier again.
-            self.assertEqual(store.fish_history(606, 1).observations[0].price, 48_300)
-            self.assertEqual(store.fish_history(606, 0).observations[-1].price, 500)
-            self.assertEqual(store.fish_history(606, 0).estimate, (6_500, 16_200))
-
     def test_deduplication_and_precedence_over_manual(self) -> None:
         day = "2026-01-05"
         self.assertTrue(self.store.add_manual(14, day, 0, 80))
@@ -487,7 +454,7 @@ class StoreTests(unittest.TestCase):
         self.assertEqual((row.today, row.previous, row.observed, row.typical, row.days),
                          (42, 40, (30, 42), 40, 3))
 
-    def test_range_median_and_legacy_period_over_distinct_days(self) -> None:
+    def test_range_median_over_distinct_days(self) -> None:
         self.store.add_market(snapshot("2026-01-05", 10))
         self.store.add_manual(14, "2026-01-06", 0, 12)
         self.assertEqual(self.store.summaries(0)[0].observed, (10, 12))
@@ -496,9 +463,6 @@ class StoreTests(unittest.TestCase):
             self.store.add_market(snapshot(f"2026-01-{day}", price))
         row = self.store.summaries(0)[0]
         self.assertEqual((row.observed, row.typical, row.days), ((10, 50), 14, 5))
-        with self.store.connection:
-            self.store._set("market_start", "2026-01-07")
-        self.assertEqual(self.store.summaries(0)[0].typical, 14)
         history = self.store.fish_history(14, 0)
         self.assertEqual(
             [(o.day, o.price, o.source) for o in history.observations],
@@ -636,6 +600,7 @@ class StoreTests(unittest.TestCase):
             "range_high": 1.5,
             "shiny_factor": 2.5,
             "bait_factors": {"monster": 1.5, "fish": 1.2},
+            "location_factors": dict(default["location_factors"]),
         }
         self.store.set_custom_estimate(changed)
         self.assertEqual(self.store.custom_estimate_config()["global"], 1.0)
@@ -652,18 +617,6 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.store.custom_estimate_config()["global"], 1.0)
         self.assertEqual(self.store.custom_estimate_config()["bait_factors"],
                          {"monster": 1.5, "fish": 1.2})
-
-    def test_legacy_monster_factor_is_migrated(self) -> None:
-        self.store.set_custom_estimate({
-            "global": 0.9,
-            "base": [5, 15, 40, 120, 400],
-            "level_step": 40,
-            "range_low": 0.6,
-            "range_high": 1.5,
-            "shiny_factor": 3.0,
-            "monster_factor": 1.5,
-        })
-        self.assertEqual(self.store.custom_estimate_config()["bait_factors"], {"monster": 1.5})
 
     def test_estimate_exceptions_persist_in_backup_and_can_be_removed(self) -> None:
         self.store.set_estimate_exception(14, {"location_factor": 2.0, "description": "test"})
@@ -729,13 +682,13 @@ class StoreTests(unittest.TestCase):
     def test_invalid_exception_export_leaves_existing_exceptions(self) -> None:
         self.store.set_estimate_exception(14, {"location_factor": 1.5})
         path = self.folder / "bad-exceptions.json"
-        atomic_json(path, {"format": 1, "kind": "other", "exceptions": {}})
+        atomic_json(path, {"format": 2, "kind": "other", "exceptions": {}})
         with self.assertRaises(StoreError):
             self.store.import_exceptions(path)
         self.assertEqual(self.store.estimate_exceptions()[14]["location_factor"], 1.5)
 
         atomic_json(path, {
-            "format": 1,
+            "format": 2,
             "kind": "fishao-market-exceptions",
             "exceptions": {"14": {"location_factor": 0}},
         })
@@ -963,25 +916,6 @@ class StoreTests(unittest.TestCase):
             self.store.save_source_asset("http://example.com/a.js", "body")
         with self.assertRaises(StoreError):
             self.store.save_source_asset(first, "")
-
-    def test_upgrade_existing_database_preserves_observations(self) -> None:
-        path = self.folder / "legacy.sqlite3"
-        conn = sqlite3.connect(path)
-        with conn:
-            conn.executescript(SCHEMA.replace(",'tracker'", ""))
-            conn.execute("INSERT INTO catalog VALUES (14,'Piranha','Piranha')")
-            conn.execute(
-                "INSERT INTO observations VALUES (14,'2026-01-05',0,42,'manual','2026-01-05T12:00:00+00:00')"
-            )
-        conn.close()
-        store = Store(path)
-        try:
-            self.assertEqual(store.observation(14, "2026-01-05", 0), (42, "manual"))
-            self.assertEqual(store.add_tracker_history(TrackerHistory(
-                "2026-01-09T12:00:00+00:00", {(14, "2026-01-06"): 44}
-            )).added, 1)
-        finally:
-            store.close()
 
     def test_server_sync_url_and_payload_parser(self) -> None:
         self.assertEqual(resolve_sync_url("https://fishao.kvalitak.me/"), "https://fishao.kvalitak.me")
@@ -1225,21 +1159,6 @@ class StoreTests(unittest.TestCase):
             restored = other.hud_metrics(0)[14]
             self.assertEqual(restored.today_price, 200)
             self.assertEqual(restored.custom_high, m_custom.custom_high)
-
-        # Migration: pre-existing DB without fish_hud_metrics gets table created & populated.
-        legacy_path = self.folder / "legacy.sqlite3"
-        with closing(sqlite3.connect(legacy_path)) as conn:
-            conn.executescript(SCHEMA)
-            conn.execute("DROP TABLE fish_hud_metrics")
-            conn.execute("INSERT INTO catalog VALUES (14, 'Piraňa', 'Piranha')")
-            conn.execute("INSERT INTO estimates VALUES (14, 10, 20)")
-            conn.commit()
-        with closing(Store(legacy_path)) as migrated:
-            mig_normal = migrated.hud_metrics(0)
-            mig_shiny = migrated.hud_metrics(1)
-            self.assertIn(14, mig_normal)
-            self.assertIn(14, mig_shiny)
-            self.assertIsNotNone(mig_normal[14].custom_low)
 
 
 if __name__ == "__main__":
