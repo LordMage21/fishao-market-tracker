@@ -9,10 +9,11 @@ package = root / "fishao_market"
 datas, binaries, hiddenimports = collect_all("rapidocr_onnxruntime")
 for filename in ("seed.json", "fish_meta.json", "fish_factors.json", "fish_baits.json",
                  "fish_sizes.json", "locations.json", "fish_locations.json",
-                 "price_defaults.json", "bait_multipliers.json",
-                 "location_multipliers.json",
                  "fish_exceptions.json", "fish_icon_descriptors.bin"):
     datas.append((str(package / filename), "fishao_market"))
+for filename in ("price_defaults.json", "bait_multipliers.json",
+                 "location_multipliers.json"):
+    datas.append((str(package / "defaults" / filename), "fishao_market/defaults"))
 datas.append((str(package / "ui" / "qml"), "fishao_market/ui/qml"))
 datas.append((str(package / "ui" / "assets"), "fishao_market/ui/assets"))
 

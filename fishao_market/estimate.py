@@ -19,9 +19,11 @@ BAITS_PATH: Path = Path(__file__).with_name("fish_baits.json")
 SIZES_PATH: Path = Path(__file__).with_name("fish_sizes.json")
 LOCATIONS_PATH: Path = Path(__file__).with_name("locations.json")
 FISH_LOCATIONS_PATH: Path = Path(__file__).with_name("fish_locations.json")
-PRICE_DEFAULTS_PATH: Path = Path(__file__).with_name("price_defaults.json")
-BAIT_MULTIPLIERS_PATH: Path = Path(__file__).with_name("bait_multipliers.json")
-LOCATION_MULTIPLIERS_PATH: Path = Path(__file__).with_name("location_multipliers.json")
+# Hand-edited balance defaults live apart from the generated wiki metadata.
+DEFAULTS_DIR: Path = Path(__file__).parent / "defaults"
+PRICE_DEFAULTS_PATH: Path = DEFAULTS_DIR / "price_defaults.json"
+BAIT_MULTIPLIERS_PATH: Path = DEFAULTS_DIR / "bait_multipliers.json"
+LOCATION_MULTIPLIERS_PATH: Path = DEFAULTS_DIR / "location_multipliers.json"
 EXCEPTIONS_PATH: Path = Path(__file__).with_name("fish_exceptions.json")
 EXCEPTIONS_FORMAT: int = 2
 # The oldest exceptions document this version still reads. Size fields are
