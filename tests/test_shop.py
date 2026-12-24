@@ -659,10 +659,10 @@ class OcrAndValuationTests(unittest.TestCase):
             meta={1: (2, 0)},
             custom_config=custom,
         )
-        self.assertEqual((hud[0].min_text, hud[0].max_text), ("~11 FB", "~27 FB"))
-        # Band 11-27 FB: (20 - 11) / (27 - 11) = 56.25 %.
-        self.assertEqual(hud[0].score_text, "~56,2 %")
-        self.assertAlmostEqual(hud[0].score_value or 0, 56.25, places=5)
+        self.assertEqual((hud[0].min_text, hud[0].max_text), ("~14 FB", "~23 FB"))
+        # Band 14-23 FB: (20 - 14) / (23 - 14) = 66.7 %.
+        self.assertEqual(hud[0].score_text, "~66,7 %")
+        self.assertAlmostEqual(hud[0].score_value or 0, 200 / 3, places=5)
 
     def test_sale_score_turns_green_from_90_percent(self) -> None:
         from fishao_market.ui.strings import sale_score_tone

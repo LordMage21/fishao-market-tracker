@@ -278,7 +278,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(len(result.rows[0]), 615)
         with closing(Store(self.database, read_only=True)) as database:
             self.assertIsNone(database.observation(17, "2026-11-10", 0))
-            self.assertEqual(database.observation(17, "2026-11-26", 0), (20, "wiki"))
+            self.assertIsNone(database.observation(17, "2026-11-26", 0))
 
     def test_catalog_filters_bilingually_and_sorts(self) -> None:
         self.start()
@@ -319,9 +319,9 @@ class UiTests(unittest.TestCase):
         def value(name: str) -> object:
             return catalog.data(catalog.index(catalog.indexOf(1)), roles[name])
 
-        self.assertEqual(value("saleText"), "58,8 %")
-        self.assertIn("v pásmu 10 FB–27 FB", value("saleHint"))
-        self.assertIn("Horní vlastní odhad: 27 FB", value("saleHint"))
+        self.assertEqual(value("saleText"), "76,9 %")
+        self.assertIn("v pásmu 10 FB–23 FB", value("saleHint"))
+        self.assertIn("Horní vlastní odhad: 23 FB", value("saleHint"))
 
     def test_today_and_change_columns_format_and_sort(self) -> None:
         catalog = Catalog()
@@ -346,9 +346,9 @@ class UiTests(unittest.TestCase):
         self.assertEqual((value(3, "todayText"), value(3, "changeText")), ("—", "—"))
         self.assertEqual((value(3, "todayTone"), value(3, "changeTone")), ("", ""))
         self.assertEqual(value(2, "saleText"), "100 %")
-        self.assertEqual(value(1, "saleText"), "16,7 %")
+        self.assertEqual(value(1, "saleText"), "0 %")
         self.assertEqual(value(3, "saleText"), "—")
-        self.assertIn("10 FB v pásmu 8 FB–20 FB", value(1, "saleHint"))
+        self.assertIn("10 FB v pásmu 10 FB–20 FB", value(1, "saleHint"))
         catalog.sortBy("sale")
         self.assertEqual(catalog.visible, [2, 1, 3])
         catalog.sortBy("sale")
@@ -385,9 +385,9 @@ class UiTests(unittest.TestCase):
         self.assertEqual(market.customConfig["shiny_factor"], 3.0)
         self.assertEqual(market.customConfig["bait_factors"], {"monster": 2.0})
         self.assertFalse(market.customModified)
-        self.assertEqual(custom_text(17), "8–20 FB")
+        self.assertEqual(custom_text(17), "11–18 FB")
         market.setVariant(1)
-        self.assertEqual(custom_text(17), "24–60 FB")
+        self.assertEqual(custom_text(17), "33–54 FB")
         market.setVariant(0)
         self.assertTrue(market.saveCustomEstimate(
             1.0, 5, 15, 40, 120, 400, 40, 0.6, 1.5, 2.0, {"monster": 3.0}))
@@ -403,9 +403,9 @@ class UiTests(unittest.TestCase):
         market.resetCustomEstimate()
         pump(lambda: not market.busy)
         self.assertFalse(market.customModified)
-        self.assertEqual(custom_text(17), "8–20 FB")
+        self.assertEqual(custom_text(17), "11–18 FB")
         market.setVariant(1)
-        self.assertEqual(custom_text(17), "24–60 FB")
+        self.assertEqual(custom_text(17), "33–54 FB")
         self.assertEqual(market.customConfig["global"], 0.9)
         self.assertEqual(market.customConfig["shiny_factor"], 3.0)
 
@@ -439,7 +439,7 @@ class UiTests(unittest.TestCase):
         APP.processEvents()
         self.assertEqual(formula_button.property("text"), "Vlastní odhad")
         self.assertEqual(bait_button.property("text"), "Násobky návnad")
-        self.assertEqual(stats_start.property("value"), "")
+        self.assertEqual(stats_start.property("value"), "2026-12-14")
         self.assertFalse(show_default.property("checked"))
         QMetaObject.invokeMethod(show_default, "click")
         APP.processEvents()
@@ -452,8 +452,14 @@ class UiTests(unittest.TestCase):
         APP.processEvents()
         calendar = root.findChild(QObject, "statsStartDialog")
         self.assertTrue(calendar.property("visible"))
-        QMetaObject.invokeMethod(calendar, "close")
-        APP.processEvents()
+        default_button = root.findChild(QObject, "statsDefaultDayButton")
+        self.assertIsNotNone(default_button)
+        self.assertEqual(default_button.property("text"), "Výchozí den")
+        QMetaObject.invokeMethod(default_button, "click")
+        pump(lambda: not self.market.busy)
+        self.assertFalse(calendar.property("visible"))
+        self.assertEqual(self.market.statsStart, "2026-12-14")
+        self.assertEqual(stats_start.property("value"), "2026-12-14")
 
         QMetaObject.invokeMethod(formula_button, "click")
         APP.processEvents()
@@ -535,7 +541,11 @@ class UiTests(unittest.TestCase):
         APP.processEvents()
         QMetaObject.invokeMethod(root.findChild(QObject, "locationFactorsApply"), "click")
         pump(lambda: not self.market.busy)
-        self.assertEqual(self.market.customConfig["location_factors"], {"9": 2.7, "10": 3.7})
+        from fishao_market.estimate import default_config
+
+        self.assertEqual(
+            self.market.customConfig["location_factors"],
+            default_config()["location_factors"])
 
         engine.deleteLater()
         APP.processEvents()
@@ -590,9 +600,9 @@ class UiTests(unittest.TestCase):
         for item in (rating, base, location_factor, locations,
                      preview_default, preview_before, preview_after):
             self.assertIsNotNone(item)
-        self.assertEqual(preview_default.property("text"), "Běžné: 20–51 FB")
-        self.assertEqual(preview_before.property("text"), "Běžné: 16–41 FB")
-        self.assertEqual(preview_after.property("text"), "Běžné: 16–41 FB")
+        self.assertEqual(preview_default.property("text"), "Běžné: 27–44 FB")
+        self.assertEqual(preview_before.property("text"), "Běžné: 22–35 FB")
+        self.assertEqual(preview_after.property("text"), "Běžné: 22–35 FB")
         self.assertEqual(location_factor.property("value"), "2")
         self.assertEqual(location_factor.property("resetValue"), "2")
         self.assertEqual(location_factor.property("defaultValue"), "2,5")
@@ -673,7 +683,7 @@ class UiTests(unittest.TestCase):
         self.assertFalse(location_factor.property("canReset"))
         self.assertEqual(location_factor.property("resetLabel"), "Výchozí 2,5×")
         self.assertEqual(badge.property("text"), "Systémová · Vlastní")
-        self.assertEqual(preview_after.property("text"), "Běžné: 20–51 FB")
+        self.assertEqual(preview_after.property("text"), "Běžné: 27–44 FB")
         engine.deleteLater()
         APP.processEvents()
 
@@ -703,7 +713,7 @@ class UiTests(unittest.TestCase):
         self.assertFalse(location_factor.property("inherited"))
         self.assertFalse(location_factor.property("canReset"))
         self.assertEqual(badge.property("text"), "Systémová · Vlastní")
-        self.assertEqual(preview_after.property("text"), "Běžné: 20–51 FB")
+        self.assertEqual(preview_after.property("text"), "Běžné: 27–44 FB")
         engine.deleteLater()
         APP.processEvents()
 
@@ -744,10 +754,10 @@ class UiTests(unittest.TestCase):
                              (["monster"], ["dough", "insects"], ["monster"]))
             self.assertEqual(info["baitsMode"], "builtin")
             self.assertEqual((info["range_low"], info["range_lowDefault"], info["range_lowReset"]),
-                             (0.5, 0.6, 0.5))
+                             (0.5, 0.8, 0.5))
             self.assertEqual(info["range_lowMode"], "builtin")
             self.assertEqual((info["range_high"], info["range_highDefault"], info["range_highReset"]),
-                             (2.0, 1.5, 2.0))
+                             (2.0, 1.3, 2.0))
             self.assertEqual(info["range_highMode"], "builtin")
             self.assertEqual((info["shiny"], info["shinyDefault"], info["shinyReset"]), (4, 3, 4))
             self.assertEqual(info["shinyMode"], "builtin")
@@ -811,14 +821,14 @@ class UiTests(unittest.TestCase):
         self.assertEqual(field.property("previewText"), "Monstrum")
         self.assertFalse(field.property("inherited"))
         self.assertTrue(field.property("canReset"))
-        self.assertEqual(preview_after.property("text"), "Běžné: 16–40 FB")
+        self.assertEqual(preview_after.property("text"), "Běžné: 22–36 FB")
 
         QMetaObject.invokeMethod(field, "reset")
         APP.processEvents()
         self.assertEqual(field.property("previewText"), "Těsta, Hmyz")
         self.assertTrue(field.property("inherited"))
         self.assertFalse(field.property("canReset"))
-        self.assertEqual(preview_after.property("text"), "Běžné: 8–20 FB")
+        self.assertEqual(preview_after.property("text"), "Běžné: 11–18 FB")
 
         QQmlExpression(engine.rootContext(), field, "openPicker()").evaluate()
         APP.processEvents()
@@ -829,7 +839,7 @@ class UiTests(unittest.TestCase):
         APP.processEvents()
         self.assertEqual(field.property("previewText"), "Těsta, Hmyz")
         self.assertTrue(field.property("inherited"))
-        self.assertEqual(preview_after.property("text"), "Běžné: 8–20 FB")
+        self.assertEqual(preview_after.property("text"), "Běžné: 11–18 FB")
 
         self.assertTrue(self.market.saveEstimateException(17, {"baits": ["mystery_bait"]}))
         pump(lambda: not self.market.busy)
@@ -950,7 +960,7 @@ class UiTests(unittest.TestCase):
         pump(lambda: not self.market.busy)
         self.assertEqual(self.market.exceptionFor(17)["locations"], [9])
         # Thombani Town has its own multiplier, so the estimate moves with it.
-        self.assertEqual(self.market.catalog.custom_values[17], (22, 55))
+        self.assertEqual(self.market.catalog.custom_values[17], (29, 47))
 
     def test_exception_bait_picker_applies_monster_for_a_builtin_exception(self) -> None:
         from PySide6.QtCore import QMetaObject
@@ -979,14 +989,14 @@ class UiTests(unittest.TestCase):
         self.assertEqual(field.property("previewText"), "Monstrum")
         self.assertFalse(field.property("inherited"))
         self.assertEqual(badge.property("state"), "builtin_fixed")
-        self.assertEqual(preview_after.property("text"), "Běžné: 32–82 FB")
+        self.assertEqual(preview_after.property("text"), "Běžné: 44–70 FB")
 
         QMetaObject.invokeMethod(field, "reset")
         APP.processEvents()
         self.assertEqual(field.property("previewText"), "Těsta, Hmyz")
         self.assertTrue(field.property("inherited"))
         self.assertEqual(badge.property("state"), "builtin")
-        self.assertEqual(preview_after.property("text"), "Běžné: 16–41 FB")
+        self.assertEqual(preview_after.property("text"), "Běžné: 22–35 FB")
 
         engine.deleteLater()
         APP.processEvents()
@@ -1273,6 +1283,8 @@ class UiTests(unittest.TestCase):
     def test_detail_always_shows_the_full_history_and_close_keeps_selection(self) -> None:
         self.add_history()
         self.start()
+        self.market.setStatsStart("")
+        pump(lambda: not self.market.busy)
         self.market.setShowDefaultEstimate(True)
         self.market.selectFish(17)
         self.open_fish()
@@ -1325,8 +1337,8 @@ class UiTests(unittest.TestCase):
 
     def test_estimate_exception_changes_custom_only(self) -> None:
         self.start()
-        self.assertEqual(self.market.catalog.custom_values[184], (16, 41))
-        self.assertEqual(self.market.catalog.rows[184].estimate, (16, 41))
+        self.assertEqual(self.market.catalog.custom_values[184], (22, 35))
+        self.assertEqual(self.market.catalog.rows[184].estimate, (22, 35))
         self.assertIn(184, [row["fishId"] for row in self.market.estimateExceptions])
         options = {row["fishId"]: row for row in self.market.exceptionFishOptions}
         self.assertTrue(options[184]["builtin"])
@@ -1342,12 +1354,12 @@ class UiTests(unittest.TestCase):
         self.assertTrue(info["builtin"])
         self.assertFalse(info["hasUser"])
         preview = self.market.exceptionPreview(184, {"location_factor": 2.5})
-        self.assertEqual(preview["default"], "20–51 FB")
-        self.assertEqual(preview["shinyDefault"], "60–153 FB")
-        self.assertEqual((preview["before"], preview["after"]), ("16–41 FB", "20–51 FB"))
+        self.assertEqual(preview["default"], "27–44 FB")
+        self.assertEqual(preview["shinyDefault"], "81–132 FB")
+        self.assertEqual((preview["before"], preview["after"]), ("22–35 FB", "27–44 FB"))
         self.assertEqual(preview["state"], "builtin_fixed")
         self.assertEqual(
-            self.market.exceptionPreview(184, {"location_factor": 2.5})["after"], "20–51 FB")
+            self.market.exceptionPreview(184, {"location_factor": 2.5})["after"], "27–44 FB")
         self.assertTrue(self.market.saveEstimateException(
             184, {"location_factor": 2.5, "description": "test"}))
         pump(lambda: not self.market.busy)
@@ -1363,8 +1375,8 @@ class UiTests(unittest.TestCase):
         self.assertTrue(rows[184]["builtin"])
         self.assertTrue(rows[184]["custom"])
         self.assertEqual(rows[184]["state"], "builtin_fixed")
-        self.assertEqual(self.market.catalog.custom_values[184], (20, 51))
-        self.assertEqual(self.market.catalog.rows[184].estimate, (16, 41))
+        self.assertEqual(self.market.catalog.custom_values[184], (27, 44))
+        self.assertEqual(self.market.catalog.rows[184].estimate, (22, 35))
         self.assertTrue(self.market.deleteEstimateException(184))
         pump(lambda: not self.market.busy)
         info = self.market.exceptionFor(184)
@@ -1375,7 +1387,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(info["location_factorReset"], 2.0)
         self.assertEqual(info["location_factorMode"], "builtin")
         self.assertEqual(info["state"], "builtin")
-        self.assertEqual(self.market.catalog.custom_values[184], (16, 41))
+        self.assertEqual(self.market.catalog.custom_values[184], (22, 35))
 
     def test_user_exception_baits_are_localized_saved_and_pruned(self) -> None:
         self.start()
@@ -1393,7 +1405,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(info["baits"], ["monster"])
         self.assertEqual(info["baitsMode"], "fixed")
         self.assertTrue(info["hasUser"])
-        self.assertEqual(self.market.catalog.custom_values[17], (16, 40))
+        self.assertEqual(self.market.catalog.custom_values[17], (22, 36))
         rows = {row["fishId"]: row for row in self.market.estimateExceptions}
         self.assertIn("návnady Monstrum", rows[17]["summary"])
 
@@ -1483,11 +1495,11 @@ class UiTests(unittest.TestCase):
             index = self.market.catalog.index(self.market.catalog.indexOf(fish_id))
             return self.market.catalog.data(index, roles[name])
 
-        self.assertEqual(text("estimateText", 1000), "432–1080 FB")
-        self.assertEqual(text("customText", 1000), "432–1080 FB")
+        self.assertEqual(text("estimateText", 1000), "576–936 FB")
+        self.assertEqual(text("customText", 1000), "576–936 FB")
         self.open_fish(1000)
-        self.assertEqual(self.market.history.data.estimate, (432, 1080))
-        self.assertEqual(self.market.history.custom_estimate, (432, 1080))
+        self.assertEqual(self.market.history.data.estimate, (576, 936))
+        self.assertEqual(self.market.history.custom_estimate, (576, 936))
         self.assertEqual(self.market.detailBaits, "Monstrum")
         self.assertEqual(self.market.detailLocations, "Club area")
         self.assertEqual(self.market.detailSize, "502–730 cm (Ø 640)")
@@ -1500,9 +1512,9 @@ class UiTests(unittest.TestCase):
         self.assertEqual(self.market.detailRarityNote, "100× vzácnější")
         self.assertEqual(self.market.detailBaits, "Ryby, Hmyz")
         self.assertEqual(self.market.detailSize, "13–80 cm (Ø 48)")
-        self.assertEqual(self.market.history.data.estimate, (6_500, 16_200))
+        self.assertEqual(self.market.history.data.estimate, (8_600, 14_000))
         custom = self.market.catalog.custom_values[606]
-        self.assertEqual(custom, (6_500, 16_200))
+        self.assertEqual(custom, (8_600, 14_000))
 
     def test_stats_start_filters_detail_statistics_and_marks_chart(self) -> None:
         self.add_history()
@@ -1522,7 +1534,9 @@ class UiTests(unittest.TestCase):
         self.assertIn("16-11-2026", frame["statsLine"]["label"])
         self.market.setStatsStart("")
         pump(lambda: not self.market.busy)
-        pump(lambda: not self.market.historyLoading)
+        pump(lambda: not self.market.historyLoading
+             and bool(history.frame(800).get("runs"))
+             and not history.frame(800).get("statsLine"))
         self.assertFalse(history.frame(800)["statsLine"])
 
     def test_chart_scale_covers_the_whole_history_with_stats_start(self) -> None:
@@ -1571,7 +1585,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual((bottom["band"], bottom["edge"]), ("estimate", "bottom"))
         self.assertIn("Spodní výchozí odhad", bottom["label"])
         self.assertTrue(self.market.saveCustomEstimate(
-            1.2, 5, 15, 40, 120, 400, 40, 0.6, 1.5, 3.0, {"monster": 2.0}))
+            1.5, 5, 15, 40, 120, 400, 40, 0.6, 1.5, 3.0, {"monster": 2.0}))
         pump(lambda: not self.market.busy)
         custom = history.custom_estimate
         self.assertNotEqual(custom, estimate)
@@ -1585,6 +1599,8 @@ class UiTests(unittest.TestCase):
     def test_detail_variant_switch_keeps_separate_histories(self) -> None:
         self.add_history()
         self.start()
+        self.market.setStatsStart("")
+        pump(lambda: not self.market.busy)
         self.open_fish()
         regular = self.market.history.pointCount
         stats = self.market.detailStats
@@ -1594,7 +1610,7 @@ class UiTests(unittest.TestCase):
         self.market.setDetailVariant(1)
         pump(lambda: not self.market.historyLoading)
         self.assertEqual(self.market.history.pointCount, regular)
-        self.assertEqual(self.market.history.data.estimate, (24, 60))
+        self.assertEqual(self.market.history.data.estimate, (33, 54))
         self.assertTrue(any(item.source == "derived" for item in self.market.history.data.observations))
         self.assertIn("Odvozeno", self.market.history.pick(0.0, 1.0)["source"])
         shiny = self.market.detailStats

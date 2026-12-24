@@ -37,6 +37,9 @@ class Result:
     wiki: str = ""
     tracker: str = ""
     stats_start: str | None = None
+    # stats_start is None both for "whole history" and "not refreshed"; this
+    # flag tells the controller which meaning a completed job carries.
+    has_stats_start: bool = False
     show_default_estimate: bool | None = None
     custom_config: EstimateConfig | None = None
     meta: FishMeta | None = None
@@ -95,6 +98,7 @@ def refresh(store: Store, result: Result, *, language: bool = False) -> Result:
         store.summaries(1, today, stats_start),
     )
     result.stats_start = stats_start
+    result.has_stats_start = True
     result.show_default_estimate = store.show_default_estimate()
     result.wiki = store.last_wiki_day() or ""
     result.tracker = store.setting("estimates_at")[:10]
@@ -255,7 +259,7 @@ def run_job(path: Path, action: str, args: tuple[object, ...]) -> Result:
             result.server_sync_auto = store.set_server_sync_auto(cast(bool, args[0]))
             return result
         if action == "stats_start":
-            store.set_stats_start(cast(str, args[0]))
+            store.set_stats_start(cast("str | None", args[0]))
             return refresh(store, result)
         if action == "show_default_estimate":
             result.show_default_estimate = store.set_show_default_estimate(cast(bool, args[0]))
