@@ -109,7 +109,8 @@ faktor vzácnosti v kategorii a návnady. Základ ceny je
 (`location_factors[id]`, jinak `1 + level_lokace / level_step`, Lucky Raft
 jako level 0). Bez lokací se použije `1 + level / level_step`. Skutečná cena se
 losuje uniformně mezi `range_low` a `range_high` násobkem tohoto základu. Výchozí
-rozmezí je `0,6–1,5`; od 14. 12. 2026 hra používá `0,8–1,3`, takže obě hranice
+rozmezí je aktuální herní `0,8–1,3` (od 14. 12. 2026; dřívější širší `0,6–1,5`
+zůstává dostupné v nastavení), takže obě hranice
 jsou samostatná pole konfigurace i výjimky a uživatel je může změnit. Zářivá
 cena se při čtení
 odvozuje jako `round(3 × běžná cena)`, pokud pro daný den není přesný záznam;

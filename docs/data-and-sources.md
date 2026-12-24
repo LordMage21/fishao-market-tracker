@@ -86,8 +86,8 @@ i v JSON záloze. Starší záloha bez příznaku se při obnovení přepočít�
 jako databáze.
 
 Přepočet se týká běžné i zářivé varianty a zdrojů `wiki`, `manual` i `tracker`.
-Surová přibalená data v `seed.json` zůstávají ve starém modelu a přepočet
-proběhne až v lokální databázi. Pozdější změna faktoru při synchronizaci už
+Proběhne při prvním otevření starší lokální databáze (u nové databáze ze
+sedu, který je jen katalog, nemá co přepočítávat). Pozdější změna faktoru při synchronizaci už
 historii nepřepisuje; nový faktor se použije pro vlastní odhad a pro ceny
 zapsané od 1. 12. 2026 dál.
 
@@ -277,8 +277,8 @@ Nastavení **Výpočet cen** (dříve Vlastní odhad) je menu se dvěma poddialo
 global       = 0.9
 base         = [5, 15, 40, 120, 400] # 1★–5★
 level_step   = 40
-range_low    = 0.6
-range_high   = 1.5
+range_low    = 0.8
+range_high   = 1.3
 shiny_factor = 3                     # násobek zářivé ceny
 bait_factors = {monster: 2}           # výchozí násobek; 1 = bez vlivu
 location_factors = {9: 2.7, 10: 3.7}  # Thombani Town, Marshville
@@ -308,10 +308,8 @@ shiny = round_half_up(shiny_factor × low/high)
 ```
 
 `raw` je očekávaná cena ryby; hra z ní losuje uniformně mezi `range_low` a
-`range_high`. Rozmezí `0.6–1.5` ověřuje archiv 615 ryb z wiki i Trackeru.
-Od 14. 12. 2026 vývojář rozsah zúžil na `0.8–1.3`; uživatel si proto obě
-hranice může ve **Výpočtu cen** změnit, výchozí hodnoty zůstávají širší
-`0.6` a `1.5`.
+`range_high`. Od 14. 12. 2026 se používá rozsah `0.8–1.3`; uživatel si obě
+hranice může ve **Výpočtu cen** změnit (např. zpět na širší `0.6`–`1.5`).
 
 U ryby s lokacemi se místo levelu použije násobek nejlevnější lokace:
 `location_factors[id]`, jinak `1 + level_lokace / level_step` (Lucky Raft
@@ -414,7 +412,7 @@ Kód: [fishao_market/fish_exceptions.json](../fishao_market/fish_exceptions.json
 ## Údržbové skripty
 
 ```powershell
-py -3 -m scripts.capture_seed   # obnoví seed.json z wiki + Trackeru
+py -3 -m scripts.capture_seed   # obnoví katalogový seed.json z wiki
 py -3 -m scripts.capture_meta   # obnoví fish_meta.json, fish_factors.json, fish_baits.json, fish_sizes.json, locations.json a fish_locations.json z wiki
 ```
 

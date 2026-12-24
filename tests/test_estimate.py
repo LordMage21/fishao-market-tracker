@@ -11,7 +11,8 @@ from fishao_market.estimate import (
     BUILTIN_EXCEPTIONS, DEFAULT_CONFIG, EXCEPTIONS_FORMAT, EXCEPTIONS_PATH, EstimateError,
     default_config, effective_exception, estimate, load_bait_multipliers, load_baits,
     load_builtin_exceptions, load_default_config, load_exception_document,
-    load_exception_file, load_factors, load_locations, load_location_multipliers, load_meta,
+    load_exception_file, load_factors, load_fish_locations, load_locations,
+    load_location_multipliers, load_meta,
     load_sizes, load_stats_from, normalize_config, normalize_exception, rarity_multiplier,
     shiny_estimate,
     shiny_price, validate_sizes,
@@ -23,33 +24,53 @@ MONSTER_IDS: set[int] = {1000, 1001, 1002}
 
 
 class EstimateTests(unittest.TestCase):
-    def test_default_formula_matches_every_bundled_estimate(self) -> None:
-        seed = json.loads(SEED_PATH.read_text(encoding="utf-8"))
+    def test_default_formula_matches_tracker_reference_values(self) -> None:
+        # Tracker estimates fetched 2026-12-24 for representative fish across
+        # rarities, locations and the within-rarity factor. The three Monster
+        # fish are excluded because Tracker ignores the Monster bait change.
+        expected: dict[int, tuple[int, int]] = {
+            17: (11, 18),
+            14: (86, 140),
+            15: (288, 468),
+            22: (720, 1170),
+            184: (22, 35),
+            93: (130, 211),
+            35: (22, 35),
+            286: (1440, 2340),
+        }
         meta = load_meta()
+        factors = load_factors()
+        baits = load_baits()
+        catalog = load_locations()
+        fish_locations = load_fish_locations()
         self.assertEqual(len(meta), 615)
-        mismatches = [
-            (fish_id, (low, high), estimate(*meta[fish_id]))
-            for fish_id, low, high in seed["estimates"]
-            if fish_id not in MONSTER_IDS and estimate(*meta[fish_id]) != (low, high)
-        ]
-        self.assertEqual(mismatches, [])
+        for fish_id, want in expected.items():
+            rating, level = meta[fish_id]
+            levels = {
+                location: catalog[location][1]
+                for location in fish_locations.get(fish_id, ()) if location in catalog
+            }
+            got = estimate(
+                rating, level, None, factors.get(fish_id, 1.0), baits.get(fish_id, ()),
+                effective_exception(fish_id), levels)
+            self.assertEqual(got, want, fish_id)
 
     def test_examples_and_custom_coefficient(self) -> None:
-        self.assertEqual(estimate(2, 0), (8, 20))
-        self.assertEqual(estimate(1, 60), (7, 17))
-        self.assertEqual(estimate(4, 40), (130, 324))
-        self.assertEqual(estimate(5, 120), (864, 2160))
+        self.assertEqual(estimate(2, 0), (11, 18))
+        self.assertEqual(estimate(1, 60), (9, 15))
+        self.assertEqual(estimate(4, 40), (173, 281))
+        self.assertEqual(estimate(5, 120), (1152, 1872))
         custom = default_config()
         custom["global"] = 1.0
-        self.assertEqual(estimate(2, 0, custom), (9, 23))
-        self.assertEqual(estimate(2, 0), (8, 20))
+        self.assertEqual(estimate(2, 0, custom), (12, 20))
+        self.assertEqual(estimate(2, 0), (11, 18))
         with self.assertRaises(EstimateError):
             normalize_config({"global": float("nan"), "base": [1, 2, 3, 4, 5],
                               "level_step": 40, "range_low": 0.6, "range_high": 1.5})
 
     def test_price_range_uses_separate_lower_and_upper_multipliers(self) -> None:
         self.assertEqual((default_config()["range_low"], default_config()["range_high"]),
-                         (0.6, 1.5))
+                         (0.8, 1.3))
         current = default_config()
         current["range_low"] = 0.8
         current["range_high"] = 1.3
@@ -62,13 +83,13 @@ class EstimateTests(unittest.TestCase):
 
     def test_locations_and_exception_overrides(self) -> None:
         # Thombani Town (9, level 80) has its own multiplier; Laketown (1) is level 0.
-        self.assertEqual(estimate(2, 0, locations={1: 0}), (8, 20))
-        self.assertEqual(estimate(2, 0, locations={9: 80}), (22, 55))
-        self.assertEqual(estimate(2, 0, locations={1: 0, 9: 80}), (8, 20))
+        self.assertEqual(estimate(2, 0, locations={1: 0}), (11, 18))
+        self.assertEqual(estimate(2, 0, locations={9: 80}), (29, 47))
+        self.assertEqual(estimate(2, 0, locations={1: 0, 9: 80}), (11, 18))
         self.assertEqual(
-            estimate(2, 0, locations={1: 0, 9: 80}, exception={"locations": (9,)}), (22, 55))
+            estimate(2, 0, locations={1: 0, 9: 80}, exception={"locations": (9,)}), (29, 47))
         self.assertEqual(
-            estimate(2, 0, locations={1: 0}, exception={"location_factor": 2.0}), (16, 41))
+            estimate(2, 0, locations={1: 0}, exception={"location_factor": 2.0}), (22, 35))
 
     def test_defaults_come_from_the_bundled_json_files(self) -> None:
         loaded = load_default_config()
@@ -76,7 +97,7 @@ class EstimateTests(unittest.TestCase):
         self.assertEqual(loaded["global"], 0.9)
         self.assertEqual(loaded["base"], [5.0, 15.0, 40.0, 120.0, 400.0])
         self.assertEqual(loaded["level_step"], 40.0)
-        self.assertEqual((loaded["range_low"], loaded["range_high"]), (0.6, 1.5))
+        self.assertEqual((loaded["range_low"], loaded["range_high"]), (0.8, 1.3))
         self.assertEqual(loaded["shiny_factor"], 3.0)
         self.assertEqual(load_bait_multipliers(), {"monster": 2.0})
         factors = load_location_multipliers()
@@ -136,10 +157,10 @@ class EstimateTests(unittest.TestCase):
     def test_shiny_multiplier_defaults_and_is_configurable(self) -> None:
         self.assertEqual(default_config()["shiny_factor"], 3.0)
         self.assertEqual(shiny_price(20), 60)
-        self.assertEqual(shiny_estimate(2, 0), (24, 60))
+        self.assertEqual(shiny_estimate(2, 0), (33, 54))
         custom = default_config()
         custom["shiny_factor"] = 2
-        self.assertEqual(shiny_estimate(2, 0, custom), (16, 40))
+        self.assertEqual(shiny_estimate(2, 0, custom), (22, 36))
         with self.assertRaises(EstimateError):
             normalize_config({**default_config(), "shiny_factor": 0.5})
 
@@ -189,7 +210,7 @@ class EstimateTests(unittest.TestCase):
         self.assertEqual(estimate(4, 0, factor=factors[606]), (low * 100, high * 100))
         self.assertEqual(shiny_estimate(4, 0, factor=factors[606]),
                          (shiny_price(low * 100), shiny_price(high * 100)))
-        self.assertEqual(estimate(2, 0, factor=0.2), (40, 100))
+        self.assertEqual(estimate(2, 0, factor=0.2), (55, 90))
         for invalid in (0, 1.01, True):
             with self.assertRaises(EstimateError):
                 estimate(2, 0, factor=invalid)
@@ -197,25 +218,25 @@ class EstimateTests(unittest.TestCase):
     def test_monster_bait_multiplier_scales_both_bounds(self) -> None:
         baits = load_baits()
         self.assertEqual(baits[1000], ("monster",))
-        self.assertEqual(estimate(5, 0, baits=baits[1000]), (432, 1080))
+        self.assertEqual(estimate(5, 0, baits=baits[1000]), (576, 936))
         custom = default_config()
         custom["bait_factors"]["monster"] = 2.5
-        self.assertEqual(estimate(5, 0, custom, baits=baits[1000]), (540, 1350))
-        self.assertEqual(shiny_estimate(5, 0, baits=baits[1000]), (1296, 3240))
-        self.assertEqual(estimate(5, 0, baits=("fish",)), (216, 540))
+        self.assertEqual(estimate(5, 0, custom, baits=baits[1000]), (720, 1170))
+        self.assertEqual(shiny_estimate(5, 0, baits=baits[1000]), (1728, 2808))
+        self.assertEqual(estimate(5, 0, baits=("fish",)), (288, 468))
 
     def test_bait_multipliers_use_the_lowest_relevant_value(self) -> None:
         custom = default_config()
         custom["bait_factors"] = {"fish": 1.5, "insects": 0.8}
-        self.assertEqual(estimate(2, 0, custom, baits=("fish", "insects")), (6, 16))
-        self.assertEqual(estimate(2, 0, custom, baits=("fish", "lures")), (8, 20))
-        self.assertEqual(estimate(2, 0, custom, baits=("insects",)), (6, 16))
+        self.assertEqual(estimate(2, 0, custom, baits=("fish", "insects")), (9, 14))
+        self.assertEqual(estimate(2, 0, custom, baits=("fish", "lures")), (11, 18))
+        self.assertEqual(estimate(2, 0, custom, baits=("insects",)), (9, 14))
 
     def test_builtin_flying_fish_exception_has_its_own_multiplier(self) -> None:
-        self.assertEqual(estimate(2, 60), (20, 51))
+        self.assertEqual(estimate(2, 60), (27, 44))
         exception = effective_exception(184)
-        self.assertEqual(estimate(2, 60, exception=exception), (16, 41))
-        self.assertEqual(shiny_estimate(2, 60, exception=exception), (48, 123))
+        self.assertEqual(estimate(2, 60, exception=exception), (22, 35))
+        self.assertEqual(shiny_estimate(2, 60, exception=exception), (66, 105))
         self.assertIn("Flying Fish", BUILTIN_EXCEPTIONS[184]["description"])
 
     def test_builtin_exceptions_are_json_data(self) -> None:
@@ -258,7 +279,7 @@ class EstimateTests(unittest.TestCase):
 
     def test_exception_keeps_inherited_and_fixed_values_distinct(self) -> None:
         inherited = effective_exception(184, {184: {"location_factor": 2.5}})
-        self.assertEqual(estimate(2, 60, exception=inherited), (20, 51))
+        self.assertEqual(estimate(2, 60, exception=inherited), (27, 44))
         self.assertEqual(effective_exception(184)["location_factor"], 2.0)
         custom = {
             "rating": 3,
@@ -271,7 +292,7 @@ class EstimateTests(unittest.TestCase):
         exception = normalize_exception(custom)
         self.assertEqual(estimate(2, 60, exception=exception), (90, 360))
         self.assertEqual(shiny_estimate(2, 60, exception=exception), (360, 1440))
-        self.assertEqual(estimate(2, 60, exception=normalize_exception({"factor": 0.5})), (40, 102))
+        self.assertEqual(estimate(2, 60, exception=normalize_exception({"factor": 0.5})), (54, 88))
         with self.assertRaises(EstimateError):
             normalize_exception({"rating": 6})
         with self.assertRaises(EstimateError):

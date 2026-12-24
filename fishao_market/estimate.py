@@ -238,8 +238,7 @@ def load_default_config(
 
     ``base`` is the fish's expected price before the random price roll: the
     market price is uniform between ``range_low`` and ``range_high`` times it.
-    The 615-fish market archive confirms both bounds; since 14 Dec 2026 the game
-    uses 0.8-1.3, but the wider 0.6-1.5 stays the app default.
+    The defaults are the current game range (0.8-1.3 since 14 Dec 2026).
     """
     raw: dict[str, object] = {
         **_load_price_formula(price_path),

@@ -24,8 +24,8 @@ from fishao_market.sources import (
     resolve_sync_url,
 )
 from fishao_market.store import (
-    SCHEMA, Fish, FishHudMetric, Store, StoreError, atomic_json, data_dir, hud_score_tone,
-    market_day, normalize, read_backup, read_exception_export, validate_backup,
+    SCHEMA, SEED_PATH, Fish, FishHudMetric, Store, StoreError, atomic_json, data_dir,
+    hud_score_tone, market_day, normalize, read_backup, read_exception_export, validate_backup,
 )
 from fishao_market.types import JsonObject
 
@@ -379,11 +379,11 @@ class StoreTests(unittest.TestCase):
                 self.assertEqual(len(store.ids()), 615)
                 row = {row.id: row for row in store.summaries(0)}[413]
                 self.assertEqual((normalize(row.name_cs), row.name_en), ("akilolo zeleny", "Bird Wrasse"))
-                self.assertEqual(row.days, 1)
-                self.assertIsNotNone(row.estimate)
+                self.assertEqual(row.days, 0)
+                self.assertIsNone(row.estimate)
                 self.assertIsNone(row.observed)
-                price = store.fish_history(413, 0).observations[0].price
-                self.assertEqual(row.typical, price)
+                self.assertIsNone(row.typical)
+                self.assertEqual(store.fish_history(413, 0).observations, ())
                 self.assertEqual(store.fish_baits()[606], ("fish", "insects"))
             finally:
                 store.close()
@@ -427,7 +427,24 @@ class StoreTests(unittest.TestCase):
 
     def test_rarity_prices_are_rewritten_once_for_older_days(self) -> None:
         path = self.folder / "rarity.sqlite3"
-        with closing(Store(path)) as store:
+        # The bundled seed is catalog-only now, so this legacy rewrite gets
+        # its own fixture: one pre-change day for the 100x rarer Senegal Bichir.
+        bundled = json.loads(Path(SEED_PATH).read_text(encoding="utf-8"))
+        bichir = next(row for row in bundled["catalog"] if row[0] == 606)
+        stamp = "2026-11-26T17:56:51+00:00"
+        seed_path = self.folder / "rarity-seed.json"
+        atomic_json(seed_path, {
+            "format": 1,
+            "catalog": [bichir],
+            "estimates": [[606, 65, 162]],
+            "wiki_days": [["2026-11-26", stamp]],
+            "observations": [
+                [606, "2026-11-26", 0, 161, "wiki", stamp],
+                [606, "2026-11-26", 1, 483, "wiki", stamp],
+            ],
+            "settings": {"language": "cs"},
+        })
+        with closing(Store(path, seed_path)) as store:
             # Senegal Bichir is 100x rarer than ordinary 4-star fish.
             self.assertEqual(store.fish_factors()[606], 0.01)
             history = store.fish_history(606, 0)

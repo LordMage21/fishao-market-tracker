@@ -114,8 +114,8 @@ Windows. Moving history between Windows and Linux works via JSON backups.
 
   ```text
   raw  = 0.9 × base[rarity] × (1 + lowest_location_level / 40)
-  low  = round_half_up(0.6 × raw)
-  high = round_half_up(1.5 × raw)
+  low  = round_half_up(0.8 × raw)
+  high = round_half_up(1.3 × raw)
   low_final  = round_half_up(low / factor)
   high_final = round_half_up(high / factor)
   if the fish has any baits:
@@ -126,9 +126,8 @@ Windows. Moving history between Windows and Linux works via JSON backups.
   ```
 
   The base values are `5, 15, 40, 120, 400` for 1★–5★. A fish's price is
-  always rolled between `0.6` and `1.5` times the base; since December 14,
-  2026 the game uses the narrower `0.8`–`1.3`, but the app keeps the wider
-  default range. Rarity, baits and locations are bundled from the wiki so
+  always rolled between `0.8` and `1.3` times the base (the current game
+  range since December 14, 2026). Rarity, baits and locations are bundled from the wiki so
   calculations work offline. A fish with locations uses the cheapest one
   (`location_factors`, otherwise `1 + location level / 40`); `factor` is the
   within-tier rarity from the wiki: `1` for a common fish, `0.01` for a 100×
@@ -138,11 +137,10 @@ Windows. Moving history between Windows and Linux works via JSON backups.
   does not include them. For all other fish, the default formula reproduces
   Tracker's estimates. The **Price calculation** button opens a menu with two
   options: **Custom estimate** edits the global coefficient (default `0.9`),
-  star bases, level step, lower and upper range multipliers (default `0.6`
-  and `1.5`), and shiny price multiplier (default `3`); **Bait multipliers**
+  star bases, level step, lower and upper range multipliers (default `0.8`
+  and `1.3`), and shiny price multiplier (default `3`); **Bait multipliers**
   edits the multiplier for each bait (default `1`, `2` for Monster);
-  **Location multipliers** edits the multiplier for each location and shows
-  the effective value after the global coefficient. Values below `1` lower the
+  **Location multipliers** edits the multiplier for each location. Values below `1` lower the
   price; for fish with multiple baits or locations, the lowest multiplier
   applies, including unmodified values of `1`. Each sub-dialog has its own **Reset to default**, **Cancel**,
   and **Save** buttons; the menu itself only has **Close**. Settings are also
@@ -275,11 +273,12 @@ Windows. Moving history between Windows and Linux works via JSON backups.
   original file as a backup. The legacy Tk database (`market.sqlite3`) is left
   untouched and used only when no data for this app exists yet.
 
-The bundled baseline includes 615 fish names from the
-[remake wiki](https://www.fishao.net/wiki/fish), 615 estimates from
-[FISHAO Tracker](https://fishao-tracker.cz/), bundled rarity and location
-metadata for custom estimates, 47 rarer-fish factors, and one snapshot of the
-[remake Market](https://www.fishao.net/wiki/market) from November 26, 2026. On
+The bundled baseline is catalog-only: 615 fish names from the
+[remake wiki](https://www.fishao.net/wiki/fish) plus bundled rarity and
+location metadata for custom estimates and 47 rarer-fish factors. A fresh
+database starts without price history or Tracker estimates; those arrive
+through the first synchronization, and estimates are computed from the
+bundled defaults until then. On
 first open of an older database, the app performs a one-time recalculation of
 prices and estimates for those 47 fish through November 30, 2026 inclusive; from
 December 1, 2026 onward the market uses the new model and saved prices are not

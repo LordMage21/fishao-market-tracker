@@ -106,8 +106,8 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
 
   ```text
   raw  = 0,9 × základ[vzácnost] × (1 + nejnižší_level_lokace / 40)
-  low  = round_half_up(0,6 × raw)
-  high = round_half_up(1,5 × raw)
+  low  = round_half_up(0,8 × raw)
+  high = round_half_up(1,3 × raw)
   nízká = round_half_up(low / factor)
   vysoká = round_half_up(high / factor)
   pokud má ryba nějaké návnady:
@@ -118,8 +118,7 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   ```
 
   Základy jsou `5, 15, 40, 120, 400` pro 1★–5★. Cena ryby se vždy losuje
-  v rozmezí `0,6`–`1,5` násobku základu; od 14. 12. 2026 hra používá užší
-  `0,8`–`1,3`, ale aplikace zůstává u širšího výchozího rozmezí. Vzácnost
+  v rozmezí `0,8`–`1,3` násobku základu (aktuální herní rozsah od 14. 12. 2026). Vzácnost
   a nejnižší level lokace jsou přibalené z wiki, takže výpočet funguje offline.
   Ryba s lokacemi použije nejlevnější z nich (`location_factors`, jinak
   `1 + level lokace / 40`). `factor` je
@@ -130,11 +129,10 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   Tracker sám nezahrnuje. Pro ostatní ryby výchozí vzorec reprodukuje odhady
   Trackeru. Tlačítko **Výpočet cen** otevře menu se dvěma volbami:
   **Vlastní odhad** mění globální koeficient (výchozí `0,9`), základy, krok
-  levelu, násobek spodní a horní hranice (výchozí `0,6` a `1,5`) a násobek
+  levelu, násobek spodní a horní hranice (výchozí `0,8` a `1,3`) a násobek
   zářivé ceny (výchozí `3`);
   **Násobky návnad** mění násobek každé návnady (výchozí `1`, u Monstra `2`).
-  **Násobky lokací** mění násobek každé lokace a zobrazuje efektivní hodnotu po
-  globálním koeficientu. Hodnoty pod `1` cenu snižují; u ryby s více návnadami
+  **Násobky lokací** mění násobek každé lokace. Hodnoty pod `1` cenu snižují; u ryby s více návnadami
   nebo lokacemi se použije nejnižší násobek, včetně neupravených hodnot `1`. Každý poddialog má vlastní
   **Obnovit výchozí**, **Zrušit** a **Uložit**; menu samo má jen **Zavřít**.
   Nastavení se ukládá i do JSON zálohy. Výsledný sloupec se dál jmenuje
@@ -266,10 +264,11 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   (`market.sqlite3`) zůstává nedotčená a použije se jen tehdy, když ještě
   neexistuje žádná data této aplikace.
 
-Základ aplikace obsahuje 615 názvů z [wiki remaku](https://www.fishao.net/wiki/fish),
-615 odhadů z [FISHAO Trackeru](https://fishao-tracker.cz/), přibalená metadata
-vzácnosti a lokací pro vlastní odhad, 47 faktorů vzácnějších ryb a jeden snímek
-[Marketu remaku](https://www.fishao.net/wiki/market) z 26. 11. 2026. Při prvním
+Základ aplikace obsahuje jen katalog: 615 názvů z [wiki remaku](https://www.fishao.net/wiki/fish)
+a přibalená metadata vzácnosti a lokací pro vlastní odhad včetně 47 faktorů
+vzácnějších ryb. Nová databáze začíná bez historie cen i odhadů z Trackeru;
+ty přijdou s první synchronizací a do té doby se odhady počítají z přibalených
+výchozích hodnot. Při prvním
 otevření starší databáze aplikace jednorázově přepočítá ceny a odhady těchto
 47 ryb do 30. 11. 2026 včetně; od 1. 12. 2026 už trh používá nový model a uložené
 ceny se dál nemění. Úplná historie se buduje místně; minulá data se nedopočítávají
