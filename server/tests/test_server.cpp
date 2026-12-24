@@ -182,8 +182,7 @@ void test_store_deltas_and_http_server() {
                 [14, "2026-12-12", 0, 99, "manual", "2026-12-15T12:00:00+00:00"]
             ],
             "settings": {
-                "estimates_at": "2026-12-15T12:00:00+00:00",
-                "rarity_prices_v1": "1"
+                "estimates_at": "2026-12-15T12:00:00+00:00"
             }
         })";
     }

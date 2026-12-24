@@ -9,10 +9,12 @@ a orientace v kódu v [mapě kódu](code-map.md).
 - Python **3.11+**
 - Závislosti z [requirements.txt](../requirements.txt); zdrojem pravdy jsou
   přesné verze tam, ne v dokumentaci.
-- PySide6, Pillow, numpy, mss a OCR závislosti pro HUD.
-- Na Linuxu (Wayland) navíc `gst-launch-1.0` s pluginy `pipewiresrc` a `pnmenc`
-  a portál `org.freedesktop.portal.GlobalShortcuts` pro globální zkratku.
-- Pro build PyInstaller (instaluje ho build skript).
+- Rust toolchain (`cargo`) pro nativní HUD engine `hud_rs/`.
+- Na Linuxu (Wayland) portál `org.freedesktop.portal.GlobalShortcuts` pro
+  globální zkratku a vývojové balíčky `pkg-config`, `libpipewire-0.3-dev`,
+  `libclang-dev` pro build Rust HUDu.
+- Pro build PyInstaller (instaluje ho build skript) a pro testy/skripty
+  `requirements-dev.txt` (Pillow).
 - Windows nebo Linux; UI testy umí běžet headless.
 
 ## Nastavení prostředí
@@ -21,7 +23,8 @@ a orientace v kódu v [mapě kódu](code-map.md).
 
 ```powershell
 py -3 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+cargo build --release --manifest-path hud_rs\Cargo.toml
 ```
 
 Spuštění:
@@ -36,7 +39,8 @@ Spuštění:
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m pip install -r requirements-dev.txt
+cargo build --release --manifest-path hud_rs/Cargo.toml
 ```
 
 Spuštění:
@@ -65,7 +69,7 @@ python3 -m unittest discover -s tests
 | [test_market.py](../tests/test_market.py) | Store, zdroje, parsery, zálohy a výpočty. |
 | [test_estimate.py](../tests/test_estimate.py) | Vzorec, metadata, výjimky. |
 | [test_timeline.py](../tests/test_timeline.py) | Vzorkování grafu. |
-| [test_shop.py](../tests/test_shop.py) | Detekce obchodu, OCR/párování, layout HUDu, renderer, stavový automat zkratky a mockované platformní adaptéry. |
+| [test_rust_bridge.py](../tests/test_rust_bridge.py) | Rust HUD bridge, lifecycle subprocessu, hotkey chyby a reset výběru obrazovky. |
 | [test_ui.py](../tests/test_ui.py) | Qt Quick v režimu `offscreen`; bez PySide6 se přeskočí. |
 | [test_typing.py](../tests/test_typing.py) | Anotace všech Python souborů, `Any`, modulové/class proměnné a QML `Qt boundary:` výjimky. |
 
@@ -123,7 +127,8 @@ nebo distribuci uživatelům bez nové verze.
 ## Kontrola aplikace
 
 `--check` spustí aplikaci bez displeje, načte přibalená data, ověří katalog,
-hledání, detail, graf a zavření detailu:
+hledání, detail, graf, zavření detailu a přítomnost nativní Rust HUD binárky i
+deskriptorů:
 
 ```powershell
 py -3 main.py --check
@@ -149,16 +154,16 @@ uživatelům.
 .\build.cmd
 ```
 
-Skript vytvoří `.venv`, nainstaluje závislosti a PyInstaller a sestaví
+Skript nejdřív sestaví `fishao-hud-rs.exe` přes `cargo build --release`, pak
+vytvoří `.venv`, nainstaluje závislosti a PyInstaller a sestaví
 `dist\windows\FishaoMarket\`. Výsledkem je přenosná složka, ne jeden soubor.
 Společný [scripts/FishaoMarket.spec](../scripts/FishaoMarket.spec) sbírá Qt
-podle importovaných modulů. Na Windows vynechává video plugin FFmpeg: OCR
-pracuje s jednotlivými RGB snímky. Zabalený `--check` ověřuje načtení QML i
-přečtení ceny z testovacího obrázku.
+podle importovaných modulů a binárku `fishao-hud-rs.exe`; bez ní build skončí
+chybou. Zabalený `--check` ověřuje načtení QML, přítomnost HUD binárky a
+deskriptorů.
 
-Build záměrně nesbírá celé balíčky `onnxruntime` a `shapely` (jen hooky a
-potřebné moduly) a vylučuje jejich testovací/nástrojové části, aby se výsledek
-zbytečně nezvětšoval.
+Python runtime už neobsahuje OpenCV, ONNX Runtime ani RapidOCR; nativní HUD je
+jediný engine a jeho binárka má jen ~2,5 MiB.
 
 ### Linux
 
@@ -189,11 +194,8 @@ Aplikace používá skutečnou datovou složku podle platformy (viz
 databázi v testech nebo vlastní `TemporaryDirectory`; pracovní `fishao.sqlite3`
 do Gitu necommituj. Dlouhodobé datované zálohy patří do adresáře `data/`.
 
-Při startu se použije:
-
-- existující `fishao.sqlite3`, pokud je,
-- jinak starší `quick.sqlite3`, pokud je,
-- jinak přibalený `seed.json`.
+Při startu se použije existující `fishao.sqlite3`, jinak přibalený
+`seed.json` (formát 2, catalog-only). Starší databázové soubory se nepřebírají.
 
 ## Logování a diagnostika
 
@@ -293,11 +295,12 @@ spuštění zkontroluj diff a spusť testy.
 ## Release checklist
 
 1. `py -3 -m unittest discover -s tests` na cílové platformě.
-2. `py -3 main.py --check`.
+2. `py -3 main.py --check` a `cargo test --locked` v `hud_rs/`.
 3. Aktualizuj README nebo dokumentaci, pokud se změnilo chování nebo rozhodnutí.
 4. Build jen pro cílovou platformu:
    - Windows: `.\build.cmd` a `FishaoMarket.exe --check`,
    - Linux: `sh build.sh` a `FishaoMarket --check`.
+   Build ověřuje, že balík obsahuje spustitelnou binárku `fishao-hud-rs`.
 5. Commitni pouze zdroje, testy a dokumentaci; ne `build/`, `dist/`, databáze
    ani logy.
 

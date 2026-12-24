@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
 use fishao_hud::shop::{
-    decode_fmd2, detect_shop_geometry, encode_fmd2, extract_price_from_text, normalize_name,
-    orange_price_mask, parse_name_and_count, soft_rgb_yellow, srgb_to_lab, CatalogMatcher,
-    FishDescriptor, IconMatcher, RgbImage, RgbaImage, FMD2_HEADER_LEN, FMD2_RECORD_LEN,
+    decode_fmd2, detect_shop_geometry, encode_fmd2, orange_price_mask, recognize_count,
+    recognize_price, soft_rgb_yellow, srgb_to_lab, FishDescriptor, IconMatcher, RgbImage,
+    RgbaImage, FMD2_HEADER_LEN, FMD2_RECORD_LEN,
 };
 
 fn repo_root() -> PathBuf {
@@ -23,61 +23,29 @@ fn fill_rect(img: &mut RgbImage, x0: i32, y0: i32, x1: i32, y1: i32, rgb: [u8; 3
 }
 
 #[test]
-fn catalog_matches_all_615_cs_and_en_names() {
-    let seed_path = repo_root().join("fishao_market/seed.json");
-    let matcher = CatalogMatcher::from_seed_json(&seed_path).expect("load seed.json");
-    assert_eq!(matcher.len(), 615, "expected 615 fish in seed.json");
-
-    for entry in matcher.entries() {
-        assert_eq!(
-            matcher.match_name(&entry.name_cs),
-            Some(entry.id),
-            "CS exact failed for {} ({})",
-            entry.id,
-            entry.name_cs
-        );
-        assert_eq!(
-            matcher.match_name(&entry.name_en),
-            Some(entry.id),
-            "EN exact failed for {} ({})",
-            entry.id,
-            entry.name_en
-        );
-        let folded = normalize_name(&entry.name_cs);
-        assert_eq!(
-            matcher.match_name(&folded),
-            Some(entry.id),
-            "CS folded failed for {} ({folded})",
-            entry.id
-        );
-    }
-
-    // Fuzzy matches with minor OCR errors.
+fn fixture_prices_and_counts_are_recognized() {
+    let fixture = repo_root().join("tests/fixtures/shop-new-7rows.png");
+    let img = RgbImage::load_png(&fixture).expect("load fixture");
+    let geom = detect_shop_geometry(&img).expect("detect shop");
+    assert_eq!(geom.rows.len(), 7);
+    let prices: Vec<Option<u32>> = geom
+        .rows
+        .iter()
+        .map(|row| recognize_price(&img, row.price_rect))
+        .collect();
+    let counts: Vec<Option<u32>> = geom
+        .rows
+        .iter()
+        .map(|row| recognize_count(&img, row))
+        .collect();
     assert_eq!(
-        matcher.match_name("Kapr lyse"),
-        Some(matcher.match_name("Kapr lysec").unwrap())
+        prices,
+        vec![Some(39), Some(32), Some(28), Some(19), Some(19), Some(18), Some(16)]
     );
-    assert_eq!(matcher.match_name("Parma obecna"), Some(16));
-    assert_eq!(matcher.match_name("Common Carp"), Some(28));
-    assert_eq!(matcher.match_name("x"), None);
-    assert_eq!(matcher.match_name("zzzzzzqqqqq"), None);
-}
-
-#[test]
-fn text_helpers_parse_count_shiny_and_price() {
-    let (name, count, shiny) = parse_name_and_count("Barbel (3)");
-    assert_eq!(name, "Barbel");
-    assert_eq!(count, Some(3));
-    assert!(!shiny);
-
-    let (name, count, shiny) = parse_name_and_count("Zářivý Kapr obecný [12]");
-    assert_eq!(name, "Kapr obecný");
-    assert_eq!(count, Some(12));
-    assert!(shiny);
-
-    assert_eq!(extract_price_from_text("23"), Some(23));
-    assert_eq!(extract_price_from_text("Sell: lO5"), Some(105));
-    assert_eq!(extract_price_from_text("no digits"), None);
+    assert_eq!(
+        counts,
+        vec![Some(1), Some(1), Some(5), Some(9), Some(18), Some(1), Some(2)]
+    );
 }
 
 #[test]

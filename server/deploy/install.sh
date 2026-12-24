@@ -26,10 +26,10 @@ sudo chmod 0750 "${DATA_DIR}"
 echo "[3/5] Installing binary and seeding database if empty..."
 sudo systemctl stop fishao-sync.service 2>/dev/null || true
 sudo install -m 0755 "${BUILD_DIR}/fishao-sync-server" "${BIN_DEST}"
-if [ -f "${REPO_ROOT}/data/market-2026-12-16.json" ]; then
+if [ -f "${REPO_ROOT}/fishao_market/seed.json" ]; then
     sudo -u fishao-sync "${BIN_DEST}" \
         --db "${DATA_DIR}/fishao_server.sqlite3" \
-        --seed "${REPO_ROOT}/data/market-2026-12-16.json" \
+        --seed "${REPO_ROOT}/fishao_market/seed.json" \
         --meta-dir "${REPO_ROOT}/fishao_market" \
         --sync-only
 fi

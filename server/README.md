@@ -53,5 +53,7 @@ ctest --test-dir server/build --output-on-failure
 sh server/deploy/install.sh
 ```
 
-See [deploy/fishao-sync.service](deploy/fishao-sync.service) for the hardened
-service unit.
+The deploy script seeds an empty database from the catalog-only
+`fishao_market/seed.json`; the scheduler fills daily prices and Tracker data
+afterwards. See [deploy/fishao-sync.service](deploy/fishao-sync.service) for the
+hardened service unit.

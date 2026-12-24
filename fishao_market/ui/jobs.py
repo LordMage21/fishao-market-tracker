@@ -64,21 +64,13 @@ def _job_path(value: object) -> Path:
     return Path(cast("str | Path", value))
 
 
-def prepare(path: Path, classic: Path) -> Result:
+def prepare(path: Path) -> Result:
     """Publish a *complete* first-run database without replacing an existing one."""
-    if path.resolve() == classic.resolve():
-        raise StoreError("The app needs its own database.")
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=path.parent) as tmp:
             stage = Path(tmp) / "catalog.sqlite3"
-            if classic.is_file():
-                # SQLite's backup API includes committed WAL pages, unlike copying the file.
-                import sqlite3
-                with closing(Store(classic, read_only=True)) as old, closing(sqlite3.connect(stage)) as new:
-                    old.connection.backup(new)
-            else:
-                Store(stage).close()  # Creates and seeds the initial catalog.
+            Store(stage).close()  # Creates and seeds the initial catalog.
             try:
                 os.link(stage, path)
             except FileExistsError:

@@ -51,7 +51,8 @@ v modulu `FishaoMarket`, takže je komponenty mohou deklarovat přes
 | [ui/catalog.py](../fishao_market/ui/catalog.py) | `QAbstractListModel` s rolemi, filtrováním, řazením a stabilními ID. |
 | [ui/history.py](../fishao_market/ui/history.py) | Data pro detail a graf: plná historie, formát data, hover, pásy odhadů. |
 | [ui/strings.py](../fishao_market/ui/strings.py) | České a anglické texty UI a formátování cen/procent. |
-| [shop/](../fishao_market/shop) | Pasivní detekce herního obchodu, offline OCR, výpočet hodnot, geometrie a renderer HUDu + platformní adaptéry. Snímání se spouští jen po stisku globální zkratky. |
+| [hud/](../fishao_market/hud) | Tenký Python bridge k nativnímu Rust HUDu: lifecycle podprocesu, JSON-lines stav, platformní adaptér globální zkratky. Žádné snímání ani OCR v Pythonu. |
+| [hud_rs/](../hud_rs) | Nativní Rust HUD engine: snímání obrazovky, segmentace obchodu, FMD2 matcher, rozpoznání ceny/počtu, read-only SQLite metriky, JSON-lines daemon a nativní click-through overlay. Snímání se spouští jen po stisku globální zkratky. |
 | [scripts/](../scripts) | Ruční údržba přibalených dat (`capture_seed`, `capture_meta`). |
 
 ## Souborové dialogy (KDE/Dolphin)
@@ -94,14 +95,10 @@ a žádný sdílený kód nepoužívá linuxové cesty ani příkazy.
 
 1. [main.py](../main.py) zavolá `fishao_market.ui.app.main`.
 2. `_paths()` zjistí datovou složku a připraví cestu k `fishao.sqlite3`.
-   Pokud existuje starší `quick.sqlite3`, jednorázově ji převezme přes SQLite
-   backup API a původní soubor ponechá.
 3. Vytvoří se `Market`, QML engine a okno.
 4. `market.start()` pošle do pracovního vlákna `jobs.prepare`.
 5. `prepare` publikuje první databázi:
-   - pokud existuje databáze z původní Tk verze (`market.sqlite3`), použije se
-     jako zdroj,
-   - jinak se použije přibalený `seed.json`,
+   - použije se přibalený `seed.json` (formát 2),
    - existující databáze se nikdy nepřepíše.
 6. `jobs.refresh` načte řádky pro obě varianty, datum poslední wiki/Tracker
    aktualizace, vlastní odhad a metadata.
@@ -126,12 +123,13 @@ a žádný sdílený kód nepoužívá linuxové cesty ani příkazy.
   ne ostatní klávesy; na Windows a X11 se při ztrátě fokusu hry snímání pauzne,
   při ukončení hry se zastaví. Wayland nemá portabilní dotaz na aktivní okno,
   takže tam snímání zastaví zkratka nebo ukončení hry.
-- HUD podporuje nový 7řádkový obchod; starý 3řádkový vzhled se záměrně
-  nepodporuje. Detekce běží na 10 Hz a při nezměněném titulku a levých 62 %
-  seznamu přeskočí segmentaci i OCR. Změna pozadí/hoveru ani celkové ceny
-  vpravo se nepočítá, změna jména nebo jednotkové ceny ano.
-- Při částečném OCR zůstávají prázdné sloty řádků, aby HUD zůstal zarovnaný
-  1:1 s herním seznamem.
+- HUD je výhradně nativní Rust engine (`fishao-hud-rs --hud-stream
+  --native-overlay`), který spouští `fishao_market/hud/service.py` po stisku
+  zkratky. Podporuje 7řádkový obchod; detekce, FMD2 rozpoznání ryb, čtení ceny a
+  počtu, výpočet skóre z `fish_hud_metrics` i vykreslení všech 4 stylů běží v
+  Rustu. Při nezměněném snímku se analýza přeskočí pomocí hash gridu. Změna
+  pozadí/hoveru ani celkové ceny vpravo se nepočítá, změna jména nebo jednotkové
+  ceny ano.
 
 ## Chybový model
 
@@ -167,9 +165,10 @@ a žádný sdílený kód nepoužívá linuxové cesty ani příkazy.
 - Katalog se nikdy nemaže; nové ryby se přidávají s datem `catalog_added`,
   aby zůstaly staré snímky validní.
 - Vzácnost v rámci hvězdičkové kategorie je uložená jako `factor` (běžná ryba
-  `1`, stokrát vzácnější `0.01`). Ceny a odhady do 30. 11. 2026 se při prvním
-  otevření starší databáze jednorázově vynásobí `1 / factor`; od 1. 12. 2026
-  už trh používá nový model a data se dál nepřepočítávají.
+  `1`, stokrát vzácnější `0.01`). Ceny a odhady zadané před 1. 12. 2026 se při
+  importu ze zdrojů přepočítají na model vzácnosti (`1 / factor`); od 1. 12. 2026
+  už trh používá nový model a data se dál nepřepočítávají. Neexistuje
+  jednorázová migrace starších databází.
 - Výjimky mění jen výpočet. Systémová pravidla jsou data v
   `fish_exceptions.json`; uživatelská výjimka je uložená zvlášť, má přednost a
   celkové **Obnovit** se vrací k systémové hodnotě. Reset jednotlivého pole

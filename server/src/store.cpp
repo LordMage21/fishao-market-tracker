@@ -392,6 +392,10 @@ bool Store::seed_from_backup(const std::filesystem::path& backup_path,
     // Parse backup JSON.
     json::Value doc = json::parse(read_file_text(backup_path));
     if (!doc.is_object()) throw std::runtime_error("Backup root must be JSON object");
+    const json::Value* format_val = doc.find("format");
+    if (!format_val || format_val->as_int() != 2) {
+        throw std::runtime_error("Unsupported backup version");
+    }
 
     const json::Value* settings_val = doc.find("settings");
     std::map<std::string, std::string> settings;
@@ -433,9 +437,6 @@ bool Store::seed_from_backup(const std::filesystem::path& backup_path,
             bait_map[std::stoll(k)] = std::move(keys);
         }
     }
-
-    const bool needs_rarity_scale = (settings.find("rarity_prices_v1") == settings.end() ||
-                                     settings["rarity_prices_v1"].empty());
 
     const json::Value* catalog_val = doc.find("catalog");
     const json::Value* estimates_val = doc.find("estimates");
@@ -506,13 +507,6 @@ bool Store::seed_from_backup(const std::filesystem::path& backup_path,
             int64_t fish_id = row[0].as_int();
             int64_t low = row[1].as_int();
             int64_t high = row[2].as_int();
-            if (needs_rarity_scale) {
-                auto it = factor_map.find(fish_id);
-                if (it != factor_map.end() && it->second < 1.0) {
-                    low = time_util::scale_price(low, it->second);
-                    high = time_util::scale_price(high, it->second);
-                }
-            }
             ins.reset();
             sqlite3_bind_int64(ins.get(), 1, fish_id);
             sqlite3_bind_int64(ins.get(), 2, low);
@@ -561,12 +555,6 @@ bool Store::seed_from_backup(const std::filesystem::path& backup_path,
                 price <= 0 || price > kMaxPrice) {
                 throw std::runtime_error("Invalid observation in seed");
             }
-            if (needs_rarity_scale && day < time_util::kRarityPriceStart) {
-                auto it = factor_map.find(fish_id);
-                if (it != factor_map.end() && it->second < 1.0) {
-                    price = time_util::scale_price(price, it->second);
-                }
-            }
             ins.reset();
             sqlite3_bind_int64(ins.get(), 1, fish_id);
             sqlite3_bind_text(ins.get(), 2, day.c_str(), static_cast<int>(day.size()), SQLITE_TRANSIENT);
@@ -589,8 +577,6 @@ bool Store::seed_from_backup(const std::filesystem::path& backup_path,
             set_meta_locked(k, "1");
         }
     }
-    set_meta_locked("rarity_prices_v1", "1");
-
     tx.commit();
     publish_locked();
     return true;

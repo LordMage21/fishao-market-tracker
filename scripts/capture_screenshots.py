@@ -374,7 +374,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             finally:
                 store.close()
 
-        market = Market(database, base / "market.sqlite3", auto_sync=False)
+        market = Market(database, auto_sync=False)
         engine = _engine(market)
         if engine is None:
             return 1

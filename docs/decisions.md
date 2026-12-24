@@ -67,15 +67,15 @@ data mezi počítači i verzemi.
 
 **Rozhodnutí:** Kanonická data jsou v `fishao.sqlite3`. Uživatelská záloha je
 verzovaný JSON (`format: 2`), který obsahuje katalog, odhady, denní ceny i
-nastavení. Starší databáze se při startu bezpečně převezmou, původní soubory
-zůstávají jako záložní.
+nastavení. První release je čistý start: aplikace vytvoří aktuální schéma a
+přijímá jen současný formát zálohy i výjimek (`format: 2`); staré databáze a
+starší formáty se nepřevádějí.
 
-**Důsledky:** Změna schématu nebo formátu zálohy vyžaduje migraci, zvýšení
-`FORMAT`, zachování načtení starších verzí, pokud je to možné, a test exportu
-i obnovy.
+**Důsledky:** Změna schématu nebo formátu zálohy po prvním release vyžaduje
+novou migraci a zvýšení `FORMAT`; do té doby se starší soubory odmítají.
 
 **Kód:** [store.py](../fishao_market/store.py) (`SCHEMA`, `TABLES`,
-`Store._upgrade`, `Store.export`, `Store.restore`),
+`Store._prepare_schema`, `Store.export`, `Store.restore`),
 [ui/app.py](../fishao_market/ui/app.py) (`_paths`),
 [ui/jobs.py](../fishao_market/ui/jobs.py) (`prepare`).
 
@@ -118,8 +118,9 @@ odhady používají `shiny_factor` (výchozí 3). Přesná data mají přednost 
 odvozené hodnoty se do databáze neukládají. Násobky návnad jsou uložené v mapě
 `bait_factors`; výchozí je `{"monster": 2}`. U ryby s více návnadami se použije
 nejnižší násobek a chybějící násobek se bere jako `1`. Hodnoty jsou kladná čísla,
-takže násobek pod `1` cenu snižuje. Přepočet historie na model vzácnosti je
-jednorázový a řídí se příznakem `rarity_prices_v1`.
+takže násobek pod `1` cenu snižuje. Ceny zadané před 1. 12. 2026 se při importu
+ze zdrojů přepočítávají na model vzácnosti trvale; nejde o jednorázovou migraci
+databáze.
 
 **Důsledky:** Změna konstanty nesmí přepsat historii. Odhad je pomůcka, ne
 předpověď ani garance herních hranic. Rozmezí bylo ověřené na archivu 615 ryb
@@ -133,15 +134,15 @@ Výchozí hodnoty jsou přibalená data ve třech JSON souborech
 (`price_defaults.json`, `bait_multipliers.json`, `location_multipliers.json`),
 které aplikace načítá při startu; správce je tak při updatu marketu upraví
 jedním commitem a release je obsahuje. Metadata zůstávají v přibalených JSON
-souborech a synchronizace je ukládá jako override mapy. Staré konfigurace
-s `monster_factor` se při načtení převedou na `bait_factors`.
+souborech a synchronizace je ukládá jako override mapy. Konfigurace musí
+obsahovat všechny klíče současného formátu.
 
 **Kód:** [estimate.py](../fishao_market/estimate.py) (`DEFAULT_CONFIG`,
 `normalize_config`, `estimate`, `location_multiplier`, `load_meta`,
 `load_factors`, `load_baits`, `load_locations`, `load_fish_locations`,
 `load_default_config`, `load_bait_multipliers`, `load_location_multipliers`),
 [store.py](../fishao_market/store.py)
-(`Store._apply_rarity_prices`, `Store.fish_meta`, `Store.fish_factors`,
+(`RARITY_PRICE_START`, `Store.fish_meta`, `Store.fish_factors`,
 `Store.fish_baits`, `Store.locations`, `Store.fish_locations`).
 
 ## 7. Výjimky mění jen výpočet a mají tři vrstvy
@@ -285,15 +286,14 @@ portálu a overlay. HUD je volitelná část, základní aplikace funguje bez n�
 
 **Důsledky:** HUD vyžaduje platformní adaptéry a může se chovat odlišně podle
 prostředí. Změny musí respektovat, že aplikace nedostává ostatní klávesy, jen
-oznámení o registrované zkratce.
+oznámení o registrované zkratce. HUD engine je výhradně nativní Rust
+([hud_rs/](../hud_rs/README.md)); Python drží jen tenký bridge a platformní
+adaptér globální zkratky.
 
-**Kód:** [shop/service.py](../fishao_market/shop/service.py)
-(`ShopHudService`), [shop/analyzer.py](../fishao_market/shop/analyzer.py),
-[shop/detector.py](../fishao_market/shop/detector.py),
-[shop/ocr.py](../fishao_market/shop/ocr.py),
-[shop/renderer.py](../fishao_market/shop/renderer.py),
-[shop/platform/](../fishao_market/shop/platform),
-[ui/qml/ShopHudWindow.qml](../fishao_market/ui/qml/ShopHudWindow.qml).
+**Kód:** [hud/service.py](../fishao_market/hud/service.py) (`ShopHudService`),
+[hud/rust_bridge.py](../fishao_market/hud/rust_bridge.py),
+[hud/hotkey.py](../fishao_market/hud/hotkey.py),
+[hud_rs/](../hud_rs/README.md).
 
 ## 12. Dokumentace popisuje rozhodnutí a kontrakty, ne každý detail
 
@@ -326,10 +326,10 @@ změněných hodnot. Nová herní změna má být záznam v JSON, ne nová věte
 nebo QML.
 
 **Důsledky:** Systémové pravidlo se nikdy nekopíruje do uživatelské výjimky;
-uživatelský import ho jen překryje uživatelskou vrstvou. Změna schématu zvyšuje
-`format` a musí zachovat načtení starších souborů, pokud je to možné. Validace
-musí odmítnout neplatný soubor ještě před zápisem. Přibalený JSON musí být
-součástí balíčku a testů.
+uživatelský import ho jen překryje uživatelskou vrstvou. První release přijímá
+jen aktuální `format: 2`; budoucí změna schématu zvýší `format` a přidá
+odpovídající migraci. Validace musí odmítnout neplatný soubor ještě před
+zápisem. Přibalený JSON musí být součástí balíčku a testů.
 
 **Kód:** [fishao_market/fish_exceptions.json](../fishao_market/fish_exceptions.json),
 [estimate.py](../fishao_market/estimate.py) (`EXCEPTIONS_PATH`,
@@ -522,8 +522,8 @@ protože o volbě sloučení rozhoduje uživatel až při importu.
 
 **Důsledky:** Omezený export neobsahuje ceny mimo zvolený rozsah. Sloučení
 záměrně nic nemaže, takže ceny mimo zálohu (i záznamy, které v záloze nejsou)
-zůstanou. Verze JSON formátu se nemění, protože aplikace zatím není vydaná a
-starší exporty se čtou dál. Kalendář musí umožnit návrat k celé historii.
+zůstanou. První release čte jen aktuální formát 2. Kalendář musí umožnit návrat
+k celé historii.
 Testy pokrývají filtrovaný export, validaci mezí, sloučení i plnou náhradu.
 
 **Kód:** [store.py](../fishao_market/store.py) (`Store.export`,
@@ -555,9 +555,9 @@ nepřenáší; zůstává součástí klienta a JSON zálohy.
 
 **Důsledky:** Detail ryby zobrazuje `nejmenší–největší cm (Ø průměr)`. Ryba,
 která ve wiki datech chybí, velikost nemá a UI zobrazí `—`; žádná hodnota se
-nevymýšlí. Export výjimek používá `format: 2`, ale čte i starší `format: 1`,
-protože velikosti jsou volitelná pole. Plná záloha zůstává `format: 2`, protože
-velikosti jsou jen volitelné klíče v nastavení. Až bude herní pravidlo známé,
+nevymýšlí. Export i import výjimek používají výhradně `format: 2`. Plná záloha
+zůstává `format: 2`, protože velikosti jsou jen volitelné klíče v nastavení.
+Až bude herní pravidlo známé,
 doplní se do `estimate()` a přepočet se může opřít o už uložená data.
 
 **Kód:** [fish_sizes.json](../fishao_market/fish_sizes.json),
@@ -599,63 +599,30 @@ v materializovaných HUD datech dál nese horní hranu.
 `Fish.sale_target_for`, `Fish.sale_floor_for`, `Fish.sale_score`),
 [ui/catalog.py](../fishao_market/ui/catalog.py),
 [ui/strings.py](../fishao_market/ui/strings.py) (`sale_score_text`,
-`sale_score_tone`), [shop/analyzer.py](../fishao_market/shop/analyzer.py),
-[hud_rs/src/shop/db.rs](../hud_rs/src/shop/db.rs) (`compute_live_score`).
+`sale_score_tone`), [hud_rs/src/shop/db.rs](../hud_rs/src/shop/db.rs)
+(`compute_live_score`), [hud_rs/src/shop/row_ocr.rs](../hud_rs/src/shop/row_ocr.rs)
+(`recognize_price`, `recognize_count`).
 
-## 21. Paralelní vývoj nativního C++20 herního HUDu (fáze 1: snímání obrazovky)
+## 21. C++20 prototyp HUD capture (zrušeno před prvním release)
 
-**Kontext:** Stávající herní HUD v Pythonu (`fishao_market/shop/`) používá
-`gst-launch-1.0` PPM rouru na Waylandu, `mss` na X11/Windows a OCR. Cílem je
-postupně vybudovat samostatný nativní C++20 HUD (snímání obrazovky, detekci
-obchodu i vykreslování overlaye) bez rozbití nebo omezení stávající Python verze
-během vývoje.
+**Kontext:** Před Rust HUDem ověřoval platformní snímání obrazovky samostatný
+C++20 prototyp v `hud_cpp/` (X11 XShm, Wayland PipeWire, Windows WGC/DXGI).
 
-**Rozhodnutí:** Nativní HUD vzniká odděleně ve složce [hud_cpp/](../hud_cpp/README.md)
-jako samostatný C++20 CMake projekt bez závislosti na Pythonu, Qt nebo OpenCV v
-capture vrstvě. Všechny platformy sdílí jeden kontrakt `ICaptureBackend` a
-zero-copy pohled `FrameView`:
+**Rozhodnutí:** Prototyp splnil svou ověřovací roli a byl nahrazen Rust crate
+`hud_rs/` (rozhodnutí č. 22). Před prvním release byla složka `hud_cpp/`, její
+CI job i všechny odkazy z dokumentace odstraněny.
 
-- **Linux Wayland:** nativní D-Bus `ScreenCast` portal (`gio-2.0`) s
-  perzistencí `restore_token` a přímý `libpipewire-0.3` push stream. Vždy žádá
-  o zdroj typu `Window` (okno FISHAO), protože na Waylandu nevzniká žlutý
-  rámeček a kompozitor dodá čistý obraz okna bez našeho overlaye.
-- **Linux X11:** nativní `xcb` + `xcb-shm` (MIT-SHM) + `xcb-randr`.
-- **Windows:** výchozí režim `CaptureMode::Monitor` snímá celý monitor přes
-  **DXGI Desktop Duplication** (s automatickým fallbackem na Win32 GDI `BitBlt`)
-  bez systémového rámečku; volitelný režim `CaptureMode::Window` snímá pouze
-  okno FISHAO přes **Windows Graphics Capture (WGC)** přes standardní Windows SDK
-  WinRT ABI hlavičky (s fallbackem na `PrintWindow`/GDI) a vrací uživatelské
-  upozornění (`mode_warning()`), že starší verze Windows 10 mohou kolem okna
-  zobrazovat žlutý rámeček.
-- **Offline testy:** `FileReplayBackend` nad PPM snímky umožňuje headless testy
-  a vývoj detektoru bez spuštěné hry.
-
-**Důsledky:** Stávající Python HUD v `fishao_market/shop/` zůstává beze změny a
-plně funkční. Nativní capture vrstva se sestavuje a testuje samostatně v CI na
-`ubuntu-latest` i `windows-latest` (MSVC), takže kompatibilitu na Windows lze
-ověřit ještě před stavbou detekce obchodu a overlay rendereru.
-
-**Kód:** [hud_cpp/CMakeLists.txt](../hud_cpp/CMakeLists.txt),
-[hud_cpp/src/capture/types.hpp](../hud_cpp/src/capture/types.hpp),
-[hud_cpp/src/capture/backend.hpp](../hud_cpp/src/capture/backend.hpp),
-[hud_cpp/src/capture/linux_capture.cpp](../hud_cpp/src/capture/linux_capture.cpp),
-[hud_cpp/src/capture/windows_capture.cpp](../hud_cpp/src/capture/windows_capture.cpp),
-[hud_cpp/src/capture/file_replay.cpp](../hud_cpp/src/capture/file_replay.cpp),
-[hud_cpp/src/main.cpp](../hud_cpp/src/main.cpp),
-[hud_cpp/tests/](../hud_cpp/tests/test_capture.cpp).
+**Důsledky:** V repozitáři zůstává jediná implementace herního HUDu v `hud_rs/`.
 
 ## 22. Rust základ pro nativní HUD capture (`hud_rs/`) bez OpenCV
 
-**Kontext:** C++20 prototyp v [hud_cpp/](../hud_cpp/README.md) (rozhodnutí č. 21)
-ověřil platformní přístupy na Linuxu i Windows, ale ruční správa CMake, MSVC SDK
-hlaviček, WinRT ABI a PipeWire/GLib paměti komplikuje build i další vývoj
-detekce obchodu. Navíc chceme preferovat snímání samotného okna hry FISHAO
-(s čistým fallbackem na celý monitor) a udržet celý pipeline bez závislosti na
-OpenCV.
+**Kontext:** C++20 prototyp ověřil platformní přístupy na Linuxu i Windows, ale
+ruční správa CMake, MSVC SDK hlaviček, WinRT ABI a PipeWire/GLib paměti
+komplikuje build i další vývoj. Preferujeme snímání samotného okna hry FISHAO
+(s čistým fallbackem na celý monitor) a udržení celého pipeline bez OpenCV.
 
-**Rozhodnutí:** Vedle existujícího Python HUDu (`fishao_market/shop/`) a C++20
-prototypu (`hud_cpp/`) vzniká samostatná Rust crate [hud_rs/](../hud_rs/README.md)
-se společným traitem `CaptureBackend`, paměťově bezpečnými typy `Frame` /
+**Rozhodnutí:** Herní HUD je od prvního release výhradně Rust crate
+[hud_rs/](../hud_rs/README.md) se společným traitem `CaptureBackend`, paměťově bezpečnými typy `Frame` /
 `FrameView` (normalizace BGRA/BGRX/RGBA → RGB24 s ohledem na stride) a nulovou
 závislostí na OpenCV:
 
@@ -676,9 +643,8 @@ závislostí na OpenCV:
   rustovou crate `png`.
 
 **Důsledky:** Sestavení i testování na Windows a Linuxu se zjednodušuje na
-`cargo test` a `cargo build --release`. Křížovou kompatibilitu Windows kódu lze
-kontrolovat přímo z Linuxu přes `cargo check --target x86_64-pc-windows-msvc`.
-Stávající `fishao_market/shop/` ani `hud_cpp/` se nemažou ani nemění.
+`cargo test` a `cargo build --release`. Build aplikace vyžaduje Rust toolchain a
+chybějící binárka je fatální chyba buildu i `--check`.
 
 **Kód:** [hud_rs/Cargo.toml](../hud_rs/Cargo.toml),
 [hud_rs/src/capture/mod.rs](../hud_rs/src/capture/mod.rs),
@@ -694,8 +660,7 @@ Stávající `fishao_market/shop/` ani `hud_cpp/` se nemažou ani nemění.
 **Kontext:** Aby Rust HUD ([hud_rs/](../hud_rs/README.md)) mohl sloužit přímo pod
 globální zkratkou `Ctrl+Alt+H` a tlačítkem **Herní HUD**, nesmí duplikovat
 Pythoní vzorce vlastního odhadu, výjimek, násobků návnad ani filtru `stats_start`.
-Zároveň musí zůstat zachována 100% zpětná kompatibilita zálohy `format: 2` i čistý
-fallback na původní Python HUD na instalacích bez zkompilované binárky.
+Python zůstává jen jako tenký launcher a držitel platformní globální zkratky.
 
 **Rozhodnutí:**
 
@@ -708,7 +673,7 @@ fallback na původní Python HUD na instalacích bez zkompilované binárky.
    atomicky uvnitř stejné SQLite transakce při každé změně cen, katalogu,
    synchronizace, vlastního odhadu, `stats_start`, výjimek i obnovy zálohy a
    při startu aplikace (`jobs.prepare`). Prahy tónu odpovídají `ui/strings.py`
-   (`>= 90` → `good`) a `shop/analyzer.py` (`>= 65` → `mid`, `< 65` → `low`,
+   (`>= 90` → `good`), `hud_rs/src/shop/db.rs` (`>= 65` → `mid`, `< 65` → `low`,
    `None` → `neutral`).
 2. **Read-only SQLite čtečka a `--hud-stream` v `hud_rs/`:** modul `shop/db.rs`
    (`rusqlite` s `bundled`) otevírá `fishao.sqlite3` jen pro čtení
@@ -718,14 +683,13 @@ fallback na původní Python HUD na instalacích bez zkompilované binárky.
    události (`status`, `frame`, `error`) s deduplikací snímků, podporuje
    deterministický `--replay` režim a čistě se ukončí při zavření `stdin` nebo
    na signál (`SIGINT`/`SIGTERM`).
-3. **Python bridge (`fishao_market/shop/rust_bridge.py`):** při stisku globální
-   zkratky (`Ctrl+Alt+H`) nebo tlačítka **Herní HUD** `ShopHudService` spustí
-   `fishao-hud-rs --hud-stream`, pokud existuje binárka a `fish_icon_descriptors.bin`
-   (přepínatelné přes `FISHAO_HUD_ENGINE=auto|rust|python` a `FISHAO_HUD_RUST_BIN`).
-   Výsledky jdou přímo do stávajícího rendereru (`ShopHudWindow.qml`,
-   `WaylandOverlay`, všechny 4 styly) a v `diagnosticsText` se zobrazí prefix
-   `Rust HUD ·`. Při absenci binárky nebo v testech s mock backendy zůstává
-   aktivní původní Python cesta.
+3. **Python bridge (`fishao_market/hud/rust_bridge.py`):** `ShopHudService`
+   spustí `fishao-hud-rs --hud-stream --native-overlay` při stisku globální
+   zkratky (`Ctrl+Alt+H`); zkratku registruje platformní adaptér
+   `fishao_market/hud/hotkey.py`. Binárka a `fish_icon_descriptors.bin` jsou
+   povinné; při jejich absenci HUD zobrazí chybu a nespustí se. Výsledky jdou
+   přímo do nativního Rust overlaye a v `diagnosticsText` se zobrazí prefix
+   `Rust HUD ·`.
 
 **Důsledky:** Rozpoznávání a obohacování cen pro 615 ryb běží nativně v Rustu
 bez OpenCV a bez duplikace cenové logiky; přepočet všech 1 230 řádků v SQLite
@@ -735,9 +699,10 @@ takže nezůstávají žádné zombie procesy.
 **Kód:** [fishao_market/store.py](../fishao_market/store.py)
 (`FishHudMetric`, `hud_score_tone`, `Store.refresh_hud_metrics`,
 `Store.hud_metrics`), [fishao_market/ui/jobs.py](../fishao_market/ui/jobs.py)
-(`prepare`), [fishao_market/shop/rust_bridge.py](../fishao_market/shop/rust_bridge.py),
-[fishao_market/shop/service.py](../fishao_market/shop/service.py)
-(`ShopHudService`), [fishao_market/ui/controller.py](../fishao_market/ui/controller.py)
+(`prepare`), [fishao_market/hud/rust_bridge.py](../fishao_market/hud/rust_bridge.py),
+[fishao_market/hud/service.py](../fishao_market/hud/service.py)
+(`ShopHudService`), [fishao_market/hud/hotkey.py](../fishao_market/hud/hotkey.py),
+[fishao_market/ui/controller.py](../fishao_market/ui/controller.py)
 (`Market`), [hud_rs/src/shop/db.rs](../hud_rs/src/shop/db.rs),
 [hud_rs/src/shop/stream.rs](../hud_rs/src/shop/stream.rs),
 [hud_rs/src/main.rs](../hud_rs/src/main.rs),
@@ -777,13 +742,11 @@ Rust binárky `fishao-hud-rs` (`--hud-stream --native-overlay`):
    - **Windows (`windows.rs`):** Win32 `WS_EX_LAYERED | WS_EX_TRANSPARENT |
      WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW`, recyklovaná 32bpp
      DIB sekce, `UpdateLayeredWindow(ULW_ALPHA)` a `WDA_EXCLUDEFROMCAPTURE`.
-4. **Živé řízení přes `stdin` a čistý fallback:** hlavní PySide6/QML aplikace
-   při aktivním nativním Rust overlayi neotevírá QML ani Python Wayland okno a
-   změny stylu, průhlednosti a jazyka posílá živě JSON příkazy na `stdin`
-   (`set_style`, `set_opacity`, `set_lang`). Pro režim `Monitor` maskuje
-   `hash_rgb_grid` footprint překryvových stylů. Opt-out je možný přes
-   `FISHAO_HUD_NATIVE_OVERLAY=0` a opravené `_body_height` v `layout.py` zajišťuje
-   správnou výšku `< 7` řádků i v Python fallbacku.
+4. **Živé řízení přes `stdin`:** hlavní PySide6/QML aplikace neotevírá žádné
+   QML HUD okno; změny stylu, průhlednosti a jazyka posílá živě JSON příkazy na
+   `stdin` (`set_style`, `set_opacity`, `set_lang`). Pro režim `Monitor` maskuje
+   `hash_rgb_grid` footprint překryvových stylů. Nativní overlay je jediná
+   prezentace HUDu; Python QML renderer byl před prvním release odstraněn.
 
 **Důsledky:** Překreslení všech 4 stylů probíhá v jednotkách milisekund přímo v
 Rust procesu bez Python/Qt režie a bez animací při změně počtu řádků `1..7`.
@@ -797,7 +760,31 @@ Offline kontrola vizuálu je možná příkazem `--replay <png> --render-preview
 [hud_rs/src/overlay/windows.rs](../hud_rs/src/overlay/windows.rs),
 [hud_rs/src/shop/stream.rs](../hud_rs/src/shop/stream.rs),
 [hud_rs/src/main.rs](../hud_rs/src/main.rs),
-[fishao_market/shop/rust_bridge.py](../fishao_market/shop/rust_bridge.py),
-[fishao_market/shop/service.py](../fishao_market/shop/service.py),
-[fishao_market/shop/layout.py](../fishao_market/shop/layout.py),
+[fishao_market/hud/rust_bridge.py](../fishao_market/hud/rust_bridge.py),
+[fishao_market/hud/service.py](../fishao_market/hud/service.py),
 [docs/images/hud-tiles/](../docs/images/hud-tiles/).
+
+## 25. První release: Rust-only HUD, jediný formát dat a čistý repozitář
+
+**Kontext:** Projekt dosud neměl release; kód obsahoval paralelní C++ prototyp,
+Pythoní HUD engine s OCR a fallbacky, migrace starých databází a datové archivy
+mimo provoz aplikace. To zbytečně zvětšovalo balík i riziko chyb při prvním
+vydání.
+
+**Rozhodnutí:** Před prvním release bylo odstraněno:
+- `hud_cpp/` jako mrtvý prototyp, celý Pythoní HUD engine `fishao_market/shop/`
+  (detekce, OCR, renderer, QML okno) i jeho závislosti; HUD engine je jen
+  `hud_rs/` včetně nativního overlaye a numerického rozpoznávání ceny/počtu;
+  globální zkratka zůstává v tenkém Python adaptéru `fishao_market/hud/hotkey.py`,
+- zpětné kompatibility: migrace DB v1→v2, přebírání `quick.sqlite3` a
+  `market.sqlite3`, záloha/výjimky formátu 1, `monster_factor`, `market_start`,
+  jednorázový příznak `rarity_prices_v1`, fallback čtení DB bez `fish_hud_metrics`
+  a staré OCR/API varianty serveru,
+- nepoužívané Cargo závislosti/features a starý `scripts/bench_shop.py`;
+- staré archivy v `data/`; ponechána je jediná nová validní záloha `format: 2`.
+  Server se seeduje z catalog-only `fishao_market/seed.json` a historii si
+  doplňuje vlastním plánovačem.
+
+**Důsledky:** Výsledkem je jeden datový a HUD kontrakt pro první release.
+Budoucí změna formátu už bude vyžadovat skutečnou migraci a zvýšení `FORMAT`.
+Build vyžaduje Rust toolchain a ověřuje přítomnost binárky v balíku.

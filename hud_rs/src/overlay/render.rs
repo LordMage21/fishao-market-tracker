@@ -31,7 +31,7 @@ impl Color {
     }
 }
 
-// Palette matching `fishao_market/shop/renderer.py` verbatim.
+// Palette sampled from the in-game shop dialog.
 const WOOD_OUTER: Color = Color::rgb(89, 41, 0); // #592900
 const WOOD_HIGHLIGHT: Color = Color::rgb(238, 186, 107); // #EEBA6B
 const WOOD_TOP: Color = Color::rgb(186, 98, 10); // #BA620A
@@ -170,7 +170,7 @@ impl HudRenderer {
     }
 
     /// Format a SQLite-enriched [`StreamRow`] identically to
-    /// `fishao_market/shop/rust_bridge.py::build_hud_rows_from_rust`.
+    /// the JSON stream row contract.
     pub fn build_overlay_row(row: &StreamRow, icon_rect: Rect, lang: HudLang) -> OverlayRow {
         let rect = Rect {
             x: row.rect[0],
@@ -734,7 +734,7 @@ impl HudRenderer {
         // leading rows never inflate column sizing.
         let avg_row_h = (geom.list_box.width as f32 * 0.0984).max(24.0);
 
-        // Proportional column layout matching `fishao_market/shop/renderer.py`.
+        // Proportional column layout matching the native overlay.
         let inner_wf = inner_w as f32;
         let pad = (inner_wf * 0.025).round().max(6.0) as i32;
         let gap = (inner_wf * 0.015).round().max(4.0) as i32;
@@ -1297,7 +1297,7 @@ fn format_overlay_pct(score: f64) -> String {
     }
 }
 
-/// Mirror `fishao_market/shop/rust_bridge.py::_format_score`.
+/// Mirror the score formatting in the HUD bridge.
 fn format_score_text(score: Option<f64>, lang: HudLang, estimated: bool) -> String {
     let Some(s) = score else {
         return "—".to_owned();
@@ -1414,6 +1414,7 @@ fn stroke_rect(canvas: &mut OverlayCanvas, x: i32, y: i32, w: i32, h: i32, color
 }
 
 #[inline]
+#[allow(clippy::too_many_arguments)]
 fn sd_rounded_rect(px: f32, py: f32, cx: f32, cy: f32, hw: f32, hh: f32, r_left: f32, r_right: f32) -> f32 {
     let dx = px - cx;
     let dy = py - cy;

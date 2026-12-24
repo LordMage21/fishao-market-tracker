@@ -21,26 +21,15 @@ ApplicationWindow {
         property bool enabled: false
         property bool scanning: false
         property bool shopOpen: false
-        property bool useQmlWindow: true
-        property bool overlaySuppressed: false
         property int hudOpacity: 100
-        property int hudX: 0
-        property int hudY: 0
-        property int hudWidth: 400
-        property int hudHeight: 360
         property string buttonText: ""
         property string hotkeyText: ""
         property string statusText: ""
         property string diagnosticsText: ""
         property string hudStyle: "side_panel"
-        // Qt boundary: QVariantList of HUD row QVariantMaps (ShopHudService.rows).
-        property var rows: []
-        // Qt boundary: QVariantMap of localized HUD column headers.
-        property var headers: ({})
         function toggle() {}
-        function attachNativeWindow(w) {}
     }
-    // Qt boundary: polymorphic QObject - Market.shopHud (ShopHudService) or the local fallback.
+    // Qt boundary: polymorphic QObject - Market.shopHud (HudService) or the local fallback.
     readonly property var hud: ctrl ? ctrl.shopHud : fallbackHud
     readonly property Catalog cat: ctrl ? ctrl.catalog : null
     // Qt boundary: QVariantMap of statistic values from Market.detailStats.
@@ -1848,10 +1837,5 @@ ApplicationWindow {
     SettingsDialog {
         id: settingsDialog
         ctrl: window.ctrl
-    }
-
-    ShopHudWindow {
-        id: shopHudWindow
-        market: window.ctrl
     }
 }

@@ -21,7 +21,7 @@ pub mod windows;
 
 use crate::capture::Rect;
 
-/// Selectable HUD presentation styles matching `fishao_market/shop/layout.py`.
+/// Selectable HUD presentation styles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum HudStyle {
     InlinePills,

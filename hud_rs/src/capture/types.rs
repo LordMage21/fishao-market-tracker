@@ -26,7 +26,7 @@ impl PixelFormat {
         }
     }
 
-    /// Human-readable format name matching `hud_cpp` diagnostics.
+    /// Human-readable format name for diagnostics.
     #[inline]
     pub const fn as_str(self) -> &'static str {
         match self {
