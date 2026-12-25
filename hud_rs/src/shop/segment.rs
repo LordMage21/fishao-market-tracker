@@ -48,16 +48,28 @@ pub struct DetectedRow {
 
 impl DetectedRow {
     pub fn from_row_rect(rect: Rect, index: usize) -> Self {
+        Self::from_row_rect_with_pitch(rect, index, rect.height as f32)
+    }
+
+    /// Build a row whose icon/name frames are measured against a fixed row pitch
+    /// (`std_row_h` from list width) instead of the variable detected slice height.
+    ///
+    /// Detected row slices differ by position: a single filtered row is ~60 px,
+    /// interior rows ~63 px and the trailing row ~68 px. Using the constant pitch
+    /// for the icon frame makes the crop pixel-identical for any row of the same
+    /// shop size, independent of fish order or how many rows are visible.
+    pub fn from_row_rect_with_pitch(rect: Rect, index: usize, row_pitch: f32) -> Self {
         let rx = rect.x;
         let ry = rect.y;
         let rw = rect.width as f32;
         let rh = rect.height as f32;
+        let frame_h = row_pitch.max(1.0);
 
         let icon_rect = Rect {
             x: rx + (rw * ICON_FRAME_LEFT).round() as i32,
-            y: ry + (rh * ICON_FRAME_TOP).round() as i32,
+            y: ry + (frame_h * ICON_FRAME_TOP).round() as i32,
             width: (rw * (ICON_FRAME_RIGHT - ICON_FRAME_LEFT)).round().max(4.0) as i32,
-            height: (rh * (ICON_FRAME_BOTTOM - ICON_FRAME_TOP)).round().max(4.0) as i32,
+            height: (frame_h * (ICON_FRAME_BOTTOM - ICON_FRAME_TOP)).round().max(4.0) as i32,
         };
         let name_rect = Rect {
             x: rx + (rw * 0.258).round() as i32,
@@ -721,7 +733,11 @@ pub fn segment_shop_rows(img: &RgbImage, list_box: Rect, std_row_h: f32) -> Vec<
             }
         }
 
-        rows.push(DetectedRow::from_row_rect(row_rect, rows.len()));
+        rows.push(DetectedRow::from_row_rect_with_pitch(
+            row_rect,
+            rows.len(),
+            std_row_h,
+        ));
         if rows.len() >= 7 {
             break;
         }

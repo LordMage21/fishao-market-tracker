@@ -32,10 +32,14 @@ fn segment_fixture_shop_new_7rows() {
         "expected 7 rows in shop-new-7rows.png, got {}",
         geom.rows.len()
     );
+    let first_icon = geom.rows[0].icon_rect;
     for (i, r) in geom.rows.iter().enumerate() {
         assert_eq!(r.index, i);
         assert!(r.icon_rect.width > 40 && r.icon_rect.height > 25);
         assert!(r.name_rect.width > 80 && r.name_rect.height > 15);
+        // Icon frame is anchored to the fixed row pitch, not detected slice height.
+        assert_eq!(r.icon_rect.width, first_icon.width);
+        assert_eq!(r.icon_rect.height, first_icon.height);
     }
 }
 
@@ -74,6 +78,40 @@ fn segment_synthetic_masked_1_to_6_rows_cream_black_and_wood() {
             );
         }
     }
+}
+
+#[test]
+fn gradient_background_with_edge_touching_fish_is_removed() {
+    // Vertical card gradient (extremes differ from the global median by > 36,
+    // the flood-fill threshold) with a wide fish touching both frame edges.
+    let w = 145u32;
+    let h = 53u32;
+    let mut slot = RgbImage::new(w, h, vec![0u8; (w * h * 3) as usize]).unwrap();
+    for y in 0..h {
+        let t = y as f32 / (h - 1) as f32;
+        let rgb = [
+            (255.0 * (1.0 - t) + 240.0 * t).round() as u8,
+            (245.0 * (1.0 - t) + 215.0 * t).round() as u8,
+            (220.0 * (1.0 - t) + 140.0 * t).round() as u8,
+        ];
+        for x in 0..w {
+            slot.set_pixel(x, y, rgb);
+        }
+    }
+    // Fish spans the full frame width in the middle rows (touches both borders).
+    for y in 20..33 {
+        for x in 0..w {
+            slot.set_pixel(x, y, [80, 80, 90]);
+        }
+    }
+    let desc = FishDescriptor::from_shop_slot(&slot).expect("extract query descriptor");
+    // Top and bottom rows contain only card background and must be empty.
+    let top: u32 = desc.occ_32x12[0..32].iter().map(|&v| v as u32).sum();
+    let bottom: u32 = desc.occ_32x12[(11 * 32)..(12 * 32)].iter().map(|&v| v as u32).sum();
+    assert_eq!(top, 0, "gradient background leaked into top occupancy row");
+    assert_eq!(bottom, 0, "gradient background leaked into bottom occupancy row");
+    let middle: u32 = desc.occ_32x12[(5 * 32)..(6 * 32)].iter().map(|&v| v as u32).sum();
+    assert!(middle > 0, "fish body should be present in middle rows");
 }
 
 #[test]

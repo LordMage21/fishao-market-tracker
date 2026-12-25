@@ -819,6 +819,14 @@ správná shoda byla ve stage 1 první.
 6. **Přenos dat HUD ↔ DB beze změny.** `FishHudDb`, `StreamRow` a protokol
    `--hud-stream` zůstávají stejné jako po PR #33; mění se jen to, jak matcher
    získá `fish_id`.
+7. **Řádek nezávislý na pořadí ryby.** Rámeček ikony se kotví na teoretický
+   pitch `std_row_h = list_width * 0.0984`, ne na výšku detekovaného řádkového
+   slicu (ten je 60 px pro jediný filtrovaný řádek, 63 px uprostřed a 68 px na
+   konci seznamu). Pozadí karty se odhaduje z celořádkového mediánu čistých
+   řádků a přes řádky zakryté rybou se lineárně interpoluje; globální medián
+   nestačí, protože vertikální gradient karty je od něj vzdálený víc než práh
+   flood-fillu a u dlouhých ryb (žralok, jehlice, řasovník) se do masky
+   přimíchaly krémové pásy.
 
 **Důsledky:** Rozpoznávání je robustnější vůči extrémně protáhlým a tenkým
 rybám a barvy nejsou zkreslené okraji karty; cena je opět pouze důsledek

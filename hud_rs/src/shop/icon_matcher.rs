@@ -291,21 +291,54 @@ impl FishDescriptor {
         }
         let global_bg = median_rgb(&mut global_samples);
 
-        // Per-scanline background median of left 3 px + right 3 px.
-        let mut row_bg = vec![global_bg; h];
-        let mut row_samples = Vec::with_capacity(6);
-        for (y, bg_out) in row_bg.iter_mut().enumerate() {
+        // Per-row card background: use the full-row median when the row is mostly
+        // card (clean), and linearly interpolate over rows covered by the fish.
+        //
+        // Old code sampled only 3 px at the left/right edges and fell back to the
+        // global median when a fish touched an edge. The card has a vertical
+        // gradient, so the global median differs from top/bottom rows by more
+        // than the flood-fill threshold: cream bands stayed in the mask and merged
+        // with long fish (shark/pipefish/seadragon), depending on row position.
+        let mut row_fit: Vec<Option<[u8; 3]>> = vec![None; h];
+        let mut row_samples = Vec::with_capacity(w);
+        for (y, fit) in row_fit.iter_mut().enumerate() {
             row_samples.clear();
-            for x in 0..3.min(w) {
-                row_samples.push(slot_px(slot, x, y));
-            }
-            for x in w.saturating_sub(3)..w {
+            for x in 0..w {
                 row_samples.push(slot_px(slot, x, y));
             }
             let cand = median_rgb(&mut row_samples);
-            if l1_rgb(cand, global_bg) < 40 {
-                *bg_out = cand;
+            if l1_rgb(cand, global_bg) < 90 {
+                *fit = Some(cand);
             }
+        }
+        let known: Vec<usize> = row_fit
+            .iter()
+            .enumerate()
+            .filter_map(|(y, v)| v.map(|_| y))
+            .collect();
+        let mut row_bg = vec![global_bg; h];
+        for (y, bg_out) in row_bg.iter_mut().enumerate() {
+            if let Some(c) = row_fit[y] {
+                *bg_out = c;
+                continue;
+            }
+            let prev = known.iter().copied().rev().find(|&k| k < y);
+            let next = known.iter().copied().find(|&k| k > y);
+            *bg_out = match (prev, next) {
+                (Some(p), Some(n)) => {
+                    let t = (y - p) as f32 / (n - p) as f32;
+                    let a = row_fit[p].unwrap_or(global_bg);
+                    let b = row_fit[n].unwrap_or(global_bg);
+                    [
+                        (a[0] as f32 * (1.0 - t) + b[0] as f32 * t).round() as u8,
+                        (a[1] as f32 * (1.0 - t) + b[1] as f32 * t).round() as u8,
+                        (a[2] as f32 * (1.0 - t) + b[2] as f32 * t).round() as u8,
+                    ]
+                }
+                (Some(p), None) => row_fit[p].unwrap_or(global_bg),
+                (None, Some(n)) => row_fit[n].unwrap_or(global_bg),
+                (None, None) => global_bg,
+            };
         }
 
         // 4-connected BFS flood fill from frame borders (`L1(px, row_bg[y]) < 36`).
