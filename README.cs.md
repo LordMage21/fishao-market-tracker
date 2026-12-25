@@ -6,8 +6,9 @@ Offline-first přehled výkupních cen pro fanouškovský remake FISHAO. Aplikac
 okamžitě spouští nad lokální databází bez účtu a bez nutnosti internetu; když je
 připojená, na pozadí při startu automaticky ověří centrální sync server a stáhne
 nejnovější denní ceny i případné změny katalogu (bez internetu tiše funguje
-offline s lokální historií). Rozhraní je postavené na **PySide6 + Qt Quick
-(QML)**.
+offline s lokální historií). Katalog i detail zobrazují u každé ryby její
+obrázek (přibalené offline miniatury všech 615 druhů). Rozhraní je postavené na
+**PySide6 + Qt Quick (QML)**.
 
 ![FISHAO Market – Katalog ryb](docs/images/readme-catalog-cs.png)
 

@@ -61,14 +61,25 @@ Rectangle {
     // Scene coordinates of a row's center, for tests that simulate a real click.
     property int testIndex: -1
     property string testRowCenter: ""
+    property string testFishImageSource: ""
     onTestIndexChanged: {
         const item = list.itemAtIndex(testIndex)
         if (item) {
             const point = item.mapToItem(null, item.width / 2, item.height / 2)
             testRowCenter = point.x + "," + point.y
+            testFishImageSource = ""
+            const content = item.contentItem
+            if (content) {
+                for (let i = 0; i < content.children.length; i++) {
+                    const child = content.children[i]
+                    if (child.objectName === "fishImage")
+                        testFishImageSource = String(child.source)
+                }
+            }
         } else {
             testRowCenter = "missing count=" + list.count + " w=" + list.width + " h=" + list.height
                     + " contentH=" + list.contentHeight
+            testFishImageSource = "missing"
         }
     }
     function focusSearch() {
@@ -238,6 +249,7 @@ Rectangle {
             Layout.fillWidth: true; implicitHeight: 34; color: Theme.tableHeaderBg
             RowLayout {
                 anchors.fill: parent; anchors.leftMargin: 16; anchors.rightMargin: 22; spacing: 10
+                Item { Layout.preferredWidth: 64; Layout.preferredHeight: 1 }
                 Heading { field: "name"; text: pane.w.name; Layout.fillWidth: true }
                 Heading {
                     objectName: "rarityHeading"
@@ -321,6 +333,18 @@ Rectangle {
                     }
                     contentItem: RowLayout {
                         spacing: 10
+                        Image {
+                            objectName: "fishImage"
+                            Layout.preferredWidth: 64
+                            Layout.preferredHeight: 44
+                            Layout.alignment: Qt.AlignVCenter
+                            source: "../assets/fish/" + row.fishId + ".webp"
+                            sourceSize.width: 128
+                            sourceSize.height: 88
+                            fillMode: Image.PreserveAspectFit
+                            smooth: true
+                            asynchronous: true
+                        }
                         ColumnLayout {
                             Layout.fillWidth: true; Layout.minimumWidth: 0; spacing: 1
                             Text {

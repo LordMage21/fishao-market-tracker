@@ -788,3 +788,31 @@ vydání.
 **Důsledky:** Výsledkem je jeden datový a HUD kontrakt pro první release.
 Budoucí změna formátu už bude vyžadovat skutečnou migraci a zvýšení `FORMAT`.
 Build vyžaduje Rust toolchain a ověřuje přítomnost binárky v balíku.
+
+## 26. Bundlované WebP miniatury ryb v katalogu a detailu
+
+**Kontext:** Aplikace měla u názvů ryb jen text; wiki PNG zdroje (~20 MB)
+zůstávaly v gitignored cache `local_data/fish_icons/` kvůli generování
+deskriptorů ikon pro HUD, takže v aplikaci žádné obrázky nebyly.
+
+**Rozhodnutí:** Do balíku se přidají statické WebP miniatury všech 615 ryb:
+- šířka 160 px, kvalita 85, oříznuté na alfa-bbox, alfa kanál zachován,
+  cesta `fishao_market/ui/assets/fish/{id}.webp` (celkem ~3,25 MB),
+- generuje je `scripts/make_fish_thumbnails.py` z lokální PNG cache (volitelně
+  `--download`); PNG ani skript se nespouští při buildu, assety jsou commitnuté,
+  takže aplikace zůstává offline a `scripts/FishaoMarket.spec` je přibaluje
+  automaticky přes celý adresář `ui/assets`,
+- katalog (`CatalogPane.qml`) má nový první sloupec před jménem (`fishImage`,
+  64×44 px, zdroj `"../assets/fish/" + fishId + ".webp"`), hlavička má
+  odpovídající prázdný spacer; detail (`DetailPane.qml`) zobrazuje `detailFishImage`
+  nalevo od jména a přepínače zářivá/běžná, vysoký přes oba řádky.
+
+**Důsledky:** Uživatel vidí obrázek ryby bez sítě a bez změny datového modelu
+(fishId už je role katalogu); aplikace roste jen o ~3 MB. Zářivá varianta používá
+stejný sprite jako běžná.
+
+**Kód:** [scripts/make_fish_thumbnails.py](../scripts/make_fish_thumbnails.py),
+[fishao_market/ui/assets/fish/](../fishao_market/ui/assets/fish/),
+[fishao_market/ui/qml/CatalogPane.qml](../fishao_market/ui/qml/CatalogPane.qml),
+[fishao_market/ui/qml/DetailPane.qml](../fishao_market/ui/qml/DetailPane.qml),
+[tests/test_fish_thumbnails.py](../tests/test_fish_thumbnails.py).

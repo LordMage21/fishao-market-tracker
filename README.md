@@ -6,7 +6,8 @@ Offline-first buyback price overview for the fan-made FISHAO remake. The app
 opens immediately from your local database without requiring an account or
 internet connection; when online, it automatically checks the central sync
 server in the background on startup to pull the latest daily prices and catalog
-updates (and silently stays offline when disconnected). The interface is built
+updates (and silently stays offline when disconnected). Every fish shows its
+bundled offline thumbnail in the catalog and detail view. The interface is built
 with **PySide6 + Qt Quick (QML)**.
 
 ![FISHAO Market – Fish catalog](docs/images/readme-catalog-en.png)
