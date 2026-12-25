@@ -190,7 +190,7 @@ fn hud_stream_replay_emits_7_rows_with_exact_db_metrics() {
 
     // Direct library call check first.
     let img = RgbImage::load_png(&fixture).expect("load fixture");
-    let matcher = IconMatcher::from_fmd2_file(&descriptors).expect("load FMD2");
+    let matcher = IconMatcher::from_fmd3_file(&descriptors).expect("load FMD3");
     let db = FishHudDb::open(&db_path).expect("open db");
     let meta = FrameMeta {
         frame_width: img.width,
@@ -291,7 +291,7 @@ fn rainbow_trout_uses_database_sale_score() {
     }
 
     let img = RgbImage::load_png(&fixture).expect("load fixture");
-    let matcher = IconMatcher::from_fmd2_file(&descriptors).expect("load FMD2");
+    let matcher = IconMatcher::from_fmd3_file(&descriptors).expect("load FMD3");
     let db = FishHudDb::open(&db_path).expect("open db");
     let meta = FrameMeta {
         frame_width: img.width,

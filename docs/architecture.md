@@ -52,7 +52,7 @@ v modulu `FishaoMarket`, takže je komponenty mohou deklarovat přes
 | [ui/history.py](../fishao_market/ui/history.py) | Data pro detail a graf: plná historie, formát data, hover, pásy odhadů. |
 | [ui/strings.py](../fishao_market/ui/strings.py) | České a anglické texty UI a formátování cen/procent. |
 | [hud/](../fishao_market/hud) | Tenký Python bridge k nativnímu Rust HUDu: lifecycle podprocesu, JSON-lines stav, platformní adaptér globální zkratky. Žádné snímání ani OCR v Pythonu. |
-| [hud_rs/](../hud_rs) | Nativní Rust HUD engine: snímání obrazovky, segmentace obchodu, FMD2 matcher, rozpoznání ceny/počtu, read-only SQLite metriky, JSON-lines daemon a nativní click-through overlay. Snímání se spouští jen po stisku globální zkratky. |
+| [hud_rs/](../hud_rs) | Nativní Rust HUD engine: snímání obrazovky, segmentace obchodu, FMD3 matcher v pevném rámečku se sdruženým histogramem, read-only SQLite metriky, JSON-lines daemon a nativní click-through overlay. Snímání se spouští jen po stisku globální zkratky. |
 | [scripts/](../scripts) | Ruční údržba přibalených dat (`capture_seed`, `capture_meta`). |
 
 ## Souborové dialogy (KDE/Dolphin)
@@ -125,7 +125,7 @@ a žádný sdílený kód nepoužívá linuxové cesty ani příkazy.
   takže tam snímání zastaví zkratka nebo ukončení hry.
 - HUD je výhradně nativní Rust engine (`fishao-hud-rs --hud-stream
   --native-overlay`), který spouští `fishao_market/hud/service.py` po stisku
-  zkratky. Podporuje 7řádkový obchod; detekce, FMD2 rozpoznání ryb, načtení
+  zkratky. Podporuje 7řádkový obchod; detekce, FMD3 rozpoznání ryb, načtení
   min/max/výhodnosti z `fish_hud_metrics` i vykreslení všech 4 stylů běží v
   Rustu. Čísla ze obrazovky se nečtou. Při nezměněném snímku se analýza přeskočí
   pomocí hash gridu.

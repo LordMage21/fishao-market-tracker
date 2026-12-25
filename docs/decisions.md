@@ -791,3 +791,43 @@ vydání.
 **Důsledky:** Výsledkem je jeden datový a HUD kontrakt pro první release.
 Budoucí změna formátu už bude vyžadovat skutečnou migraci a zvýšení `FORMAT`.
 Build vyžaduje Rust toolchain a ověřuje přítomnost binárky v balíku.
+
+## 26. FMD3: pevný rámeček, sdružený histogram a jádro pixelů při rozpoznávání ryb
+
+**Kontext:** Původní `FMD2` matcher těsně ořízl největší komponentu ikony a
+natáhl ji na pevnou mřížku, takže poměr stran nehrál roli; barevné rysy byly tři
+marginální histogramy L/a*/b* a barvy se počítaly ze všech pixelů masky včetně
+antialiasingu a stínu. U protáhlé ryby, jako je Jehlice modropruhá, proto mohla
+v herním obchodě vyhrát tvarově i barevně odlišná ryba (Hlaváč), přestože její
+správná shoda byla ve stage 1 první.
+
+**Rozhodnutí:**
+1. **Pevný rámeček místo tight-cropu.** Ikona se ořezává pevným rámečkem
+   `ICON_FRAME_LEFT/RIGHT/TOP/BOTTOM` (`0.010..0.236 × 0.075..0.925` řádku),
+   změřeným z herního fit-boxu (střed `cx≈0.123`, `cy≈0.50`, max šířka
+   `0.226·rw`, max výška `~0.85·rh`). Reference i dotaz se mapují na stejnou
+   mřížku 32×12 bez roztažení, takže délka a tloušťka ryby zůstanou porovnatelné.
+2. **Jádro pixelů pro barvu.** Barevné rysy a histogram se počítají z masky
+   erodované o 1 px, jejíž pixely mají `L1(pixel, row_bg) ≥ 80`; tím se potlačí
+   okraje karty, stín a bílé odlesky. Tvar (occupancy) zůstává z celé masky.
+3. **Sdružený histogram a*×b* (6×8) + L.** Nahrazuje tři nezávislé marginály,
+   takže zůstane informace, které odstíny se vyskytují společně.
+4. **Bez OCR názvu a bez confidence gate.** Sporné případy zůstávají věcí
+   matcheru, ne přídavné kontroly; `confidence` se dál jen emituje.
+5. **Formát `FMD3`** (záznam 1600 B) nahrazuje `FMD2`; starý soubor matcher
+   odmítne s výzvou k regeneraci `scripts/capture_fish_icons.py`.
+6. **Přenos dat HUD ↔ DB beze změny.** `FishHudDb`, `StreamRow` a protokol
+   `--hud-stream` zůstávají stejné jako po PR #33; mění se jen to, jak matcher
+   získá `fish_id`.
+
+**Důsledky:** Rozpoznávání je robustnější vůči extrémně protáhlým a tenkým
+rybám a barvy nejsou zkreslené okraji karty; cena je opět pouze důsledek
+správného `fish_id` z `fish_hud_metrics`. Vyžaduje přegenerovat
+`fishao_market/fish_icon_descriptors.bin`.
+
+**Kód:** [hud_rs/src/shop/icon_matcher.rs](../hud_rs/src/shop/icon_matcher.rs),
+[hud_rs/src/shop/segment.rs](../hud_rs/src/shop/segment.rs),
+[scripts/capture_fish_icons.py](../scripts/capture_fish_icons.py),
+[fishao_market/fish_icon_descriptors.bin](../fishao_market/fish_icon_descriptors.bin),
+[hud_rs/tests/shop_tests.rs](../hud_rs/tests/shop_tests.rs),
+[tests/test_fish_icon_descriptors.py](../tests/test_fish_icon_descriptors.py).

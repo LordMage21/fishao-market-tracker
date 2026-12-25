@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use fishao_hud::shop::{
-    decode_fmd2, detect_shop_geometry, encode_fmd2, srgb_to_lab, FishDescriptor, IconMatcher,
-    RgbImage, RgbaImage, FMD2_HEADER_LEN, FMD2_RECORD_LEN,
+    decode_fmd3, detect_shop_geometry, encode_fmd3, srgb_to_lab, FishDescriptor, IconMatcher,
+    RgbImage, RgbaImage, FMD3_HEADER_LEN, FMD3_RECORD_LEN,
 };
 
 fn repo_root() -> PathBuf {
@@ -77,7 +77,7 @@ fn segment_synthetic_masked_1_to_6_rows_cream_black_and_wood() {
 }
 
 #[test]
-fn fmd2_roundtrip_and_aspect_invariant_matching() {
+fn fmd3_roundtrip_and_fixed_frame_matching() {
     // Verify sRGB->CIELAB reference points (black, white).
     let black = srgb_to_lab([0, 0, 0]);
     assert!(black[0].abs() < 0.01);
@@ -111,15 +111,15 @@ fn fmd2_roundtrip_and_aspect_invariant_matching() {
     let desc_a = FishDescriptor::from_rgba(102, &fish_a, 16).unwrap();
     let desc_b = FishDescriptor::from_rgba(85, &fish_b, 16).unwrap();
 
-    // Round-trip FMD2 encoding/decoding.
-    let encoded = encode_fmd2(&[desc_a.clone(), desc_b.clone()]);
-    assert_eq!(encoded.len(), FMD2_HEADER_LEN + 2 * FMD2_RECORD_LEN);
-    let decoded = decode_fmd2(&encoded).expect("decode FMD2");
+    // Round-trip FMD3 encoding/decoding.
+    let encoded = encode_fmd3(&[desc_a.clone(), desc_b.clone()]);
+    assert_eq!(encoded.len(), FMD3_HEADER_LEN + 2 * FMD3_RECORD_LEN);
+    let decoded = decode_fmd3(&encoded).expect("decode FMD3");
     assert_eq!(decoded.len(), 2);
     assert_eq!(decoded[0], desc_a);
     assert_eq!(decoded[1], desc_b);
 
-    let matcher = IconMatcher::from_fmd2_bytes(&encoded).unwrap();
+    let matcher = IconMatcher::from_fmd3_bytes(&encoded).unwrap();
 
     // Composite stretched fish_a onto a yellow gradient shop slot.
     let mut slot = RgbImage::filled(140, 60, [252, 232, 172]);

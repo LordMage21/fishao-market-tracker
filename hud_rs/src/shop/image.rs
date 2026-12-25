@@ -1,4 +1,4 @@
-//! Pure-Rust image buffers used by shop segmentation and FMD2 matching.
+//! Pure-Rust image buffers used by shop segmentation and FMD3 matching.
 //!
 //! No OpenCV is used anywhere.
 

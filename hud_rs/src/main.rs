@@ -39,9 +39,9 @@ fn print_usage(prog: &str) {
         "Usage: {prog} [options]\n\
          \x20 --info                  Print backend info and current FISHAO game state.\n\
          \x20 --live                  Run live screen capture benchmark.\n\
-         \x20 --hud-stream            Run live JSON-lines HUD daemon (reads SQLite + FMD2).\n\
+         \x20 --hud-stream            Run live JSON-lines HUD daemon (reads SQLite + FMD3).\n\
          \x20 --db <sqlite-path>      Path to fishao.sqlite3 (required for --hud-stream).\n\
-         \x20 --descriptors <fmd2>    Path to fish_icon_descriptors.bin (required for --hud-stream).\n\
+         \x20 --descriptors <fmd3>    Path to fish_icon_descriptors.bin (required for --hud-stream).\n\
          \x20 --native-overlay        Render native click-through HUD overlay in --hud-stream.\n\
          \x20 --style <name>          HUD style: inline_pills|corner_gauge|floating_tabs|side_panel.\n\
          \x20 --opacity <30..100>     Overlay opacity percentage (default: 100).\n\
@@ -303,7 +303,7 @@ fn run() -> Result<ExitCode, String> {
             .ok_or_else(|| "--hud-stream requires --db <sqlite-path>".to_owned())?;
         let descriptors_path = args
             .descriptors_path
-            .ok_or_else(|| "--hud-stream requires --descriptors <fmd2-path>".to_owned())?;
+            .ok_or_else(|| "--hud-stream requires --descriptors <fmd3-path>".to_owned())?;
         let default_fps = if args.native_overlay { 30 } else { 10 };
         let fps = args.fps_override.unwrap_or(default_fps).clamp(1, 60);
         return run_hud_stream(StreamConfig {

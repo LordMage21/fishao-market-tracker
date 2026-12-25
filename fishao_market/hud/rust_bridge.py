@@ -54,7 +54,7 @@ def find_rust_hud_binary(root: Path | None = None) -> Path | None:
 
 
 def find_descriptors_path(root: Path | None = None) -> Path | None:
-    """Locate ``fish_icon_descriptors.bin`` (``FMD2``), or ``None`` if absent."""
+    """Locate ``fish_icon_descriptors.bin`` (``FMD3``), or ``None`` if absent."""
     env_path = os.environ.get("FISHAO_HUD_DESCRIPTORS", "").strip()
     if env_path:
         candidate = Path(env_path)

@@ -1,8 +1,12 @@
-"""Harvest FISHAO wiki fish PNGs locally and build offline ``FMD2`` descriptors.
+"""Harvest FISHAO wiki fish PNGs locally and build offline ``FMD3`` descriptors.
 
 The raw PNGs stay strictly in a gitignored cache directory (``local_data/`` by
-default).  Only the compact little-endian ``FMD2`` binary descriptor table is
+default).  Only the compact little-endian ``FMD3`` binary descriptor table is
 intended to be committed for offline HUD icon matching.
+
+Both reference sprites and shop queries are measured inside the same *fixed*
+icon frame (32×12 cells, aspect ratio preserved, no tight crop/stretch), see
+``hud_rs/src/shop/segment.rs`` and ``hud_rs/src/shop/icon_matcher.rs``.
 
 Example usage:
 
@@ -51,12 +55,19 @@ MAX_ICON_BYTES: int = 4 * 1024 * 1024
 PNG_MAGIC: bytes = b"\x89PNG\r\n\x1a\n"
 ALPHA_THRESHOLD: int = 64
 
-MAGIC: bytes = b"FMD2"
-VERSION: int = 2
+MAGIC: bytes = b"FMD3"
+VERSION: int = 3
 HEADER_STRUCT: struct.Struct = struct.Struct("<4sHHI4s")
-RECORD_STRUCT: struct.Struct = struct.Struct("<HHHH128s96s24s288s864s")
-RECORD_SIZE: int = 1408
+# fish_id, src_aspect_milli, flags, reserved, occ_32x12, lab_32x12, joint_ab, hist_l
+RECORD_STRUCT: struct.Struct = struct.Struct("<HHHH384s1152s48s8s")
+RECORD_SIZE: int = 1600
 HEADER_SIZE: int = 16
+
+GRID_W: int = 32
+GRID_H: int = 12
+GRID_CELLS: int = GRID_W * GRID_H
+JOINT_AB_BINS: int = 48  # 6 a* bins × 8 b* bins
+HIST_L_BINS: int = 8
 
 # D65 reference white point and CIE L*a*b* threshold constant.
 _XN: float = 0.95047
@@ -82,15 +93,14 @@ class HarvestAbortError(RuntimeError):
 
 @dataclass(frozen=True)
 class FishIconDescriptor:
-    """One ``FMD2`` fish icon descriptor record (1408 bytes packed)."""
+    """One ``FMD3`` fish icon descriptor record (1600 bytes packed)."""
 
     fish_id: int
-    orig_aspect_milli: int
-    sil_16x8: bytes
-    lab_8x4: bytes
-    hist_lab: bytes
-    fine_24x12_occ: bytes
-    fine_24x12_lab: bytes
+    src_aspect_milli: int
+    occ_32x12: bytes
+    lab_32x12: bytes
+    joint_ab: bytes
+    hist_l: bytes
     flags: int = 0
     reserved: int = 0
 
@@ -153,17 +163,17 @@ def _pool_grid(
     gw: int,
     gh: int,
 ) -> tuple[bytes, bytes]:
-    """Area-average occupancy and mask-weighted CIELAB onto a ``gw x gh`` grid."""
+    """Area-average weighted CIELAB onto a ``gw x gh`` grid."""
     occ_out = bytearray(gw * gh)
     lab_out = bytearray(gw * gh * 3)
     for cy in range(gh):
-        y0 = (cy * tight_h) // gh
-        y1 = max(y0 + 1, ((cy + 1) * tight_h) // gh)
+        y0 = int(cy * tight_h / gh)
+        y1 = max(y0 + 1, int((cy + 1) * tight_h / gh))
         if y1 > tight_h:
             y1 = tight_h
         for cx in range(gw):
-            x0 = (cx * tight_w) // gw
-            x1 = max(x0 + 1, ((cx + 1) * tight_w) // gw)
+            x0 = int(cx * tight_w / gw)
+            x1 = max(x0 + 1, int((cx + 1) * tight_w / gw))
             if x1 > tight_w:
                 x1 = tight_w
             w_sum = 0.0
@@ -199,7 +209,11 @@ def _pool_grid(
 
 
 def compute_descriptor(fish_id: int, image: Image.Image) -> FishIconDescriptor:
-    """Compute one ``FMD2`` descriptor from an image (converted to RGBA)."""
+    """Compute one ``FMD3`` reference descriptor from an RGBA sprite.
+
+    The tight sprite is fitted into the fixed 32×12 frame with its aspect ratio
+    preserved and centred — the same framing the game uses inside a shop row.
+    """
     if not 0 <= fish_id <= 65535:
         raise ValueError(f"fish_id out of u16 range: {fish_id}")
     rgba = image.convert("RGBA")
@@ -228,8 +242,17 @@ def compute_descriptor(fish_id: int, image: Image.Image) -> FishIconDescriptor:
 
     tight_w = x1 - x0 + 1
     tight_h = y1 - y0 + 1
-    aspect_milli = int(round((tight_w / tight_h) * 1000.0))
-    orig_aspect_milli = max(1, min(65535, aspect_milli))
+    aspect = tight_w / tight_h
+    src_aspect_milli = max(1, min(65535, int(round(aspect * 1000.0))))
+    frame_aspect = GRID_W / GRID_H
+    if aspect >= frame_aspect:
+        sub_w = GRID_W
+        sub_h = max(1, int(round(GRID_W / aspect)))
+    else:
+        sub_w = max(1, int(round(GRID_H * aspect)))
+        sub_h = GRID_H
+    ox = (GRID_W - sub_w) // 2
+    oy = (GRID_H - sub_h) // 2
 
     pixel_count = tight_w * tight_h
     weights: list[float] = [0.0] * pixel_count
@@ -237,12 +260,9 @@ def compute_descriptor(fish_id: int, image: Image.Image) -> FishIconDescriptor:
     lab_a: list[float] = [0.0] * pixel_count
     lab_b: list[float] = [0.0] * pixel_count
 
-    hist_l: list[float] = [0.0] * 8
-    hist_a: list[float] = [0.0] * 8
-    hist_b: list[float] = [0.0] * 8
+    joint = [0.0] * JOINT_AB_BINS
+    hist_l = [0.0] * HIST_L_BINS
     total_w = 0.0
-
-    # Cache sRGB->CIELAB per packed RGB triple for faster processing of flat-colored sprites.
     lab_cache: dict[int, tuple[float, float, float]] = {}
 
     for ty in range(tight_h):
@@ -269,129 +289,134 @@ def compute_descriptor(fish_id: int, image: Image.Image) -> FishIconDescriptor:
             lab_a[idx] = a_val
             lab_b[idx] = b_val
 
+            ia = min(5, max(0, int((a_val - (-86.0)) / (184.0 / 6.0))))
+            ib = min(7, max(0, int((b_val - (-108.0)) / (203.0 / 8.0))))
+            joint[ib * 6 + ia] += w
             bin_l = min(7, max(0, int((l_val - 0.0) / (100.0 / 8.0))))
-            bin_a = min(7, max(0, int((a_val - (-86.0)) / (184.0 / 8.0))))
-            bin_b = min(7, max(0, int((b_val - (-108.0)) / (203.0 / 8.0))))
             hist_l[bin_l] += w
-            hist_a[bin_a] += w
-            hist_b[bin_b] += w
             total_w += w
 
-    sil_16x8, _ = _pool_grid(tight_w, tight_h, weights, lab_l, lab_a, lab_b, 16, 8)
-    _, lab_8x4 = _pool_grid(tight_w, tight_h, weights, lab_l, lab_a, lab_b, 8, 4)
-    fine_24x12_occ, fine_24x12_lab = _pool_grid(
-        tight_w, tight_h, weights, lab_l, lab_a, lab_b, 24, 12
-    )
+    sub_occ, sub_lab = _pool_grid(tight_w, tight_h, weights, lab_l, lab_a, lab_b, sub_w, sub_h)
 
-    hist_out = bytearray(24)
+    occ = bytearray(GRID_CELLS)
+    lab_full = bytearray(GRID_CELLS * 3)
+    for cy in range(GRID_H):
+        for cx in range(GRID_W):
+            lab_full[(cy * GRID_W + cx) * 3 + 1] = 128
+            lab_full[(cy * GRID_W + cx) * 3 + 2] = 128
+    for cy in range(sub_h):
+        for cx in range(sub_w):
+            src = cy * sub_w + cx
+            dst = (oy + cy) * GRID_W + ox + cx
+            occ[dst] = sub_occ[src]
+            lab_full[dst * 3 : dst * 3 + 3] = sub_lab[src * 3 : src * 3 + 3]
+
+    joint_out = bytearray(JOINT_AB_BINS)
+    hist_out = bytearray(HIST_L_BINS)
     if total_w > 0.0:
-        for channel_idx, bins in enumerate((hist_l, hist_a, hist_b)):
-            base = channel_idx * 8
-            for bin_idx, bin_w in enumerate(bins):
-                hist_out[base + bin_idx] = int(round(_clamp(bin_w / total_w, 0.0, 1.0) * 255.0))
+        for i, value in enumerate(joint):
+            joint_out[i] = int(round(_clamp(value / total_w, 0.0, 1.0) * 255.0))
+        for i, value in enumerate(hist_l):
+            hist_out[i] = int(round(_clamp(value / total_w, 0.0, 1.0) * 255.0))
 
     return FishIconDescriptor(
         fish_id=fish_id,
-        orig_aspect_milli=orig_aspect_milli,
-        sil_16x8=sil_16x8,
-        lab_8x4=lab_8x4,
-        hist_lab=bytes(hist_out),
-        fine_24x12_occ=fine_24x12_occ,
-        fine_24x12_lab=fine_24x12_lab,
+        src_aspect_milli=src_aspect_milli,
+        occ_32x12=bytes(occ),
+        lab_32x12=bytes(lab_full),
+        joint_ab=bytes(joint_out),
+        hist_l=bytes(hist_out),
     )
 
 
 def compute_descriptor_from_png(fish_id: int, png_path: Path) -> FishIconDescriptor:
-    """Load one PNG file from disk and compute its ``FMD2`` descriptor."""
+    """Load one PNG file from disk and compute its ``FMD3`` descriptor."""
     with Image.open(png_path) as image:
         return compute_descriptor(fish_id, image)
 
 
-def pack_fmd2(records: Sequence[FishIconDescriptor]) -> bytes:
-    """Pack descriptor records into a little-endian ``FMD2`` binary blob."""
+def pack_fmd3(records: Sequence[FishIconDescriptor]) -> bytes:
+    """Pack descriptor records into a little-endian ``FMD3`` binary blob."""
     if len(records) > 65535:
-        raise ValueError(f"Record count exceeds u16 range: {len(records)}")
+        raise ValueError("Record count exceeds u16 range")
     ordered = sorted(records, key=lambda rec: rec.fish_id)
     prev_id = -1
     buf = bytearray()
     buf.extend(HEADER_STRUCT.pack(MAGIC, VERSION, len(ordered), 0, b"\x00\x00\x00\x00"))
     for rec in ordered:
         if rec.fish_id == prev_id:
-            raise ValueError(f"Duplicate fish_id in FMD2 output: {rec.fish_id}")
+            raise ValueError(f"Duplicate fish_id in FMD3 output: {rec.fish_id}")
         if not 0 <= rec.fish_id <= 65535:
             raise ValueError(f"fish_id out of u16 range: {rec.fish_id}")
-        if not 1 <= rec.orig_aspect_milli <= 65535:
-            raise ValueError(f"orig_aspect_milli out of range for fish {rec.fish_id}: {rec.orig_aspect_milli}")
-        if len(rec.sil_16x8) != 128:
-            raise ValueError(f"Invalid sil_16x8 length for fish {rec.fish_id}: {len(rec.sil_16x8)}")
-        if len(rec.lab_8x4) != 96:
-            raise ValueError(f"Invalid lab_8x4 length for fish {rec.fish_id}: {len(rec.lab_8x4)}")
-        if len(rec.hist_lab) != 24:
-            raise ValueError(f"Invalid hist_lab length for fish {rec.fish_id}: {len(rec.hist_lab)}")
-        if len(rec.fine_24x12_occ) != 288:
-            raise ValueError(f"Invalid fine_24x12_occ length for fish {rec.fish_id}: {len(rec.fine_24x12_occ)}")
-        if len(rec.fine_24x12_lab) != 864:
-            raise ValueError(f"Invalid fine_24x12_lab length for fish {rec.fish_id}: {len(rec.fine_24x12_lab)}")
+        if not 1 <= rec.src_aspect_milli <= 65535:
+            raise ValueError(
+                f"src_aspect_milli out of range for fish {rec.fish_id}: {rec.src_aspect_milli}"
+            )
+        if len(rec.occ_32x12) != GRID_CELLS:
+            raise ValueError(f"Invalid occ_32x12 length for fish {rec.fish_id}: {len(rec.occ_32x12)}")
+        if len(rec.lab_32x12) != GRID_CELLS * 3:
+            raise ValueError(f"Invalid lab_32x12 length for fish {rec.fish_id}: {len(rec.lab_32x12)}")
+        if len(rec.joint_ab) != JOINT_AB_BINS:
+            raise ValueError(f"Invalid joint_ab length for fish {rec.fish_id}: {len(rec.joint_ab)}")
+        if len(rec.hist_l) != HIST_L_BINS:
+            raise ValueError(f"Invalid hist_l length for fish {rec.fish_id}: {len(rec.hist_l)}")
         prev_id = rec.fish_id
         buf.extend(
             RECORD_STRUCT.pack(
                 rec.fish_id,
-                rec.orig_aspect_milli,
+                rec.src_aspect_milli,
                 rec.flags,
                 rec.reserved,
-                rec.sil_16x8,
-                rec.lab_8x4,
-                rec.hist_lab,
-                rec.fine_24x12_occ,
-                rec.fine_24x12_lab,
+                rec.occ_32x12,
+                rec.lab_32x12,
+                rec.joint_ab,
+                rec.hist_l,
             )
         )
     return bytes(buf)
 
 
-def unpack_fmd2(data: bytes) -> list[FishIconDescriptor]:
-    """Validate and unpack a little-endian ``FMD2`` binary blob."""
+def unpack_fmd3(data: bytes) -> list[FishIconDescriptor]:
+    """Validate and unpack a little-endian ``FMD3`` binary blob."""
     if len(data) < HEADER_SIZE:
-        raise ValueError(f"FMD2 data too short: {len(data)} bytes")
+        raise ValueError(f"FMD3 data too short: {len(data)} bytes")
     magic, version, count, flags, reserved = HEADER_STRUCT.unpack_from(data, 0)
     if magic != MAGIC:
-        raise ValueError(f"Invalid FMD2 magic: {magic!r}")
+        raise ValueError(f"Invalid FMD3 magic: {magic!r}")
     if version != VERSION:
-        raise ValueError(f"Unsupported FMD2 version: {version}")
+        raise ValueError(f"Unsupported FMD3 version: {version}")
     if flags != 0 or reserved != b"\x00\x00\x00\x00":
-        raise ValueError(f"Unexpected FMD2 header flags/reserved: {flags}, {reserved!r}")
+        raise ValueError(f"Unexpected FMD3 header flags/reserved: {flags}, {reserved!r}")
     expected_size = HEADER_SIZE + count * RECORD_SIZE
     if len(data) != expected_size:
-        raise ValueError(f"Unexpected FMD2 size: got {len(data)}, expected {expected_size}")
+        raise ValueError(f"Unexpected FMD3 size: got {len(data)}, expected {expected_size}")
     records: list[FishIconDescriptor] = []
     prev_id = -1
     for idx in range(count):
         offset = HEADER_SIZE + idx * RECORD_SIZE
         (
             fish_id,
-            orig_aspect_milli,
+            src_aspect_milli,
             rec_flags,
             rec_reserved,
-            sil_16x8,
-            lab_8x4,
-            hist_lab,
-            fine_24x12_occ,
-            fine_24x12_lab,
+            occ_32x12,
+            lab_32x12,
+            joint_ab,
+            hist_l,
         ) = RECORD_STRUCT.unpack_from(data, offset)
         if fish_id <= prev_id:
-            raise ValueError(f"FMD2 records are not strictly ascending at index {idx}: {fish_id}")
-        if not 1 <= orig_aspect_milli <= 65535:
-            raise ValueError(f"Invalid orig_aspect_milli for fish {fish_id}: {orig_aspect_milli}")
+            raise ValueError(f"FMD3 records are not strictly ascending at index {idx}: {fish_id}")
+        if not 1 <= src_aspect_milli <= 65535:
+            raise ValueError(f"Invalid src_aspect_milli for fish {fish_id}: {src_aspect_milli}")
         prev_id = fish_id
         records.append(
             FishIconDescriptor(
                 fish_id=fish_id,
-                orig_aspect_milli=orig_aspect_milli,
-                sil_16x8=sil_16x8,
-                lab_8x4=lab_8x4,
-                hist_lab=hist_lab,
-                fine_24x12_occ=fine_24x12_occ,
-                fine_24x12_lab=fine_24x12_lab,
+                src_aspect_milli=src_aspect_milli,
+                occ_32x12=occ_32x12,
+                lab_32x12=lab_32x12,
+                joint_ab=joint_ab,
+                hist_l=hist_l,
                 flags=rec_flags,
                 reserved=rec_reserved,
             )
@@ -576,7 +601,7 @@ def build_descriptors_from_cache(
     fish_ids: Sequence[int],
     cache_dir: Path,
 ) -> tuple[list[FishIconDescriptor], list[int]]:
-    """Compute ``FMD2`` descriptors for all cached PNGs matching ``fish_ids``."""
+    """Compute ``FMD3`` descriptors for all cached PNGs matching ``fish_ids``."""
     records: list[FishIconDescriptor] = []
     missing_ids: list[int] = []
     for fish_id in sorted(fish_ids):
@@ -590,7 +615,7 @@ def build_descriptors_from_cache(
 
 def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Harvest FISHAO wiki fish PNGs and build offline FMD2 icon descriptors."
+        description="Harvest FISHAO wiki fish PNGs and build offline FMD3 icon descriptors."
     )
     parser.add_argument(
         "--seed",
@@ -608,7 +633,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--output",
         type=Path,
         default=DEFAULT_OUTPUT,
-        help=f"Output FMD2 descriptor binary path (default: {DEFAULT_OUTPUT}).",
+        help=f"Output FMD3 descriptor binary path (default: {DEFAULT_OUTPUT}).",
     )
     parser.add_argument(
         "--delay",
@@ -654,7 +679,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         records, cache_missing = build_descriptors_from_cache(fish_ids, args.cache_dir)
         if not records:
             raise ValueError(f"No fish PNGs found in {args.cache_dir}; refusing to write empty output.")
-        payload = pack_fmd2(records)
+        payload = pack_fmd3(records)
         _atomic_write_bytes(args.output, payload)
     except (OSError, ValueError) as exc:
         print(f"ERROR building descriptors (output untouched): {exc}", file=sys.stderr, flush=True)

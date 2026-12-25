@@ -191,7 +191,7 @@ Windows. Moving history between Windows and Linux works via JSON backups.
     notifications for this shortcut.
   - It works 100% passively from window/screen captures (never touches game
     memory, files, or network). The HUD engine is the bundled native Rust
-    binary `fishao-hud-rs`: it matches fish icons offline (`FMD2`) and reads the
+    binary `fishao-hud-rs`: it matches fish icons offline (`FMD3`) and reads the
     fish's min, max and sale value from the local SQLite metrics in read-only
     mode. It does not read any numbers from the screen. No Python OCR, OpenCV,
     or GStreamer is required.

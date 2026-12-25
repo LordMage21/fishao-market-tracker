@@ -1,7 +1,7 @@
 //! JSON-lines live HUD stream daemon (`--hud-stream`).
 //!
 //! Captures frames (or replays a single image via `--replay`), runs pure-Rust
-//! `detect_shop_geometry` + `FMD2` `IconMatcher`, enriches every row from
+//! `detect_shop_geometry` + `FMD3` `IconMatcher`, enriches every row from
 //! `fishao.sqlite3` (`fish_hud_metrics`), and writes single-line JSON events
 //! to stdout. Shuts down cleanly when stdin closes (parent exits) or on signal.
 
@@ -315,7 +315,7 @@ pub fn analyze_frame_with_geom(
     )
 }
 
-/// Analyze one RGB frame against the `FMD2` icon matcher and SQLite metrics.
+/// Analyze one RGB frame against the `FMD3` icon matcher and SQLite metrics.
 pub fn analyze_frame_to_event(
     img: &RgbImage,
     matcher: &IconMatcher,
@@ -521,7 +521,7 @@ pub fn run_hud_stream(cfg: StreamConfig) -> Result<ExitCode, String> {
     let mut out = stdout.lock();
 
     let mut db = FishHudDb::open(&cfg.db_path)?;
-    let matcher = IconMatcher::from_fmd2_file(&cfg.descriptors_path)?;
+    let matcher = IconMatcher::from_fmd3_file(&cfg.descriptors_path)?;
     let initial_opacity = cfg.opacity.clamp(30, 100);
 
     if let Some(ref replay_path) = cfg.replay_path {

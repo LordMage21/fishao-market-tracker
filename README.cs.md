@@ -182,7 +182,7 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
     keyboard hook** a nedostává ostatní klávesy, jen oznámení o této zkratce.
   - Funguje 100 % pasivně ze snímku okna (nezasahuje do hry, paměti ani sítě).
     HUD engine je přibalená nativní Rust binárka `fishao-hud-rs`: offline páruje
-    ikony ryb (`FMD2`) a minimum, maximum i výhodnost načítá read-only z místních
+    ikony ryb (`FMD3`) a minimum, maximum i výhodnost načítá read-only z místních
     metrik v SQLite databázi. Žádná čísla ze obrazovky nečte. Nepotřebuje Python
     OCR, OpenCV ani GStreamer.
   - **Windows:** automaticky najde okno `FISHAO - Reborn` a zobrazí nativní

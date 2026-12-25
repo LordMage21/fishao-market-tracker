@@ -19,9 +19,12 @@ adaptérem v `fishao_market/hud/hotkey.py`.
   - offline `FileReplayBackend` pro PPM/PNG (testy a `--replay`).
 - **Segmentace obchodu (`src/shop/segment.rs`):** kotví obchod na červeno-bílé
   markýze, zvládá 1–7 řádků i prázdný/dřevěný prostor pod filtrovaným seznamem.
-- **Rozpoznávání ryb (`src/shop/icon_matcher.rs`):** čistě Rustový `FMD2`
-  matcher (sRGB → CIELAB, silueta + Lab + histogram) nad
-  `fishao_market/fish_icon_descriptors.bin` (615 ryb, offline).
+- **Rozpoznávání ryb (`src/shop/icon_matcher.rs`):** čistě Rustový `FMD3`
+  matcher nad `fishao_market/fish_icon_descriptors.bin` (615 ryb, offline).
+  Reference i herní dotaz se měří v pevném 32×12 rámečku (bez tight-cropu
+  a bez roztažení, takže délka/tloušťka ryby zůstane porovnatelná): silueta,
+  vážený Lab a sdružený a*×b* histogram z erodovaného „jádra“ pixelů ryby
+  (bez okrajů karty, stínu a odlesků).
 - **SQLite metriky (`src/shop/db.rs`):** read-only čtečka `fishao.sqlite3`
   (`fish_hud_metrics`) s hot-reloadem přes `PRAGMA data_version`. HUD bere
   min, max a výhodnost přímo z těchto předpočítaných metrik; čísla ze obrazovky

@@ -10,6 +10,20 @@
 use crate::capture::Rect;
 use crate::shop::image::RgbImage;
 
+/// Fixed icon frame inside a shop row (fractions of row width/height).
+///
+/// Measured from the game's fit-box: sprites are drawn centred at
+/// `cx ≈ 0.123 * rw, cy ≈ 0.50 * rh`, never wider than `0.226 * rw` and no
+/// taller than `~0.85 * rh`. The left/right limits leave a tiny safety inset
+/// from the card border and the slanted name-tab edge (the old right limit
+/// `0.222` clipped long fish like pipefish). Keeping the frame fixed means
+/// every fish is measured with the same distortion (none), so silhouette
+/// thickness and length stay comparable between references and shop queries.
+pub const ICON_FRAME_LEFT: f32 = 0.010;
+pub const ICON_FRAME_RIGHT: f32 = 0.236;
+pub const ICON_FRAME_TOP: f32 = 0.075;
+pub const ICON_FRAME_BOTTOM: f32 = 0.925;
+
 /// Detected outer shop frame, inner cream fish list box, and segmented rows.
 #[derive(Debug, Clone)]
 pub struct ShopGeometry {
@@ -24,7 +38,7 @@ pub struct ShopGeometry {
 pub struct DetectedRow {
     /// Full row rectangle inside the input image.
     pub rect: Rect,
-    /// Fish icon slot (`x = 0.012..0.222 * rw`, `y = 0.08..0.92 * rh`).
+    /// Fixed fish icon frame (`x = 0.010..0.236 * rw`, `y = 0.075..0.925 * rh`).
     pub icon_rect: Rect,
     /// Yellow fish-name text rectangle (`x = 0.258..0.585 * rw`, `y = 0.06..0.54 * rh`).
     pub name_rect: Rect,
@@ -40,10 +54,10 @@ impl DetectedRow {
         let rh = rect.height as f32;
 
         let icon_rect = Rect {
-            x: rx + (rw * 0.012).round() as i32,
-            y: ry + (rh * 0.08).round() as i32,
-            width: (rw * (0.222 - 0.012)).round().max(4.0) as i32,
-            height: (rh * (0.92 - 0.08)).round().max(4.0) as i32,
+            x: rx + (rw * ICON_FRAME_LEFT).round() as i32,
+            y: ry + (rh * ICON_FRAME_TOP).round() as i32,
+            width: (rw * (ICON_FRAME_RIGHT - ICON_FRAME_LEFT)).round().max(4.0) as i32,
+            height: (rh * (ICON_FRAME_BOTTOM - ICON_FRAME_TOP)).round().max(4.0) as i32,
         };
         let name_rect = Rect {
             x: rx + (rw * 0.258).round() as i32,
