@@ -1,9 +1,8 @@
 use std::path::PathBuf;
 
 use fishao_hud::shop::{
-    decode_fmd2, detect_shop_geometry, encode_fmd2, orange_price_mask, recognize_count,
-    recognize_price, soft_rgb_yellow, srgb_to_lab, FishDescriptor, IconMatcher, RgbImage,
-    RgbaImage, FMD2_HEADER_LEN, FMD2_RECORD_LEN,
+    decode_fmd3, detect_shop_geometry, encode_fmd3, srgb_to_lab, FishDescriptor, IconMatcher,
+    RgbImage, RgbaImage, FMD3_HEADER_LEN, FMD3_RECORD_LEN,
 };
 
 fn repo_root() -> PathBuf {
@@ -23,52 +22,6 @@ fn fill_rect(img: &mut RgbImage, x0: i32, y0: i32, x1: i32, y1: i32, rgb: [u8; 3
 }
 
 #[test]
-fn fixture_prices_and_counts_are_recognized() {
-    let fixture = repo_root().join("tests/fixtures/shop-new-7rows.png");
-    let img = RgbImage::load_png(&fixture).expect("load fixture");
-    let geom = detect_shop_geometry(&img).expect("detect shop");
-    assert_eq!(geom.rows.len(), 7);
-    let prices: Vec<Option<u32>> = geom
-        .rows
-        .iter()
-        .map(|row| recognize_price(&img, row.price_rect))
-        .collect();
-    let counts: Vec<Option<u32>> = geom
-        .rows
-        .iter()
-        .map(|row| recognize_count(&img, row))
-        .collect();
-    assert_eq!(
-        prices,
-        vec![Some(39), Some(32), Some(28), Some(19), Some(19), Some(18), Some(16)]
-    );
-    assert_eq!(
-        counts,
-        vec![Some(1), Some(1), Some(5), Some(9), Some(18), Some(1), Some(2)]
-    );
-}
-
-#[test]
-fn soft_rgb_yellow_and_orange_price_mask_isolate_ink() {
-    // Yellow fill with brown outline on cream background.
-    let mut img = RgbImage::filled(40, 20, [248, 241, 224]);
-    fill_rect(&mut img, 9, 4, 21, 16, [84, 49, 1]);
-    fill_rect(&mut img, 11, 6, 19, 14, [251, 206, 0]);
-    let masked = soft_rgb_yellow(&img);
-    assert!(masked.width > 0 && masked.height > 0);
-    // Center pixel should be dark ink (low gray value), border should be white (255).
-    assert!(masked.pixel(masked.width / 2, masked.height / 2)[0] < 40);
-    assert_eq!(masked.pixel(0, 0), [255, 255, 255]);
-
-    // Orange price digit on cream background.
-    let mut pimg = RgbImage::filled(40, 20, [248, 241, 224]);
-    fill_rect(&mut pimg, 12, 6, 20, 14, [253, 137, 50]);
-    let pmasked = orange_price_mask(&pimg);
-    assert!(pmasked.pixel(pmasked.width / 2, pmasked.height / 2)[0] < 60);
-    assert_eq!(pmasked.pixel(0, 0), [255, 255, 255]);
-}
-
-#[test]
 fn segment_fixture_shop_new_7rows() {
     let fixture = repo_root().join("tests/fixtures/shop-new-7rows.png");
     let img = RgbImage::load_png(&fixture).expect("load fixture");
@@ -79,10 +32,14 @@ fn segment_fixture_shop_new_7rows() {
         "expected 7 rows in shop-new-7rows.png, got {}",
         geom.rows.len()
     );
+    let first_icon = geom.rows[0].icon_rect;
     for (i, r) in geom.rows.iter().enumerate() {
         assert_eq!(r.index, i);
         assert!(r.icon_rect.width > 40 && r.icon_rect.height > 25);
         assert!(r.name_rect.width > 80 && r.name_rect.height > 15);
+        // Icon frame is anchored to the fixed row pitch, not detected slice height.
+        assert_eq!(r.icon_rect.width, first_icon.width);
+        assert_eq!(r.icon_rect.height, first_icon.height);
     }
 }
 
@@ -124,7 +81,41 @@ fn segment_synthetic_masked_1_to_6_rows_cream_black_and_wood() {
 }
 
 #[test]
-fn fmd2_roundtrip_and_aspect_invariant_matching() {
+fn gradient_background_with_edge_touching_fish_is_removed() {
+    // Vertical card gradient (extremes differ from the global median by > 36,
+    // the flood-fill threshold) with a wide fish touching both frame edges.
+    let w = 145u32;
+    let h = 53u32;
+    let mut slot = RgbImage::new(w, h, vec![0u8; (w * h * 3) as usize]).unwrap();
+    for y in 0..h {
+        let t = y as f32 / (h - 1) as f32;
+        let rgb = [
+            (255.0 * (1.0 - t) + 240.0 * t).round() as u8,
+            (245.0 * (1.0 - t) + 215.0 * t).round() as u8,
+            (220.0 * (1.0 - t) + 140.0 * t).round() as u8,
+        ];
+        for x in 0..w {
+            slot.set_pixel(x, y, rgb);
+        }
+    }
+    // Fish spans the full frame width in the middle rows (touches both borders).
+    for y in 20..33 {
+        for x in 0..w {
+            slot.set_pixel(x, y, [80, 80, 90]);
+        }
+    }
+    let desc = FishDescriptor::from_shop_slot(&slot).expect("extract query descriptor");
+    // Top and bottom rows contain only card background and must be empty.
+    let top: u32 = desc.occ_32x12[0..32].iter().map(|&v| v as u32).sum();
+    let bottom: u32 = desc.occ_32x12[(11 * 32)..(12 * 32)].iter().map(|&v| v as u32).sum();
+    assert_eq!(top, 0, "gradient background leaked into top occupancy row");
+    assert_eq!(bottom, 0, "gradient background leaked into bottom occupancy row");
+    let middle: u32 = desc.occ_32x12[(5 * 32)..(6 * 32)].iter().map(|&v| v as u32).sum();
+    assert!(middle > 0, "fish body should be present in middle rows");
+}
+
+#[test]
+fn fmd3_roundtrip_and_fixed_frame_matching() {
     // Verify sRGB->CIELAB reference points (black, white).
     let black = srgb_to_lab([0, 0, 0]);
     assert!(black[0].abs() < 0.01);
@@ -158,15 +149,15 @@ fn fmd2_roundtrip_and_aspect_invariant_matching() {
     let desc_a = FishDescriptor::from_rgba(102, &fish_a, 16).unwrap();
     let desc_b = FishDescriptor::from_rgba(85, &fish_b, 16).unwrap();
 
-    // Round-trip FMD2 encoding/decoding.
-    let encoded = encode_fmd2(&[desc_a.clone(), desc_b.clone()]);
-    assert_eq!(encoded.len(), FMD2_HEADER_LEN + 2 * FMD2_RECORD_LEN);
-    let decoded = decode_fmd2(&encoded).expect("decode FMD2");
+    // Round-trip FMD3 encoding/decoding.
+    let encoded = encode_fmd3(&[desc_a.clone(), desc_b.clone()]);
+    assert_eq!(encoded.len(), FMD3_HEADER_LEN + 2 * FMD3_RECORD_LEN);
+    let decoded = decode_fmd3(&encoded).expect("decode FMD3");
     assert_eq!(decoded.len(), 2);
     assert_eq!(decoded[0], desc_a);
     assert_eq!(decoded[1], desc_b);
 
-    let matcher = IconMatcher::from_fmd2_bytes(&encoded).unwrap();
+    let matcher = IconMatcher::from_fmd3_bytes(&encoded).unwrap();
 
     // Composite stretched fish_a onto a yellow gradient shop slot.
     let mut slot = RgbImage::filled(140, 60, [252, 232, 172]);

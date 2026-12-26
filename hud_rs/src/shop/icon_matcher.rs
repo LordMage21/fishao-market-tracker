@@ -1,38 +1,54 @@
-//! Pure-Rust, language- and aspect-ratio-invariant fish icon matcher (`FMD2`).
+//! Pure-Rust, fixed-frame fish icon matcher (`FMD3`).
 //!
-//! Reads the exact `FMD2` binary descriptor format produced by
+//! Reads the `FMD3` binary descriptor format produced by
 //! `scripts/capture_fish_icons.py`:
-//! - Header (16 B, little-endian): `magic = b"FMD2"`, `version: u16 = 2`,
+//! - Header (16 B, little-endian): `magic = b"FMD3"`, `version: u16 = 3`,
 //!   `count: u16`, `flags: u32`, `reserved: [u8; 4]`.
-//! - Per record (1408 B fixed): `fish_id: u16`, `orig_aspect_milli: u16`,
-//!   `flags: u16`, `reserved: u16`, `sil_16x8: [u8; 128]`, `lab_8x4: [u8; 96]`,
-//!   `hist_lab: [u8; 24]`, `fine_24x12_occ: [u8; 288]`, `fine_24x12_lab: [u8; 864]`.
+//! - Per record (1600 B fixed): `fish_id: u16`, `src_aspect_milli: u16`,
+//!   `flags: u16`, `reserved: u16`, `occ_32x12: [u8; 384]`,
+//!   `lab_32x12: [u8; 1152]`, `joint_ab: [u8; 48]`, `hist_l: [u8; 8]`.
+//!
+//! Both references and shop queries are measured in the *same fixed frame*
+//! (the game's icon box inside a row, see `segment.rs`): no tight crop and no
+//! stretch-to-grid, so silhouette length and thickness stay comparable. Colours
+//! come from the eroded, background-distant "core" of the fish so antialiased
+//! card edges, shadows and white sheen do not dominate thin fish icons.
+//! The colour descriptor is a joint a*×b* histogram (which hues coexist), not
+//! three independent marginal histograms.
 
 use std::collections::VecDeque;
 use std::fs;
 use std::path::Path;
 
-use crate::shop::segment::DetectedRow;
-use crate::shop::text_mask::{RgbImage, RgbaImage};
-use crate::shop::{FishRecognizer, RowPrediction};
+use crate::shop::image::{RgbImage, RgbaImage};
 
-pub const FMD2_MAGIC: [u8; 4] = *b"FMD2";
-pub const FMD2_VERSION: u16 = 2;
-pub const FMD2_HEADER_LEN: usize = 16;
-pub const FMD2_RECORD_LEN: usize = 1408;
+pub const FMD3_MAGIC: [u8; 4] = *b"FMD3";
+pub const FMD3_VERSION: u16 = 3;
+pub const FMD3_HEADER_LEN: usize = 16;
+pub const FMD3_RECORD_LEN: usize = 1600;
 
-/// Fixed-size `FMD2` visual descriptor for a single fish species (1408 bytes on disk).
+pub const GRID_W: usize = 32;
+pub const GRID_H: usize = 12;
+pub const GRID_CELLS: usize = GRID_W * GRID_H;
+pub const JOINT_AB_BINS: usize = 48; // 6 a* bins × 8 b* bins
+pub const HIST_L_BINS: usize = 8;
+
+const COARSE_W: usize = 16;
+const COARSE_H: usize = 6;
+const COARSE_CELLS: usize = COARSE_W * COARSE_H;
+
+/// Fixed-size `FMD3` visual descriptor for a single fish species (1600 bytes on disk).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FishDescriptor {
     pub fish_id: u16,
-    pub orig_aspect_milli: u16,
+    /// Aspect ratio of the source sprite (diagnostic only; matching uses fixed frame).
+    pub src_aspect_milli: u16,
     pub flags: u16,
     pub reserved: u16,
-    pub sil_16x8: [u8; 128],
-    pub lab_8x4: [u8; 96],
-    pub hist_lab: [u8; 24],
-    pub fine_24x12_occ: [u8; 288],
-    pub fine_24x12_lab: [u8; 864],
+    pub occ_32x12: [u8; GRID_CELLS],
+    pub lab_32x12: [u8; GRID_CELLS * 3],
+    pub joint_ab: [u8; JOINT_AB_BINS],
+    pub hist_l: [u8; HIST_L_BINS],
 }
 
 /// Ranked match returned by [`IconMatcher::match_top_k`].
@@ -45,62 +61,63 @@ pub struct IconMatch {
 }
 
 impl FishDescriptor {
-    /// Serialize this descriptor into its exact 1408-byte little-endian `FMD2` record.
+    /// Serialize this descriptor into its exact 1600-byte little-endian `FMD3` record.
     pub fn write_record(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.fish_id.to_le_bytes());
-        out.extend_from_slice(&self.orig_aspect_milli.to_le_bytes());
+        out.extend_from_slice(&self.src_aspect_milli.to_le_bytes());
         out.extend_from_slice(&self.flags.to_le_bytes());
         out.extend_from_slice(&self.reserved.to_le_bytes());
-        out.extend_from_slice(&self.sil_16x8);
-        out.extend_from_slice(&self.lab_8x4);
-        out.extend_from_slice(&self.hist_lab);
-        out.extend_from_slice(&self.fine_24x12_occ);
-        out.extend_from_slice(&self.fine_24x12_lab);
+        out.extend_from_slice(&self.occ_32x12);
+        out.extend_from_slice(&self.lab_32x12);
+        out.extend_from_slice(&self.joint_ab);
+        out.extend_from_slice(&self.hist_l);
     }
 
-    /// Deserialize a single 1408-byte little-endian `FMD2` record.
+    /// Deserialize a single 1600-byte little-endian `FMD3` record.
     pub fn read_record(bytes: &[u8]) -> Result<Self, String> {
-        if bytes.len() != FMD2_RECORD_LEN {
+        if bytes.len() != FMD3_RECORD_LEN {
             return Err(format!(
-                "invalid FMD2 record length: got {}, expected {FMD2_RECORD_LEN}",
+                "invalid FMD3 record length: got {}, expected {FMD3_RECORD_LEN}",
                 bytes.len()
             ));
         }
         let fish_id = u16::from_le_bytes([bytes[0], bytes[1]]);
-        let orig_aspect_milli = u16::from_le_bytes([bytes[2], bytes[3]]);
+        let src_aspect_milli = u16::from_le_bytes([bytes[2], bytes[3]]);
         let flags = u16::from_le_bytes([bytes[4], bytes[5]]);
         let reserved = u16::from_le_bytes([bytes[6], bytes[7]]);
-        let mut sil_16x8 = [0u8; 128];
-        let mut lab_8x4 = [0u8; 96];
-        let mut hist_lab = [0u8; 24];
-        let mut fine_24x12_occ = [0u8; 288];
-        let mut fine_24x12_lab = [0u8; 864];
-        sil_16x8.copy_from_slice(&bytes[8..136]);
-        lab_8x4.copy_from_slice(&bytes[136..232]);
-        hist_lab.copy_from_slice(&bytes[232..256]);
-        fine_24x12_occ.copy_from_slice(&bytes[256..544]);
-        fine_24x12_lab.copy_from_slice(&bytes[544..1408]);
+        let mut occ_32x12 = [0u8; GRID_CELLS];
+        let mut lab_32x12 = [0u8; GRID_CELLS * 3];
+        let mut joint_ab = [0u8; JOINT_AB_BINS];
+        let mut hist_l = [0u8; HIST_L_BINS];
+        occ_32x12.copy_from_slice(&bytes[8..8 + GRID_CELLS]);
+        let lab_start = 8 + GRID_CELLS;
+        lab_32x12.copy_from_slice(&bytes[lab_start..lab_start + GRID_CELLS * 3]);
+        let joint_start = lab_start + GRID_CELLS * 3;
+        joint_ab.copy_from_slice(&bytes[joint_start..joint_start + JOINT_AB_BINS]);
+        let hist_start = joint_start + JOINT_AB_BINS;
+        hist_l.copy_from_slice(&bytes[hist_start..hist_start + HIST_L_BINS]);
         Ok(Self {
             fish_id,
-            orig_aspect_milli,
+            src_aspect_milli,
             flags,
             reserved,
-            sil_16x8,
-            lab_8x4,
-            hist_lab,
-            fine_24x12_occ,
-            fine_24x12_lab,
+            occ_32x12,
+            lab_32x12,
+            joint_ab,
+            hist_l,
         })
     }
 
-    /// Build a descriptor directly from an RGBA PNG image (e.g. Wiki fish sprite).
+    /// Build a reference descriptor from a tightly-cropped RGBA sprite (e.g. Wiki PNG).
+    ///
+    /// The sprite is fitted into the fixed frame with its aspect ratio preserved
+    /// and centred, exactly how the game draws it inside a shop row.
     pub fn from_rgba(fish_id: u16, rgba: &RgbaImage, alpha_threshold: u8) -> Option<Self> {
         let w = rgba.width as usize;
         let h = rgba.height as usize;
         if w == 0 || h == 0 {
             return None;
         }
-        // Tight-crop to pixels with alpha > threshold.
         let mut min_x = w;
         let mut max_x = 0usize;
         let mut min_y = h;
@@ -123,29 +140,138 @@ impl FishDescriptor {
         }
         let cw = max_x - min_x + 1;
         let ch = max_y - min_y + 1;
-        let mut rgb = Vec::with_capacity(cw * ch * 3);
-        let mut mask = Vec::with_capacity(cw * ch);
+        let aspect = cw as f32 / ch as f32;
+        let frame_aspect = GRID_W as f32 / GRID_H as f32;
+        let (nw, nh) = if aspect >= frame_aspect {
+            (GRID_W, ((GRID_W as f32 / aspect).round() as usize).max(1))
+        } else {
+            (((GRID_H as f32 * aspect).round() as usize).max(1), GRID_H)
+        };
+        let ox = (GRID_W - nw) / 2;
+        let oy = (GRID_H - nh) / 2;
+
+        // Pool the tight sprite onto the fitted nw×nh sub-grid.
+        let mut sub_occ = vec![0u8; nw * nh];
+        let mut sub_lab = vec![[0u8; 3]; nw * nh];
+        let sx_scale = cw as f32 / nw as f32;
+        let sy_scale = ch as f32 / nh as f32;
+        for gy in 0..nh {
+            let sy0 = gy as f32 * sy_scale;
+            let sy1 = (gy + 1) as f32 * sy_scale;
+            let iy0 = sy0.floor() as usize;
+            let iy1 = (sy1.ceil() as usize).min(ch);
+            for gx in 0..nw {
+                let sx0 = gx as f32 * sx_scale;
+                let sx1 = (gx + 1) as f32 * sx_scale;
+                let ix0 = sx0.floor() as usize;
+                let ix1 = (sx1.ceil() as usize).min(cw);
+                let mut w_total = 0.0f32;
+                let mut w_fg = 0.0f32;
+                let mut sum = [0.0f32; 3];
+                for y in iy0..iy1 {
+                    let wy = (sy1.min((y + 1) as f32) - sy0.max(y as f32)).max(0.0);
+                    if wy == 0.0 {
+                        continue;
+                    }
+                    for x in ix0..ix1 {
+                        let wx = (sx1.min((x + 1) as f32) - sx0.max(x as f32)).max(0.0);
+                        let weight = wx * wy;
+                        if weight == 0.0 {
+                            continue;
+                        }
+                        w_total += weight;
+                        let i = ((min_y + y) * w + min_x + x) * 4;
+                        let a = rgba.data[i + 3];
+                        if a > alpha_threshold {
+                            let aw = weight * (a as f32 / 255.0);
+                            w_fg += aw;
+                            let lab =
+                                srgb_to_lab([rgba.data[i], rgba.data[i + 1], rgba.data[i + 2]]);
+                            sum[0] += lab[0] * aw;
+                            sum[1] += lab[1] * aw;
+                            sum[2] += lab[2] * aw;
+                        }
+                    }
+                }
+                let idx = gy * nw + gx;
+                sub_occ[idx] = if w_total > 0.0 {
+                    ((w_fg / w_total).clamp(0.0, 1.0) * 255.0).round() as u8
+                } else {
+                    0
+                };
+                sub_lab[idx] = if w_fg > 0.0 {
+                    quantize_lab([sum[0] / w_fg, sum[1] / w_fg, sum[2] / w_fg])
+                } else {
+                    [0, 128, 128]
+                };
+            }
+        }
+
+        let mut occ = [0u8; GRID_CELLS];
+        let mut lab = [[0u8; 3]; GRID_CELLS];
+        for y in 0..GRID_H {
+            for x in 0..GRID_W {
+                lab[y * GRID_W + x] = [0, 128, 128];
+            }
+        }
+        for gy in 0..nh {
+            for gx in 0..nw {
+                let src = gy * nw + gx;
+                let dst = (oy + gy) * GRID_W + ox + gx;
+                occ[dst] = sub_occ[src];
+                lab[dst] = sub_lab[src];
+            }
+        }
+
+        // Joint a*×b* histogram and L histogram from the opaque sprite pixels.
+        let mut joint_w = [0.0f32; JOINT_AB_BINS];
+        let mut hist_w = [0.0f32; HIST_L_BINS];
+        let mut total_w = 0.0f32;
         for y in min_y..=max_y {
             for x in min_x..=max_x {
                 let i = (y * w + x) * 4;
-                rgb.push(rgba.data[i]);
-                rgb.push(rgba.data[i + 1]);
-                rgb.push(rgba.data[i + 2]);
-                mask.push(rgba.data[i + 3] > alpha_threshold);
+                let a = rgba.data[i + 3];
+                if a <= alpha_threshold {
+                    continue;
+                }
+                let weight = a as f32 / 255.0;
+                let l = srgb_to_lab([rgba.data[i], rgba.data[i + 1], rgba.data[i + 2]]);
+                let (ia, ib) = ab_bins(l[1], l[2]);
+                joint_w[ib * 6 + ia] += weight;
+                let lb = ((l[0] / 100.0) * 8.0).floor().clamp(0.0, 7.0) as usize;
+                hist_w[lb] += weight;
+                total_w += weight;
             }
         }
-        build_descriptor_from_masked(fish_id, &rgb, &mask, cw, ch)
+        let mut joint_ab = [0u8; JOINT_AB_BINS];
+        let mut hist_l = [0u8; HIST_L_BINS];
+        if total_w > 0.0 {
+            for i in 0..JOINT_AB_BINS {
+                joint_ab[i] = ((joint_w[i] / total_w).clamp(0.0, 1.0) * 255.0).round() as u8;
+            }
+            for i in 0..HIST_L_BINS {
+                hist_l[i] = ((hist_w[i] / total_w).clamp(0.0, 1.0) * 255.0).round() as u8;
+            }
+        }
+
+        Some(Self {
+            fish_id,
+            src_aspect_milli: ((aspect * 1000.0).round().clamp(1.0, u16::MAX as f32) as u16),
+            flags: 0,
+            reserved: 0,
+            occ_32x12: occ,
+            lab_32x12: flatten_lab(&lab),
+            joint_ab,
+            hist_l,
+        })
     }
 
-    /// Extract a query descriptor from an in-game shop icon slot (`icon_rect` RGB crop).
+    /// Extract a query descriptor from the fixed icon frame of a shop row.
     ///
-    /// Uses:
-    /// 1. Per-scanline background estimation (median of left 3 px + right 3 px per row),
-    ///    falling back to global border median when row median differs by `L1 >= 40`.
-    /// 2. 4-connected BFS flood fill from slot borders (`L1(pixel, row_bg) < 36`) so bright
-    ///    fish bellies stay opaque.
-    /// 3. Largest 4-connected foreground component (drops rounded slot corners / noise),
-    ///    tight-cropped to its foreground bounding box.
+    /// Background is flood-filled from the frame border; the largest 4-connected
+    /// foreground component is kept. Occupancy covers the whole fixed frame (no
+    /// tight crop). Colours are pooled from the eroded "core" of the mask whose
+    /// pixels are clearly distinct from the cream card background.
     pub fn from_shop_slot(slot: &RgbImage) -> Option<Self> {
         let w = slot.width as usize;
         let h = slot.height as usize;
@@ -165,28 +291,60 @@ impl FishDescriptor {
         }
         let global_bg = median_rgb(&mut global_samples);
 
-        // Per-scanline background median of left 3 px + right 3 px.
-        let mut row_bg = vec![global_bg; h];
-        let mut row_samples = Vec::with_capacity(6);
-        for (y, bg_out) in row_bg.iter_mut().enumerate() {
+        // Per-row card background: use the full-row median when the row is mostly
+        // card (clean), and linearly interpolate over rows covered by the fish.
+        //
+        // Old code sampled only 3 px at the left/right edges and fell back to the
+        // global median when a fish touched an edge. The card has a vertical
+        // gradient, so the global median differs from top/bottom rows by more
+        // than the flood-fill threshold: cream bands stayed in the mask and merged
+        // with long fish (shark/pipefish/seadragon), depending on row position.
+        let mut row_fit: Vec<Option<[u8; 3]>> = vec![None; h];
+        let mut row_samples = Vec::with_capacity(w);
+        for (y, fit) in row_fit.iter_mut().enumerate() {
             row_samples.clear();
-            for x in 0..3.min(w) {
-                row_samples.push(slot_px(slot, x, y));
-            }
-            for x in w.saturating_sub(3)..w {
+            for x in 0..w {
                 row_samples.push(slot_px(slot, x, y));
             }
             let cand = median_rgb(&mut row_samples);
-            if l1_rgb(cand, global_bg) < 40 {
-                *bg_out = cand;
+            if l1_rgb(cand, global_bg) < 90 {
+                *fit = Some(cand);
             }
         }
+        let known: Vec<usize> = row_fit
+            .iter()
+            .enumerate()
+            .filter_map(|(y, v)| v.map(|_| y))
+            .collect();
+        let mut row_bg = vec![global_bg; h];
+        for (y, bg_out) in row_bg.iter_mut().enumerate() {
+            if let Some(c) = row_fit[y] {
+                *bg_out = c;
+                continue;
+            }
+            let prev = known.iter().copied().rev().find(|&k| k < y);
+            let next = known.iter().copied().find(|&k| k > y);
+            *bg_out = match (prev, next) {
+                (Some(p), Some(n)) => {
+                    let t = (y - p) as f32 / (n - p) as f32;
+                    let a = row_fit[p].unwrap_or(global_bg);
+                    let b = row_fit[n].unwrap_or(global_bg);
+                    [
+                        (a[0] as f32 * (1.0 - t) + b[0] as f32 * t).round() as u8,
+                        (a[1] as f32 * (1.0 - t) + b[1] as f32 * t).round() as u8,
+                        (a[2] as f32 * (1.0 - t) + b[2] as f32 * t).round() as u8,
+                    ]
+                }
+                (Some(p), None) => row_fit[p].unwrap_or(global_bg),
+                (None, Some(n)) => row_fit[n].unwrap_or(global_bg),
+                (None, None) => global_bg,
+            };
+        }
 
-        // 4-connected BFS flood fill from slot borders (`L1(px, row_bg[y]) < 36`).
+        // 4-connected BFS flood fill from frame borders (`L1(px, row_bg[y]) < 36`).
         let total = w * h;
         let mut bg_visited = vec![false; total];
         let mut queue = VecDeque::with_capacity(total / 2);
-
         let try_seed =
             |x: usize, y: usize, bg_visited: &mut [bool], queue: &mut VecDeque<(usize, usize)>| {
                 let idx = y * w + x;
@@ -198,7 +356,6 @@ impl FishDescriptor {
                     queue.push_back((x, y));
                 }
             };
-
         for x in 0..w {
             try_seed(x, 0, &mut bg_visited, &mut queue);
             try_seed(x, h - 1, &mut bg_visited, &mut queue);
@@ -207,7 +364,6 @@ impl FishDescriptor {
             try_seed(0, y, &mut bg_visited, &mut queue);
             try_seed(w - 1, y, &mut bg_visited, &mut queue);
         }
-
         while let Some((x, y)) = queue.pop_front() {
             let neighbors = [
                 (x.wrapping_sub(1), y, x > 0),
@@ -232,7 +388,6 @@ impl FishDescriptor {
         let mut cur_id = 0u32;
         let mut best_id = 0u32;
         let mut best_size = 0usize;
-
         for y in 0..h {
             for x in 0..w {
                 let idx = y * w + x;
@@ -268,40 +423,188 @@ impl FishDescriptor {
                 }
             }
         }
-
         if best_id == 0 || best_size < 12 {
             return None;
         }
 
-        // Tight crop to largest foreground component bbox.
-        let mut min_x = w;
-        let mut max_x = 0usize;
-        let mut min_y = h;
-        let mut max_y = 0usize;
+        let mut mask = vec![false; total];
+        for (idx, &id) in comp_id.iter().enumerate() {
+            mask[idx] = id == best_id;
+        }
+
+        // Core = mask eroded by 4-neighbours AND clearly different from card background.
+        let mut core = vec![false; total];
+        let mut any_core = false;
+        for (y, bg_row) in row_bg.iter().enumerate() {
+            for x in 0..w {
+                let idx = y * w + x;
+                if !mask[idx] {
+                    continue;
+                }
+                let interior = (x > 0 && mask[idx - 1])
+                    && (x + 1 < w && mask[idx + 1])
+                    && (y > 0 && mask[idx - w])
+                    && (y + 1 < h && mask[idx + w]);
+                if interior && l1_rgb(slot_px(slot, x, y), *bg_row) >= 80 {
+                    core[idx] = true;
+                    any_core = true;
+                }
+            }
+        }
+        if !any_core {
+            core.copy_from_slice(&mask);
+        }
+
+        // Cache per-pixel Lab values (foreground only) for pooling.
+        let mut labs = vec![[0.0f32; 3]; total];
         for y in 0..h {
             for x in 0..w {
-                if comp_id[y * w + x] == best_id {
-                    min_x = min_x.min(x);
-                    max_x = max_x.max(x);
-                    min_y = min_y.min(y);
-                    max_y = max_y.max(y);
+                let idx = y * w + x;
+                if mask[idx] {
+                    labs[idx] = srgb_to_lab(slot_px(slot, x, y));
                 }
             }
         }
 
-        let cw = max_x - min_x + 1;
-        let ch = max_y - min_y + 1;
-        let mut rgb = Vec::with_capacity(cw * ch * 3);
-        let mut mask = Vec::with_capacity(cw * ch);
-        for y in min_y..=max_y {
-            for x in min_x..=max_x {
-                let px = slot_px(slot, x, y);
-                rgb.extend_from_slice(&px);
-                mask.push(comp_id[y * w + x] == best_id);
+        // Pool occupancy over the WHOLE fixed frame; colours from core with per-cell fallback.
+        let mut occ = [0u8; GRID_CELLS];
+        let mut lab = [[0u8; 3]; GRID_CELLS];
+        let sx_scale = w as f32 / GRID_W as f32;
+        let sy_scale = h as f32 / GRID_H as f32;
+        for gy in 0..GRID_H {
+            let sy0 = gy as f32 * sy_scale;
+            let sy1 = (gy + 1) as f32 * sy_scale;
+            let iy0 = sy0.floor() as usize;
+            let iy1 = (sy1.ceil() as usize).min(h);
+            for gx in 0..GRID_W {
+                let sx0 = gx as f32 * sx_scale;
+                let sx1 = (gx + 1) as f32 * sx_scale;
+                let ix0 = sx0.floor() as usize;
+                let ix1 = (sx1.ceil() as usize).min(w);
+                let mut w_total = 0.0f32;
+                let mut w_fg = 0.0f32;
+                let mut w_core = 0.0f32;
+                let mut sum = [0.0f32; 3];
+                for y in iy0..iy1 {
+                    let wy = (sy1.min((y + 1) as f32) - sy0.max(y as f32)).max(0.0);
+                    if wy == 0.0 {
+                        continue;
+                    }
+                    for x in ix0..ix1 {
+                        let wx = (sx1.min((x + 1) as f32) - sx0.max(x as f32)).max(0.0);
+                        let weight = wx * wy;
+                        if weight == 0.0 {
+                            continue;
+                        }
+                        w_total += weight;
+                        let idx = y * w + x;
+                        if mask[idx] {
+                            w_fg += weight;
+                        }
+                        if core[idx] {
+                            w_core += weight;
+                            sum[0] += labs[idx][0] * weight;
+                            sum[1] += labs[idx][1] * weight;
+                            sum[2] += labs[idx][2] * weight;
+                        }
+                    }
+                }
+                // Sparse cell without core pixels: fall back to full mask colours.
+                if w_core == 0.0 && w_fg > 0.0 {
+                    for y in iy0..iy1 {
+                        let wy = (sy1.min((y + 1) as f32) - sy0.max(y as f32)).max(0.0);
+                        if wy == 0.0 {
+                            continue;
+                        }
+                        for x in ix0..ix1 {
+                            let wx = (sx1.min((x + 1) as f32) - sx0.max(x as f32)).max(0.0);
+                            let weight = wx * wy;
+                            if weight == 0.0 {
+                                continue;
+                            }
+                            let idx = y * w + x;
+                            if mask[idx] {
+                                w_core += weight;
+                                sum[0] += labs[idx][0] * weight;
+                                sum[1] += labs[idx][1] * weight;
+                                sum[2] += labs[idx][2] * weight;
+                            }
+                        }
+                    }
+                }
+                let cell = gy * GRID_W + gx;
+                occ[cell] = if w_total > 0.0 {
+                    ((w_fg / w_total).clamp(0.0, 1.0) * 255.0).round() as u8
+                } else {
+                    0
+                };
+                lab[cell] = if w_core > 0.0 {
+                    quantize_lab([sum[0] / w_core, sum[1] / w_core, sum[2] / w_core])
+                } else {
+                    [0, 128, 128]
+                };
             }
         }
-        build_descriptor_from_masked(0, &rgb, &mask, cw, ch)
+
+        // Joint a*×b* and L histograms from core pixels (fallback already applied to core).
+        let mut joint_w = [0.0f32; JOINT_AB_BINS];
+        let mut hist_w = [0.0f32; HIST_L_BINS];
+        let mut total_w = 0.0f32;
+        for y in 0..h {
+            for x in 0..w {
+                let idx = y * w + x;
+                if !core[idx] {
+                    continue;
+                }
+                let l = labs[idx];
+                let (ia, ib) = ab_bins(l[1], l[2]);
+                joint_w[ib * 6 + ia] += 1.0;
+                let lb = ((l[0] / 100.0) * 8.0).floor().clamp(0.0, 7.0) as usize;
+                hist_w[lb] += 1.0;
+                total_w += 1.0;
+            }
+        }
+        let mut joint_ab = [0u8; JOINT_AB_BINS];
+        let mut hist_l = [0u8; HIST_L_BINS];
+        if total_w > 0.0 {
+            for i in 0..JOINT_AB_BINS {
+                joint_ab[i] = ((joint_w[i] / total_w).clamp(0.0, 1.0) * 255.0).round() as u8;
+            }
+            for i in 0..HIST_L_BINS {
+                hist_l[i] = ((hist_w[i] / total_w).clamp(0.0, 1.0) * 255.0).round() as u8;
+            }
+        }
+
+        Some(Self {
+            fish_id: 0,
+            src_aspect_milli: 0,
+            flags: 0,
+            reserved: 0,
+            occ_32x12: occ,
+            lab_32x12: flatten_lab(&lab),
+            joint_ab,
+            hist_l,
+        })
     }
+}
+
+#[inline]
+fn flatten_lab(lab: &[[u8; 3]; GRID_CELLS]) -> [u8; GRID_CELLS * 3] {
+    let mut out = [0u8; GRID_CELLS * 3];
+    for (i, px) in lab.iter().enumerate() {
+        out[i * 3] = px[0];
+        out[i * 3 + 1] = px[1];
+        out[i * 3 + 2] = px[2];
+    }
+    out
+}
+
+/// Bin Lab a*/b* into the joint 6×8 hue histogram (consistent with Python generator).
+#[inline]
+fn ab_bins(a: f32, b: f32) -> (usize, usize) {
+    let ia = (((a + 86.0) / 184.0) * 6.0).floor().clamp(0.0, 5.0) as usize;
+    let ib = (((b + 108.0) / 203.0) * 8.0).floor().clamp(0.0, 7.0) as usize;
+    (ia, ib)
 }
 
 #[inline]
@@ -366,10 +669,7 @@ pub fn srgb_to_lab(rgb: [u8; 3]) -> [f32; 3] {
     let fy = lab_f(y);
     let fz = lab_f(z);
 
-    let l = 116.0 * fy - 16.0;
-    let a = 500.0 * (fx - fy);
-    let b_ch = 200.0 * (fy - fz);
-    [l, a, b_ch]
+    [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
 }
 
 #[inline]
@@ -381,169 +681,11 @@ fn quantize_lab(lab: [f32; 3]) -> [u8; 3] {
     ]
 }
 
-/// Area-average pool a foreground-masked CIELAB image onto a `(grid_w, grid_h)` grid.
-fn pool_occ_and_lab(
-    labs: &[[f32; 3]],
-    mask: &[bool],
-    src_w: usize,
-    src_h: usize,
-    grid_w: usize,
-    grid_h: usize,
-) -> (Vec<u8>, Vec<u8>) {
-    let mut occ = Vec::with_capacity(grid_w * grid_h);
-    let mut lab_out = Vec::with_capacity(grid_w * grid_h * 3);
-    let sx_scale = src_w as f32 / grid_w as f32;
-    let sy_scale = src_h as f32 / grid_h as f32;
-
-    for gy in 0..grid_h {
-        let sy0 = gy as f32 * sy_scale;
-        let sy1 = (gy + 1) as f32 * sy_scale;
-        let iy0 = sy0.floor() as usize;
-        let iy1 = (sy1.ceil() as usize).min(src_h);
-
-        for gx in 0..grid_w {
-            let sx0 = gx as f32 * sx_scale;
-            let sx1 = (gx + 1) as f32 * sx_scale;
-            let ix0 = sx0.floor() as usize;
-            let ix1 = (sx1.ceil() as usize).min(src_w);
-
-            let mut w_total = 0.0f32;
-            let mut w_fg = 0.0f32;
-            let mut sum_l = 0.0f32;
-            let mut sum_a = 0.0f32;
-            let mut sum_b = 0.0f32;
-
-            for y in iy0..iy1 {
-                let wy = (sy1.min((y + 1) as f32) - sy0.max(y as f32)).max(0.0);
-                if wy == 0.0 {
-                    continue;
-                }
-                let row = y * src_w;
-                for x in ix0..ix1 {
-                    let wx = (sx1.min((x + 1) as f32) - sx0.max(x as f32)).max(0.0);
-                    let w = wx * wy;
-                    if w == 0.0 {
-                        continue;
-                    }
-                    let idx = row + x;
-                    w_total += w;
-                    if mask[idx] {
-                        w_fg += w;
-                        sum_l += labs[idx][0] * w;
-                        sum_a += labs[idx][1] * w;
-                        sum_b += labs[idx][2] * w;
-                    }
-                }
-            }
-
-            let occ_f = if w_total > 0.0 { w_fg / w_total } else { 0.0 };
-            occ.push((occ_f * 255.0).round().clamp(0.0, 255.0) as u8);
-            if w_fg > 0.0 {
-                let q = quantize_lab([sum_l / w_fg, sum_a / w_fg, sum_b / w_fg]);
-                lab_out.extend_from_slice(&q);
-            } else {
-                lab_out.extend_from_slice(&[0, 128, 128]);
-            }
-        }
-    }
-    (occ, lab_out)
-}
-
-fn build_descriptor_from_masked(
-    fish_id: u16,
-    rgb: &[u8],
-    mask: &[bool],
-    w: usize,
-    h: usize,
-) -> Option<FishDescriptor> {
-    if w == 0 || h == 0 || mask.len() != w * h || rgb.len() != w * h * 3 {
-        return None;
-    }
-
-    let mut labs = Vec::with_capacity(w * h);
-    let mut l_bins = [0u32; 8];
-    let mut a_bins = [0u32; 8];
-    let mut b_bins = [0u32; 8];
-    let mut fg_count = 0u32;
-
-    for (idx, &is_fg) in mask.iter().enumerate() {
-        if is_fg {
-            let lab = srgb_to_lab([rgb[idx * 3], rgb[idx * 3 + 1], rgb[idx * 3 + 2]]);
-            labs.push(lab);
-            fg_count += 1;
-            let bl = ((lab[0] / 100.0) * 8.0).floor().clamp(0.0, 7.0) as usize;
-            let ba = (((lab[1] + 86.0) / 184.0) * 8.0).floor().clamp(0.0, 7.0) as usize;
-            let bb = (((lab[2] + 108.0) / 203.0) * 8.0).floor().clamp(0.0, 7.0) as usize;
-            l_bins[bl] += 1;
-            a_bins[ba] += 1;
-            b_bins[bb] += 1;
-        } else {
-            labs.push([0.0, 0.0, 0.0]);
-        }
-    }
-    if fg_count == 0 {
-        return None;
-    }
-
-    let mut hist_lab = [0u8; 24];
-    let inv = 255.0 / fg_count as f32;
-    for i in 0..8 {
-        hist_lab[i] = (l_bins[i] as f32 * inv).round().clamp(0.0, 255.0) as u8;
-        hist_lab[8 + i] = (a_bins[i] as f32 * inv).round().clamp(0.0, 255.0) as u8;
-        hist_lab[16 + i] = (b_bins[i] as f32 * inv).round().clamp(0.0, 255.0) as u8;
-    }
-
-    let (sil_vec, _) = pool_occ_and_lab(&labs, mask, w, h, 16, 8);
-    let (_, lab8_vec) = pool_occ_and_lab(&labs, mask, w, h, 8, 4);
-    let (fine_occ_vec, fine_lab_vec) = pool_occ_and_lab(&labs, mask, w, h, 24, 12);
-
-    let mut sil_16x8 = [0u8; 128];
-    let mut lab_8x4 = [0u8; 96];
-    let mut fine_24x12_occ = [0u8; 288];
-    let mut fine_24x12_lab = [0u8; 864];
-    sil_16x8.copy_from_slice(&sil_vec);
-    lab_8x4.copy_from_slice(&lab8_vec);
-    fine_24x12_occ.copy_from_slice(&fine_occ_vec);
-    fine_24x12_lab.copy_from_slice(&fine_lab_vec);
-
-    let orig_aspect_milli = ((w as f32 / h as f32) * 1000.0)
-        .round()
-        .clamp(1.0, u16::MAX as f32) as u16;
-
-    Some(FishDescriptor {
-        fish_id,
-        orig_aspect_milli,
-        flags: 0,
-        reserved: 0,
-        sil_16x8,
-        lab_8x4,
-        hist_lab,
-        fine_24x12_occ,
-        fine_24x12_lab,
-    })
-}
-
-/// Downsample `16×8` silhouette to `8×4` average occupancy for weighting `lab_8x4`.
-#[inline]
-fn sil_16x8_to_8x4(sil: &[u8; 128]) -> [f32; 32] {
-    let mut out = [0.0f32; 32];
-    for gy in 0..4 {
-        for gx in 0..8 {
-            let a = sil[(gy * 2) * 16 + gx * 2] as f32;
-            let b = sil[(gy * 2) * 16 + gx * 2 + 1] as f32;
-            let c = sil[(gy * 2 + 1) * 16 + gx * 2] as f32;
-            let d = sil[(gy * 2 + 1) * 16 + gx * 2 + 1] as f32;
-            out[gy * 8 + gx] = (a + b + c + d) / (4.0 * 255.0);
-        }
-    }
-    out
-}
-
-/// Serialize a list of descriptors into an `FMD2` byte buffer.
-pub fn encode_fmd2(descriptors: &[FishDescriptor]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(FMD2_HEADER_LEN + descriptors.len() * FMD2_RECORD_LEN);
-    out.extend_from_slice(&FMD2_MAGIC);
-    out.extend_from_slice(&FMD2_VERSION.to_le_bytes());
+/// Serialize a list of descriptors into an `FMD3` byte buffer.
+pub fn encode_fmd3(descriptors: &[FishDescriptor]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(FMD3_HEADER_LEN + descriptors.len() * FMD3_RECORD_LEN);
+    out.extend_from_slice(&FMD3_MAGIC);
+    out.extend_from_slice(&FMD3_VERSION.to_le_bytes());
     out.extend_from_slice(&(descriptors.len() as u16).to_le_bytes());
     out.extend_from_slice(&0u32.to_le_bytes()); // flags
     out.extend_from_slice(&[0u8; 4]); // reserved
@@ -553,71 +695,87 @@ pub fn encode_fmd2(descriptors: &[FishDescriptor]) -> Vec<u8> {
     out
 }
 
-/// Deserialize an `FMD2` byte buffer into fish descriptors.
-pub fn decode_fmd2(bytes: &[u8]) -> Result<Vec<FishDescriptor>, String> {
-    if bytes.len() < FMD2_HEADER_LEN {
+/// Deserialize an `FMD3` byte buffer.
+pub fn decode_fmd3(bytes: &[u8]) -> Result<Vec<FishDescriptor>, String> {
+    if bytes.len() < FMD3_HEADER_LEN {
         return Err(format!(
-            "FMD2 buffer too short: {} bytes (expected >= {FMD2_HEADER_LEN})",
+            "FMD3 buffer too short: {} bytes (expected >= {FMD3_HEADER_LEN})",
             bytes.len()
         ));
     }
-    if bytes[0..4] != FMD2_MAGIC {
+    if bytes[0..4] != FMD3_MAGIC {
         return Err(format!(
-            "invalid FMD2 magic: {:?} (expected b\"FMD2\")",
+            "invalid FMD3 magic: {:?} (expected b\"FMD3\"; regenerate fish_icon_descriptors.bin)",
             &bytes[0..4]
         ));
     }
     let version = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if version != FMD2_VERSION {
+    if version != FMD3_VERSION {
         return Err(format!(
-            "unsupported FMD2 version: {version} (expected {FMD2_VERSION})"
+            "unsupported FMD3 version: {version} (expected {FMD3_VERSION}; regenerate fish_icon_descriptors.bin)"
         ));
     }
     let count = u16::from_le_bytes([bytes[6], bytes[7]]) as usize;
-    let expected = FMD2_HEADER_LEN + count * FMD2_RECORD_LEN;
+    let expected = FMD3_HEADER_LEN + count * FMD3_RECORD_LEN;
     if bytes.len() != expected {
         return Err(format!(
-            "FMD2 size mismatch: got {} bytes, expected {expected} for {count} records",
+            "FMD3 size mismatch: got {} bytes, expected {expected} for {count} records",
             bytes.len()
         ));
     }
     let mut out = Vec::with_capacity(count);
     for i in 0..count {
-        let start = FMD2_HEADER_LEN + i * FMD2_RECORD_LEN;
+        let start = FMD3_HEADER_LEN + i * FMD3_RECORD_LEN;
         out.push(FishDescriptor::read_record(
-            &bytes[start..start + FMD2_RECORD_LEN],
+            &bytes[start..start + FMD3_RECORD_LEN],
         )?);
     }
     Ok(out)
 }
 
-/// Two-stage, aspect-ratio-invariant fish icon matcher backed by `FMD2` descriptors.
+/// Two-stage fixed-frame fish icon matcher backed by `FMD3` descriptors.
 #[derive(Debug, Clone)]
 pub struct IconMatcher {
     descriptors: Vec<FishDescriptor>,
-    occ_8x4: Vec<[f32; 32]>,
+    coarse_occ: Vec<[u8; COARSE_CELLS]>,
+}
+
+fn coarse_occ_16x6(occ: &[u8; GRID_CELLS]) -> [u8; COARSE_CELLS] {
+    let mut out = [0u8; COARSE_CELLS];
+    for gy in 0..COARSE_H {
+        for gx in 0..COARSE_W {
+            let mut sum = 0u32;
+            for dy in 0..2 {
+                for dx in 0..2 {
+                    sum += occ[(gy * 2 + dy) * GRID_W + gx * 2 + dx] as u32;
+                }
+            }
+            out[gy * COARSE_W + gx] = ((sum + 2) / 4) as u8;
+        }
+    }
+    out
 }
 
 impl IconMatcher {
     pub fn new(descriptors: Vec<FishDescriptor>) -> Self {
-        let occ_8x4 = descriptors
+        let coarse_occ = descriptors
             .iter()
-            .map(|d| sil_16x8_to_8x4(&d.sil_16x8))
+            .map(|d| coarse_occ_16x6(&d.occ_32x12))
             .collect();
         Self {
             descriptors,
-            occ_8x4,
+            coarse_occ,
         }
     }
 
-    pub fn from_fmd2_file<P: AsRef<Path>>(path: P) -> Result<Self, String> {
+    pub fn from_fmd3_file<P: AsRef<Path>>(path: P) -> Result<Self, String> {
         let bytes = fs::read(path.as_ref())
             .map_err(|e| format!("failed to read {}: {e}", path.as_ref().display()))?;
-        Self::from_fmd2_bytes(&bytes)
+        Self::from_fmd3_bytes(&bytes)
     }
 
-    pub fn from_fmd2_bytes(bytes: &[u8]) -> Result<Self, String> {
-        Ok(Self::new(decode_fmd2(bytes)?))
+    pub fn from_fmd3_bytes(bytes: &[u8]) -> Result<Self, String> {
+        Ok(Self::new(decode_fmd3(bytes)?))
     }
 
     pub fn descriptors(&self) -> &[FishDescriptor] {
@@ -633,53 +791,46 @@ impl IconMatcher {
     }
 
     /// Match a query descriptor against all loaded descriptors using two-stage scoring:
-    /// - Stage 1 (all fish): `d1 = 0.30 * sil_16x8 + 0.45 * lab_8x4 + 0.25 * hist_lab` -> Top-15
-    /// - Stage 2 (Top-15): `24×12` masked CIELAB + `24×12` silhouette + soft aspect guard.
+    /// - Stage 1 (all fish): coarse 16×6 occupancy + joint a*×b* + L histogram -> Top-64.
+    /// - Stage 2 (Top-64): fixed-frame 32×12 occupancy + weighted Lab + joint a*×b* + L histogram.
+    ///
+    /// The candidate pool is deliberately wider than the old Top-24: slender fish with
+    /// slightly degraded occupancy (e.g. pipefish) can land around rank 30 in the coarse
+    /// pass while still winning cleanly once the fine Lab/joint features are scored.
     pub fn match_top_k(&self, query: &FishDescriptor, k: usize) -> Vec<IconMatch> {
         if self.descriptors.is_empty() || k == 0 {
             return Vec::new();
         }
-        let q_occ8 = sil_16x8_to_8x4(&query.sil_16x8);
+        let q_coarse = coarse_occ_16x6(&query.occ_32x12);
 
-        // Stage 1: coarse scan over all descriptors.
         let mut stage1: Vec<(usize, f32)> = Vec::with_capacity(self.descriptors.len());
         for (idx, cand) in self.descriptors.iter().enumerate() {
-            let d_sil = l1_slice(&query.sil_16x8, &cand.sil_16x8) / (128.0 * 255.0);
-            let d_lab =
-                weighted_lab_dist_8x4(&query.lab_8x4, &q_occ8, &cand.lab_8x4, &self.occ_8x4[idx]);
-            let d_hist = l1_slice(&query.hist_lab, &cand.hist_lab) / (6.0 * 255.0);
-            let d1 = 0.30 * d_sil + 0.45 * d_lab + 0.25 * d_hist;
+            let d_occ = l1_slice(&q_coarse, &self.coarse_occ[idx]) / (COARSE_CELLS as f32 * 255.0);
+            let d_joint =
+                l1_slice(&query.joint_ab, &cand.joint_ab) / (JOINT_AB_BINS as f32 * 255.0);
+            let d_hist = l1_slice(&query.hist_l, &cand.hist_l) / (HIST_L_BINS as f32 * 255.0);
+            let d1 = 0.50 * d_occ + 0.35 * d_joint + 0.15 * d_hist;
             stage1.push((idx, d1));
         }
 
-        let top_n = 15.min(stage1.len());
+        let top_n = 64.min(stage1.len());
         stage1.sort_by(|a, b| a.1.total_cmp(&b.1));
         stage1.truncate(top_n);
 
-        // Stage 2: fine 24×12 masked CIELAB + silhouette refinement on Top-15.
-        let q_asp = (query.orig_aspect_milli as f32).max(1.0);
         let mut stage2: Vec<IconMatch> = Vec::with_capacity(top_n);
         for (idx, d1) in stage1 {
             let cand = &self.descriptors[idx];
-            let d_occ = l1_slice(&query.fine_24x12_occ, &cand.fine_24x12_occ) / (288.0 * 255.0);
-            let d_lab_fine = weighted_lab_dist_24x12(
-                &query.fine_24x12_lab,
-                &query.fine_24x12_occ,
-                &cand.fine_24x12_lab,
-                &cand.fine_24x12_occ,
+            let d_occ = l1_slice(&query.occ_32x12, &cand.occ_32x12) / (GRID_CELLS as f32 * 255.0);
+            let d_lab = weighted_lab_dist(
+                &query.lab_32x12,
+                &query.occ_32x12,
+                &cand.lab_32x12,
+                &cand.occ_32x12,
             );
-            let d_hist = l1_slice(&query.hist_lab, &cand.hist_lab) / (6.0 * 255.0);
-
-            // Soft aspect penalty only on extreme mismatches (zero penalty across 0.60x..1.65x).
-            let c_asp = (cand.orig_aspect_milli as f32).max(1.0);
-            let log_diff = (q_asp / c_asp).ln().abs();
-            let d_aspect = if log_diff > 0.55 {
-                (log_diff - 0.55) * 0.08
-            } else {
-                0.0
-            };
-
-            let d2 = 0.25 * d_occ + 0.58 * d_lab_fine + 0.17 * d_hist + d_aspect;
+            let d_joint =
+                l1_slice(&query.joint_ab, &cand.joint_ab) / (JOINT_AB_BINS as f32 * 255.0);
+            let d_hist = l1_slice(&query.hist_l, &cand.hist_l) / (HIST_L_BINS as f32 * 255.0);
+            let d2 = 0.30 * d_occ + 0.30 * d_lab + 0.30 * d_joint + 0.10 * d_hist;
             let conf = (1.0 - d2 * 2.5).clamp(0.0, 1.0);
             stage2.push(IconMatch {
                 fish_id: cand.fish_id,
@@ -715,48 +866,13 @@ fn l1_slice(a: &[u8], b: &[u8]) -> f32 {
     sum as f32
 }
 
+/// Occupancy-weighted Lab distance over the fixed frame; cells present in both masks only.
 #[inline]
-fn weighted_lab_dist_8x4(
-    q_lab: &[u8; 96],
-    q_occ: &[f32; 32],
-    c_lab: &[u8; 96],
-    c_occ: &[f32; 32],
-) -> f32 {
+fn weighted_lab_dist(q_lab: &[u8], q_occ: &[u8], c_lab: &[u8], c_occ: &[u8]) -> f32 {
     let mut w_sum = 0.0f32;
     let mut d_sum = 0.0f32;
-    for i in 0..32 {
-        let w = q_occ[i].min(c_occ[i]);
-        if w <= 0.05 {
-            continue;
-        }
-        let off = i * 3;
-        let dl = (q_lab[off] as f32 - c_lab[off] as f32) / 2.55;
-        let da = q_lab[off + 1] as f32 - c_lab[off + 1] as f32;
-        let db = q_lab[off + 2] as f32 - c_lab[off + 2] as f32;
-        let de = (dl * dl + da * da + db * db).sqrt() / 100.0;
-        d_sum += w * de;
-        w_sum += w;
-    }
-    if w_sum > 0.0 {
-        (d_sum / w_sum).clamp(0.0, 1.5)
-    } else {
-        1.0
-    }
-}
-
-#[inline]
-fn weighted_lab_dist_24x12(
-    q_lab: &[u8; 864],
-    q_occ: &[u8; 288],
-    c_lab: &[u8; 864],
-    c_occ: &[u8; 288],
-) -> f32 {
-    let mut w_sum = 0.0f32;
-    let mut d_sum = 0.0f32;
-    for i in 0..288 {
-        let qo = q_occ[i] as f32 / 255.0;
-        let co = c_occ[i] as f32 / 255.0;
-        let w = qo.min(co);
+    for i in 0..GRID_CELLS {
+        let w = (q_occ[i] as f32 / 255.0).min(c_occ[i] as f32 / 255.0);
         if w <= 0.12 {
             continue;
         }
@@ -772,61 +888,5 @@ fn weighted_lab_dist_24x12(
         (d_sum / w_sum).clamp(0.0, 1.5)
     } else {
         1.0
-    }
-}
-
-/// [`FishRecognizer`] adapter backed by [`IconMatcher`].
-pub struct IconMatcherRecognizer {
-    matcher: IconMatcher,
-}
-
-impl IconMatcherRecognizer {
-    pub fn new(matcher: IconMatcher) -> Self {
-        Self { matcher }
-    }
-
-    pub fn from_fmd2_file<P: AsRef<Path>>(path: P) -> Result<Self, String> {
-        Ok(Self::new(IconMatcher::from_fmd2_file(path)?))
-    }
-
-    pub fn matcher(&self) -> &IconMatcher {
-        &self.matcher
-    }
-}
-
-impl FishRecognizer for IconMatcherRecognizer {
-    fn name(&self) -> &'static str {
-        "icon-matcher-fmd2"
-    }
-
-    fn recognize_rows(&self, frame: &RgbImage, rows: &[DetectedRow]) -> Vec<RowPrediction> {
-        rows.iter()
-            .map(|row| {
-                let slot = frame.crop(row.icon_rect);
-                let best = self.matcher.match_shop_slot(&slot, 1).into_iter().next();
-                let count = crate::shop::row_ocr::recognize_count(frame, row);
-                let price = crate::shop::row_ocr::recognize_price(frame, row.price_rect);
-                match best {
-                    Some(m) => RowPrediction {
-                        row_index: row.index,
-                        fish_id: Some(m.fish_id),
-                        raw_text: format!("icon_dist={:.4}", m.distance),
-                        confidence: m.confidence,
-                        count,
-                        shiny: false,
-                        price,
-                    },
-                    None => RowPrediction {
-                        row_index: row.index,
-                        fish_id: None,
-                        raw_text: String::new(),
-                        confidence: 0.0,
-                        count,
-                        shiny: false,
-                        price,
-                    },
-                }
-            })
-            .collect()
     }
 }

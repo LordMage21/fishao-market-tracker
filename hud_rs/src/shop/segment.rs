@@ -8,7 +8,21 @@
 //!   height from `list_box.width * 0.0984` rather than `list_box.height`.
 
 use crate::capture::Rect;
-use crate::shop::text_mask::RgbImage;
+use crate::shop::image::RgbImage;
+
+/// Fixed icon frame inside a shop row (fractions of row width/height).
+///
+/// Measured from the game's fit-box: sprites are drawn centred at
+/// `cx ≈ 0.123 * rw, cy ≈ 0.50 * rh`, never wider than `0.226 * rw` and no
+/// taller than `~0.85 * rh`. The left/right limits leave a tiny safety inset
+/// from the card border and the slanted name-tab edge (the old right limit
+/// `0.222` clipped long fish like pipefish). Keeping the frame fixed means
+/// every fish is measured with the same distortion (none), so silhouette
+/// thickness and length stay comparable between references and shop queries.
+pub const ICON_FRAME_LEFT: f32 = 0.010;
+pub const ICON_FRAME_RIGHT: f32 = 0.236;
+pub const ICON_FRAME_TOP: f32 = 0.075;
+pub const ICON_FRAME_BOTTOM: f32 = 0.925;
 
 /// Detected outer shop frame, inner cream fish list box, and segmented rows.
 #[derive(Debug, Clone)]
@@ -24,28 +38,38 @@ pub struct ShopGeometry {
 pub struct DetectedRow {
     /// Full row rectangle inside the input image.
     pub rect: Rect,
-    /// Fish icon slot (`x = 0.012..0.222 * rw`, `y = 0.08..0.92 * rh`).
+    /// Fixed fish icon frame (`x = 0.010..0.236 * rw`, `y = 0.075..0.925 * rh`).
     pub icon_rect: Rect,
     /// Yellow fish-name text rectangle (`x = 0.258..0.585 * rw`, `y = 0.06..0.54 * rh`).
     pub name_rect: Rect,
-    /// Orange unit-price digit rectangle.
-    pub price_rect: Rect,
     /// Row index (0-based from top).
     pub index: usize,
 }
 
 impl DetectedRow {
     pub fn from_row_rect(rect: Rect, index: usize) -> Self {
+        Self::from_row_rect_with_pitch(rect, index, rect.height as f32)
+    }
+
+    /// Build a row whose icon/name frames are measured against a fixed row pitch
+    /// (`std_row_h` from list width) instead of the variable detected slice height.
+    ///
+    /// Detected row slices differ by position: a single filtered row is ~60 px,
+    /// interior rows ~63 px and the trailing row ~68 px. Using the constant pitch
+    /// for the icon frame makes the crop pixel-identical for any row of the same
+    /// shop size, independent of fish order or how many rows are visible.
+    pub fn from_row_rect_with_pitch(rect: Rect, index: usize, row_pitch: f32) -> Self {
         let rx = rect.x;
         let ry = rect.y;
         let rw = rect.width as f32;
         let rh = rect.height as f32;
+        let frame_h = row_pitch.max(1.0);
 
         let icon_rect = Rect {
-            x: rx + (rw * 0.012).round() as i32,
-            y: ry + (rh * 0.08).round() as i32,
-            width: (rw * (0.222 - 0.012)).round().max(4.0) as i32,
-            height: (rh * (0.92 - 0.08)).round().max(4.0) as i32,
+            x: rx + (rw * ICON_FRAME_LEFT).round() as i32,
+            y: ry + (frame_h * ICON_FRAME_TOP).round() as i32,
+            width: (rw * (ICON_FRAME_RIGHT - ICON_FRAME_LEFT)).round().max(4.0) as i32,
+            height: (frame_h * (ICON_FRAME_BOTTOM - ICON_FRAME_TOP)).round().max(4.0) as i32,
         };
         let name_rect = Rect {
             x: rx + (rw * 0.258).round() as i32,
@@ -53,17 +77,10 @@ impl DetectedRow {
             width: (rw * (0.585 - 0.258)).round().max(8.0) as i32,
             height: (rh * (0.54 - 0.06)).round().max(6.0) as i32,
         };
-        let price_rect = Rect {
-            x: rx + (rw * 0.415).round() as i32,
-            y: ry + (rh * 0.52).round() as i32,
-            width: (rw * (0.59 - 0.415)).round().max(8.0) as i32,
-            height: (rh * (0.94 - 0.52)).round().max(6.0) as i32,
-        };
         Self {
             rect,
             icon_rect,
             name_rect,
-            price_rect,
             index,
         }
     }
@@ -716,52 +733,15 @@ pub fn segment_shop_rows(img: &RgbImage, list_box: Rect, std_row_h: f32) -> Vec<
             }
         }
 
-        let mut det = DetectedRow::from_row_rect(row_rect, rows.len());
-        det.price_rect = find_unit_price_box(img, row_rect);
-        rows.push(det);
+        rows.push(DetectedRow::from_row_rect_with_pitch(
+            row_rect,
+            rows.len(),
+            std_row_h,
+        ));
         if rows.len() >= 7 {
             break;
         }
     }
 
     rows
-}
-
-/// Locate the orange unit-price digit area to the right of the green banknote icon.
-fn find_unit_price_box(img: &RgbImage, row_rect: Rect) -> Rect {
-    let rh = row_rect.height as f32;
-    let rw = row_rect.width as f32;
-    let sy0 = (row_rect.y + (rh * 0.52).round() as i32).max(0) as u32;
-    let sy1 = (row_rect.y + (rh * 0.94).round() as i32).min(img.height as i32) as u32;
-    let sx0 = (row_rect.x + (rw * 0.30).round() as i32).max(0) as u32;
-    let sx1 = (row_rect.x + (rw * 0.56).round() as i32).min(img.width as i32) as u32;
-
-    let mut px0 = row_rect.x + (rw * 0.415).round() as i32;
-    if sy1 > sy0 && sx1 > sx0 {
-        let min_hits = ((sy1 - sy0) / 10).max(2);
-        let mut last_green_x = None;
-        for x in sx0..sx1 {
-            let mut hits = 0u32;
-            for y in sy0..sy1 {
-                let (r, g, b) = px_i16(img, x, y);
-                if g > 105 && (g - r) > 22 && (g - b) > 12 {
-                    hits += 1;
-                }
-            }
-            if hits >= min_hits {
-                last_green_x = Some(x);
-            }
-        }
-        if let Some(gx) = last_green_x {
-            px0 = (gx + 1) as i32;
-        }
-    }
-    let px1 =
-        (row_rect.x + (rw * 0.59).round() as i32).min(px0 + (rw * 0.14).round().max(36.0) as i32);
-    Rect {
-        x: px0,
-        y: sy0 as i32,
-        width: (px1 - px0).max(8),
-        height: (sy1.saturating_sub(sy0) as i32).max(8),
-    }
 }

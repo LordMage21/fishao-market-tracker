@@ -176,9 +176,10 @@ Windows. Moving history between Windows and Linux works via JSON backups.
   shortcut **`Ctrl+Alt+H`**: walk up to John, press the shortcut, and as soon as
   you open the shop (`OUR TODAY'S PRICES` / `NAŠE DNEŠNÍ CENY`), a compact
   click-through overlay appears on the right with seven rows: **fish icon →
-  name → min → sale value → max**. Sale value uses the unit price next to the
-  green banknote (values from 90% are highlighted green) and shows `—` if a
-  price cannot be read. When the shop closes, the overlay disappears while
+  name → min → sale value → max**. Min, max and sale value are read directly
+  from the application's local metrics (sale value from 90% is highlighted
+  green; missing values show `—`); the HUD does not read prices from the game
+  screen. When the shop closes, the overlay disappears while
   capture keeps running; pressing the shortcut again stops capture. On Windows
   and X11, capture pauses when the game loses focus or is minimized, and stops
   automatically when the game exits while leaving the HUD armed. Wayland cannot
@@ -193,10 +194,10 @@ Windows. Moving history between Windows and Linux works via JSON backups.
     notifications for this shortcut.
   - It works 100% passively from window/screen captures (never touches game
     memory, files, or network). The HUD engine is the bundled native Rust
-    binary `fishao-hud-rs`: it matches fish icons offline (`FMD2`), reads the
-    unit price and stack count from the captured frame, and reads prices/scores
-    from the local SQLite database in read-only mode. No Python OCR, OpenCV, or
-    GStreamer is required.
+    binary `fishao-hud-rs`: it matches fish icons offline (`FMD3`) and reads the
+    fish's min, max and sale value from the local SQLite metrics in read-only
+    mode. It does not read any numbers from the screen. No Python OCR, OpenCV,
+    or GStreamer is required.
   - **Windows:** automatically finds the `FISHAO - Reborn` window and shows a
     native transparent click-through overlay. Coordinates scale with monitor
     DPI (125%, 150%, etc.), and the HUD is excluded from screen capture
