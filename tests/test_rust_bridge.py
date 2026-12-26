@@ -192,7 +192,7 @@ class HudServiceTests(unittest.TestCase):
         if os.name != "nt":
             self.binary.chmod(0o755)
         self.descriptors: Path = self.base / "descriptors.bin"
-        self.descriptors.write_bytes(b"fmd2")
+        self.descriptors.write_bytes(b"fmd3")
         self.db: Path = self.base / "fishao.sqlite3"
 
     def tearDown(self) -> None:

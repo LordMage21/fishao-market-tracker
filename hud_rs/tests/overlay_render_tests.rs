@@ -9,7 +9,7 @@ use fishao_hud::overlay::render::{composite_over_rgb, HudRenderer};
 use fishao_hud::overlay::{HudLang, HudStyle, OverlayCanvas, OverlayRow, ScoreTier};
 use fishao_hud::shop::segment::{detect_shop_geometry, DetectedRow, ShopGeometry};
 use fishao_hud::shop::stream::{FrameMeta, StreamRow};
-use fishao_hud::shop::text_mask::RgbImage;
+use fishao_hud::shop::image::RgbImage;
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
@@ -82,15 +82,11 @@ fn sample_stream_row(det: &DetectedRow, score: f64, shiny: bool, estimated: bool
         name_en: "Common Carp".to_owned(),
         shiny,
         confidence: 0.96,
-        live_price: Some(18),
-        count: Some(3),
-        today_price: Some(18),
         observed_low: if estimated { None } else { Some(8) },
         observed_high: if estimated { None } else { Some(20) },
         typical_price: Some(14.0),
         custom_low: Some(7),
         custom_high: Some(21),
-        sale_target: Some(20.0),
         sale_score: Some(score),
         sale_score_tone: if score >= 90.0 {
             "good".to_owned()

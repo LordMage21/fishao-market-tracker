@@ -1,7 +1,7 @@
 //! JSON-lines live HUD stream daemon (`--hud-stream`).
 //!
 //! Captures frames (or replays a single image via `--replay`), runs pure-Rust
-//! `detect_shop_geometry` + `FMD2` `IconMatcher`, enriches every row from
+//! `detect_shop_geometry` + `FMD3` `IconMatcher`, enriches every row from
 //! `fishao.sqlite3` (`fish_hud_metrics`), and writes single-line JSON events
 //! to stdout. Shuts down cleanly when stdin closes (parent exits) or on signal.
 
@@ -24,11 +24,10 @@ use crate::overlay::render::{composite_over_rgb, HudRenderer};
 use crate::overlay::{
     create_platform_overlay_backend, HudLang, HudStyle, OverlayBackend, OverlayCanvas, OverlayRow,
 };
-use crate::shop::db::{compute_live_score, FishHudDb};
-use crate::shop::icon_matcher::{IconMatcher, IconMatcherRecognizer};
+use crate::shop::db::FishHudDb;
+use crate::shop::icon_matcher::IconMatcher;
+use crate::shop::image::RgbImage;
 use crate::shop::segment::{detect_shop_geometry, ShopGeometry};
-use crate::shop::text_mask::RgbImage;
-use crate::shop::FishRecognizer;
 
 /// Configuration for [`run_hud_stream`].
 #[derive(Debug, Clone)]
@@ -152,15 +151,11 @@ pub struct StreamRow {
     pub name_en: String,
     pub shiny: bool,
     pub confidence: f32,
-    pub live_price: Option<i64>,
-    pub count: Option<u32>,
-    pub today_price: Option<i64>,
     pub observed_low: Option<i64>,
     pub observed_high: Option<i64>,
     pub typical_price: Option<f64>,
     pub custom_low: Option<i64>,
     pub custom_high: Option<i64>,
-    pub sale_target: Option<f64>,
     pub sale_score: Option<f64>,
     pub sale_score_tone: String,
 }
@@ -216,65 +211,46 @@ pub fn analyze_frame_with_geom(
         );
     };
 
-    let recognizer = IconMatcherRecognizer::new(matcher.clone());
-    let preds = recognizer.recognize_rows(img, &geom.rows);
     let mut out_rows = Vec::with_capacity(geom.rows.len());
 
-    for (row, pred) in geom.rows.iter().zip(preds) {
+    for row in &geom.rows {
         let rect = [row.rect.x, row.rect.y, row.rect.width, row.rect.height];
-        let fish_id = pred.fish_id.unwrap_or(0);
-        let shiny = pred.shiny;
-        let live_price = pred.price.map(i64::from);
+        let slot = img.crop(row.icon_rect);
+        let best = matcher.match_shop_slot(&slot, 1).into_iter().next();
+        let fish_id = best.as_ref().map_or(0, |m| m.fish_id);
+        let confidence = best.as_ref().map_or(0.0, |m| m.confidence);
+        let shiny = false;
 
+        let metric = if fish_id != 0 {
+            db.get(fish_id, shiny)
+        } else {
+            None
+        };
         let (
             name_cs,
             name_en,
-            today_price,
             observed_low,
             observed_high,
             typical_price,
             custom_low,
             custom_high,
-            sale_target,
             sale_score,
             sale_score_tone,
-        ) = if fish_id != 0 {
-            if let Some(m) = db.get(fish_id, shiny) {
-                let (score, tone) = compute_live_score(live_price, m);
-                (
-                    m.name_cs.clone(),
-                    m.name_en.clone(),
-                    m.today_price,
-                    m.observed_low,
-                    m.observed_high,
-                    m.typical_price,
-                    m.custom_low,
-                    m.custom_high,
-                    m.sale_target,
-                    score,
-                    tone,
-                )
-            } else {
-                (
-                    String::new(),
-                    String::new(),
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    "neutral".to_owned(),
-                )
-            }
-        } else {
-            (
+        ) = match metric {
+            Some(m) => (
+                m.name_cs.clone(),
+                m.name_en.clone(),
+                m.observed_low,
+                m.observed_high,
+                m.typical_price,
+                m.custom_low,
+                m.custom_high,
+                m.sale_score,
+                m.sale_score_tone.clone(),
+            ),
+            None => (
                 String::new(),
                 String::new(),
-                None,
-                None,
                 None,
                 None,
                 None,
@@ -282,7 +258,7 @@ pub fn analyze_frame_with_geom(
                 None,
                 None,
                 "neutral".to_owned(),
-            )
+            ),
         };
 
         out_rows.push(StreamRow {
@@ -292,16 +268,12 @@ pub fn analyze_frame_with_geom(
             name_cs,
             name_en,
             shiny,
-            confidence: pred.confidence,
-            live_price,
-            count: pred.count,
-            today_price,
+            confidence,
             observed_low,
             observed_high,
             typical_price,
             custom_low,
             custom_high,
-            sale_target,
             sale_score,
             sale_score_tone,
         });
@@ -343,7 +315,7 @@ pub fn analyze_frame_with_geom(
     )
 }
 
-/// Analyze one RGB frame against the `FMD2` icon matcher and SQLite metrics.
+/// Analyze one RGB frame against the `FMD3` icon matcher and SQLite metrics.
 pub fn analyze_frame_to_event(
     img: &RgbImage,
     matcher: &IconMatcher,
@@ -549,7 +521,7 @@ pub fn run_hud_stream(cfg: StreamConfig) -> Result<ExitCode, String> {
     let mut out = stdout.lock();
 
     let mut db = FishHudDb::open(&cfg.db_path)?;
-    let matcher = IconMatcher::from_fmd2_file(&cfg.descriptors_path)?;
+    let matcher = IconMatcher::from_fmd3_file(&cfg.descriptors_path)?;
     let initial_opacity = cfg.opacity.clamp(30, 100);
 
     if let Some(ref replay_path) = cfg.replay_path {

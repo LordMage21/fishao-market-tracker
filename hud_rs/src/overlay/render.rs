@@ -15,7 +15,7 @@ use crate::overlay::layout::{HUD_FRAME_BORDER, HUD_HEADER_HEIGHT};
 use crate::overlay::{HudLang, HudStyle, OverlayCanvas, OverlayPlacement, OverlayRow, ScoreTier};
 use crate::shop::segment::ShopGeometry;
 use crate::shop::stream::StreamRow;
-use crate::shop::text_mask::RgbImage;
+use crate::shop::image::RgbImage;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Color {
@@ -186,7 +186,6 @@ impl HudRenderer {
                 fish_id: 0,
                 display_name: String::new(),
                 shiny: row.shiny,
-                live_price: row.live_price,
                 min_price: None,
                 max_price: None,
                 range_is_estimate: false,
@@ -253,7 +252,6 @@ impl HudRenderer {
             fish_id: row.fish_id,
             display_name,
             shiny: row.shiny,
-            live_price: row.live_price.or(row.today_price),
             min_price,
             max_price,
             range_is_estimate,
@@ -491,16 +489,9 @@ impl HudRenderer {
             avail_w,
         );
 
-        // 2. Parenthesized range beside the live unit price.
+        // 2. Parenthesized range beside the fish name.
         if !row.compact_range_text.is_empty() {
-            let frac = match row.live_price {
-                None | Some(..0) => 0.453,
-                Some(0..10) => 0.445,
-                Some(10..100) => 0.453,
-                Some(100..1000) => 0.466,
-                Some(_) => 0.480,
-            };
-            let rx0 = (w * frac).round() as i32;
+            let rx0 = (w * 0.453).round() as i32;
             let rx1 = (w * 0.584).round() as i32;
             let ry0 = ry + (rh * 0.50).round() as i32;
             let ry1 = ry + (rh * 0.78).round() as i32;

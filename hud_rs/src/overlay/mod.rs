@@ -120,7 +120,6 @@ pub struct OverlayRow {
     pub fish_id: u16,
     pub display_name: String,
     pub shiny: bool,
-    pub live_price: Option<i64>,
     pub min_price: Option<i64>,
     pub max_price: Option<i64>,
     pub range_is_estimate: bool,

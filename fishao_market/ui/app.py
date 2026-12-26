@@ -272,7 +272,7 @@ def _check() -> int:
                 if find_rust_hud_binary() is None:
                     raise RuntimeError("The native HUD binary (fishao-hud-rs) is missing.")
                 if find_descriptors_path() is None:
-                    raise RuntimeError("The bundled FMD2 descriptors are missing.")
+                    raise RuntimeError("The bundled FMD3 descriptors are missing.")
                 print("check ok:", market.catalog.rowCount(), "fish,",
                       market.history.pointCount, "points for fish #17")
                 finish()

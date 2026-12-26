@@ -602,8 +602,8 @@ v materializovaných HUD datech dál nese horní hranu.
 [ui/catalog.py](../fishao_market/ui/catalog.py),
 [ui/strings.py](../fishao_market/ui/strings.py) (`sale_score_text`,
 `sale_score_tone`), [hud_rs/src/shop/db.rs](../hud_rs/src/shop/db.rs)
-(`compute_live_score`), [hud_rs/src/shop/row_ocr.rs](../hud_rs/src/shop/row_ocr.rs)
-(`recognize_price`, `recognize_count`).
+(`FishHudMetric.sale_score`, `sale_score_tone`). HUD zobrazuje předpočítané
+skóre přímo z `fish_hud_metrics`; žádná čísla ze obrazovky nečte.
 
 ## 21. C++20 prototyp HUD capture (zrušeno před prvním release)
 
@@ -681,10 +681,11 @@ Python zůstává jen jako tenký launcher a držitel platformní globální zkr
    (`rusqlite` s `bundled`) otevírá `fishao.sqlite3` jen pro čtení
    (`SQLITE_OPEN_READ_ONLY | SQLITE_OPEN_NO_MUTEX`, `busy_timeout=200ms`) a přes
    `PRAGMA data_version` + mtime automaticky hot-reloaduje změny z hlavní
-   aplikace. Modul `shop/stream.rs` (`--hud-stream`) posílá kompaktní JSON-lines
-   události (`status`, `frame`, `error`) s deduplikací snímků, podporuje
-   deterministický `--replay` režim a čistě se ukončí při zavření `stdin` nebo
-   na signál (`SIGINT`/`SIGTERM`).
+   aplikace. Modul `shop/stream.rs` (`--hud-stream`) páruje ikony ryb (`FMD2`)
+   a bere min/max/výhodnost přímo z `fish_hud_metrics`; čísla ze obrazovky
+   nečte. Posílá kompaktní JSON-lines události (`status`, `frame`, `error`)
+   s deduplikací snímků, podporuje deterministický `--replay` režim a čistě se
+   ukončí při zavření `stdin` nebo na signál (`SIGINT`/`SIGTERM`).
 3. **Python bridge (`fishao_market/hud/rust_bridge.py`):** `ShopHudService`
    spustí `fishao-hud-rs --hud-stream --native-overlay` při stisku globální
    zkratky (`Ctrl+Alt+H`); zkratku registruje platformní adaptér
@@ -693,10 +694,10 @@ Python zůstává jen jako tenký launcher a držitel platformní globální zkr
    přímo do nativního Rust overlaye a v `diagnosticsText` se zobrazí prefix
    `Rust HUD ·`.
 
-**Důsledky:** Rozpoznávání a obohacování cen pro 615 ryb běží nativně v Rustu
-bez OpenCV a bez duplikace cenové logiky; přepočet všech 1 230 řádků v SQLite
-trvá ~20 ms. Zastavení snímání nebo zavření aplikace zavře `stdin` podprocesu,
-takže nezůstávají žádné zombie procesy.
+**Důsledky:** Rozpoznávání ryb a načítání metrik pro 615 ryb běží nativně v
+Rustu bez OpenCV a bez duplikace cenové logiky; přepočet všech 1 230 řádků v
+SQLite trvá ~20 ms. Zastavení snímání nebo zavření aplikace zavře `stdin`
+podprocesu, takže nezůstávají žádné zombie procesy.
 
 **Kód:** [fishao_market/store.py](../fishao_market/store.py)
 (`FishHudMetric`, `hud_score_tone`, `Store.refresh_hud_metrics`,
@@ -776,8 +777,10 @@ vydání.
 **Rozhodnutí:** Před prvním release bylo odstraněno:
 - `hud_cpp/` jako mrtvý prototyp, celý Pythoní HUD engine `fishao_market/shop/`
   (detekce, OCR, renderer, QML okno) i jeho závislosti; HUD engine je jen
-  `hud_rs/` včetně nativního overlaye a numerického rozpoznávání ceny/počtu;
-  globální zkratka zůstává v tenkém Python adaptéru `fishao_market/hud/hotkey.py`,
+  `hud_rs/` včetně nativního overlaye. HUD rozpoznává pouze rybu (`FMD2` ikona)
+  a min/max/výhodnost bere z `fish_hud_metrics`; žádné rozpoznávání ceny ani
+  počtu ze screenshotu neexistuje. Globální zkratka zůstává v tenkém Python
+  adaptéru `fishao_market/hud/hotkey.py`,
 - zpětné kompatibility: migrace DB v1→v2, přebírání `quick.sqlite3` a
   `market.sqlite3`, záloha/výjimky formátu 1, `monster_factor`, `market_start`,
   jednorázový příznak `rarity_prices_v1`, fallback čtení DB bez `fish_hud_metrics`
@@ -790,3 +793,51 @@ vydání.
 **Důsledky:** Výsledkem je jeden datový a HUD kontrakt pro první release.
 Budoucí změna formátu už bude vyžadovat skutečnou migraci a zvýšení `FORMAT`.
 Build vyžaduje Rust toolchain a ověřuje přítomnost binárky v balíku.
+
+## 26. FMD3: pevný rámeček, sdružený histogram a jádro pixelů při rozpoznávání ryb
+
+**Kontext:** Původní `FMD2` matcher těsně ořízl největší komponentu ikony a
+natáhl ji na pevnou mřížku, takže poměr stran nehrál roli; barevné rysy byly tři
+marginální histogramy L/a*/b* a barvy se počítaly ze všech pixelů masky včetně
+antialiasingu a stínu. U protáhlé ryby, jako je Jehlice modropruhá, proto mohla
+v herním obchodě vyhrát tvarově i barevně odlišná ryba (Hlaváč), přestože její
+správná shoda byla ve stage 1 první.
+
+**Rozhodnutí:**
+1. **Pevný rámeček místo tight-cropu.** Ikona se ořezává pevným rámečkem
+   `ICON_FRAME_LEFT/RIGHT/TOP/BOTTOM` (`0.010..0.236 × 0.075..0.925` řádku),
+   změřeným z herního fit-boxu (střed `cx≈0.123`, `cy≈0.50`, max šířka
+   `0.226·rw`, max výška `~0.85·rh`). Reference i dotaz se mapují na stejnou
+   mřížku 32×12 bez roztažení, takže délka a tloušťka ryby zůstanou porovnatelné.
+2. **Jádro pixelů pro barvu.** Barevné rysy a histogram se počítají z masky
+   erodované o 1 px, jejíž pixely mají `L1(pixel, row_bg) ≥ 80`; tím se potlačí
+   okraje karty, stín a bílé odlesky. Tvar (occupancy) zůstává z celé masky.
+3. **Sdružený histogram a*×b* (6×8) + L.** Nahrazuje tři nezávislé marginály,
+   takže zůstane informace, které odstíny se vyskytují společně.
+4. **Bez OCR názvu a bez confidence gate.** Sporné případy zůstávají věcí
+   matcheru, ne přídavné kontroly; `confidence` se dál jen emituje.
+5. **Formát `FMD3`** (záznam 1600 B) nahrazuje `FMD2`; starý soubor matcher
+   odmítne s výzvou k regeneraci `scripts/capture_fish_icons.py`.
+6. **Přenos dat HUD ↔ DB beze změny.** `FishHudDb`, `StreamRow` a protokol
+   `--hud-stream` zůstávají stejné jako po PR #33; mění se jen to, jak matcher
+   získá `fish_id`.
+7. **Řádek nezávislý na pořadí ryby.** Rámeček ikony se kotví na teoretický
+   pitch `std_row_h = list_width * 0.0984`, ne na výšku detekovaného řádkového
+   slicu (ten je 60 px pro jediný filtrovaný řádek, 63 px uprostřed a 68 px na
+   konci seznamu). Pozadí karty se odhaduje z celořádkového mediánu čistých
+   řádků a přes řádky zakryté rybou se lineárně interpoluje; globální medián
+   nestačí, protože vertikální gradient karty je od něj vzdálený víc než práh
+   flood-fillu a u dlouhých ryb (žralok, jehlice, řasovník) se do masky
+   přimíchaly krémové pásy.
+
+**Důsledky:** Rozpoznávání je robustnější vůči extrémně protáhlým a tenkým
+rybám a barvy nejsou zkreslené okraji karty; cena je opět pouze důsledek
+správného `fish_id` z `fish_hud_metrics`. Vyžaduje přegenerovat
+`fishao_market/fish_icon_descriptors.bin`.
+
+**Kód:** [hud_rs/src/shop/icon_matcher.rs](../hud_rs/src/shop/icon_matcher.rs),
+[hud_rs/src/shop/segment.rs](../hud_rs/src/shop/segment.rs),
+[scripts/capture_fish_icons.py](../scripts/capture_fish_icons.py),
+[fishao_market/fish_icon_descriptors.bin](../fishao_market/fish_icon_descriptors.bin),
+[hud_rs/tests/shop_tests.rs](../hud_rs/tests/shop_tests.rs),
+[tests/test_fish_icon_descriptors.py](../tests/test_fish_icon_descriptors.py).
