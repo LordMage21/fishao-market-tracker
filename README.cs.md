@@ -155,11 +155,13 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   Systémová pravidla jsou v `fishao_market/fish_exceptions.json` a používají
   stejný JSON formát jako export uživatelských výjimek. Vestavěná výjimka
   `#184 Flying Fish` dává rybě vlastní násobek lokace `2,0×` podle pravidla
-  z 19. 12. 2026 (dříve `1,0×`); platí pro Výchozí i Vlastní odhad a uživatelská
-  výjimka ji může přepsat. Editor zobrazuje celkový stav **Systémová**,
-  **Vlastní**, nebo **Systémová · Vlastní**. Reset u jednotlivé veličiny vrátí
-  její skutečnou výchozí hodnotu (u Flying Fishe `2,5`) a potom se vypne; žádné
-  přepínání mezi `2,0` a `2,5`. Celkové tlačítko **Obnovit** odstraní
+  z 19. 12. 2026 (dříve `1,0×`); přebije násobek lokace Seagull Harbor (`2,5×`),
+  platí pro Výchozí i Vlastní odhad a uživatelská výjimka ji může přepsat.
+  Vlastní násobek lokace `1` znamená „žádný vlastní násobek“ a použijí se
+  lokace ryby; jiná hodnota je přebije. Editor zobrazuje celkový stav
+  **Systémová**, **Vlastní**, nebo **Systémová · Vlastní**. Reset u jednotlivé
+  veličiny vrátí její skutečnou výchozí hodnotu (`1`) a potom se vypne; žádné
+  přepínání mezi `2,0` a `1`. Celkové tlačítko **Obnovit** odstraní
   uživatelskou úpravu a vrátí systémovou hodnotu (`2,0`). Výjimky mění jen výpočet, ne katalog ani historii.
 - **Herní HUD (Fishmarket):** tlačítko **Herní HUD** v horní liště HUD připraví,
   ale obrazovku ještě nesnímá. Snímání spustíš a zastavíš globální zkratkou

@@ -161,12 +161,15 @@ Windows. Moving history between Windows and Linux works via JSON backups.
   Built-in rules live in `fishao_market/fish_exceptions.json` and use the same
   JSON format as user exception exports. The built-in `#184 Flying Fish`
   exception gives the fish its own location multiplier of `2.0×` per the
-  December 19, 2026 game rule (it was `1.0×`); it applies to both Default and
-  Custom estimates and can be overridden by a user exception. The editor displays the combined status as **Built-in**,
-  **Custom**, or **Built-in · Custom**. Resetting an individual field restores
-  its true catalog default (`2.5` for Flying Fish) and disables the reset button
-  (no toggling between `2.0` and `2.5`). The overall **Reset** button removes the
-  user override and restores the built-in value (`2.0`). Exceptions affect only
+  December 19, 2026 game rule (it was `1.0×`); it overrides the Seagull Harbor
+  location multiplier (`2.5×`) and applies to both Default and Custom estimates.
+  A custom location multiplier of `1` means "no override" and falls back to the
+  fish's locations; any other value overrides them. The editor displays the
+  combined status as **Built-in**, **Custom**, or **Built-in · Custom**. Resetting
+  an individual field restores its true catalog default (`1` for the custom
+  location multiplier) and disables the reset button (no toggling between `2.0`
+  and `1`). The overall **Reset** button removes the user override and restores
+  the built-in value (`2.0`). Exceptions affect only
   price calculation, never the catalog or price history.
 - **Game HUD (Fishmarket):** the **Game HUD** button in the top bar arms the HUD
   without capturing the screen yet. Start and stop capturing with the global
