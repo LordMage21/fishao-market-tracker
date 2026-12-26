@@ -2866,6 +2866,49 @@ class UiTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_catalog_and_detail_show_fish_thumbnails(self) -> None:
+        self.start()
+        engine = QQmlApplicationEngine()
+        engine.rootContext().setContextProperty("market", self.market)
+        qml = Path(__file__).parent.parent / "fishao_market" / "ui" / "qml" / "main.qml"
+        problems = []
+        engine.warnings.connect(lambda warnings: problems.extend(w.toString() for w in warnings))
+        engine.load(QUrl.fromLocalFile(str(qml)))
+        self.assertTrue(engine.rootObjects(), problems)
+        root = engine.rootObjects()[0]
+        try:
+            pane = root.findChild(QObject, "catalogPane")
+            detail = root.findChild(QObject, "detailPage")
+            search = root.findChild(QObject, "catalogSearch")
+            self.assertIsNotNone(pane)
+            self.assertIsNotNone(detail)
+            self.assertIsNotNone(search)
+            assert search is not None
+            pump(lambda: self.market.catalog.rowCount() == 615)
+            search.setProperty("text", "#17")
+            pump(lambda: self.market.catalog.rowCount() == 1)
+            APP.processEvents()
+            assert pane is not None
+            pane.setProperty("testIndex", 0)
+            pump(lambda: str(pane.property("testFishImageSource")).endswith("/17.webp"))
+            self.assertTrue(str(pane.property("testFishImageSource")).endswith("/17.webp"),
+                            pane.property("testFishImageSource"))
+
+            self.market.openFish(17)
+            pump(lambda: not self.market.historyLoading)
+            pump(lambda: detail.property("visible"))
+            detail_image = root.findChild(QObject, "detailFishImage")
+            title = root.findChild(QObject, "detailFishTitle")
+            self.assertIsNotNone(detail_image)
+            self.assertIsNotNone(title)
+            assert detail_image is not None and title is not None
+            self.assertTrue(detail_image.property("source").toString().endswith("/17.webp"))
+            self.assertGreater(detail_image.property("width"), 100)
+            self.assertGreater(detail_image.property("height"), title.property("height"))
+        finally:
+            del engine
+            pump(lambda: True)
+
     def test_app_icon_assets(self) -> None:
         from PIL import Image
 
