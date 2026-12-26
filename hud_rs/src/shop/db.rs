@@ -7,74 +7,20 @@ use std::time::{Duration, SystemTime};
 
 use rusqlite::{Connection, OpenFlags};
 
-/// Threshold matching `fishao_market/ui/strings.py` (`SALE_HIGH_THRESHOLD`).
-pub const SALE_HIGH_THRESHOLD: f64 = 90.0;
-/// Lower threshold for the mid sale-score tone.
-pub const SALE_MID_THRESHOLD: f64 = 65.0;
-
-/// Classify a 0..100 sale score matching Python's `hud_score_tone`.
-pub fn score_tone(score: Option<f64>) -> &'static str {
-    match score {
-        None => "neutral",
-        Some(s) if s >= SALE_HIGH_THRESHOLD => "good",
-        Some(s) if s >= SALE_MID_THRESHOLD => "mid",
-        Some(_) => "low",
-    }
-}
-
-/// One fish variant's catalog names plus precomputed pricing metrics from `fish_hud_metrics`.
+/// One fish variant's catalog names plus precomputed display metrics from `fish_hud_metrics`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FishHudMetric {
     pub fish_id: u16,
     pub shiny: bool,
     pub name_cs: String,
     pub name_en: String,
-    pub today_price: Option<i64>,
     pub observed_low: Option<i64>,
     pub observed_high: Option<i64>,
     pub typical_price: Option<f64>,
     pub custom_low: Option<i64>,
     pub custom_high: Option<i64>,
-    pub sale_target: Option<f64>,
     pub sale_score: Option<f64>,
     pub sale_score_tone: String,
-}
-
-/// Compute live profitability inside the normalized sale band matching Python's `Fish.sale_score`.
-///
-/// The band runs from `min(observed_low, custom_low)` (0 %) to `sale_target` (100 %);
-/// a zero-width/point band scores 100 % only for offers at or above `sale_target`.
-/// Falls back to the DB's precomputed `sale_score` & `sale_score_tone` when
-/// `live_price` is unavailable or `sale_target` is missing/non-positive.
-pub fn compute_live_score(
-    live_price: Option<i64>,
-    metric: &FishHudMetric,
-) -> (Option<f64>, String) {
-    if let (Some(price), Some(target)) = (live_price, metric.sale_target) {
-        if target > 0.0 {
-            let floor = match (metric.observed_low, metric.custom_low) {
-                (Some(obs), Some(cust)) => Some(obs.min(cust) as f64),
-                (Some(obs), None) => Some(obs as f64),
-                (None, Some(cust)) => Some(cust as f64),
-                (None, None) => None,
-            };
-            let score = match floor {
-                Some(f) if target > f => {
-                    (100.0 * (price as f64 - f) / (target - f)).clamp(0.0, 100.0)
-                }
-                // A point band (or missing floor) has no width: only >= target is 100 %.
-                _ => {
-                    if (price as f64) >= target {
-                        100.0
-                    } else {
-                        0.0
-                    }
-                }
-            };
-            return (Some(score), score_tone(Some(score)).to_owned());
-        }
-    }
-    (metric.sale_score, metric.sale_score_tone.clone())
 }
 
 /// Read-only handle to `fishao.sqlite3` with `PRAGMA data_version` + mtime hot reload.
@@ -149,8 +95,8 @@ impl FishHudDb {
             .conn
             .prepare(
                 "SELECT c.id, c.name_cs, c.name_en, m.shiny, \
-                        m.today_price, m.observed_low, m.observed_high, m.typical_price, \
-                        m.custom_low, m.custom_high, m.sale_target, m.sale_score, \
+                        m.observed_low, m.observed_high, m.typical_price, \
+                        m.custom_low, m.custom_high, m.sale_score, \
                         COALESCE(m.sale_score_tone, 'neutral') \
                  FROM catalog c \
                  LEFT JOIN fish_hud_metrics m ON m.fish_id = c.id",
@@ -164,15 +110,13 @@ impl FishHudDb {
                 let name_cs: String = row.get(1)?;
                 let name_en: String = row.get(2)?;
                 let shiny_opt: Option<i64> = row.get(3)?;
-                let today_price: Option<i64> = row.get(4)?;
-                let observed_low: Option<i64> = row.get(5)?;
-                let observed_high: Option<i64> = row.get(6)?;
-                let typical_price: Option<f64> = row.get(7)?;
-                let custom_low: Option<i64> = row.get(8)?;
-                let custom_high: Option<i64> = row.get(9)?;
-                let sale_target: Option<f64> = row.get(10)?;
-                let sale_score: Option<f64> = row.get(11)?;
-                let sale_score_tone: String = row.get(12)?;
+                let observed_low: Option<i64> = row.get(4)?;
+                let observed_high: Option<i64> = row.get(5)?;
+                let typical_price: Option<f64> = row.get(6)?;
+                let custom_low: Option<i64> = row.get(7)?;
+                let custom_high: Option<i64> = row.get(8)?;
+                let sale_score: Option<f64> = row.get(9)?;
+                let sale_score_tone: String = row.get(10)?;
                 Ok((
                     shiny_opt,
                     FishHudMetric {
@@ -180,13 +124,11 @@ impl FishHudDb {
                         shiny: shiny_opt == Some(1),
                         name_cs,
                         name_en,
-                        today_price,
                         observed_low,
                         observed_high,
                         typical_price,
                         custom_low,
                         custom_high,
-                        sale_target,
                         sale_score,
                         sale_score_tone,
                     },
