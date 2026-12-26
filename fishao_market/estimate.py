@@ -481,8 +481,12 @@ def estimate(
         upper = settings["range_high"]
     if upper < lower:
         raise EstimateError("The upper range multiplier must be at least the lower one.")
-    multiplier = location_factor if location_factor is not None else location_multiplier(
-        level, settings, locations)
+    # A custom exception multiplier of 1 means "no override": use the fish's
+    # locations (or the level fallback) instead.
+    if location_factor is not None and location_factor != 1.0:
+        multiplier = location_factor
+    else:
+        multiplier = location_multiplier(level, settings, locations)
     raw = settings["global"] * base * multiplier
     low = scale_price(floor(raw * lower + 0.5), factor)
     high = scale_price(floor(raw * upper + 0.5), factor)
