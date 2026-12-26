@@ -281,8 +281,12 @@ obrázek uvidí – přesně to reviewer potřebuje.
 ```powershell
 py -3 -m scripts.capture_seed
 py -3 -m scripts.capture_meta
+py -3 scripts/make_fish_thumbnails.py
 ```
 
+- `make_fish_thumbnails` vygeneruje WebP miniatury 160 px do
+  `fishao_market/ui/assets/fish/` z lokální PNG cache (`local_data/fish_icons/`,
+  případně s `--download`).
 - `capture_seed` stáhne aktuální katalog a přepíše `fishao_market/seed.json`.
   Seed je záměrně jen katalog — bez historie cen i odhadů.
 - `capture_meta` obnoví `fishao_market/fish_meta.json`, `fish_factors.json`,
