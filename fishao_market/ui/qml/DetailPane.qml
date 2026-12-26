@@ -66,35 +66,52 @@ Rectangle {
         anchors.fill: parent; anchors.margins: 1; spacing: 0
         RowLayout {
             Layout.fillWidth: true
-            Layout.margins: 16; Layout.topMargin: 13; Layout.bottomMargin: 4
+            Layout.leftMargin: 16; Layout.rightMargin: 16; Layout.topMargin: 13; Layout.bottomMargin: 8
             spacing: 10
+            Image {
+                objectName: "detailFishImage"
+                Layout.preferredWidth: 120
+                Layout.preferredHeight: 96
+                Layout.alignment: Qt.AlignVCenter
+                source: detail.market && detail.market.detailId >= 0
+                        ? "../assets/fish/" + detail.market.detailId + ".webp" : ""
+                fillMode: Image.PreserveAspectFit
+                smooth: true
+                asynchronous: true
+            }
             ColumnLayout {
-                Layout.fillWidth: true; spacing: 1
-                Label {
-                    text: detail.w.detail_eyebrow; color: Theme.accent
-                    font.pixelSize: 10; font.bold: true; font.letterSpacing: 1.25
-                }
-                Label {
+                Layout.fillWidth: true
+                spacing: 8
+                RowLayout {
                     Layout.fillWidth: true
-                    text: "#" + (detail.market ? detail.market.detailId : -1) + "  " + (detail.market ? detail.market.fishName : "")
-                        + (detail.market && detail.market.otherName && detail.market.otherName !== detail.market.fishName
-                           ? "  /  " + detail.market.otherName : "")
-                    color: Theme.ink; font.pixelSize: 21; font.weight: Font.DemiBold
-                    elide: Text.ElideRight
+                    spacing: 10
+                    ColumnLayout {
+                        Layout.fillWidth: true; spacing: 1
+                        Label {
+                            text: detail.w.detail_eyebrow; color: Theme.accent
+                            font.pixelSize: 10; font.bold: true; font.letterSpacing: 1.25
+                        }
+                        Label {
+                            objectName: "detailFishTitle"
+                            Layout.fillWidth: true
+                            text: "#" + (detail.market ? detail.market.detailId : -1) + "  " + (detail.market ? detail.market.fishName : "")
+                                + (detail.market && detail.market.otherName && detail.market.otherName !== detail.market.fishName
+                                   ? "  /  " + detail.market.otherName : "")
+                            color: Theme.ink; font.pixelSize: 21; font.weight: Font.DemiBold
+                            elide: Text.ElideRight
+                        }
+                    }
+                    ActionButton {
+                        text: "×"; hint: detail.w.close || ""
+                        font.pixelSize: 20; implicitWidth: 42; implicitHeight: 38
+                        Accessible.name: detail.w.close
+                        onClicked: if (detail.market) detail.market.closeDetail()
+                    }
                 }
-            }
-            ActionButton {
-                text: "×"; hint: detail.w.close || ""
-                font.pixelSize: 20; implicitWidth: 42; implicitHeight: 38
-                Accessible.name: detail.w.close
-                onClicked: if (detail.market) detail.market.closeDetail()
-            }
-        }
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.leftMargin: 16; Layout.rightMargin: 16; Layout.bottomMargin: 8
-            spacing: 8
-            VariantSwitch {
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    VariantSwitch {
                 words: detail.w; variant: detail.market ? detail.market.detailVariant : 0
                 onChosen: value => { if (detail.market) detail.market.setDetailVariant(value) }
             }
@@ -236,6 +253,8 @@ Rectangle {
                 text: detail.hist ? detail.hist.period : ""
                 color: Theme.muted; font.pixelSize: 12
                 elide: Text.ElideRight; horizontalAlignment: Text.AlignRight
+            }
+        }
             }
         }
         RowLayout {
