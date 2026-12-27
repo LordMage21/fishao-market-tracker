@@ -23,6 +23,10 @@ guidelines. To find files and symbols quickly, start with the
 
 ## Running the App
 
+Prebuilt **Windows installer** (`.exe`) and **Linux AppImage** for the latest
+version are available on [GitHub Releases](../../releases) and at
+<https://fishao.kvalitak.me/>. The current version is `1.0.0`.
+
 **Windows**
 
 - **Without Python:** run `dist\windows\FishaoMarket\FishaoMarket.exe`.
