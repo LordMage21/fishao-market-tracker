@@ -16,15 +16,15 @@ path = "src/main.rs"
 [dependencies]
 fontdue = "0.9"
 png = "0.18"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.14", features = ["screencast"] }
-libc = "0.2"
+libc = "0.2.192"
 pipewire = "0.10"
-tokio = { version = "1", features = ["rt", "time"] }
+tokio = { version = "1.55.0", features = ["rt", "time"] }
 x11rb = { version = "0.14", features = ["shm", "randr", "shape"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
