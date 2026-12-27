@@ -107,8 +107,11 @@ def _make_app(argv: list[str]) -> QGuiApplication:
 
     _prefer_portal_file_dialogs()
     QQuickStyle.setStyle("Fusion")  # the native style ignores custom backgrounds
+    from .. import __version__
+
     app = QGuiApplication([argv[0] if argv else "FishaoMarket"])
     app.setApplicationName("FISHAO Market")
+    app.setApplicationVersion(__version__)
     app.setOrganizationName("FishaoMarket")
     icon_path = Path(__file__).with_name("assets") / "app-icon.png"
     if icon_path.is_file():

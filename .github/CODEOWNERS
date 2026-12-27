@@ -1,0 +1,7 @@
+# Default reviewers for all paths.
+* @LordMage21 @mojmir77
+
+# Release and CI infrastructure needs extra care; the owner reviews alone.
+.github/workflows/ @LordMage21
+scripts/FishaoMarket.iss @LordMage21
+scripts/make_appimage.sh @LordMage21
