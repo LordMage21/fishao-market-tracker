@@ -300,6 +300,31 @@ py -3 scripts/make_fish_thumbnails.py
 Tyto skripty jsou určené pro maintainery. Uživatelské databáze nemění. Po
 spuštění zkontroluj diff a spusť testy.
 
+## Verzování a release
+
+Projekt používá **SemVer** `MAJOR.MINOR.PATCH` a tagy `vX.Y.Z`. Zdroj pravdy je
+`__version__` v [fishao_market/__init__.py](../fishao_market/__init__.py); stejnou
+verzi musí mít `hud_rs/Cargo.toml` a sekce v [CHANGELOG.md](../CHANGELOG.md)
+(hlídá `tests/test_version.py`).
+
+- **MAJOR:** nekompatibilní změna `FORMAT` zálohy nebo synchronizačního API.
+- **MINOR:** nová zpětně kompatibilní funkce.
+- **PATCH:** oprava chyby.
+
+Postup vydání:
+
+1. Zvedni verzi v `fishao_market/__init__.py`, `hud_rs/Cargo.toml` a doplň
+   `CHANGELOG.md` (sekce `## [X.Y.Z] - YYYY-MM-DD`, podsekce `### English` a
+   `### Czech`). Ověř `python -m unittest tests.test_version`.
+2. Otestuj a sestav lokálně (`build.cmd` / `build.sh`) nebo počkej na zelené CI.
+3. Vytvoř a pushni tag `vX.Y.Z` (anotovaný). Workflow
+   [release.yml](../.github/workflows/release.yml) ověří verzi, sestaví Windows
+   instalátor (`scripts/FishaoMarket.iss`) a Linux AppImage
+   (`scripts/make_appimage.sh`), spočítá SHA-256, vygeneruje `latest.json` a
+   vytvoří **draft** GitHub Release.
+4. Zkontroluj assety a draft publikuj. Soubor `latest.json` z releasu zkopíruj na
+   web `fishao.kvalitak.me` do `downloads/latest.json`.
+
 ## Release checklist
 
 1. `py -3 -m unittest discover -s tests` na cílové platformě.

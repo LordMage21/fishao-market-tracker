@@ -1,0 +1,206 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version without the v prefix (e.g. 1.0.0)"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify version and tag
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve and verify version
+        id: resolve
+        run: |
+          set -eu
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION="${{ inputs.version }}"
+          else
+            VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          python3 - "$VERSION" <<'PY'
+          import re, sys
+          from pathlib import Path
+          version = sys.argv[1]
+          sys.path.insert(0, ".")
+          from fishao_market import __version__
+          assert __version__ == version, f"python version {__version__} != {version}"
+          cargo = Path("hud_rs/Cargo.toml").read_text(encoding="utf-8")
+          m = re.search(r'^version = "([^"]+)"', cargo, re.MULTILINE)
+          assert m and m.group(1) == version, "Cargo.toml version mismatch"
+          assert re.match(r"^\d+\.\d+\.\d+$", version), "version must be X.Y.Z"
+          print("Version verified:", version)
+          PY
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Validate release manifest helper
+        run: python3 -m py_compile scripts/make_release_manifest.py
+
+  build-windows:
+    name: Build Windows installer
+    needs: verify
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+      QT_QPA_PLATFORM: offscreen
+      FISHAO_SYNC_URL: "off"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build native HUD
+        run: cargo build --release --locked --manifest-path hud_rs\Cargo.toml
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt PyInstaller==6.21.0
+
+      - name: Build portable app
+        run: python -m PyInstaller --noconfirm --clean --distpath dist\windows --workpath build\windows scripts\FishaoMarket.spec
+
+      - name: Smoke check portable app
+        run: dist\windows\FishaoMarket\FishaoMarket.exe --check
+
+      - name: Build Inno Setup installer
+        shell: powershell
+        run: |
+          choco install innosetup --no-progress -y
+          $iscc = @(
+            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+            "C:\Program Files\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) { throw "ISCC.exe not found" }
+          & $iscc "/DMyAppVersion=$env:VERSION" "scripts\FishaoMarket.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Silent install and smoke check
+        shell: powershell
+        run: |
+          $installer = "dist\installer\FishaoMarket-Setup-$env:VERSION.exe"
+          $target = Join-Path $env:RUNNER_TEMP "FishaoMarketInstalled"
+          Start-Process -FilePath $installer -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/SP-","/DIR=$target" -Wait
+          & (Join-Path $target "FishaoMarket.exe") --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Start-Process -FilePath (Join-Path $target "unins000.exe") -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-asset
+          path: dist/installer/FishaoMarket-Setup-${{ env.VERSION }}.exe
+          if-no-files-found: error
+
+  build-linux:
+    name: Build Linux AppImage
+    needs: verify
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+      QT_QPA_PLATFORM: offscreen
+      FISHAO_SYNC_URL: "off"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux runtime and build libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libegl1 libgl1 libgomp1 libxkbcommon-x11-0 libxcb-cursor0 \
+            libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 \
+            libxcb-shape0 libxcb-xinerama0 \
+            pkg-config libpipewire-0.3-dev libclang-dev xz-utils
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build native HUD
+        run: cargo build --release --locked --manifest-path hud_rs/Cargo.toml
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt PyInstaller==6.21.0
+
+      - name: Build portable app
+        run: python -m PyInstaller --noconfirm --clean --distpath dist/linux --workpath build/linux scripts/FishaoMarket.spec
+
+      - name: Smoke check portable app
+        run: dist/linux/FishaoMarket/FishaoMarket --check
+
+      - name: Build AppImage
+        run: bash scripts/make_appimage.sh "$VERSION"
+
+      - name: Smoke check AppImage
+        run: |
+          APPIMAGE="dist/release/FishaoMarket-$VERSION-x86_64.AppImage"
+          chmod +x "$APPIMAGE"
+          "$APPIMAGE" --appimage-extract-and-run --check
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-asset
+          path: dist/release/FishaoMarket-${{ env.VERSION }}-x86_64.AppImage
+          if-no-files-found: error
+
+  release:
+    name: Publish draft GitHub release
+    needs: [verify, build-windows, build-linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-asset
+          path: release-assets
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-asset
+          path: release-assets
+
+      - name: Generate manifest, checksums and notes
+        run: |
+          set -eu
+          python3 scripts/make_release_manifest.py \
+            --version "$VERSION" \
+            --assets-dir release-assets \
+            --out release-assets/latest.json \
+            --released-at "$(date -u +%F)" \
+            --notes-out release-assets/release-notes.md
+          (cd release-assets && sha256sum FishaoMarket-* > SHA256SUMS.txt)
+          ls -la release-assets
+
+      - name: Create draft release
+        run: |
+          gh release create "v$VERSION" release-assets/* \
+            --draft \
+            --title "FISHAO Market v$VERSION" \
+            --notes-file release-assets/release-notes.md

@@ -16,6 +16,7 @@ from PySide6.QtCore import (
     QByteArray, QObject, Property, QProcess, QProcessEnvironment, QTimer, Qt, QUrl, Signal, Slot,
 )
 
+from .. import __version__
 from ..estimate import (
     BUILTIN_EXCEPTIONS, DEFAULT_STATS_FROM, default_config, effective_exception, estimate,
     load_baits, load_factors, load_fish_locations, load_locations, load_meta, load_sizes,
@@ -249,6 +250,7 @@ class Market(QObject):
     words = Property("QVariantMap", lambda self: self._words, notify=languageChanged)  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
     language = Property(str, lambda self: self._lang, notify=languageChanged)
     themeName = Property(str, lambda self: self._theme, notify=themeChanged)
+    appVersion = Property(str, lambda self: __version__, constant=True)
     hudStyle = Property(str, lambda self: self._hud_style, notify=hudStyleChanged)
     hudOpacity = Property(int, lambda self: self._hud_opacity, notify=hudOpacityChanged)
     hudAutoArm = Property(bool, lambda self: self._hud_auto_arm, notify=hudAutoArmChanged)
