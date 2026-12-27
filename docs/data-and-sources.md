@@ -27,6 +27,7 @@ Kód: [ui/app.py](../fishao_market/ui/app.py) (`_paths`),
 | `observations(fish_id, day, shiny, price, source, recorded_at)` | Jednotlivé ceny. Primární klíč je `(fish_id, day, shiny)`. |
 | `settings(key, value)` | Jazyk, konfigurace, metadata a stav archivů. |
 | `source_assets(url, body, fetched_at)` | Místní cache verzovaných wiki assetů. Není součástí JSON zálohy. |
+| `fish_hud_metrics(fish_id, shiny, today_price, observed_low, observed_high, typical_price, custom_low, custom_high, sale_target, sale_score, sale_score_tone, updated_at)` | Odvozené, předpočítané metriky pro nativní Rust HUD (min/max a výhodnost). Není součástí JSON zálohy; přepočítává se při každé změně dat. |
 
 `shiny` je `0` pro běžnou a `1` pro zářivou variantu. `source` je `wiki`,
 `manual` nebo `tracker`. Cena musí být kladná a nejvýše `1_000_000_000`.
