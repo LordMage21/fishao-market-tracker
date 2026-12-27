@@ -42,6 +42,7 @@ ApplicationWindow {
     readonly property bool marketFailed: ctrl ? ctrl.failed : false
     readonly property string marketStatus: ctrl ? ctrl.status : ""
     readonly property string marketSourceLine: ctrl ? ctrl.sourceLine : ""
+    readonly property string marketVersion: ctrl ? ctrl.appVersion : ""
     readonly property int marketSelectedId: ctrl ? ctrl.selectedId : -1
     readonly property int marketVariant: ctrl ? ctrl.variant : 0
     readonly property string marketLanguage: ctrl ? ctrl.language : "cs"
@@ -423,6 +424,14 @@ ApplicationWindow {
                      : window.marketSyncState === "error" ? Theme.danger : Theme.muted
                 font.pixelSize: 12
                 font.weight: Font.Medium
+            }
+            Label {
+                objectName: "appVersionLabel"
+                visible: window.marketVersion.length > 0
+                text: "v" + window.marketVersion
+                color: Theme.muted
+                font.pixelSize: 12
+                Accessible.name: "FISHAO Market v" + window.marketVersion
             }
             Label {
                 text: window.marketSourceLine

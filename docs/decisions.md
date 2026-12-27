@@ -872,3 +872,41 @@ stejný sprite jako běžná.
 [fishao_market/ui/qml/CatalogPane.qml](../fishao_market/ui/qml/CatalogPane.qml),
 [fishao_market/ui/qml/DetailPane.qml](../fishao_market/ui/qml/DetailPane.qml),
 [tests/test_fish_thumbnails.py](../tests/test_fish_thumbnails.py).
+
+## 28. Verzování a vydávání: SemVer, jednotný zdroj verze a GitHub Releases
+
+**Kontext:** Projekt míří k prvnímu veřejnému vydání (1.0.0). Bylo potřeba
+sjednotit číslo verze mezi Pythonem, Rust HUDem a budoucími vydáními, aby
+uživatel poznal verzi v UI a web mohl nabízet aktuální balíčky ke stažení.
+
+**Rozhodnutí:**
+- Aplikace používá **SemVer** `MAJOR.MINOR.PATCH`, tagy na GitHubu `vX.Y.Z`
+  (anotované, po vydání se nepřesouvají). `MAJOR` znamená nekompatibilní změnu
+  datového formátu (`FORMAT` zálohy) nebo synchronizačního protokolu; `MINOR`
+  zpětně kompatibilní funkce; `PATCH` opravy. Verze aplikace a `FORMAT` zálohy
+  jsou oddělené.
+- Jediným zdrojem verze je `fishao_market.__version__`; stejnou hodnotu musí
+  mít `hud_rs/Cargo.toml` (server má vlastní verzi v CMake) a sekce v
+  `CHANGELOG.md`. Shodu hlídá `tests/test_version.py` a release workflow.
+- Verze se zobrazuje v patičce hlavního okna (`appVersionLabel`) a předává se
+  do `QGuiApplication.applicationVersion`.
+- Vydání vzniká z tagu `vX.Y.Z` přes `.github/workflows/release.yml`: ověří
+  verzi, sestaví Windows instalátor (Inno Setup) a Linux AppImage, spočítá
+  SHA-256 a vytvoří draft GitHub Release s assety a vygenerovaným `latest.json`
+  pro web `fishao.kvalitak.me`. Po kontrole se draft publikuje.
+- Web načítá `downloads/latest.json` (verze, URL na GitHub assety, velikost,
+  SHA-256, dvojjazyčný changelog); manifest generuje
+  `scripts/make_release_manifest.py`.
+
+**Důsledky:** Release vyžaduje shodu verzí, Rust toolchain a veřejný GitHub
+repozitář (assety musí být veřejně dostupné). Instalátory nejsou podepsané
+(SmartScreen varování), ale obsahují SHA-256 v manifestu.
+
+**Kód:** [fishao_market/__init__.py](../fishao_market/__init__.py),
+[hud_rs/Cargo.toml](../hud_rs/Cargo.toml),
+[CHANGELOG.md](../CHANGELOG.md),
+[.github/workflows/release.yml](../.github/workflows/release.yml),
+[scripts/FishaoMarket.iss](../scripts/FishaoMarket.iss),
+[scripts/make_appimage.sh](../scripts/make_appimage.sh),
+[scripts/make_release_manifest.py](../scripts/make_release_manifest.py),
+[tests/test_version.py](../tests/test_version.py).
