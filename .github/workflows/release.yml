@@ -198,9 +198,14 @@ jobs:
           (cd release-assets && sha256sum FishaoMarket-* > SHA256SUMS.txt)
           ls -la release-assets
 
-      - name: Create draft release
+      - name: Create or update draft release
         run: |
-          gh release create "v$VERSION" release-assets/* \
-            --draft \
-            --title "FISHAO Market v$VERSION" \
-            --notes-file release-assets/release-notes.md
+          set -eu
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            gh release upload "v$VERSION" release-assets/* --clobber
+          else
+            gh release create "v$VERSION" release-assets/* \
+              --draft \
+              --title "FISHAO Market v$VERSION" \
+              --notes-file release-assets/release-notes.md
+          fi
