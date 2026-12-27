@@ -69,6 +69,10 @@ python3 -m unittest discover -s tests
 | [test_market.py](../tests/test_market.py) | Store, zdroje, parsery, zálohy a výpočty. |
 | [test_estimate.py](../tests/test_estimate.py) | Vzorec, metadata, výjimky. |
 | [test_timeline.py](../tests/test_timeline.py) | Vzorkování grafu. |
+| [test_capture.py](../tests/test_capture.py) | Screenshot helper pro PR (prostředí a výběr scén). |
+| [test_fish_icon_descriptors.py](../tests/test_fish_icon_descriptors.py) | Generování deskriptorů ikon ryb (`scripts/capture_fish_icons.py`). |
+| [test_fish_thumbnails.py](../tests/test_fish_thumbnails.py) | Generování WebP miniatur a jejich přítomnost v balíku. |
+| [test_kde_dialog.py](../tests/test_kde_dialog.py) | KDE souborový dialog (bez PySide6). |
 | [test_rust_bridge.py](../tests/test_rust_bridge.py) | Rust HUD bridge, lifecycle subprocessu, hotkey chyby a reset výběru obrazovky. |
 | [test_ui.py](../tests/test_ui.py) | Qt Quick v režimu `offscreen`; bez PySide6 se přeskočí. |
 | [test_typing.py](../tests/test_typing.py) | Anotace všech Python souborů, `Any`, modulové/class proměnné a QML `Qt boundary:` výjimky. |

@@ -53,6 +53,7 @@ v modulu `FishaoMarket`, takže je komponenty mohou deklarovat přes
 | [ui/strings.py](../fishao_market/ui/strings.py) | České a anglické texty UI a formátování cen/procent. |
 | [hud/](../fishao_market/hud) | Tenký Python bridge k nativnímu Rust HUDu: lifecycle podprocesu, JSON-lines stav, platformní adaptér globální zkratky. Žádné snímání ani OCR v Pythonu. |
 | [hud_rs/](../hud_rs) | Nativní Rust HUD engine: snímání obrazovky, segmentace obchodu, FMD3 matcher v pevném rámečku se sdruženým histogramem, read-only SQLite metriky, JSON-lines daemon a nativní click-through overlay. Snímání se spouští jen po stisku globální zkratky. |
+| [server/](../server) | Samostatný C++20 sync server (není součástí klientského buildu): denní stahování cen z wiki/Trackeru, kanonická SQLite historie a HTTPS API `/api/v1/sync` pro desktopové klienty. |
 | [scripts/](../scripts) | Ruční údržba přibalených dat (`capture_seed`, `capture_meta`). |
 
 ## Souborové dialogy (KDE/Dolphin)

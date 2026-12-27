@@ -30,7 +30,7 @@ adaptérem v `fishao_market/hud/hotkey.py`.
   min, max a výhodnost přímo z těchto předpočítaných metrik; čísla ze obrazovky
   nečte.
 - **JSON-lines daemon + nativní overlay (`src/shop/stream.rs`,
-  `src/overlay/`):** všech 5 stylů se skládá z jedné řádkové kostičky a kreslí
+  `src/overlay/`):** všechny 4 styly se skládají z jedné řádkové kostičky a kreslí
   do stabilního 7-slotového canvasu v backendu Wayland `zwlr_layer_shell_v1`,
   X11 (`x11rb` ARGB) nebo Win32 (`WS_EX_LAYERED | WS_EX_TRANSPARENT`,
   `UpdateLayeredWindow`, `WDA_EXCLUDEFROMCAPTURE`). Bez animací při změně počtu

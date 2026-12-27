@@ -63,8 +63,9 @@ Podrobnosti a příkazy jsou ve [vývoji](development.md).
   automatické opakování a při `429` přeskoč další archivní požadavky. Podrobnosti
   v [rozhodnutích](decisions.md) a [datech a zdrojích](data-and-sources.md).
 - **Data a zálohy:** změny schématu musí projít `validate_backup`; při
-  nekompatibilní změně zvyš `FORMAT` a zachovej načtení starších záloh, pokud to
-  jde. Ověř export, restore a neúplnou zálohu testem.
+  nekompatibilní změně po prvním release zvyš `FORMAT` a zachovej načtení
+  starších záloh, pokud to jde (před prvním release platí jen aktuální formát,
+  viz rozhodnutí č. 25). Ověř export, restore a neúplnou zálohu testem.
 - **Katalog:** nové ryby dostanou `catalog_added`; staré wiki snímky musí zůstat
   validní. Metadata, faktory a návnady se ukládají jako override mapy.
 - **UI:** vycházej z [Theme.qml](../fishao_market/ui/qml/Theme.qml), nastav
