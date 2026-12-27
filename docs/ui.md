@@ -9,15 +9,15 @@ Pythonem je v [rozhodnutích](decisions.md); soubory a symboly v [mapě kódu](c
 | Soubor | Role |
 |---|---|
 | [qml/main.qml](../fishao_market/ui/qml/main.qml) | Hlavní okno, hlavička, menu, dialogy (ruční cena, výpočet cen, výjimky, synchronizace, Tracker, export/import, CSV) a přepínání stránek. |
-| [qml/CatalogPane.qml](../fishao_market/ui/qml/CatalogPane.qml) | Tabulka katalogu, hledání, řazení, tlačítka aktualizací a přepínač Běžné/Zářivé. |
-| [qml/DetailPane.qml](../fishao_market/ui/qml/DetailPane.qml) | Detail ryby s historií, statistikami a grafem. |
+| [qml/CatalogPane.qml](../fishao_market/ui/qml/CatalogPane.qml) | Tabulka katalogu (včetně sloupce miniatur `fishImage`), hledání, řazení, tlačítka aktualizací a přepínač Běžné/Zářivé. |
+| [qml/DetailPane.qml](../fishao_market/ui/qml/DetailPane.qml) | Detail ryby (včetně `detailFishImage`) s historií, statistikami a grafem. |
 | [qml/HistoryChart.qml](../fishao_market/ui/qml/HistoryChart.qml) | Vykreslení grafu na `Canvas`, hover a tooltip. |
 | [qml/EstimateValueField.qml](../fishao_market/ui/qml/EstimateValueField.qml) | Číselné pole s výchozí hodnotou a tlačítkem pro návrat na ni; používá se v editoru výjimek. |
 | [qml/BaitPickerField.qml](../fishao_market/ui/qml/BaitPickerField.qml) | Náhled vybraných návnad s resetem; kliknutím otevírá dialog výběru, ne textové pole. |
 | [qml/BaitPickerDialog.qml](../fishao_market/ui/qml/BaitPickerDialog.qml) | Modální výběr návnad ve dvou sloupcích; potvrzuje se tlačítkem **Použít**. |
 | [qml/BaitFactorsDialog.qml](../fishao_market/ui/qml/BaitFactorsDialog.qml) | Modální nastavení násobků všech návnad pro **Výpočet cen**. |
 | [qml/EstimateFormulaDialog.qml](../fishao_market/ui/qml/EstimateFormulaDialog.qml) | Modální nastavení konstant vlastního odhadu. |
-| [qml/StatsStartField.qml](../fishao_market/ui/qml/StatsStartField.qml) | Výběr dne, od kterého se počítají statistiky. |
+| [qml/DayField.qml](../fishao_market/ui/qml/DayField.qml) | Sdílené pole dne s kalendářem; používá se i pro výběr dne, od kterého se počítají statistiky (instance `statsStartField` v `main.qml`). |
 | [qml/StateBadge.qml](../fishao_market/ui/qml/StateBadge.qml) | Jednotný štítek celkového stavu výjimky (`Systémová`, `Vlastní`, `Systémová · Vlastní`) s tooltipem. |
 | [qml/ActionButton.qml](../fishao_market/ui/qml/ActionButton.qml) | Společný styl tlačítek (primární/sekundární, hint, tmavá hlavička). |
 | [qml/VariantSwitch.qml](../fishao_market/ui/qml/VariantSwitch.qml) | Přepínač Běžné/Zářivé. |
@@ -60,7 +60,7 @@ pro QML. Drží stav, fronty úloh a cooldowny; samotnou práci předává do
 | `wikiCooldown`, `trackerCooldown`, `serverSyncCooldown` | Zbývající sekundy ochrany aktualizací. |
 | `syncState`, `syncing`, `serverSyncAvailable`, `serverSyncAuto` | Stav centrální synchronizace, probíhající běh, dostupnost URL a přepínač automatického startovního syncu. |
 | `status`, `sourceLine` | Textový stav a datum posledních zdrojů. |
-| `shopHud` | Stav HUDu: `enabled`, `scanning`, `shopOpen`, `buttonText`, `hotkeyText`, `statusText`. |
+| `shopHud` | Stav HUDu: `enabled`, `scanning`, `shopOpen`, `buttonText`, `hotkeyText`, `statusText`, `diagnosticsText`, `hudStyle`, `hudOpacity`, `captureResetAvailable`; akce `toggle()`, `toggleScanning()`, `setEnabled(bool)`, `set_hud_style`/`set_hud_opacity` a `resetCaptureSelection()`. |
 
 HUD kreslí nativní Rust overlay (žádné QML okno) a zobrazuje až 7 řádků 1:1
 s novým obchodem; pokud jednu rybu nerozpozná, zůstane na jejím místě prázdný

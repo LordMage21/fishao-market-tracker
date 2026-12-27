@@ -406,7 +406,7 @@ výchozí skrytí i použití vlastního odhadu v ziskovosti.
 (`set_stats_start`, `set_default_estimate_visible`, `frame`),
 [ui/controller.py](../fishao_market/ui/controller.py) (`statsStart`,
 `showDefaultEstimate`, `setStatsStart`, `setShowDefaultEstimate`),
-[ui/qml/StatsStartField.qml](../fishao_market/ui/qml/StatsStartField.qml),
+[ui/qml/DayField.qml](../fishao_market/ui/qml/DayField.qml) (instance `statsStartField` v `main.qml`),
 [ui/qml/EstimateFormulaDialog.qml](../fishao_market/ui/qml/EstimateFormulaDialog.qml).
 
 ## 16. Dvouvrstvé souborové dialogy na KDE/Plasmě
@@ -674,14 +674,16 @@ Python zůstává jen jako tenký launcher a držitel platformní globální zkr
    (`Store.refresh_hud_metrics()` / interně `Store._write_hud_metrics()`) běží
    atomicky uvnitř stejné SQLite transakce při každé změně cen, katalogu,
    synchronizace, vlastního odhadu, `stats_start`, výjimek i obnovy zálohy a
-   při startu aplikace (`jobs.prepare`). Prahy tónu odpovídají `ui/strings.py`
-   (`>= 90` → `good`), `hud_rs/src/shop/db.rs` (`>= 65` → `mid`, `< 65` → `low`,
-   `None` → `neutral`).
+   při startu aplikace (`jobs.prepare`). Prahy tónu (`>= 90` → `good`,
+   `>= 65` → `mid`, `< 65` → `low`, `None` → `neutral`) počítá Python
+   (`hud_score_tone` v `store.py`, shodně s `ui/strings.py`); Rust je jen čte
+   z `fish_hud_metrics`.
 2. **Read-only SQLite čtečka a `--hud-stream` v `hud_rs/`:** modul `shop/db.rs`
    (`rusqlite` s `bundled`) otevírá `fishao.sqlite3` jen pro čtení
    (`SQLITE_OPEN_READ_ONLY | SQLITE_OPEN_NO_MUTEX`, `busy_timeout=200ms`) a přes
    `PRAGMA data_version` + mtime automaticky hot-reloaduje změny z hlavní
-   aplikace. Modul `shop/stream.rs` (`--hud-stream`) páruje ikony ryb (`FMD2`)
+   aplikace. Modul `shop/stream.rs` (`--hud-stream`) páruje ikony ryb (`FMD3`,
+   viz rozhodnutí č. 26)
    a bere min/max/výhodnost přímo z `fish_hud_metrics`; čísla ze obrazovky
    nečte. Posílá kompaktní JSON-lines události (`status`, `frame`, `error`)
    s deduplikací snímků, podporuje deterministický `--replay` režim a čistě se
@@ -777,7 +779,8 @@ vydání.
 **Rozhodnutí:** Před prvním release bylo odstraněno:
 - `hud_cpp/` jako mrtvý prototyp, celý Pythoní HUD engine `fishao_market/shop/`
   (detekce, OCR, renderer, QML okno) i jeho závislosti; HUD engine je jen
-  `hud_rs/` včetně nativního overlaye. HUD rozpoznává pouze rybu (`FMD2` ikona)
+  `hud_rs/` včetně nativního overlaye. HUD rozpoznává pouze rybu (`FMD3` ikona,
+  viz rozhodnutí č. 26)
   a min/max/výhodnost bere z `fish_hud_metrics`; žádné rozpoznávání ceny ani
   počtu ze screenshotu neexistuje. Globální zkratka zůstává v tenkém Python
   adaptéru `fishao_market/hud/hotkey.py`,

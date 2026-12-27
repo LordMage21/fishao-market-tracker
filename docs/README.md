@@ -8,13 +8,16 @@ postavená takhle, **kam** se má ubírat a **kde** v kódu hledat.
 
 FISHAO Market je offline-first desktopový přehled výkupních cen pro fanouškovský
 remake FISHAO. Data drží lokálně v SQLite, umí se přenášet přes JSON zálohu a
-veřejné zdroje čte jen po výslovné akci uživatele.
+veřejné zdroje čte po výslovné akci uživatele; jedinou vědomou výjimkou je
+volitelná automatická synchronizace z centrálního serveru při startu
+(vypínatelná v Nastavení, viz rozhodnutí č. 17).
 
 ### Trvalé zásady
 
 - **Offline-first.** Start, hledání, historie i odhady fungují bez internetu.
-- **Síť jen na vyžádání.** Žádné automatické stahování, žádné opakování při
-  chybě a žádné dotazy na jednotlivé ryby.
+- **Síť jen na vyžádání.** Žádné opakování při chybě a žádné dotazy na
+  jednotlivé ryby. Jediná automatická síťová aktivita je volitelná startup
+  synchronizace z centrálního serveru (rozhodnutí č. 17), kterou lze vypnout.
 - **Data mají přednost.** Chyba sítě nebo změna formátu nesmí zničit uloženou
   historii; zápisy jsou transakční a zálohy se před obnovou validují.
 - **Vysvětlitelný výpočet.** Odhad je veřejný vzorec, ne černá skříňka.
