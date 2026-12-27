@@ -254,7 +254,7 @@ class FishHudMetric:
 
 
 def hud_score_tone(score: float | None) -> str:
-    """Classify a 0..100 sale score matching ``ui/strings.py`` and ``shop/analyzer.py``."""
+    """Classify a 0..100 sale score matching ``ui/strings.py``."""
     if score is None:
         return "neutral"
     if score >= SALE_HIGH_THRESHOLD:
