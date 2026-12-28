@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="cs" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FISHAO Market — Přehled cen a herní overlay pro FISHAO</title>
+  <meta name="description" content="Přehled výkupních cen všech 615 ryb, denní historie, vlastní cenové odhady a pasivní herní overlay ve 4 stylech pro FISHAO na Windows a Linux.">
+  <meta name="theme-color" content="#000000">
+  <link rel="icon" type="image/png" href="assets/app-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,300..500;1,6..72,400&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="styles.css?v=4">
+</head>
+<body>
+  <div class="grain-field" aria-hidden="true"></div>
+
+  <header class="topbar" id="top">
+    <div class="topbar-inner">
+      <div class="topbar-left">
+        <a class="brand" href="#top" aria-label="FISHAO Market">
+          <img class="brand-icon" src="assets/app-icon.png" alt="" width="28" height="28">
+          <span class="brand-name">FISHAO Market</span>
+        </a>
+
+        <nav class="nav" aria-label="Hlavní navigace">
+          <a href="#showcase" data-i18n="nav.overview">Ukázka</a>
+          <a href="#catalog" data-i18n="nav.catalog">Katalog</a>
+          <a href="#hud" data-i18n="nav.hud">Herní HUD</a>
+          <a href="#status" data-i18n="nav.status">Aktualizace</a>
+          <a href="#opensource" data-i18n="nav.opensource">Open-source</a>
+          <button type="button" class="nav-link-btn" data-open-modal="faqDialog" data-i18n="nav.faq">FAQ</button>
+        </nav>
+      </div>
+
+      <div class="topbar-actions">
+        <a class="status-chip" id="navStatusPill" href="#status" title="Stav automatických aktualizací cen">
+          <span class="status-dot" id="navStatusDot" aria-hidden="true"></span>
+          <span id="navStatusText" data-i18n="status.checking">Online</span>
+        </a>
+
+        <button type="button" class="icon-chip" id="themeToggle" aria-label="Přepnout světlý nebo tmavý režim" title="Tmavý / Světlý režim">
+          <svg class="icon-sun" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+        </button>
+
+        <button type="button" class="lang-chip" id="langToggle" aria-label="Přepnout jazyk (CZ / EN)" title="Čeština / English">
+          <span class="lang-opt" data-lang="cs">CZ</span>
+          <span class="lang-sep" aria-hidden="true">/</span>
+          <span class="lang-opt" data-lang="en">EN</span>
+        </button>
+
+        <a class="github-pill btn-glass" href="https://github.com/LordMage21/fishao-market-tracker" target="_blank" rel="noopener noreferrer">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+            <path d="M12 .5A11.5 11.5 0 0 0 .5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56v-2.16c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18a10.96 10.96 0 0 1 5.76 0c2.19-1.49 3.15-1.18 3.15-1.18.63 1.58.24 2.75.12 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.68.8.56A11.5 11.5 0 0 0 23.5 12 11.5 11.5 0 0 0 12 .5z"/>
+          </svg>
+          <span>GitHub</span>
+          <span class="ext-arrow" aria-hidden="true">↗</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- HERO + SCROLL-STRAIGHTEN 5-TAB SHOWCASE -->
+    <section class="hero-stage" id="showcase">
+      <div class="hero-copy">
+        <h1 class="hero-title" id="heroTitle">
+          <span class="hero-line">
+            <span class="hero-accent-wrap">
+              <span data-i18n="hero.accent">Přesný</span>
+              <svg class="brush-underline" viewBox="0 0 212 16" fill="none" preserveAspectRatio="none" aria-hidden="true">
+                <path class="brush-stroke" d="M3 11.5C48 6.8 122 4.6 197 8.4" stroke="currentColor" stroke-width="4.2" stroke-linecap="round"/>
+                <circle class="brush-dot" cx="206.5" cy="9.4" r="2.6" fill="currentColor"/>
+              </svg>
+            </span>
+            <span data-i18n="hero.line1Rest">přehled cen</span>
+          </span>
+          <span class="hero-line" data-i18n="hero.line2">přímo u stánku Johna</span>
+        </h1>
+
+        <p class="hero-subtitle" data-i18n="hero.subtitle">
+          Přehled výkupních cen všech 615 ryb, denní historie, vlastní cenové odhady a chytrý overlay přímo u Johna — zdarma a bez registrace.
+        </p>
+
+        <div class="hero-cta-row">
+          <div class="download-wrap" id="downloadWrap">
+            <div class="split-pill btn-glass" role="group" aria-label="Stáhnout FISHAO Market">
+              <a class="split-main" id="primaryDownloadBtn" href="#download">
+                <span class="os-icon" id="primaryOsIcon" aria-hidden="true"></span>
+                <span class="split-text">
+                  <span class="split-label" id="primaryDownloadLabel">Stáhnout pro Windows</span>
+                  <span class="split-sub" id="primaryDownloadSub">v1.0.0 · .exe</span>
+                </span>
+              </a>
+              <span class="split-divider" aria-hidden="true"></span>
+              <button
+                type="button"
+                class="split-caret"
+                id="downloadMenuToggle"
+                aria-haspopup="menu"
+                aria-expanded="false"
+                aria-controls="downloadMenu"
+                aria-label="Vybrat jiný operační systém"
+              >
+                <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M5.5 7.5L10 12l4.5-4.5"></path>
+                </svg>
+              </button>
+            </div>
+
+            <div class="download-menu" id="downloadMenu" role="menu" hidden>
+              <div class="menu-header" data-i18n="download.chooseOs">Vyberte operační systém</div>
+              <div id="downloadMenuItems"></div>
+              <div class="menu-footer">
+                <a href="https://github.com/LordMage21/fishao-market-tracker/releases" target="_blank" rel="noopener noreferrer" data-i18n="download.allReleases">Všechna vydání na GitHubu ↗</a>
+              </div>
+            </div>
+          </div>
+
+          <a class="hero-github-btn btn-glass" href="https://github.com/LordMage21/fishao-market-tracker" target="_blank" rel="noopener noreferrer">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+              <path d="M12 .5A11.5 11.5 0 0 0 .5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56v-2.16c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18a10.96 10.96 0 0 1 5.76 0c2.19-1.49 3.15-1.18 3.15-1.18.63 1.58.24 2.75.12 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.68.8.56A11.5 11.5 0 0 0 23.5 12 11.5 11.5 0 0 0 12 .5z"/>
+            </svg>
+            <span data-i18n="hero.githubCta">GitHub</span>
+            <span class="ext-arrow" aria-hidden="true">↗</span>
+          </a>
+        </div>
+
+        <div class="hero-meta">
+          <button type="button" class="release-notes-link" data-open-modal="changelogDialog">
+            <span data-i18n="hero.releaseNotes">Poznámky k vydání</span>
+            <span aria-hidden="true">→</span>
+          </button>
+          <span class="meta-dot" aria-hidden="true">·</span>
+          <span class="meta-version" id="versionMeta">v1.0.0 · Windows &amp; Linux</span>
+        </div>
+
+        <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+      </div>
+
+      <!-- Sticky 3D perspective stage that flattens as you scroll -->
+      <div class="journey" id="showcaseJourney">
+        <div class="journey-pin">
+          <div class="stage-wrap" id="stageWrap">
+            <div class="stage-frame" id="stageFrame" data-in-perspective="true">
+              <div class="stage-chrome">
+                <span class="chrome-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span class="chrome-title" id="stageChromeTitle">FISHAO Market — Katalog 615 ryb</span>
+                <span class="chrome-badge" id="stageChromeBadge">Desktop</span>
+              </div>
+
+              <div class="stage-viewport">
+                <img
+                  id="stageImgA"
+                  class="stage-img is-visible"
+                  src="assets/catalog-dark-cs.png?v=2"
+                  alt="Ukázka aplikace FISHAO Market"
+                  width="1280"
+                  height="760"
+                  decoding="async"
+                >
+                <img
+                  id="stageImgB"
+                  class="stage-img"
+                  src="assets/overlay-corner-gauge.webp?v=2"
+                  alt=""
+                  width="1280"
+                  height="760"
+                  decoding="async"
+                  aria-hidden="true"
+                >
+                <div class="stage-vignette" aria-hidden="true"></div>
+              </div>
+            </div>
+
+            <div class="chapter-dock" id="chapterDock">
+              <div class="chapter-bar" role="tablist" aria-label="Ukázky aplikace a 4 designů herního overlaye">
+                <button type="button" class="chapter-seg is-active" role="tab" aria-selected="true" data-chapter="0">
+                  <span class="chapter-progress" aria-hidden="true"></span>
+                  <span class="chapter-label" data-i18n="tabs.app">Aplikace</span>
+                </button>
+                <i class="chapter-divider" aria-hidden="true"></i>
+                <button type="button" class="chapter-seg" role="tab" aria-selected="false" data-chapter="1">
+                  <span class="chapter-progress" aria-hidden="true"></span>
+                  <span class="chapter-label" data-i18n="tabs.corner">Rohové štítky</span>
+                </button>
+                <i class="chapter-divider" aria-hidden="true"></i>
+                <button type="button" class="chapter-seg" role="tab" aria-selected="false" data-chapter="2">
+                  <span class="chapter-progress" aria-hidden="true"></span>
+                  <span class="chapter-label" data-i18n="tabs.inline">Inline štítky</span>
+                </button>
+                <i class="chapter-divider" aria-hidden="true"></i>
+                <button type="button" class="chapter-seg" role="tab" aria-selected="false" data-chapter="3">
+                  <span class="chapter-progress" aria-hidden="true"></span>
+                  <span class="chapter-label" data-i18n="tabs.floating">Plovoucí ouška</span>
+                </button>
+                <i class="chapter-divider" aria-hidden="true"></i>
+                <button type="button" class="chapter-seg" role="tab" aria-selected="false" data-chapter="4">
+                  <span class="chapter-progress" aria-hidden="true"></span>
+                  <span class="chapter-label" data-i18n="tabs.side">Boční panel</span>
+                </button>
+              </div>
+              <p class="chapter-caption" id="chapterCaption">
+                Přehled všech 615 ryb s dnešní cenou, ziskovostí, typickou cenou a vlastním odhadem v FB.
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- STORY SECTIONS (5 clean sections for everyday players) -->
+    <div class="story-wrap">
+      <!-- Section 1: Catalog & History -->
+      <article class="story-section" id="catalog">
+        <div class="story-copy">
+          <nav class="section-dashes" aria-label="Sekce stránky">
+            <a href="#catalog" class="dash is-active" aria-current="step" aria-label="Katalog ryb"></a>
+            <a href="#hud" class="dash" aria-label="Herní HUD"></a>
+            <a href="#pricing" class="dash" aria-label="Cenové odhady"></a>
+            <a href="#status" class="dash" aria-label="Offline a aktualizace"></a>
+            <a href="#opensource" class="dash" aria-label="Open-source"></a>
+          </nav>
+
+          <h2 class="story-title" data-i18n="story1.title">Celý trh v jednom okně.<br>Až do posledního detailu.</h2>
+
+          <p class="story-text" data-i18n="story1.p1">
+            FISHAO Market přehledně sdružuje všech 615 ryb včetně jejich obrázků, vzácnosti, návnad, lokací i rozměrů. U každé ryby hned vidíš dnešní výkupní cenu, běžné rozpětí a na kolik procent se dnes vyplatí prodat.
+          </p>
+          <p class="story-text" data-i18n="story1.p2">
+            Jedním kliknutím otevřeš detail ryby s přehledným grafem vývoje cen pro běžnou i zářivou variantu — rychle, přímo na tvém počítači a bez zdlouhavého hledání po webech.
+          </p>
+        </div>
+
+        <div class="story-plate">
+          <figure class="plate-card plate-media">
+            <img
+              id="detailPlateImg"
+              src="assets/detail-dark-cs.png?v=2"
+              alt="Detail ryby a graf historie cen v aplikaci FISHAO Market"
+              width="1280"
+              height="760"
+              loading="lazy"
+            >
+          </figure>
+        </div>
+      </article>
+
+      <!-- Section 2: Passive Game HUD (4 styles) -->
+      <article class="story-section" id="hud">
+        <div class="story-copy">
+          <nav class="section-dashes" aria-label="Sekce stránky">
+            <a href="#catalog" class="dash" aria-label="Katalog ryb"></a>
+            <a href="#hud" class="dash is-active" aria-current="step" aria-label="Herní HUD"></a>
+            <a href="#pricing" class="dash" aria-label="Cenové odhady"></a>
+            <a href="#status" class="dash" aria-label="Offline a aktualizace"></a>
+            <a href="#opensource" class="dash" aria-label="Open-source"></a>
+          </nav>
+
+          <h2 class="story-title" data-i18n="story2.title">Čtyři podoby overlaye.<br>Nulový zásah do hry.</h2>
+
+          <p class="story-text" data-i18n="story2.p1">
+            Stiskni <kbd>Ctrl+Alt+H</kbd> u stánku Johna a přímo nad hrou se ukáže výhodnost nabídky i cenové rozpětí u každé ryby. Vyber si ze čtyř stylů, který ti sedne nejlíp: rohové štítky, inline štítky, plovoucí ouška nebo přehledný boční panel.
+          </p>
+          <p class="story-text" data-i18n="story2.p2">
+            Overlay do hry nijak nezasahuje a nebrání klikání. Jen se pasivně podívá na otevřený obchod, pozná ryby podle jejich obrázků a zobrazí ti uložené ceny. Funguje na Windows i na Linuxu.
+          </p>
+        </div>
+
+        <div class="story-plate">
+          <div class="plate-card plate-hud-grid">
+            <div class="plate-head">
+              <span class="plate-kicker" data-i18n="story2.plateTitle">4 styly herního overlaye</span>
+              <span class="hotkey-pill"><kbd>Ctrl+Alt+H</kbd></span>
+            </div>
+            <div class="hud-mini-grid">
+              <button type="button" class="hud-mini-card" data-jump-chapter="1">
+                <img src="assets/overlay-corner-gauge.webp?v=2" alt="Rohové štítky" loading="lazy">
+                <span data-i18n="tabs.corner">Rohové štítky</span>
+              </button>
+              <button type="button" class="hud-mini-card" data-jump-chapter="2">
+                <img src="assets/overlay-inline-pills.webp?v=2" alt="Inline štítky" loading="lazy">
+                <span data-i18n="tabs.inline">Inline štítky</span>
+              </button>
+              <button type="button" class="hud-mini-card" data-jump-chapter="3">
+                <img src="assets/overlay-floating-tabs.webp?v=2" alt="Plovoucí ouška" loading="lazy">
+                <span data-i18n="tabs.floating">Plovoucí ouška</span>
+              </button>
+              <button type="button" class="hud-mini-card" data-jump-chapter="4">
+                <img src="assets/overlay-side-panel.webp?v=2" alt="Boční panel" loading="lazy">
+                <span data-i18n="tabs.side">Boční panel</span>
+              </button>
+            </div>
+            <p class="plate-hint" data-i18n="story2.plateHint">Kliknutím na kterýkoli styl jej zobrazíš v hlavní ukázce nahoře.</p>
+          </div>
+        </div>
+      </article>
+
+      <!-- Section 3: Custom Estimates & Exceptions -->
+      <article class="story-section" id="pricing">
+        <div class="story-copy">
+          <nav class="section-dashes" aria-label="Sekce stránky">
+            <a href="#catalog" class="dash" aria-label="Katalog ryb"></a>
+            <a href="#hud" class="dash" aria-label="Herní HUD"></a>
+            <a href="#pricing" class="dash is-active" aria-current="step" aria-label="Cenové odhady"></a>
+            <a href="#status" class="dash" aria-label="Offline a aktualizace"></a>
+            <a href="#opensource" class="dash" aria-label="Open-source"></a>
+          </nav>
+
+          <h2 class="story-title" data-i18n="story3.title">Vlastní odhady.<br>Přizpůsobené hře.</h2>
+
+          <p class="story-text" data-i18n="story3.p1">
+            Kromě historie cen dokáže aplikace spočítat i odhad podle vzácnosti, lokace a použité návnady. Přehledné skóre 0–100 % ti hned ukáže, jestli je dnešní nabídka blízko maxima, nebo se vyplatí počkat.
+          </p>
+          <p class="story-text" data-i18n="story3.p2">
+            Když se některá ryba ve hře chová jinak, můžeš si pro ni snadno upravit vlastní pravidlo — bez ovlivnění uložené historie. Své zálohy i vlastní nastavení navíc kdykoliv snadno uložíš do souboru a přeneseš na jiný počítač.
+          </p>
+        </div>
+
+        <div class="story-plate">
+          <div class="plate-card plate-diagram" aria-label="Jak funguje výpočet výhodnosti">
+            <div class="diagram-stack">
+              <div class="diag-node">
+                <span class="diag-step">01</span>
+                <div class="diag-body">
+                  <strong data-i18n="diag.s1Title">Katalog, lokace &amp; návnady</strong>
+                  <span data-i18n="diag.s1Sub">Vzácnost, nejlevnější lokace a návnada ryby</span>
+                </div>
+                <span class="diag-chip" data-i18n="diag.s1Chip">Odhad</span>
+              </div>
+
+              <div class="diag-connector" aria-hidden="true"></div>
+
+              <div class="diag-node">
+                <span class="diag-step">02</span>
+                <div class="diag-body">
+                  <strong data-i18n="diag.s2Title">Vlastní výjimky</strong>
+                  <span data-i18n="diag.s2Sub">Výchozí pravidla hry + tvoje vlastní úpravy</span>
+                </div>
+                <span class="diag-chip" data-i18n="diag.s2Chip">Volitelné</span>
+              </div>
+
+              <div class="diag-connector" aria-hidden="true"></div>
+
+              <div class="diag-node diag-node-accent">
+                <span class="diag-step">03</span>
+                <div class="diag-body">
+                  <strong data-i18n="diag.s3Title">Skóre ziskovosti v tabulce i u Johna</strong>
+                  <span data-i18n="diag.s3Sub">Hned poznáš, kdy se vyplatí rybu prodat</span>
+                </div>
+                <span class="diag-score">▲ 94.4 %</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- Section 4: Offline-First & Automatic Price Updates -->
+      <article class="story-section" id="status">
+        <div class="story-copy">
+          <nav class="section-dashes" aria-label="Sekce stránky">
+            <a href="#catalog" class="dash" aria-label="Katalog ryb"></a>
+            <a href="#hud" class="dash" aria-label="Herní HUD"></a>
+            <a href="#pricing" class="dash" aria-label="Cenové odhady"></a>
+            <a href="#status" class="dash is-active" aria-current="step" aria-label="Offline a aktualizace"></a>
+            <a href="#opensource" class="dash" aria-label="Open-source"></a>
+          </nav>
+
+          <h2 class="story-title" data-i18n="story4.title">Funguje i bez internetu.<br>Ceny si drží aktuální samo.</h2>
+
+          <p class="story-text" data-i18n="story4.p1">
+            Všechna tvoje historie cen, nastavení i výjimky zůstávají uložené přímo u tebe v počítači. Aplikace nevyžaduje žádný účet, přihlášení ani sledování — a spolehlivě funguje i úplně offline.
+          </p>
+          <p class="story-text" data-i18n="story4.p2">
+            Když jsi online, umí si při spuštění potichu stáhnout nové denní ceny z našeho serveru <code>fishao.kvalitak.me</code>. A pokud chceš vše jen ručně, automatické stahování vypneš jedním přepínačem v Nastavení.
+          </p>
+        </div>
+
+        <div class="story-plate">
+          <div class="plate-card plate-status" aria-live="polite">
+            <div class="plate-head">
+              <span class="plate-kicker">fishao.kvalitak.me</span>
+              <span class="live-badge" id="statusPlateBadge">
+                <span class="status-dot" id="cardStatusDot" aria-hidden="true"></span>
+                <span id="cardStatusValue" data-i18n="status.checking">Ověřuji…</span>
+              </span>
+            </div>
+
+            <div class="status-metrics">
+              <div class="metric-row">
+                <span class="metric-label" data-i18n="status.updated">Poslední aktualizace cen</span>
+                <strong class="metric-val" id="cardLastUpdate">—</strong>
+              </div>
+              <div class="metric-row">
+                <span class="metric-label" data-i18n="status.catalog">Počet ryb v katalogu</span>
+                <strong class="metric-val" id="cardCatalogCount">615 ryb</strong>
+              </div>
+              <div class="metric-row">
+                <span class="metric-label" data-i18n="status.storage">Soukromí</span>
+                <strong class="metric-val" data-i18n="status.storageVal">Data u tebe v PC · Bez účtu</strong>
+              </div>
+              <div class="metric-row">
+                <span class="metric-label" data-i18n="status.platforms">Podporované systémy</span>
+                <strong class="metric-val">Windows 10/11 · Linux</strong>
+              </div>
+            </div>
+
+            <div class="plate-foot">
+              <button type="button" class="plate-link" data-open-modal="faqDialog" data-i18n="status.openFaq">Zálohy a časté dotazy →</button>
+              <button type="button" class="plate-link" data-open-modal="changelogDialog" data-i18n="footer.changelog">Historie verzí →</button>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- Section 5: Open Source & Community Contributions -->
+      <article class="story-section" id="opensource">
+        <div class="story-copy">
+          <nav class="section-dashes" aria-label="Sekce stránky">
+            <a href="#catalog" class="dash" aria-label="Katalog ryb"></a>
+            <a href="#hud" class="dash" aria-label="Herní HUD"></a>
+            <a href="#pricing" class="dash" aria-label="Cenové odhady"></a>
+            <a href="#status" class="dash" aria-label="Offline a aktualizace"></a>
+            <a href="#opensource" class="dash is-active" aria-current="step" aria-label="Open-source"></a>
+          </nav>
+
+          <h2 class="story-title" data-i18n="story5.title">Open-source projekt.<br>Vytvářený s komunitou.</h2>
+
+          <p class="story-text" data-i18n="story5.p1">
+            FISHAO Market je kompletně zdarma a otevřený všem. Celý zdrojový kód najdeš na GitHubu — kdykoliv se můžeš podívat, jak aplikace funguje, nahlásit chybu nebo navrhnout vylepšení.
+          </p>
+          <p class="story-text" data-i18n="story5.p2">
+            Jsme otevření jakýmkoliv kontribucím! Ať už chceš přidat novou funkci, opravit překlad, navrhnout lepší vzhled nebo pomoct s testováním, stačí na GitHubu otevřít issue nebo poslat Pull Request.
+          </p>
+        </div>
+
+        <div class="story-plate">
+          <div class="plate-card plate-opensource">
+            <div class="os-hero-mark" aria-hidden="true">
+              <span class="os-code-glyph">&lt;/&gt;</span>
+            </div>
+
+            <div class="os-plate-copy">
+              <strong data-i18n="story5.plateTitle">Zapoj se na GitHubu</strong>
+              <p data-i18n="story5.plateSub">Veškeré technické detaily, dokumentace i návod pro vývojáře jsou přímo v repozitáři.</p>
+            </div>
+
+            <div class="os-links">
+              <a class="os-action-row" href="https://github.com/LordMage21/fishao-market-tracker" target="_blank" rel="noopener noreferrer">
+                <span data-i18n="story5.linkRepo">Zdrojový kód &amp; dokumentace</span>
+                <span aria-hidden="true">↗</span>
+              </a>
+              <a class="os-action-row" href="https://github.com/LordMage21/fishao-market-tracker/issues" target="_blank" rel="noopener noreferrer">
+                <span data-i18n="story5.linkIssues">Nahlásit chybu nebo poslat nápad</span>
+                <span aria-hidden="true">↗</span>
+              </a>
+              <a class="os-action-row" href="https://github.com/LordMage21/fishao-market-tracker/pulls" target="_blank" rel="noopener noreferrer">
+                <span data-i18n="story5.linkPr">Přispět Pull Requestem</span>
+                <span aria-hidden="true">↗</span>
+              </a>
+            </div>
+          </div>
+        </div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-grid">
+      <div class="footer-col footer-col-left">
+        <div class="footer-ctas">
+          <a class="btn-glass footer-btn" id="footerDownloadBtn" href="#top">
+            <span class="os-icon" id="footerOsIcon" aria-hidden="true"></span>
+            <span id="footerDownloadLabel">Stáhnout pro Windows</span>
+          </a>
+          <a class="btn-glass footer-btn" href="https://github.com/LordMage21/fishao-market-tracker" target="_blank" rel="noopener noreferrer">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+              <path d="M12 .5A11.5 11.5 0 0 0 .5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56v-2.16c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18a10.96 10.96 0 0 1 5.76 0c2.19-1.49 3.15-1.18 3.15-1.18.63 1.58.24 2.75.12 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.68.8.56A11.5 11.5 0 0 0 23.5 12 11.5 11.5 0 0 0 12 .5z"/>
+            </svg>
+            <span>GitHub</span>
+            <span class="ext-arrow" aria-hidden="true">↗</span>
+          </a>
+        </div>
+        <p class="footer-note" data-i18n="footer.note">
+          Neoficiální open-source fanouškovský projekt pro komunitu FISHAO. A pokud chceš zůstat čistě offline, automatickou aktualizaci vypneš jedním klikem v Nastavení.
+        </p>
+      </div>
+
+      <div class="footer-col footer-col-center">
+        <div class="emblem-wrap" aria-hidden="true">
+          <div class="emblem-glow"></div>
+          <img class="emblem-icon" src="assets/app-icon.png" alt="" width="76" height="76" loading="lazy">
+        </div>
+        <span class="emblem-wordmark">— FISHAO Market —</span>
+      </div>
+
+      <div class="footer-col footer-col-right">
+        <div class="footer-links-group">
+          <span class="footer-heading" data-i18n="footer.linksHeading">Odkazy</span>
+          <button type="button" class="footer-link-btn" data-open-modal="changelogDialog" data-i18n="footer.changelog">Changelog</button>
+          <button type="button" class="footer-link-btn" data-open-modal="faqDialog" data-i18n="footer.backups">Časté dotazy (FAQ)</button>
+          <a href="https://github.com/LordMage21/fishao-market-tracker/issues" target="_blank" rel="noopener noreferrer" data-i18n="footer.reportBug">Nahlásit chybu ↗</a>
+          <a href="https://github.com/LordMage21/fishao-market-tracker" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+        </div>
+
+        <button type="button" class="btn-glass footer-lang-btn" id="footerLangToggle">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10"></circle>
+            <path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+          </svg>
+          <span id="footerLangLabel">Čeština</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="footer-display" aria-hidden="true" data-i18n="footer.signature">Připraven dřív než John.</div>
+  </footer>
+
+  <!-- Modals -->
+  <dialog class="modal" id="faqDialog" aria-labelledby="faqTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="faqTitle" data-i18n="faq.title">Časté dotazy (FAQ)</h2>
+        <button type="button" class="modal-close" data-close-modal aria-label="Zavřít">&times;</button>
+      </div>
+      <div class="modal-body" id="faqBody"></div>
+    </div>
+  </dialog>
+
+  <dialog class="modal" id="changelogDialog" aria-labelledby="changelogTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="changelogTitle" data-i18n="changelog.title">Historie verzí (Changelog)</h2>
+        <button type="button" class="modal-close" data-close-modal aria-label="Zavřít">&times;</button>
+      </div>
+      <div class="modal-body" id="changelogBody"></div>
+    </div>
+  </dialog>
+
+  <script src="app.js?v=4" defer></script>
+</body>
+</html>

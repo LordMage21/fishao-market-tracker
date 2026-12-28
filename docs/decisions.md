@@ -1020,3 +1020,34 @@ mazání jen vlastních cen a zachování wiki/Tracker cen.
 [store.py](../fishao_market/store.py) (`Store.add_manual`,
 `Store.remove_manual`), [text.py](../fishao_market/text.py),
 [tests/test_market.py](../tests/test_market.py), [tests/test_ui.py](../tests/test_ui.py).
+
+## 31. Statický web `web/` oddělený od C++20 sync serveru za Cloudflare Tunnelem
+
+**Kontext:** Doména `fishao.kvalitak.me` dosud směrovala veškerý provoz přímo na
+C++20 `fishao-sync-server` (`127.0.0.1:8080`). Potřebovali jsme přidat veřejnou
+prezentační a download stránku (Windows `.exe`, Linux `.AppImage`) bez zásahu do
+výkonného read-only C++ sync serveru a bez nových runtime závislostí na Oracle VM.
+
+**Rozhodnutí:**
+- Statický web žije v [web/](../web/README.md) (čisté HTML + CSS + vanilla JS bez
+  build kroku, tmavý režim jako výchozí s přepínačem na světlý režim, přepínač
+  `CZ / EN`, split-tlačítko ke stažení s autodetekcí OS a manifestem
+  `downloads/latest.json`, přímý odkaz na GitHub, 3D perspektivní ukázka
+  srovnávající se při scrollu s 5 záložkami — aplikace v tmavém/světlém tématu
+  + 4 designy herního HUD overlaye — a sekce s popisem funkcí).
+- Na Oracle VM obsluhuje `web/` lehký `nginx-light` vázaný výhradně na loopback
+  `127.0.0.1:8081` (`/var/www/fishao-market`), zatímco `fishao-sync-server`
+  zůstává beze změny na `127.0.0.1:8080`.
+- Rozdělení provozu řeší path-based ingress v `/etc/cloudflared/config.yml`:
+  `^/(health|api/.*)$` míří přímo na `127.0.0.1:8080`, vše ostatní na
+  `127.0.0.1:8081`. Stavový panel na webu čte živá metadata přímo z
+  `/api/v1/ping` (s fallbackem na `/health`).
+
+**Důsledky:** Sync API desktopových klientů má nulovou přidanou latenci ani
+závislost na Nginxu; nasazení aktualizace webu ani nahrání nových binárek do
+`/var/www/fishao-market/downloads/` nikdy nerestartuje `fishao-sync.service`.
+
+**Kód:** [web/index.html](../web/index.html), [web/styles.css](../web/styles.css),
+[web/app.js](../web/app.js), [web/downloads/latest.json](../web/downloads/latest.json),
+[web/deploy/fishao-web.nginx.conf](../web/deploy/fishao-web.nginx.conf),
+[web/deploy/install.sh](../web/deploy/install.sh).
