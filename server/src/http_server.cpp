@@ -536,25 +536,16 @@ void HttpServer::worker_loop(int worker_id, int listen_fd) {
             return;
         }
 
-        if (req.path == "/api/v1/custom-estimate" ||
-            req.path == "/api/v1/bait-multipliers" ||
-            req.path == "/api/v1/location-multipliers") {
+        if (req.path == "/api/v1/pricing") {
             if (pricing_) {
                 auto pricing_state = pricing_->published();
-                const std::optional<CachedPricingDoc>* doc = nullptr;
-                if (req.path == "/api/v1/custom-estimate") {
-                    doc = &pricing_state->custom_estimate;
-                } else if (req.path == "/api/v1/bait-multipliers") {
-                    doc = &pricing_state->bait_multipliers;
-                } else {
-                    doc = &pricing_state->location_multipliers;
-                }
-                if (doc->has_value()) {
-                    if (etag_matches(req.if_none_match, (*doc)->etag)) {
-                        send_not_modified((*doc)->etag);
+                if (pricing_state->combined.has_value()) {
+                    const auto& doc = *pricing_state->combined;
+                    if (etag_matches(req.if_none_match, doc.etag)) {
+                        send_not_modified(doc.etag);
                     } else {
                         c.pinned_pricing = pricing_state;
-                        send_cached((*doc)->payload, (*doc)->etag, "public, max-age=60");
+                        send_cached(doc.payload, doc.etag, "public, max-age=60");
                     }
                     return;
                 }

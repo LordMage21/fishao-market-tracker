@@ -8,14 +8,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from fishao_market.estimate import (
-    BUILTIN_EXCEPTIONS, CUSTOM_ESTIMATE_KIND, DEFAULT_CONFIG, EXCEPTIONS_FORMAT, EXCEPTIONS_PATH,
-    EstimateError, default_config, effective_exception, estimate, load_bait_multipliers,
-    load_baits, load_builtin_exceptions, load_default_config, load_exception_document,
-    load_exception_file, load_factors, load_fish_locations, load_location_multipliers,
-    load_locations, load_meta, load_sizes, load_stats_from, normalize_config, normalize_exception,
-    parse_bait_multipliers_document, parse_custom_estimate_document,
-    parse_location_multipliers_document, rarity_multiplier, shiny_estimate, shiny_price,
-    validate_sizes,
+    BUILTIN_EXCEPTIONS, DEFAULT_CONFIG, DEFAULT_STATS_FROM, EXCEPTIONS_FORMAT, EXCEPTIONS_PATH,
+    PRICE_DEFAULTS_KIND, PRICE_DEFAULTS_PATH, EstimateError, default_config, effective_exception,
+    estimate, load_bait_multipliers, load_baits, load_builtin_exceptions, load_default_config,
+    load_exception_document, load_exception_file, load_factors, load_fish_locations,
+    load_location_multipliers, load_locations, load_meta, load_sizes, load_stats_from,
+    normalize_config, normalize_exception, normalize_location_factors,
+    parse_bait_multipliers_document, parse_location_multipliers_document,
+    parse_price_defaults_document, rarity_multiplier, shiny_estimate, shiny_price, validate_sizes,
 )
 from fishao_market.store import SEED_PATH, read_exception_export
 from fishao_market.ui.strings import BAIT_LABELS
@@ -378,30 +378,36 @@ class EstimateTests(unittest.TestCase):
         })
 
     def test_standalone_pricing_json_document_parsers(self) -> None:
-        server_default = (
-            Path(__file__).resolve().parent.parent / "server" / "defaults" / "custom_estimate.json"
-        )
-        formula = parse_custom_estimate_document(json.loads(server_default.read_text(encoding="utf-8")))
-        self.assertEqual(formula["global"], DEFAULT_CONFIG["global"])
-        self.assertEqual(formula["base"], DEFAULT_CONFIG["base"])
-        self.assertEqual(formula["level_step"], DEFAULT_CONFIG["level_step"])
-        self.assertEqual(formula["range_low"], DEFAULT_CONFIG["range_low"])
-        self.assertEqual(formula["range_high"], DEFAULT_CONFIG["range_high"])
-        self.assertEqual(formula["shiny_factor"], DEFAULT_CONFIG["shiny_factor"])
+        source = PRICE_DEFAULTS_PATH
+        defaults = parse_price_defaults_document(json.loads(source.read_text(encoding="utf-8")))
+        self.assertEqual(defaults["global"], DEFAULT_CONFIG["global"])
+        self.assertEqual(defaults["base"], DEFAULT_CONFIG["base"])
+        self.assertEqual(defaults["level_step"], DEFAULT_CONFIG["level_step"])
+        self.assertEqual(defaults["range_low"], DEFAULT_CONFIG["range_low"])
+        self.assertEqual(defaults["range_high"], DEFAULT_CONFIG["range_high"])
+        self.assertEqual(defaults["shiny_factor"], DEFAULT_CONFIG["shiny_factor"])
+        self.assertEqual(defaults["stats_from"], DEFAULT_STATS_FROM)
 
         for bad_formula in (
             {"format": 1, "kind": "wrong", "global": 1, "base": [1, 2, 3, 4, 5],
              "level_step": 40, "range_low": 0.8, "range_high": 1.3, "shiny_factor": 3},
-            {"format": 1, "kind": CUSTOM_ESTIMATE_KIND, "global": 1, "base": [1, 2, 3, 4, 5],
+            {"format": 1, "kind": PRICE_DEFAULTS_KIND, "global": 1, "base": [1, 2, 3, 4, 5],
              "level_step": 40, "range_low": 1.5, "range_high": 1.2, "shiny_factor": 3},
-            {"format": 1, "kind": CUSTOM_ESTIMATE_KIND, "global": 1, "base": [1, 2, 3, 4, 5],
+            {"format": 1, "kind": PRICE_DEFAULTS_KIND, "global": 1, "base": [1, 2, 3, 4, 5],
              "level_step": 40, "range_low": 0.8, "range_high": 1.3, "shiny_factor": 0.5},
-            {"format": 1, "kind": CUSTOM_ESTIMATE_KIND, "extra": 1, "global": 1,
+            {"format": 1, "kind": PRICE_DEFAULTS_KIND, "global": 1, "base": [1, 2, 3, 4, 5],
+             "level_step": 40, "range_low": 0.8, "range_high": 1.3, "shiny_factor": 3,
+             "stats_from": "14.12.2026"},
+            {"format": 1, "kind": PRICE_DEFAULTS_KIND, "extra": 1, "global": 1,
              "base": [1, 2, 3, 4, 5], "level_step": 40, "range_low": 0.8, "range_high": 1.3,
              "shiny_factor": 3},
         ):
             with self.subTest(bad_formula=bad_formula), self.assertRaises(EstimateError):
-                parse_custom_estimate_document(bad_formula)
+                parse_price_defaults_document(bad_formula)
+
+        self.assertEqual(normalize_location_factors({"1": 1.0, "9": 2.9}), {"1": 1.0, "9": 2.9})
+        with self.assertRaises(EstimateError):
+            normalize_location_factors({"0": 1.0})
 
         baits = parse_bait_multipliers_document({
             "format": 1,

@@ -174,6 +174,9 @@ a žádný sdílený kód nepoužívá linuxové cesty ani příkazy.
   celkové **Obnovit** se vrací k systémové hodnotě. Reset jednotlivého pole
   vrací jeho výchozí hodnotu. Stejný verzovaný formát používá import a export
   uživatelských výjimek.
+- Výchozí hodnoty výpočtu jdou pro nainstalovanou aplikaci aktualizovat ze
+  serveru bez nového buildu; serverové override nikdy nepřepisují uživatelský
+  `custom_estimate`.
 
 ## Kam dál
 

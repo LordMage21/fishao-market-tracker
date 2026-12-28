@@ -20,12 +20,12 @@ from urllib.parse import urljoin, urlsplit
 from urllib.request import Request, urlopen
 
 from .estimate import (
-    EstimateError, parse_bait_multipliers_document, parse_custom_estimate_document,
-    parse_location_multipliers_document,
+    EstimateError, parse_bait_multipliers_document, parse_location_multipliers_document,
+    parse_price_defaults_document,
 )
 from .types import (
-    BaitFactors, CustomFormula, FishBaits, FishFactors, FishLocations, FishMeta, FishSizes,
-    LocationCatalog, LocationFactors, PriceRange,
+    BaitFactors, FishBaits, FishFactors, FishLocations, FishMeta, FishSizes, LocationCatalog,
+    LocationFactors, PriceDefaults, PriceRange,
 )
 
 WIKI: str = "https://www.fishao.net"
@@ -41,6 +41,8 @@ TRACKER_HISTORY_START: date = date(2026, 11, 10)  # Tracker's published market r
 DEFAULT_SYNC_URL: str = "https://fishao.kvalitak.me"
 SYNC_URL_ENV: str = "FISHAO_SYNC_URL"
 SYNC_FORMAT: int = 1
+PRICING_FORMAT: int = 1
+PRICING_KIND: str = "fishao-market-pricing"
 MAX_RESPONSE: int = 4 * 1024 * 1024
 MAX_SYNC_RESPONSE: int = 16 * 1024 * 1024
 NUMBER: str = r"\d+(?:e[0-9]{1,2})?"
@@ -161,17 +163,18 @@ class ServerSyncPayload:
 
 @dataclass(frozen=True)
 class ServerPricingPayload:
-    """Standalone pricing JSON sections fetched from the central sync server."""
+    """Default pricing sections fetched from the central sync server."""
 
-    formula: CustomFormula | None = None
+    price_defaults: PriceDefaults | None = None
     bait_factors: BaitFactors | None = None
     location_factors: LocationFactors | None = None
+    etag: str = ""
 
     @property
     def is_empty(self) -> bool:
-        """Return True when no pricing section could be fetched."""
+        """Return True when the payload carries no server defaults."""
         return (
-            self.formula is None
+            self.price_defaults is None
             and self.bait_factors is None
             and self.location_factors is None
         )
@@ -760,30 +763,52 @@ def fetch_server_sync(
     if not cleaned:
         raise SourceError("Invalid sync server address.")
     url = f"{cleaned}/api/v1/sync"
+    if_none_match = ""
+    if since_revision > 0:
+        url = f"{url}?since={int(since_revision)}"
+        if_none_match = f'"rev-{int(since_revision)}"'
+    fetched = _fetch_server_json(
+        url, max_bytes=MAX_SYNC_RESPONSE, if_none_match=if_none_match, timeout=timeout
+    )
+    if fetched is None:
+        return None
+    return parse_server_sync(fetched[0])
+
+
+def _fetch_server_json(
+    url: str,
+    *,
+    max_bytes: int,
+    if_none_match: str = "",
+    timeout: float = 5.0,
+) -> tuple[str, str] | None:
+    """Download one bounded JSON response and return ``(body, ETag)``.
+
+    Returns ``None`` on ``304 Not Modified``. Optional gzip is decoded; other
+    encodings and oversized bodies are rejected.
+    """
     headers: dict[str, str] = {
         "User-Agent": "FishaoMarket/1.0",
         "Accept": "application/json",
         "Accept-Encoding": "gzip",
     }
-    if since_revision > 0:
-        url = f"{url}?since={int(since_revision)}"
-        headers["If-None-Match"] = f'"rev-{int(since_revision)}"'
-
+    if if_none_match:
+        headers["If-None-Match"] = if_none_match
     request = Request(url, headers=headers)
     try:
         with urlopen(request, timeout=timeout) as response:
-            raw = response.read(MAX_SYNC_RESPONSE + 1)
-            if len(raw) > MAX_SYNC_RESPONSE:
+            raw = response.read(max_bytes + 1)
+            if len(raw) > max_bytes:
                 raise SourceError("Sync response exceeds the size limit.")
             encoding = response.headers.get("Content-Encoding", "").strip().lower()
             if encoding == "gzip":
                 with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
-                    raw = stream.read(MAX_SYNC_RESPONSE + 1)
-                if len(raw) > MAX_SYNC_RESPONSE:
+                    raw = stream.read(max_bytes + 1)
+                if len(raw) > max_bytes:
                     raise SourceError("Sync response exceeds the size limit.")
             elif encoding not in ("", "identity"):
                 raise SourceError("Unsupported sync response encoding.")
-            return parse_server_sync(raw.decode("utf-8"))
+            return raw.decode("utf-8"), response.headers.get("ETag", "").strip()
     except HTTPError as exc:
         if exc.code == 304:
             exc.close()
@@ -796,119 +821,72 @@ def fetch_server_sync(
         raise SourceError(str(exc)) from exc
 
 
-def _fetch_sync_json(url: str, *, timeout: float = 5.0) -> str:
-    """Download one bounded JSON response from the sync server, decoding optional gzip."""
-    headers: dict[str, str] = {
-        "User-Agent": "FishaoMarket/1.0",
-        "Accept": "application/json",
-        "Accept-Encoding": "gzip",
+def parse_server_pricing(body: str) -> ServerPricingPayload:
+    """Validate and decode the combined ``/api/v1/pricing`` payload.
+
+    Each section is optional so the server can publish partial updates, but at
+    least one valid section must be present. Any invalid section rejects the
+    whole payload before the client writes anything.
+    """
+    try:
+        doc = json.loads(body)
+    except ValueError as exc:
+        raise SourceError("Pricing server returned invalid JSON.") from exc
+    if not isinstance(doc, dict):
+        raise SourceError("Pricing payload must be a JSON object.")
+    if type(doc.get("format")) is not int or doc.get("format") != PRICING_FORMAT:
+        raise SourceError("Unsupported pricing payload format.")
+    if doc.get("kind") != PRICING_KIND:
+        raise SourceError("Unsupported pricing payload kind.")
+    allowed = {
+        "format", "kind", "price_defaults", "bait_multipliers", "location_multipliers",
     }
-    request = Request(url, headers=headers)
+    unknown = sorted(set(doc) - allowed)
+    if unknown:
+        raise SourceError(f"Unknown pricing payload field: {unknown[0]}.")
     try:
-        with urlopen(request, timeout=timeout) as response:
-            raw = response.read(MAX_RESPONSE + 1)
-            if len(raw) > MAX_RESPONSE:
-                raise SourceError("Sync response exceeds the size limit.")
-            encoding = response.headers.get("Content-Encoding", "").strip().lower()
-            if encoding == "gzip":
-                with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
-                    raw = stream.read(MAX_RESPONSE + 1)
-                if len(raw) > MAX_RESPONSE:
-                    raise SourceError("Sync response exceeds the size limit.")
-            elif encoding not in ("", "identity"):
-                raise SourceError("Unsupported sync response encoding.")
-            return raw.decode("utf-8")
-    except HTTPError as exc:
-        code = exc.code
-        msg = str(exc)
-        exc.close()
-        raise SourceHttpError(code, msg) from exc
-    except (URLError, OSError, EOFError, ValueError, zlib.error) as exc:
+        price_defaults = (
+            parse_price_defaults_document(doc["price_defaults"])
+            if "price_defaults" in doc else None
+        )
+        bait_factors = (
+            parse_bait_multipliers_document(doc["bait_multipliers"])
+            if "bait_multipliers" in doc else None
+        )
+        location_factors = (
+            parse_location_multipliers_document(doc["location_multipliers"])
+            if "location_multipliers" in doc else None
+        )
+    except (EstimateError, ValueError, TypeError) as exc:
         raise SourceError(str(exc)) from exc
-
-
-def parse_server_custom_estimate(body: str) -> CustomFormula:
-    """Validate and decode the standalone custom-estimate JSON from the sync server."""
-    try:
-        return parse_custom_estimate_document(json.loads(body))
-    except (ValueError, EstimateError) as exc:
-        raise SourceError(str(exc)) from exc
-
-
-def parse_server_bait_multipliers(body: str) -> BaitFactors:
-    """Validate and decode the standalone bait-multipliers JSON from the sync server."""
-    try:
-        return parse_bait_multipliers_document(json.loads(body))
-    except (ValueError, EstimateError) as exc:
-        raise SourceError(str(exc)) from exc
-
-
-def parse_server_location_multipliers(body: str) -> LocationFactors:
-    """Validate and decode the standalone location-multipliers JSON from the sync server."""
-    try:
-        return parse_location_multipliers_document(json.loads(body))
-    except (ValueError, EstimateError) as exc:
-        raise SourceError(str(exc)) from exc
-
-
-def fetch_server_custom_estimate(base_url: str, *, timeout: float = 5.0) -> CustomFormula:
-    """Fetch and validate ``GET /api/v1/custom-estimate`` from the sync server."""
-    cleaned = resolve_sync_url(base_url)
-    if not cleaned:
-        raise SourceError("Invalid sync server address.")
-    return parse_server_custom_estimate(_fetch_sync_json(f"{cleaned}/api/v1/custom-estimate", timeout=timeout))
-
-
-def fetch_server_bait_multipliers(base_url: str, *, timeout: float = 5.0) -> BaitFactors:
-    """Fetch and validate ``GET /api/v1/bait-multipliers`` from the sync server."""
-    cleaned = resolve_sync_url(base_url)
-    if not cleaned:
-        raise SourceError("Invalid sync server address.")
-    return parse_server_bait_multipliers(_fetch_sync_json(f"{cleaned}/api/v1/bait-multipliers", timeout=timeout))
-
-
-def fetch_server_location_multipliers(base_url: str, *, timeout: float = 5.0) -> LocationFactors:
-    """Fetch and validate ``GET /api/v1/location-multipliers`` from the sync server."""
-    cleaned = resolve_sync_url(base_url)
-    if not cleaned:
-        raise SourceError("Invalid sync server address.")
-    return parse_server_location_multipliers(
-        _fetch_sync_json(f"{cleaned}/api/v1/location-multipliers", timeout=timeout)
+    payload = ServerPricingPayload(
+        price_defaults=price_defaults,
+        bait_factors=bait_factors,
+        location_factors=location_factors,
     )
+    if payload.is_empty:
+        raise SourceError("Pricing payload is empty.")
+    return payload
 
 
 def fetch_server_pricing(
     base_url: str,
+    etag: str = "",
     *,
-    fetch_formula: bool = True,
-    fetch_baits: bool = True,
-    fetch_locations: bool = True,
     timeout: float = 5.0,
-) -> ServerPricingPayload:
-    """Fetch whichever pricing JSON documents are enabled, isolating errors per section."""
+) -> ServerPricingPayload | None:
+    """Fetch ``GET /api/v1/pricing``; return ``None`` on ``304 Not Modified``."""
     cleaned = resolve_sync_url(base_url)
     if not cleaned:
-        return ServerPricingPayload()
-    formula: CustomFormula | None = None
-    bait_factors: BaitFactors | None = None
-    location_factors: LocationFactors | None = None
-    if fetch_formula:
-        try:
-            formula = fetch_server_custom_estimate(cleaned, timeout=timeout)
-        except SourceError:
-            formula = None
-    if fetch_baits:
-        try:
-            bait_factors = fetch_server_bait_multipliers(cleaned, timeout=timeout)
-        except SourceError:
-            bait_factors = None
-    if fetch_locations:
-        try:
-            location_factors = fetch_server_location_multipliers(cleaned, timeout=timeout)
-        except SourceError:
-            location_factors = None
-    return ServerPricingPayload(
-        formula=formula,
-        bait_factors=bait_factors,
-        location_factors=location_factors,
+        raise SourceError("Invalid sync server address.")
+    fetched = _fetch_server_json(
+        f"{cleaned}/api/v1/pricing",
+        max_bytes=MAX_RESPONSE,
+        if_none_match=etag.strip(),
+        timeout=timeout,
     )
+    if fetched is None:
+        return None
+    body, response_etag = fetched
+    payload = parse_server_pricing(body)
+    return replace(payload, etag=response_etag[:256])

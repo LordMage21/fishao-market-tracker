@@ -297,21 +297,22 @@ void test_pricing_config_endpoints_and_hot_reload() {
     std::filesystem::create_directories(pricing_dir);
 
     auto db_path = tmp_dir / "server.sqlite3";
-    auto custom_path = pricing_dir / "custom_estimate.json";
+    auto price_path = pricing_dir / "price_defaults.json";
     auto bait_path = pricing_dir / "bait_multipliers.json";
     auto loc_path = pricing_dir / "location_multipliers.json";
 
     {
-        std::ofstream(custom_path) << R"({
+        std::ofstream(price_path) << R"({
             "format": 1,
-            "kind": "fishao-market-custom-estimate",
+            "kind": "fishao-market-price-defaults",
             "note": "Initial test formula",
             "global": 0.95,
             "base": [6, 16, 42, 125, 410],
             "level_step": 40,
             "range_low": 0.8,
             "range_high": 1.35,
-            "shiny_factor": 3.0
+            "shiny_factor": 3.0,
+            "stats_from": "2026-12-14"
         })";
         std::ofstream(bait_path) << R"({
             "format": 1,
@@ -342,81 +343,72 @@ void test_pricing_config_endpoints_and_hot_reload() {
     uint16_t port = server.bound_port();
     EXPECT(port > 0);
 
-    // 1. GET /api/v1/custom-estimate (gzipped + ETag + 304)
-    auto ce = http_request(port,
-        "GET /api/v1/custom-estimate HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n");
-    EXPECT(ce.status == 200);
-    EXPECT(ce.headers.find("Content-Encoding: gzip") != std::string::npos);
-    auto ce_json = fishao::json::parse(fishao::gzip::decompress(ce.body));
-    EXPECT(ce_json.find("kind")->as_string() == "fishao-market-custom-estimate");
-    EXPECT(ce_json.find("global")->as_double() == 0.95);
-    EXPECT(ce_json.find("base")->as_array().size() == 5);
-    EXPECT(ce_json.find("base")->as_array()[4].as_double() == 410.0);
+    // 1. GET /api/v1/pricing (combined, gzipped + ETag + 304)
+    auto response = http_request(port,
+        "GET /api/v1/pricing HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n");
+    EXPECT(response.status == 200);
+    EXPECT(response.headers.find("Content-Encoding: gzip") != std::string::npos);
+    auto payload = fishao::json::parse(fishao::gzip::decompress(response.body));
+    EXPECT(payload.find("kind")->as_string() == "fishao-market-pricing");
+    EXPECT(payload.find("price_defaults")->find("kind")->as_string() == "fishao-market-price-defaults");
+    EXPECT(payload.find("price_defaults")->find("global")->as_double() == 0.95);
+    EXPECT(payload.find("price_defaults")->find("stats_from")->as_string() == "2026-12-14");
+    EXPECT(payload.find("bait_multipliers")->find("factors")->find("monster")->as_double() == 2.5);
+    EXPECT(payload.find("location_multipliers")->find("locations")->as_array().size() == 2);
 
-    auto etag_pos = ce.headers.find("ETag: ");
+    auto etag_pos = response.headers.find("ETag: ");
     EXPECT(etag_pos != std::string::npos);
-    auto etag_end = ce.headers.find("\r\n", etag_pos);
-    std::string ce_etag = ce.headers.substr(etag_pos + 6, etag_end - (etag_pos + 6));
-    auto ce_304 = http_request(port,
-        "GET /api/v1/custom-estimate HTTP/1.1\r\nHost: localhost\r\nIf-None-Match: " +
-        ce_etag + "\r\nConnection: close\r\n\r\n");
-    EXPECT(ce_304.status == 304);
-    EXPECT(ce_304.body.empty());
+    auto etag_end = response.headers.find("\r\n", etag_pos);
+    std::string etag = response.headers.substr(etag_pos + 6, etag_end - (etag_pos + 6));
+    auto not_modified = http_request(port,
+        "GET /api/v1/pricing HTTP/1.1\r\nHost: localhost\r\nIf-None-Match: " +
+        etag + "\r\nConnection: close\r\n\r\n");
+    EXPECT(not_modified.status == 304);
+    EXPECT(not_modified.body.empty());
 
-    // 2. GET /api/v1/bait-multipliers
-    auto bm = http_request(port,
-        "GET /api/v1/bait-multipliers HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
-    EXPECT(bm.status == 200);
-    auto bm_json = fishao::json::parse(bm.body);
-    EXPECT(bm_json.find("kind")->as_string() == "fishao-market-bait-multipliers");
-    EXPECT(bm_json.find("factors")->find("monster")->as_double() == 2.5);
-    EXPECT(bm_json.find("factors")->find("shark")->as_double() == 1.25);
-
-    // 3. GET /api/v1/location-multipliers
-    auto lm = http_request(port,
-        "GET /api/v1/location-multipliers HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
-    EXPECT(lm.status == 200);
-    auto lm_json = fishao::json::parse(lm.body);
-    EXPECT(lm_json.find("kind")->as_string() == "fishao-market-location-multipliers");
-    EXPECT(lm_json.find("locations")->as_array().size() == 2);
-    EXPECT(lm_json.find("locations")->as_array()[1].find("factor")->as_double() == 2.9);
-
-    // 4. Invalid edit keeps serving the last valid custom estimate document.
+    // 2. Invalid edit keeps serving the last valid section.
     {
-        std::ofstream(custom_path) << R"({"format":1,"kind":"fishao-market-custom-estimate","global":-5})";
+        std::ofstream(price_path) << R"({"format":1,"kind":"fishao-market-price-defaults","global":-5})";
     }
     server.reload_pricing();
-    auto ce_still_valid = http_request(port,
-        "GET /api/v1/custom-estimate HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
-    EXPECT(ce_still_valid.status == 200);
-    EXPECT(fishao::json::parse(ce_still_valid.body).find("global")->as_double() == 0.95);
+    auto still_valid = http_request(port,
+        "GET /api/v1/pricing HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    EXPECT(still_valid.status == 200);
+    auto still_json = fishao::json::parse(still_valid.body);
+    EXPECT(still_json.find("price_defaults")->find("global")->as_double() == 0.95);
 
-    // 5. Valid edit reloads cleanly and changes ETag.
+    // 3. Valid edit reloads cleanly and changes ETag.
     {
-        std::ofstream(custom_path) << R"({
+        std::ofstream(price_path) << R"({
             "format": 1,
-            "kind": "fishao-market-custom-estimate",
+            "kind": "fishao-market-price-defaults",
             "global": 0.85,
             "base": [5, 15, 40, 120, 400],
             "level_step": 40,
             "range_low": 0.75,
             "range_high": 1.25,
-            "shiny_factor": 3.0
+            "shiny_factor": 3.0,
+            "stats_from": null
         })";
     }
     server.reload_pricing();
-    auto ce_updated = http_request(port,
-        "GET /api/v1/custom-estimate HTTP/1.1\r\nHost: localhost\r\nIf-None-Match: " +
-        ce_etag + "\r\nConnection: close\r\n\r\n");
-    EXPECT(ce_updated.status == 200);
-    EXPECT(fishao::json::parse(ce_updated.body).find("global")->as_double() == 0.85);
+    auto updated = http_request(port,
+        "GET /api/v1/pricing HTTP/1.1\r\nHost: localhost\r\nIf-None-Match: " +
+        etag + "\r\nConnection: close\r\n\r\n");
+    EXPECT(updated.status == 200);
+    auto updated_json = fishao::json::parse(updated.body);
+    EXPECT(updated_json.find("price_defaults")->find("global")->as_double() == 0.85);
+    EXPECT(updated_json.find("price_defaults")->find("stats_from")->is_null());
 
-    // 6. Removed file returns 404 Not Found.
+    // 4. Removed file drops only its section; the rest stays online.
     std::filesystem::remove(bait_path);
     server.reload_pricing();
-    auto bm_404 = http_request(port,
-        "GET /api/v1/bait-multipliers HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
-    EXPECT(bm_404.status == 404);
+    auto without_bait = http_request(port,
+        "GET /api/v1/pricing HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    EXPECT(without_bait.status == 200);
+    auto without_json = fishao::json::parse(without_bait.body);
+    EXPECT(without_json.find("bait_multipliers") == nullptr);
+    EXPECT(without_json.find("price_defaults") != nullptr);
 
     server.stop();
     std::filesystem::remove_all(tmp_dir);

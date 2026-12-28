@@ -144,7 +144,10 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   nebo lokacemi se použije nejnižší násobek, včetně neupravených hodnot `1`. Každý poddialog má vlastní
   **Obnovit výchozí**, **Zrušit** a **Uložit**; menu samo má jen **Zavřít**.
   Nastavení se ukládá i do JSON zálohy. Výsledný sloupec se dál jmenuje
-  **Vlastní odhad**.
+  **Vlastní odhad**. Výchozí hodnoty lze bez přeinstalace aktualizovat ze
+  serveru (Nastavení → **Automaticky synchronizovat výchozí hodnoty výpočtu ze
+  serveru při spuštění**); uložený vlastní výpočet má vždy přednost a **Obnovit
+  výchozí** vrátí aktuální serverový default.
 - **Spravovat výjimky…** na hlavní stránce vedle **Výpočet cen** umožní pro
   jednu rybu změnit jen vybrané složky výpočtu: hvězdičky a základ, vzácnost
   v kategorii, návnady, lokace, vlastní násobek lokace, spodní a horní násobek
@@ -288,7 +291,7 @@ zůstávají dostupná, ale čtečku může být potřeba upravit.
 
 | Akce | Počet požadavků |
 |---|---:|
-| Automatická / ruční synchronizace ze serveru | **1** (`304 Not Modified`, když jsi aktuální, jinak komprimovaná delta nebo snímek z [C++20 sync serveru](server/README.md)) |
+| Automatická / ruční synchronizace ze serveru | **2** – ceny a výchozí hodnoty výpočtu (`304 Not Modified` u každého, když jsi aktuální; výchozí hodnoty lze vypnout v Nastavení, případně komprimovaná delta nebo snímek z [C++20 sync serveru](server/README.md)) |
 | Aktualizovat ceny z wiki | **1** (celý trh) |
 | Synchronizace katalogu | **4** assety, **1** při nezměněné verzi wiki (+1 pro dnešní ceny, pokud dnes už snímek existuje), jen ručně |
 | Tracker – odhady | **2** (stránka + jeden soubor) |

@@ -151,7 +151,10 @@ Windows. Moving history between Windows and Linux works via JSON backups.
   applies, including unmodified values of `1`. Each sub-dialog has its own **Reset to default**, **Cancel**,
   and **Save** buttons; the menu itself only has **Close**. Settings are also
   included in JSON backups. The resulting column remains named **Custom
-  estimate**.
+  estimate**. Default values can also be updated from the central server
+  without reinstalling the app (Settings → **Automatically sync pricing defaults
+  from the server at startup**); a saved user calculation always takes priority,
+  and **Reset to default** restores the current server default.
 - **Manage exceptions…** next to **Price calculation** lets you override
   selected calculation inputs for a single fish: stars and price base,
   within-tier rarity, baits, locations, custom location multiplier, lower and
@@ -300,7 +303,7 @@ or catalog, saved data remains accessible, though the parser may need an update.
 
 | Action | Request count |
 |---|---:|
-| Automatic startup / manual server sync | **1** (`304 Not Modified` when up to date, or compact gzipped delta/snapshot from the [C++20 sync server](server/README.md)) |
+| Automatic startup / manual server sync | **2** – prices plus pricing defaults (`304 Not Modified` each when up to date; defaults can be turned off in Settings, or a compact gzipped delta/snapshot comes from the [C++20 sync server](server/README.md)) |
 | Update wiki prices | **1** (entire market) |
 | Catalog synchronization | **4** assets, **1** if wiki version is unchanged (+1 for today's prices if today's snapshot already exists), manual only |
 | Tracker – estimates | **2** (page + one data file) |

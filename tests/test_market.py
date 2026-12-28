@@ -21,8 +21,7 @@ from fishao_market.sources import (
     ServerPricingPayload, ServerSyncPayload, SourceError, SourceHttpError, TrackerHistory,
     _check_market_date, _get, fetch_catalog_details, fetch_estimates, fetch_market,
     fetch_server_pricing, fetch_server_sync, fetch_tracker_history, parse_estimates, parse_market,
-    parse_server_bait_multipliers, parse_server_custom_estimate,
-    parse_server_location_multipliers, parse_server_sync, parse_tracker_month, read_tracker_csv,
+    parse_server_pricing, parse_server_sync, parse_tracker_month, read_tracker_csv,
     resolve_sync_url,
 )
 from fishao_market.store import (
@@ -1092,66 +1091,88 @@ class StoreTests(unittest.TestCase):
         with self.assertRaises(StoreError):
             validate_backup(exported)
 
-    def test_fetch_and_apply_server_pricing_independently(self) -> None:
-        custom_body = gzip.compress(json.dumps({
-            "format": 1,
-            "kind": "fishao-market-custom-estimate",
-            "global": 0.85,
-            "base": [6, 16, 42, 125, 410],
-            "level_step": 40,
-            "range_low": 0.75,
-            "range_high": 1.35,
-            "shiny_factor": 3.0,
-        }).encode("utf-8"))
-        bait_body = json.dumps({
-            "format": 1,
-            "kind": "fishao-market-bait-multipliers",
-            "factors": {"monster": 2.4, "shark": 1.5},
-        }).encode("utf-8")
-        loc_body = json.dumps({
-            "format": 1,
-            "kind": "fishao-market-location-multipliers",
-            "locations": [
-                {"id": 1, "name": "Laketown", "factor": 1.0},
-                {"id": 9, "name": "Thombani Town", "factor": 3.1},
-            ],
-        }).encode("utf-8")
+    def test_fetch_and_apply_server_pricing_override_layer(self) -> None:
+        def price_section(global_value: float, stats_from: str | None) -> dict[str, object]:
+            return {
+                "format": 1,
+                "kind": "fishao-market-price-defaults",
+                "global": global_value,
+                "base": [6, 16, 42, 125, 410],
+                "level_step": 40,
+                "range_low": 0.75,
+                "range_high": 1.35,
+                "shiny_factor": 3.0,
+                "stats_from": stats_from,
+            }
+
+        def combined(
+            global_value: float = 0.85,
+            stats_from: str | None = "2026-12-20",
+            bait: dict[str, float] | None = None,
+        ) -> dict[str, object]:
+            return {
+                "format": 1,
+                "kind": "fishao-market-pricing",
+                "price_defaults": price_section(global_value, stats_from),
+                "bait_multipliers": {
+                    "format": 1,
+                    "kind": "fishao-market-bait-multipliers",
+                    "factors": bait or {"monster": 2.4, "shark": 1.5},
+                },
+                "location_multipliers": {
+                    "format": 1,
+                    "kind": "fishao-market-location-multipliers",
+                    "locations": [
+                        {"id": 1, "name": "Laketown", "factor": 1.0},
+                        {"id": 9, "name": "Thombani Town", "factor": 3.1},
+                    ],
+                },
+            }
+
+        payload_json = json.dumps(combined())
+        requests: list[tuple[str, str]] = []
+        etag = '"pricing-1"'
 
         class PricingHandler(BaseHTTPRequestHandler):
             def log_message(self, format: str, *args: object) -> None:
                 pass
 
             def do_GET(self) -> None:
-                if self.path == "/api/v1/custom-estimate":
-                    self.send_response(200)
-                    self.send_header("Content-Type", "application/json")
-                    self.send_header("Content-Encoding", "gzip")
-                    self.send_header("Content-Length", str(len(custom_body)))
-                    self.end_headers()
-                    self.wfile.write(custom_body)
-                elif self.path == "/api/v1/bait-multipliers":
-                    self.send_response(200)
-                    self.send_header("Content-Type", "application/json")
-                    self.send_header("Content-Length", str(len(bait_body)))
-                    self.end_headers()
-                    self.wfile.write(bait_body)
-                elif self.path == "/api/v1/location-multipliers":
-                    self.send_response(200)
-                    self.send_header("Content-Type", "application/json")
-                    self.send_header("Content-Length", str(len(loc_body)))
-                    self.end_headers()
-                    self.wfile.write(loc_body)
-                else:
+                requests.append((self.path, self.headers.get("If-None-Match", "")))
+                if self.path != "/api/v1/pricing":
                     self.send_response(404)
                     self.end_headers()
+                    return
+                if self.headers.get("If-None-Match") == etag:
+                    self.send_response(304)
+                    self.end_headers()
+                    return
+                body = gzip.compress(payload_json.encode("utf-8"))
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("ETag", etag)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
 
-        # Parser error paths raise SourceError.
+        # Parser rejects invalid, unknown or empty pricing payloads.
         with self.assertRaises(SourceError):
-            parse_server_custom_estimate("{not json")
+            parse_server_pricing("{not json")
         with self.assertRaises(SourceError):
-            parse_server_bait_multipliers('{"format":1,"kind":"wrong"}')
+            parse_server_pricing(json.dumps({"format": 1, "kind": "wrong"}))
         with self.assertRaises(SourceError):
-            parse_server_location_multipliers('{"format":1,"kind":"fishao-market-location-multipliers","locations":[]}')
+            parse_server_pricing(json.dumps({"format": 1, "kind": "fishao-market-pricing"}))
+        with self.assertRaises(SourceError):
+            parse_server_pricing(json.dumps({
+                "format": 1,
+                "kind": "fishao-market-pricing",
+                "location_multipliers": {
+                    "format": 1, "kind": "fishao-market-location-multipliers", "locations": [],
+                },
+            }))
+        with self.assertRaises(SourceError):
+            fetch_server_pricing("")
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), PricingHandler)
         port = server.server_address[1]
@@ -1160,60 +1181,112 @@ class StoreTests(unittest.TestCase):
         try:
             url = f"http://127.0.0.1:{port}"
             fetched = fetch_server_pricing(url)
+            self.assertIsNotNone(fetched)
+            assert fetched is not None
             self.assertFalse(fetched.is_empty)
-            self.assertIsNotNone(fetched.formula)
+            self.assertEqual(fetched.etag, etag)
+            self.assertEqual(fetched.price_defaults["global"], 0.85)  # type: ignore[index]
             self.assertEqual(fetched.bait_factors, {"monster": 2.4, "shark": 1.5})
             self.assertEqual(fetched.location_factors, {"1": 1.0, "9": 3.1})
 
-            # All three auto-sync flags default to True.
-            self.assertTrue(self.store.custom_estimate_auto_sync())
-            self.assertTrue(self.store.bait_multipliers_auto_sync())
-            self.assertTrue(self.store.location_multipliers_auto_sync())
+            # Sending the stored ETag yields 304 / None without a body.
+            self.assertIsNone(fetch_server_pricing(url, etag))
+            self.assertEqual(requests[-1][1], etag)
 
-            # Disable bait auto-sync and set a manual bait factor first.
-            manual_cfg = self.store.custom_estimate_config()
-            manual_cfg["bait_factors"] = {"monster": 4.0}
-            self.store.set_custom_estimate(manual_cfg)
-            self.assertFalse(self.store.set_bait_multipliers_auto_sync(False))
+            # The auto-sync flag defaults to True and persists in backups.
+            self.assertTrue(self.store.pricing_auto_sync())
+            self.assertTrue(self.store.default_estimate_config()["global"] == 0.9)
+            self.assertEqual(self.store.default_stats_from(), "2026-12-14")
 
-            # Applying the full payload updates formula & locations, but preserves manual baits.
-            applied, changed = self.store.apply_server_pricing(fetched)
-            self.assertTrue(changed)
-            self.assertEqual(applied["global"], 0.85)
-            self.assertEqual(applied["base"], [6.0, 16.0, 42.0, 125.0, 410.0])
-            self.assertEqual(applied["location_factors"]["9"], 3.1)
-            self.assertEqual(applied["bait_factors"], {"monster": 4.0})
+            before_14 = self.store.hud_metrics(0)[14].custom_low
+            self.assertTrue(self.store.apply_server_pricing(fetched))
+            defaults = self.store.default_estimate_config()
+            self.assertEqual(defaults["global"], 0.85)
+            self.assertEqual(defaults["base"], [6.0, 16.0, 42.0, 125.0, 410.0])
+            self.assertEqual(defaults["bait_factors"], {"monster": 2.4, "shark": 1.5})
+            self.assertEqual(defaults["location_factors"]["9"], 3.1)
+            self.assertEqual(self.store.default_stats_from(), "2026-12-20")
+            self.assertEqual(self.store.stats_start(), "2026-12-20")
+            self.assertEqual(self.store.custom_estimate_config(), defaults)
+            self.assertEqual(self.store.setting("custom_estimate"), "")
+            self.assertNotEqual(self.store.hud_metrics(0)[14].custom_low, before_14)
+            self.assertEqual(self.store.server_pricing_etag(), etag)
 
-            # Applying again with identical data is a no-op.
-            _, changed_again = self.store.apply_server_pricing(fetched)
-            self.assertFalse(changed_again)
+            # Applying the identical payload is a no-op.
+            self.assertFalse(self.store.apply_server_pricing(fetched))
 
-            # All three flags validate cleanly in JSON backups.
-            self.store.set_custom_estimate_auto_sync(False)
-            self.store.set_location_multipliers_auto_sync(False)
+            # A user's own calculation is never overwritten by newer server defaults.
+            manual = self.store.default_estimate_config()
+            manual["global"] = 1.25
+            manual["bait_factors"] = {"monster": 4.0}
+            self.store.set_custom_estimate(manual)
+            second = parse_server_pricing(json.dumps(combined(
+                global_value=0.80, stats_from="2026-12-21",
+                bait={"monster": 2.2},
+            )))
+            self.assertTrue(self.store.apply_server_pricing(second))
+            user_config = self.store.custom_estimate_config()
+            self.assertEqual(user_config["global"], 1.25)
+            self.assertEqual(user_config["bait_factors"], {"monster": 4.0})
+            self.assertEqual(self.store.default_estimate_config()["global"], 0.80)
+            self.assertEqual(self.store.default_estimate_config()["bait_factors"], {"monster": 2.2})
+            self.assertEqual(self.store.default_stats_from(), "2026-12-21")
+            reset = self.store.reset_custom_estimate()
+            self.assertEqual(reset["global"], 0.80)
+            self.assertEqual(reset["bait_factors"], {"monster": 2.2})
+            self.assertEqual(self.store.setting("custom_estimate"), "")
+
+            # Partial payloads only replace the sections present.
+            partial = parse_server_pricing(json.dumps({
+                "format": 1,
+                "kind": "fishao-market-pricing",
+                "price_defaults": price_section(0.81, "2026-12-22"),
+            }))
+            self.assertTrue(self.store.apply_server_pricing(partial))
+            self.assertEqual(self.store.default_estimate_config()["global"], 0.81)
+            self.assertEqual(self.store.default_estimate_config()["bait_factors"], {"monster": 2.2})
+            self.assertEqual(self.store.default_estimate_config()["location_factors"]["9"], 3.1)
+            self.assertEqual(self.store.default_stats_from(), "2026-12-22")
+
+            # One invalid section rejects the whole payload without touching data.
+            bad = ServerPricingPayload(
+                price_defaults=price_section(0.42, "2026-12-23"),  # type: ignore[arg-type]
+                location_factors={"1": -1.0},
+                etag='"bad"',
+            )
+            with self.assertRaises(StoreError):
+                self.store.apply_server_pricing(bad)
+            self.assertEqual(self.store.default_estimate_config()["global"], 0.81)
+            self.assertEqual(self.store.default_stats_from(), "2026-12-22")
+            self.assertEqual(self.store.default_estimate_config()["location_factors"]["9"], 3.1)
+            self.assertNotEqual(self.store.server_pricing_etag(), '"bad"')
+
+            # Pricing sync flag and override layers are validated in JSON backups.
+            self.assertFalse(self.store.set_pricing_auto_sync(False))
+            self.assertFalse(self.store.pricing_auto_sync())
             backup_path = self.folder / "pricing-flags-backup.json"
             self.store.export(backup_path)
             exported = read_backup(backup_path)
             settings = exported["settings"]
             assert isinstance(settings, dict)
-            self.assertEqual(settings["custom_estimate_auto_sync"], "0")
-            self.assertEqual(settings["bait_multipliers_auto_sync"], "0")
-            self.assertEqual(settings["location_multipliers_auto_sync"], "0")
+            self.assertEqual(settings["pricing_auto_sync"], "0")
             for key in (
-                "custom_estimate_auto_sync",
-                "bait_multipliers_auto_sync",
-                "location_multipliers_auto_sync",
+                "price_defaults_override",
+                "bait_multipliers_override",
+                "location_multipliers_override",
+            ):
+                self.assertIn(key, settings)
+            for key in (
+                "pricing_auto_sync",
+                "price_defaults_override",
+                "bait_multipliers_override",
+                "location_multipliers_override",
             ):
                 bad_doc = json.loads(backup_path.read_text(encoding="utf-8"))
-                bad_doc["settings"][key] = "invalid"
+                bad_doc["settings"][key] = "invalid" if key == "pricing_auto_sync" else "not json"
                 with self.assertRaises(StoreError):
                     validate_backup(bad_doc)
-
-            # Empty payload or offline URL returns empty payload without raising.
-            self.assertTrue(fetch_server_pricing("").is_empty)
-            self.assertTrue(
-                ServerPricingPayload().is_empty
-            )
+            self.assertTrue(ServerPricingPayload().is_empty)
         finally:
             server.shutdown()
             server.server_close()

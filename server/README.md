@@ -31,19 +31,17 @@ HTTP/1.1 server.
 | `GET /api/v1/ping` | Lightweight metadata & revision check (`ETag`, `304`, gzip). |
 | `GET /api/v1/sync` | Full canonical snapshot (catalog + metadata + estimates + wiki days + history). |
 | `GET /api/v1/sync?since=<rev>` | `304 Not Modified` if up to date, compact incremental delta if within the last 30 revisions, otherwise full snapshot. |
-| `GET /api/v1/custom-estimate` | Standalone custom estimate formula JSON (`custom_estimate.json`, `ETag`, `304`, gzip, hot-reloaded). |
-| `GET /api/v1/bait-multipliers` | Standalone bait multipliers JSON (`bait_multipliers.json`, `ETag`, `304`, gzip, hot-reloaded). |
-| `GET /api/v1/location-multipliers` | Standalone location multipliers JSON (`location_multipliers.json`, `ETag`, `304`, gzip, hot-reloaded). |
+| `GET /api/v1/pricing` | Combined pricing/defaults JSON (`price_defaults`, `bait_multipliers`, `location_multipliers`; `ETag`, `304`, gzip, hot-reloaded). |
 
 ## Pricing JSON Files
 
-Standalone pricing JSON documents live in `--pricing-dir` (default: `<db-dir>/pricing`, `/var/lib/fishao-sync/pricing` in production):
+The server does not keep its own copies of pricing defaults. `install.sh` seeds `--pricing-dir` (default: `<db-dir>/pricing`, `/var/lib/fishao-sync/pricing` in production) from the single source of truth in `fishao_market/defaults/`:
 
-- `custom_estimate.json` — formula constants (`global`, `base[5]`, `level_step`, `range_low`, `range_high`, `shiny_factor`)
-- `bait_multipliers.json` — per-bait multipliers (`factors`)
-- `location_multipliers.json` — per-location multipliers (`locations`)
+- `price_defaults.json` — from `fishao_market/defaults/price_defaults.json` (formula constants + `stats_from`)
+- `bait_multipliers.json` — from `fishao_market/defaults/bait_multipliers.json` (per-bait `factors`)
+- `location_multipliers.json` — from `fishao_market/defaults/location_multipliers.json` (per-location `locations`)
 
-Edits on disk are validated and hot-reloaded into RAM automatically within ~2 seconds without restarting the service; invalid edits are ignored so the last valid snapshot stays online.
+The endpoint wraps valid sections in `{"format":1,"kind":"fishao-market-pricing",...}`. Edits on disk are validated and hot-reloaded into RAM automatically within ~2 seconds without restarting the service; invalid edits are ignored so the last valid snapshot stays online.
 
 ## Build & Test (Linux)
 

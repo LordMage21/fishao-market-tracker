@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <set>
@@ -49,6 +50,13 @@ double require_positive_number(const json::Value* val, const char* name) {
     return num;
 }
 
+int64_t require_int(const json::Value* val, const char* name) {
+    if (!val || !val->is_int()) {
+        throw std::runtime_error(std::string(name) + " must be an integer");
+    }
+    return val->as_int();
+}
+
 bool is_non_blank(std::string_view text) {
     for (unsigned char c : text) {
         if (c > ' ') return true;
@@ -56,37 +64,64 @@ bool is_non_blank(std::string_view text) {
     return false;
 }
 
-void check_header_and_keys(const json::Value& doc, std::string_view expected_kind,
-                           const std::set<std::string>& allowed_keys) {
+std::string trim_copy(std::string_view text) {
+    size_t start = 0;
+    size_t end = text.size();
+    while (start < end && static_cast<unsigned char>(text[start]) <= ' ') ++start;
+    while (end > start && static_cast<unsigned char>(text[end - 1]) <= ' ') --end;
+    return std::string(text.substr(start, end - start));
+}
+
+void check_envelope(const json::Value& doc, int expected_format,
+                    std::string_view expected_kind,
+                    const std::set<std::string>& allowed_keys,
+                    const char* label) {
     if (!doc.is_object()) {
-        throw std::runtime_error("Pricing JSON must be an object");
+        throw std::runtime_error(std::string(label) + " JSON must be an object");
     }
     const auto& obj = doc.as_object();
     for (const auto& [k, _] : obj) {
         if (allowed_keys.find(k) == allowed_keys.end()) {
-            throw std::runtime_error("Unknown field in pricing JSON: " + k);
+            throw std::runtime_error(std::string("Unknown field in ") + label + ": " + k);
         }
     }
     const auto* fmt = doc.find("format");
-    if (!fmt || !fmt->is_int() || fmt->as_int() != 1) {
-        throw std::runtime_error("Unsupported pricing JSON format");
+    if (!fmt || !fmt->is_int() || fmt->as_int() != expected_format) {
+        throw std::runtime_error(std::string("Unsupported ") + label + " format");
     }
     const auto* kind = doc.find("kind");
     if (!kind || !kind->is_string() || kind->as_string() != expected_kind) {
-        throw std::runtime_error("Unexpected pricing JSON kind");
+        throw std::runtime_error(std::string("Unexpected ") + label + " kind");
     }
     const auto* note = doc.find("note");
     if (note != nullptr && (!note->is_string() || note->as_string().size() > 300)) {
-        throw std::runtime_error("Invalid note in pricing JSON");
+        throw std::runtime_error(std::string("Invalid note in ") + label);
     }
 }
 
-std::string canonicalize_custom_estimate(const json::Value& doc) {
+bool valid_iso_date(std::string_view text) {
+    if (text.size() != 10 || text[4] != '-' || text[7] != '-') return false;
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (i == 4 || i == 7) continue;
+        if (text[i] < '0' || text[i] > '9') return false;
+    }
+    int year = std::atoi(std::string(text.substr(0, 4)).c_str());
+    int month = std::atoi(std::string(text.substr(5, 2)).c_str());
+    int day = std::atoi(std::string(text.substr(8, 2)).c_str());
+    if (year < 1 || month < 1 || month > 12 || day < 1) return false;
+    static constexpr int kDays[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    int limit = kDays[month - 1];
+    bool leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
+    if (month == 2 && leap) limit = 29;
+    return day <= limit;
+}
+
+std::string canonicalize_price_defaults(const json::Value& doc) {
     static const std::set<std::string> kAllowed = {
         "format", "kind", "note", "global", "base", "level_step",
-        "range_low", "range_high", "shiny_factor",
+        "range_low", "range_high", "shiny_factor", "stats_from",
     };
-    check_header_and_keys(doc, "fishao-market-custom-estimate", kAllowed);
+    check_envelope(doc, 1, "fishao-market-price-defaults", kAllowed, "price defaults");
 
     double global_v = require_positive_number(doc.find("global"), "global");
     double level_step = require_positive_number(doc.find("level_step"), "level_step");
@@ -109,9 +144,18 @@ std::string canonicalize_custom_estimate(const json::Value& doc) {
         bases[i] = require_positive_number(&base_val->as_array()[i], "base entry");
     }
 
+    std::string stats_from;
+    const auto* stats_val = doc.find("stats_from");
+    if (stats_val != nullptr && !stats_val->is_null()) {
+        if (!stats_val->is_string() || !valid_iso_date(stats_val->as_string())) {
+            throw std::runtime_error("Invalid default statistics start");
+        }
+        stats_from = stats_val->as_string();
+    }
+
     std::string out;
-    out.reserve(256);
-    out += "{\"format\":1,\"kind\":\"fishao-market-custom-estimate\",\"global\":";
+    out.reserve(320);
+    out += "{\"format\":1,\"kind\":\"fishao-market-price-defaults\",\"global\":";
     json::append_double(out, global_v);
     out += ",\"base\":[";
     for (size_t i = 0; i < 5; ++i) {
@@ -126,6 +170,12 @@ std::string canonicalize_custom_estimate(const json::Value& doc) {
     json::append_double(out, range_high);
     out += ",\"shiny_factor\":";
     json::append_double(out, shiny_factor);
+    out += ",\"stats_from\":";
+    if (stats_from.empty()) {
+        out += "null";
+    } else {
+        json::append_escaped_string(out, stats_from);
+    }
     out.push_back('}');
     return out;
 }
@@ -134,7 +184,7 @@ std::string canonicalize_bait_multipliers(const json::Value& doc) {
     static const std::set<std::string> kAllowed = {
         "format", "kind", "note", "factors",
     };
-    check_header_and_keys(doc, "fishao-market-bait-multipliers", kAllowed);
+    check_envelope(doc, 1, "fishao-market-bait-multipliers", kAllowed, "bait multipliers");
 
     const auto* factors_val = doc.find("factors");
     if (!factors_val || !factors_val->is_object()) {
@@ -164,7 +214,8 @@ std::string canonicalize_location_multipliers(const json::Value& doc) {
     static const std::set<std::string> kAllowed = {
         "format", "kind", "note", "locations",
     };
-    check_header_and_keys(doc, "fishao-market-location-multipliers", kAllowed);
+    check_envelope(doc, 1, "fishao-market-location-multipliers", kAllowed,
+                   "location multipliers");
 
     const auto* locs_val = doc.find("locations");
     if (!locs_val || !locs_val->is_array() || locs_val->as_array().empty()) {
@@ -180,11 +231,7 @@ std::string canonicalize_location_multipliers(const json::Value& doc) {
         if (!entry.is_object()) {
             throw std::runtime_error("Location entry must be an object");
         }
-        const auto* id_val = entry.find("id");
-        if (!id_val || !id_val->is_int()) {
-            throw std::runtime_error("Location id must be an integer");
-        }
-        int64_t loc_id = id_val->as_int();
+        int64_t loc_id = require_int(entry.find("id"), "location id");
         if (loc_id <= 0 || !seen_ids.insert(loc_id).second) {
             throw std::runtime_error("Invalid or duplicate location id");
         }
@@ -233,9 +280,11 @@ std::string read_bounded_file(const std::filesystem::path& path, size_t max_byte
 
 PricingConfigStore::PricingConfigStore(std::filesystem::path pricing_dir)
     : dir_(std::move(pricing_dir)),
-      custom_slot_{"custom_estimate.json", "ce", {}, std::nullopt},
-      bait_slot_{"bait_multipliers.json", "bm", {}, std::nullopt},
-      location_slot_{"location_multipliers.json", "lm", {}, std::nullopt},
+      slots_{{
+          {"price_defaults.json", "pd", Kind::PriceDefaults, {}, std::nullopt},
+          {"bait_multipliers.json", "bm", Kind::BaitMultipliers, {}, std::nullopt},
+          {"location_multipliers.json", "lm", Kind::LocationMultipliers, {}, std::nullopt},
+      }},
       published_(std::make_shared<PublishedPricing>()) {
     reload();
 }
@@ -263,8 +312,8 @@ PricingConfigStore::FileStamp PricingConfigStore::stat_file(const std::filesyste
 std::string PricingConfigStore::validate_and_canonicalize(Kind kind, const std::string& raw) {
     auto doc = json::parse(raw);
     switch (kind) {
-        case Kind::CustomEstimate:
-            return canonicalize_custom_estimate(doc);
+        case Kind::PriceDefaults:
+            return canonicalize_price_defaults(doc);
         case Kind::BaitMultipliers:
             return canonicalize_bait_multipliers(doc);
         case Kind::LocationMultipliers:
@@ -273,7 +322,7 @@ std::string PricingConfigStore::validate_and_canonicalize(Kind kind, const std::
     throw std::runtime_error("Unknown pricing document kind");
 }
 
-bool PricingConfigStore::refresh_slot_locked(Slot& slot, Kind kind, bool force) {
+bool PricingConfigStore::refresh_slot_locked(Slot& slot, bool force) {
     if (dir_.empty()) return false;
     const auto path = dir_ / slot.filename;
     const FileStamp current = stat_file(path);
@@ -290,7 +339,7 @@ bool PricingConfigStore::refresh_slot_locked(Slot& slot, Kind kind, bool force) 
     }
     try {
         std::string raw = read_bounded_file(path, kMaxFileBytes);
-        std::string canonical = validate_and_canonicalize(kind, raw);
+        std::string canonical = validate_and_canonicalize(slot.kind, raw);
         std::string etag = make_etag(slot.etag_prefix, canonical);
         if (slot.cached.has_value() && slot.cached->etag == etag &&
             slot.cached->payload.raw == canonical) {
@@ -310,20 +359,50 @@ bool PricingConfigStore::refresh_slot_locked(Slot& slot, Kind kind, bool force) 
     }
 }
 
-void PricingConfigStore::publish_locked() {
-    auto next = std::make_shared<PublishedPricing>();
-    next->custom_estimate = custom_slot_.cached;
-    next->bait_multipliers = bait_slot_.cached;
-    next->location_multipliers = location_slot_.cached;
+bool PricingConfigStore::publish_locked() {
+    static constexpr const char* kSectionNames[] = {
+        "price_defaults", "bait_multipliers", "location_multipliers",
+    };
+    std::string combined = "{\"format\":1,\"kind\":\"fishao-market-pricing\"";
+    bool any = false;
+    for (size_t i = 0; i < slots_.size(); ++i) {
+        if (!slots_[i].cached.has_value()) continue;
+        combined += ",\"";
+        combined += kSectionNames[i];
+        combined += "\":";
+        combined += slots_[i].cached->payload.raw;
+        any = true;
+    }
+    if (!any) {
+        std::unique_lock<std::shared_mutex> lock(publish_mutex_);
+        if (!published_->combined.has_value()) return false;
+        published_ = std::make_shared<PublishedPricing>();
+        return true;
+    }
+    combined.push_back('}');
+    std::string etag = make_etag("pr", combined);
+
     std::unique_lock<std::shared_mutex> lock(publish_mutex_);
+    if (published_->combined.has_value() &&
+        published_->combined->etag == etag &&
+        published_->combined->payload.raw == combined) {
+        return false;
+    }
+    auto next = std::make_shared<PublishedPricing>();
+    CachedPricingDoc doc;
+    doc.etag = std::move(etag);
+    doc.payload.raw = std::move(combined);
+    doc.payload.gzip = gzip::compress(doc.payload.raw);
+    next->combined = std::move(doc);
     published_ = std::move(next);
+    return true;
 }
 
 void PricingConfigStore::reload() {
     std::lock_guard<std::mutex> lock(io_mutex_);
-    refresh_slot_locked(custom_slot_, Kind::CustomEstimate, /*force=*/true);
-    refresh_slot_locked(bait_slot_, Kind::BaitMultipliers, /*force=*/true);
-    refresh_slot_locked(location_slot_, Kind::LocationMultipliers, /*force=*/true);
+    for (auto& slot : slots_) {
+        refresh_slot_locked(slot, /*force=*/true);
+    }
     publish_locked();
 }
 
@@ -331,13 +410,11 @@ bool PricingConfigStore::reload_if_changed() {
     if (dir_.empty()) return false;
     std::lock_guard<std::mutex> lock(io_mutex_);
     bool changed = false;
-    changed |= refresh_slot_locked(custom_slot_, Kind::CustomEstimate, /*force=*/false);
-    changed |= refresh_slot_locked(bait_slot_, Kind::BaitMultipliers, /*force=*/false);
-    changed |= refresh_slot_locked(location_slot_, Kind::LocationMultipliers, /*force=*/false);
-    if (changed) {
-        publish_locked();
+    for (auto& slot : slots_) {
+        changed |= refresh_slot_locked(slot, /*force=*/false);
     }
-    return changed;
+    if (!changed) return false;
+    return publish_locked();
 }
 
 std::shared_ptr<const PublishedPricing> PricingConfigStore::published() const {

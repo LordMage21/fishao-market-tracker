@@ -23,22 +23,20 @@ sudo mkdir -p "${DATA_DIR}" "${DATA_DIR}/pricing"
 sudo chown -R fishao-sync:fishao-sync "${DATA_DIR}"
 sudo chmod 0750 "${DATA_DIR}" "${DATA_DIR}/pricing"
 
-# Seed standalone pricing JSON files only if missing so operator edits are preserved on upgrade.
-if [ ! -f "${DATA_DIR}/pricing/custom_estimate.json" ] && [ -f "${REPO_ROOT}/server/defaults/custom_estimate.json" ]; then
-    sudo install -o fishao-sync -g fishao-sync -m 0644 \
-        "${REPO_ROOT}/server/defaults/custom_estimate.json" \
-        "${DATA_DIR}/pricing/custom_estimate.json"
-fi
-if [ ! -f "${DATA_DIR}/pricing/bait_multipliers.json" ] && [ -f "${REPO_ROOT}/fishao_market/defaults/bait_multipliers.json" ]; then
-    sudo install -o fishao-sync -g fishao-sync -m 0644 \
-        "${REPO_ROOT}/fishao_market/defaults/bait_multipliers.json" \
-        "${DATA_DIR}/pricing/bait_multipliers.json"
-fi
-if [ ! -f "${DATA_DIR}/pricing/location_multipliers.json" ] && [ -f "${REPO_ROOT}/fishao_market/defaults/location_multipliers.json" ]; then
-    sudo install -o fishao-sync -g fishao-sync -m 0644 \
-        "${REPO_ROOT}/fishao_market/defaults/location_multipliers.json" \
-        "${DATA_DIR}/pricing/location_multipliers.json"
-fi
+# Seed pricing JSON files from the app's source-of-truth files only if missing
+# so operator edits are preserved on upgrade. The server never keeps duplicates.
+for pricing_spec in \
+    "defaults/price_defaults.json:price_defaults.json" \
+    "defaults/bait_multipliers.json:bait_multipliers.json" \
+    "defaults/location_multipliers.json:location_multipliers.json"; do
+    source_rel="${pricing_spec%%:*}"
+    target_name="${pricing_spec##*:}"
+    source_file="${REPO_ROOT}/fishao_market/${source_rel}"
+    target_file="${DATA_DIR}/pricing/${target_name}"
+    if [ ! -f "${target_file}" ] && [ -f "${source_file}" ]; then
+        sudo install -o fishao-sync -g fishao-sync -m 0644 "${source_file}" "${target_file}"
+    fi
+done
 
 echo "[3/5] Installing binary and seeding database if empty..."
 sudo systemctl stop fishao-sync.service 2>/dev/null || true

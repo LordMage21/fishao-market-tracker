@@ -10,8 +10,8 @@ from pathlib import Path
 from typing import cast
 
 from .types import (
-    BaitFactors, CustomFormula, EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishFactors,
-    FishLocations, FishMeta, FishSizes, LocationCatalog, LocationFactors,
+    BaitFactors, EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishFactors,
+    FishLocations, FishMeta, FishSizes, LocationCatalog, LocationFactors, PriceDefaults,
 )
 
 META_PATH: Path = Path(__file__).with_name("fish_meta.json")
@@ -32,7 +32,6 @@ EXCEPTIONS_KIND: str = "fishao-market-exceptions"
 # a game balance update is an edit to these JSON files, not a code change.
 DEFAULTS_FORMAT: int = 1
 PRICE_DEFAULTS_KIND: str = "fishao-market-price-defaults"
-CUSTOM_ESTIMATE_KIND: str = "fishao-market-custom-estimate"
 BAIT_MULTIPLIERS_KIND: str = "fishao-market-bait-multipliers"
 LOCATION_MULTIPLIERS_KIND: str = "fishao-market-location-multipliers"
 
@@ -111,7 +110,8 @@ def _bait_factors(value: object) -> BaitFactors:
     return result
 
 
-def _location_factors(value: object) -> LocationFactors:
+def normalize_location_factors(value: object) -> LocationFactors:
+    """Validate a location-ID -> multiplier map (the stored override form)."""
     if not isinstance(value, dict):
         raise EstimateError("The location multipliers must be an object.")
     result: LocationFactors = {}
@@ -151,7 +151,7 @@ def normalize_config(value: object) -> EstimateConfig:
         "range_high": _number(raw.get("range_high"), "The upper range multiplier"),
         "shiny_factor": _number(raw["shiny_factor"], "The shiny price multiplier"),
         "bait_factors": bait_factors,
-        "location_factors": _location_factors(raw["location_factors"]),
+        "location_factors": normalize_location_factors(raw["location_factors"]),
     }
     # Canonical form: a stored config may hold only deviations from the
     # defaults, so missing locations inherit them and compare equal.
@@ -200,27 +200,47 @@ def _defaults_document(path: str | Path, kind: str, label: str) -> dict[str, obj
     return _validate_defaults_envelope(data, kind, label)
 
 
-def parse_custom_estimate_document(data: object) -> CustomFormula:
-    """Validate one standalone custom-estimate formula JSON document."""
+def _parse_stats_from(raw: object) -> str | None:
+    """Validate the optional default statistics start day."""
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise EstimateError("Invalid default statistics start.")
+    try:
+        parsed = date.fromisoformat(raw)
+    except ValueError as exc:
+        raise EstimateError("Invalid default statistics start.") from exc
+    if parsed.isoformat() != raw:
+        raise EstimateError("Invalid default statistics start.")
+    return raw
+
+
+def parse_price_defaults_document(data: object) -> PriceDefaults:
+    """Validate one versioned price-defaults JSON document.
+
+    This is the same format as the bundled ``defaults/price_defaults.json`` and
+    the ``price_defaults`` section of the server pricing payload.
+    """
     document = _validate_defaults_envelope(
         data,
-        CUSTOM_ESTIMATE_KIND,
-        "custom estimate",
+        PRICE_DEFAULTS_KIND,
+        "price defaults",
         (
             "format", "kind", "note", "global", "base", "level_step",
-            "range_low", "range_high", "shiny_factor",
+            "range_low", "range_high", "shiny_factor", "stats_from",
         ),
     )
     raw_base = document.get("base")
     if not isinstance(raw_base, (list, tuple)) or len(raw_base) != 5:
         raise EstimateError("The estimate needs five rarity bases.")
-    formula: CustomFormula = {
+    formula: PriceDefaults = {
         "global": _number(document.get("global"), "The global coefficient"),
         "base": [_number(item, f"The rarity {index + 1} base") for index, item in enumerate(raw_base)],
         "level_step": _number(document.get("level_step"), "The level step"),
         "range_low": _number(document.get("range_low"), "The lower range multiplier"),
         "range_high": _number(document.get("range_high"), "The upper range multiplier"),
         "shiny_factor": _number(document.get("shiny_factor"), "The shiny price multiplier"),
+        "stats_from": _parse_stats_from(document.get("stats_from")),
     }
     if formula["range_high"] < formula["range_low"]:
         raise EstimateError("The upper range multiplier must be at least the lower one.")
@@ -326,18 +346,7 @@ def load_stats_from(path: str | Path = PRICE_DEFAULTS_PATH) -> str | None:
     A missing key or an explicit JSON null means the whole history.
     """
     document = _defaults_document(path, PRICE_DEFAULTS_KIND, "price defaults")
-    raw = document.get("stats_from")
-    if raw is None:
-        return None
-    if not isinstance(raw, str):
-        raise EstimateError("Invalid default statistics start.")
-    try:
-        parsed = date.fromisoformat(raw)
-    except ValueError as exc:
-        raise EstimateError("Invalid default statistics start.") from exc
-    if parsed.isoformat() != raw:
-        raise EstimateError("Invalid default statistics start.")
-    return raw
+    return _parse_stats_from(document.get("stats_from"))
 
 
 # Bundled game balance is data, not code: edit the three defaults JSON files.

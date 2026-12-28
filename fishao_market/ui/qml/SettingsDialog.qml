@@ -558,6 +558,22 @@ Dialog {
                 font.pixelSize: 12
                 wrapMode: Text.Wrap
             }
+            CheckBox {
+                id: pricingAutoSync
+                objectName: "pricingAutoSync"
+                Layout.fillWidth: true
+                text: settingsDialogRoot.w("settings_pricing_auto_sync", "Automatically sync pricing defaults from the server at startup")
+                Accessible.name: settingsDialogRoot.w("settings_pricing_auto_sync", "Automatically sync pricing defaults from the server at startup")
+                checked: settingsDialogRoot.ctrl ? settingsDialogRoot.ctrl.pricingAutoSync : true
+                onToggled: { if (settingsDialogRoot.ctrl) settingsDialogRoot.ctrl.setPricingAutoSync(checked) }
+            }
+            Label {
+                Layout.fillWidth: true
+                text: settingsDialogRoot.w("settings_pricing_auto_sync_desc", "Fetches default formula values and multipliers from the central HTTPS server at startup. Your own saved price calculation always takes precedence.")
+                color: Theme.muted
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
         }
     }
 }

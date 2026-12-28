@@ -24,7 +24,7 @@ struct HttpServerConfig {
     int write_timeout_sec = 15;
     int keepalive_timeout_sec = 10;
     bool trust_proxy = false;  // Honor CF-Connecting-IP / X-Forwarded-For from loopback peers.
-    std::filesystem::path pricing_dir;  // Optional directory with custom_estimate/bait/location JSONs.
+    std::filesystem::path pricing_dir;  // Directory with price_defaults/bait/location JSONs.
     int pricing_reload_interval_ms = 2000;  // Hot-reload poll cadence for pricing JSON files.
 };
 

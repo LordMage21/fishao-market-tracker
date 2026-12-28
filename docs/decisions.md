@@ -911,55 +911,55 @@ repozitář (assety musí být veřejně dostupné). Instalátory nejsou podepsa
 [scripts/make_release_manifest.py](../scripts/make_release_manifest.py),
 [tests/test_version.py](../tests/test_version.py).
 
-## 29. Samostatné serverové JSONy pro výpočet cen a volitelná synchronizace při startu
+## 29. Serverová vrstva výchozích hodnot výpočtu
 
 **Kontext:** Při herních změnách výkupního vzorce (globální koeficient, základy
 vzácností, rozmezí, násobky návnad nebo lokací) musel uživatel dřív čekat na nový
 release aplikace, nebo hodnoty ručně přepisovat. Zároveň musí zůstat zachována
-možnost nechat si vlastní ruční úpravy v jednotlivých částech výpočtu cen i
-offline-first provoz při výpadku serveru.
+uživatelská konfigurace, offline-first provoz při výpadku serveru a jediný zdroj
+pravdy pro výchozí data.
 
 **Rozhodnutí:**
-- Centrální C++20 sync server obsluhuje tři samostatné verzované JSON soubory ze
-  složky `--pricing-dir` (v produkci `/var/lib/fishao-sync/pricing`, bez zásahu
-  do SQLite ani horké cesty HTTP):
-  - `custom_estimate.json` (`kind: "fishao-market-custom-estimate"`) na
-    `GET /api/v1/custom-estimate` (pouze konstanty vzorce: `global`, `base[5]`,
-    `level_step`, `range_low`, `range_high`, `shiny_factor`),
-  - `bait_multipliers.json` (`kind: "fishao-market-bait-multipliers"`) na
-    `GET /api/v1/bait-multipliers`,
-  - `location_multipliers.json` (`kind: "fishao-market-location-multipliers"`) na
-    `GET /api/v1/location-multipliers`.
-- Soubory se při změně na disku automaticky validují, předkomprimují (gzip),
-  opatří ETagem a přenačtou do paměti (`PricingConfigStore`) bez restartu služby;
-  chybná úprava na disku ponechá v paměti poslední platnou verzi. `install.sh`
-  doplňuje výchozí JSONy jen pokud ještě neexistují.
-- Každý ze tří dialogů ve **Výpočtu cen** (`EstimateFormulaDialog`,
-  `BaitFactorsDialog`, `LocationFactorsDialog`) má vlastní zaškrtávací políčko
-  pro automatickou aktualizaci dané části ze serveru při spuštění (výchozí stav
-  `True`, uloženo v `settings` pod klíči `custom_estimate_auto_sync`,
-  `bait_multipliers_auto_sync` a `location_multipliers_auto_sync`, validováno v
-  záloze `format: 2`).
-- Při startu aplikace (a při ruční synchronizaci ze serveru) se na pozadí stáhnou
-  jen zapnuté části; při vypnuté hlavní synchronizaci (`server_sync_auto = 0`
-  nebo `--check`) aplikace při startu server nekontaktuje. Každá sekce se validuje
-  a aplikuje nezávisle (`Store.apply_server_pricing`) včetně přepočtu
-  `fish_hud_metrics`; výpadek sítě nebo neplatná odpověď nechá lokální hodnoty
-  beze změny.
+- Jediným zdrojem pravdy jsou tři přibalené soubory v `fishao_market/defaults/`:
+  `price_defaults.json` (vzorec + `stats_from`),
+  `bait_multipliers.json` a `location_multipliers.json`. Server nemá vlastní
+  duplicitní kopii defaults; `install.sh` z těchto souborů pouze seeduje
+  `--pricing-dir` (v produkci `/var/lib/fishao-sync/pricing`), pokud v něm ještě
+  nejsou.
+- C++20 server tři soubory validuje a skládá do jednoho dokumentu
+  (`format: 1`, `kind: "fishao-market-pricing"`, sekce `price_defaults`,
+  `bait_multipliers`, `location_multipliers`) na `GET /api/v1/pricing`
+  s `ETag`/`304`, gzipem a hot-reloadem (`PricingConfigStore`) bez restartu
+  služby; chybná úprava na disku ponechá poslední platnou sekci.
+- Klient stahuje celý dokument jedním požadavkem s `If-None-Match` (ETag v
+  `server_pricing_etag`); odpověď `304` znamená žádný zápis. Neplatná odpověď
+  nebo výpadek sítě nechá lokální data beze změny.
+- Vrstvení: přibalené defaults (offline základ) → serverové override
+  (`price_defaults_override`, `bait_multipliers_override`,
+  `location_multipliers_override`) → uživatelský `custom_estimate`, který má
+  vždy přednost. Server nikdy nepřepisuje uživatelskou konfiguraci;
+  **Obnovit výchozí** vrátí efektivní serverový default. Změna kteréhokoli
+  overridu přepočítá `fish_hud_metrics`.
+- V Nastavení je jediný přepínač `pricing_auto_sync` (výchozí `True`). Při startu
+  se stahuje jen když je zapnutý i `server_sync_auto` a je nakonfigurovaná URL;
+  ruční synchronizace stahuje vždy. `--check` ani offline režim server
+  nekontaktují. Záloha validuje override klíče i `pricing_auto_sync`.
 
-**Důsledky:** Správce dokáže zareagovat na vyvážení cen ve hře úpravou jednoho
-JSON souboru na serveru bez vydávání nové verze aplikace, zatímco uživatelé si
-mohou libovolnou ze tří částí odemknout pro vlastní úpravy jedním zaškrtnutím.
+**Důsledky:** Správce dokáže zareagovat na vyvážení cen ve hře úpravou souborů
+na serveru bez vydávání nové verze aplikace, zatímco uživatelé nepřicházejí
+o vlastní úpravy. Přibalené soubory zůstávají základem pro čerstvou instalaci,
+offline provoz a další build.
 
-**Kód:** [server/src/pricing_config.hpp](../server/src/pricing_config.hpp),
+**Kód:** [fishao_market/defaults/price_defaults.json](../fishao_market/defaults/price_defaults.json),
+[fishao_market/defaults/bait_multipliers.json](../fishao_market/defaults/bait_multipliers.json),
+[fishao_market/defaults/location_multipliers.json](../fishao_market/defaults/location_multipliers.json),
+[server/src/pricing_config.hpp](../server/src/pricing_config.hpp),
 [server/src/pricing_config.cpp](../server/src/pricing_config.cpp),
-[server/defaults/custom_estimate.json](../server/defaults/custom_estimate.json),
 [server/src/http_server.cpp](../server/src/http_server.cpp),
+[server/deploy/install.sh](../server/deploy/install.sh),
 [fishao_market/estimate.py](../fishao_market/estimate.py),
 [fishao_market/sources.py](../fishao_market/sources.py),
 [fishao_market/store.py](../fishao_market/store.py),
 [fishao_market/ui/jobs.py](../fishao_market/ui/jobs.py),
 [fishao_market/ui/controller.py](../fishao_market/ui/controller.py),
-[fishao_market/ui/qml/EstimateFormulaDialog.qml](../fishao_market/ui/qml/EstimateFormulaDialog.qml),
-[fishao_market/ui/qml/BaitFactorsDialog.qml](../fishao_market/ui/qml/BaitFactorsDialog.qml),
-[fishao_market/ui/qml/LocationFactorsDialog.qml](../fishao_market/ui/qml/LocationFactorsDialog.qml).
+[fishao_market/ui/qml/SettingsDialog.qml](../fishao_market/ui/qml/SettingsDialog.qml).

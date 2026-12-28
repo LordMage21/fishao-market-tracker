@@ -2,8 +2,9 @@
 
 #include "store.hpp"
 
+#include <array>
 #include <chrono>
-#include <cstdint>
+#include <cstddef>
 #include <filesystem>
 #include <memory>
 #include <mutex>
@@ -18,20 +19,18 @@ struct CachedPricingDoc {
     std::string etag;
 };
 
-/// Immutable snapshot of the three standalone pricing JSON documents served from RAM.
+/// Immutable snapshot of the combined server pricing document served from RAM.
 struct PublishedPricing {
-    std::optional<CachedPricingDoc> custom_estimate;
-    std::optional<CachedPricingDoc> bait_multipliers;
-    std::optional<CachedPricingDoc> location_multipliers;
+    std::optional<CachedPricingDoc> combined;
 };
 
-/// Loads, validates, pre-gzips and hot-reloads standalone pricing JSON files from disk.
+/// Loads, validates, pre-gzips and hot-reloads the three source-of-truth JSON
+/// files from ``fishao_market/defaults`` (seeded into ``pricing_dir`` on deploy):
+///   - ``price_defaults.json``       -> ``price_defaults`` section
+///   - ``bait_multipliers.json``     -> ``bait_multipliers`` section
+///   - ``location_multipliers.json`` -> ``location_multipliers`` section
 ///
-/// The three files live independently in ``pricing_dir``:
-///   - ``custom_estimate.json``      -> GET /api/v1/custom-estimate
-///   - ``bait_multipliers.json``     -> GET /api/v1/bait-multipliers
-///   - ``location_multipliers.json`` -> GET /api/v1/location-multipliers
-///
+/// All valid sections are combined into one ``GET /api/v1/pricing`` document.
 /// Invalid edits on disk log a warning and keep serving the last valid snapshot.
 class PricingConfigStore {
 public:
@@ -39,7 +38,7 @@ public:
 
     explicit PricingConfigStore(std::filesystem::path pricing_dir);
 
-    /// Force an immediate check & load of all three pricing files.
+    /// Force an immediate check & load of all three pricing source files.
     void reload();
 
     /// Reload any file whose mtime or size changed since the last check.
@@ -60,30 +59,28 @@ private:
         bool operator==(const FileStamp& other) const = default;
     };
 
-    struct Slot {
-        std::string filename;
-        std::string etag_prefix;
-        FileStamp stamp;
-        std::optional<CachedPricingDoc> cached;
-    };
-
     enum class Kind {
-        CustomEstimate,
+        PriceDefaults,
         BaitMultipliers,
         LocationMultipliers,
     };
 
+    struct Slot {
+        std::string filename;
+        std::string etag_prefix;
+        Kind kind;
+        FileStamp stamp;
+        std::optional<CachedPricingDoc> cached;
+    };
+
     static FileStamp stat_file(const std::filesystem::path& path);
     static std::string validate_and_canonicalize(Kind kind, const std::string& raw);
-    bool refresh_slot_locked(Slot& slot, Kind kind, bool force);
-    void publish_locked();
+    bool refresh_slot_locked(Slot& slot, bool force);
+    bool publish_locked();
 
     std::filesystem::path dir_;
     mutable std::mutex io_mutex_;
-    Slot custom_slot_;
-    Slot bait_slot_;
-    Slot location_slot_;
-
+    std::array<Slot, 3> slots_;
     mutable std::shared_mutex publish_mutex_;
     std::shared_ptr<const PublishedPricing> published_;
 };

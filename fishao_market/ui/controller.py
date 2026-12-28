@@ -158,9 +158,8 @@ class Market(QObject):
         self._sync_at: str = ""
         self._sync_in_flight: bool = False
         self._sync_started_once: bool = False
-        self._custom_estimate_auto_sync: bool = DEFAULT_PRICING_AUTO_SYNC
-        self._bait_multipliers_auto_sync: bool = DEFAULT_PRICING_AUTO_SYNC
-        self._location_multipliers_auto_sync: bool = DEFAULT_PRICING_AUTO_SYNC
+        self._pricing_auto_sync: bool = DEFAULT_PRICING_AUTO_SYNC
+        self._pricing_etag: str = ""
         self._pricing_sync_in_flight: bool = False
         self._list: Catalog = Catalog(self)
         self._history: History = History(self)
@@ -203,7 +202,9 @@ class Market(QObject):
         self._file_dialog_process: QProcess | None = None
         self._file_dialog_state: dict[str, bool] | None = None
         self._last_dialog_dir: Path | None = None
+        self._defaults: EstimateConfig = default_config()
         self._custom: EstimateConfig = default_config()
+        self._stats_default_day: str = DEFAULT_STATS_FROM or ""
         self._stats_start: str | None = None
         self._show_default_estimate: bool = False
         # Inclusive day range for the next prices export; empty means open.
@@ -280,17 +281,15 @@ class Market(QObject):
     detailLocations = Property(str, lambda self: self._detail_locations(), notify=detailChanged)
     detailStats = Property("QVariantMap", lambda self: self._detail_stats(), notify=detailChanged)  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
     customConfig = Property("QVariantMap", lambda self: self._custom, notify=customChanged)  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
-    customDefaults = Property("QVariantMap", lambda self: default_config(), constant=True)  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
-    customEstimateAutoSync = Property(bool, lambda self: self._custom_estimate_auto_sync, notify=customChanged)
-    baitMultipliersAutoSync = Property(bool, lambda self: self._bait_multipliers_auto_sync, notify=customChanged)
-    locationMultipliersAutoSync = Property(bool, lambda self: self._location_multipliers_auto_sync, notify=customChanged)
+    customDefaults = Property("QVariantMap", lambda self: self._defaults, notify=customChanged)  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
+    pricingAutoSync = Property(bool, lambda self: self._pricing_auto_sync, notify=syncChanged)
     statsStart = Property(str, lambda self: self._stats_start or "", notify=statsChanged)
-    statsDefaultDay = Property(str, lambda self: DEFAULT_STATS_FROM or "", constant=True)
+    statsDefaultDay = Property(str, lambda self: self._stats_default_day, notify=statsChanged)
     showDefaultEstimate = Property(
         bool, lambda self: self._show_default_estimate, notify=displayChanged,
     )
     customModified = Property(
-        bool, lambda self: self._custom != normalize_config(default_config()),
+        bool, lambda self: self._custom != normalize_config(self._defaults),
         notify=customChanged,
     )
     estimateExceptions = Property("QVariantList", lambda self: self._exception_rows(),  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
@@ -841,7 +840,7 @@ class Market(QObject):
         return calculator(meta[0], meta[1], config, factor, baits, exception, locations)
 
     def _default_for(self, fish_id: int, variant: int) -> PriceRange | None:
-        return self._estimate_for(fish_id, variant, default_config(), effective_exception(fish_id))
+        return self._estimate_for(fish_id, variant, self._defaults, effective_exception(fish_id))
 
     def _custom_for(self, fish_id: int) -> PriceRange | None:
         return self._estimate_for(
@@ -936,7 +935,7 @@ class Market(QObject):
     def saveLocationFactors(self, factors: Mapping[str, object]) -> bool:
         """Save per-location multipliers, keeping values that differ from the defaults."""
         config = normalize_config(self._custom)
-        defaults = default_config()["location_factors"]
+        defaults = self._defaults["location_factors"]
         location_factors: LocationFactors = {}
         for raw_id, value in factors.items():
             try:
@@ -1069,39 +1068,15 @@ class Market(QObject):
         self._submit(self._writer, ("setting",), jobs.run_job, self.path, "server_sync_auto", (value,))
 
     @Slot(bool)
-    def setCustomEstimateAutoSync(self, enabled: bool) -> None:
-        """Persist whether startup automatically updates custom estimate formula values from the server."""
+    def setPricingAutoSync(self, enabled: bool) -> None:
+        """Persist whether startup automatically updates pricing defaults from the server."""
         value = bool(enabled)
-        if value != self._custom_estimate_auto_sync:
-            self._custom_estimate_auto_sync = value
-            self.customChanged.emit()
+        if value != self._pricing_auto_sync:
+            self._pricing_auto_sync = value
+            self.syncChanged.emit()
         self._submit(
             self._writer, ("setting",), jobs.run_job, self.path,
-            "custom_estimate_auto_sync", (value,),
-        )
-
-    @Slot(bool)
-    def setBaitMultipliersAutoSync(self, enabled: bool) -> None:
-        """Persist whether startup automatically updates bait multipliers from the server."""
-        value = bool(enabled)
-        if value != self._bait_multipliers_auto_sync:
-            self._bait_multipliers_auto_sync = value
-            self.customChanged.emit()
-        self._submit(
-            self._writer, ("setting",), jobs.run_job, self.path,
-            "bait_multipliers_auto_sync", (value,),
-        )
-
-    @Slot(bool)
-    def setLocationMultipliersAutoSync(self, enabled: bool) -> None:
-        """Persist whether startup automatically updates location multipliers from the server."""
-        value = bool(enabled)
-        if value != self._location_multipliers_auto_sync:
-            self._location_multipliers_auto_sync = value
-            self.customChanged.emit()
-        self._submit(
-            self._writer, ("setting",), jobs.run_job, self.path,
-            "location_multipliers_auto_sync", (value,),
+            "pricing_auto_sync", (value,),
         )
 
     @Slot(result=bool)
@@ -1210,25 +1185,20 @@ class Market(QObject):
         return True
 
     def _start_pricing_sync(self, *, manual: bool = False) -> bool:
-        """Fetch enabled standalone pricing JSON documents on the background sync worker."""
-        if not manual and not self._effective_auto_sync():
+        """Fetch the combined pricing/defaults payload on the background sync worker."""
+        if not manual and (
+            not self._effective_auto_sync() or not self._pricing_auto_sync
+        ):
             return False
         if not self._sync_url or self._pricing_sync_in_flight or self._closed:
-            return False
-        fetch_formula = self._custom_estimate_auto_sync
-        fetch_baits = self._bait_multipliers_auto_sync
-        fetch_locations = self._location_multipliers_auto_sync
-        if not (fetch_formula or fetch_baits or fetch_locations):
             return False
         self._pricing_sync_in_flight = True
         self._submit(
             self._sync_net,
-            ("pricing_sync_fetch",),
+            ("pricing_sync_fetch", manual),
             jobs.fetch_server_pricing,
             self._sync_url,
-            fetch_formula,
-            fetch_baits,
-            fetch_locations,
+            self._pricing_etag,
         )
         return True
 
@@ -1494,8 +1464,20 @@ class Market(QObject):
             return
         self._job("manual", fish, day.strip(), self._variant, value, replace)
 
-    def _apply_refreshed_data(self, job: jobs.Result) -> None:
-        """Apply refreshed catalog, metadata, estimates and HUD data from a job."""
+    def _apply_refreshed_data(self, job: jobs.Result) -> bool:
+        """Apply refreshed catalog, pricing defaults, exceptions and HUD data from a job.
+
+        Returns False when a stored custom estimate is invalid (the failure was
+        already reported via ``_fail``).
+        """
+        if job.has_stats_start:
+            self._stats_start = job.stats_start
+            self._history.set_stats_start(self._stats_start)
+            self.statsChanged.emit()
+        if job.show_default_estimate is not None:
+            self._show_default_estimate = job.show_default_estimate
+            self._history.set_default_estimate_visible(self._show_default_estimate)
+            self.displayChanged.emit()
         if job.meta is not None:
             self._meta = job.meta
             self._list.set_meta(self._meta)
@@ -1514,7 +1496,36 @@ class Market(QObject):
         if job.fish_locations is not None:
             self._fish_locations = job.fish_locations
             self._list.set_locations(self._fish_locations, self._locations)
+        previous_defaults = self._defaults
+        if job.custom_defaults is not None:
+            self._defaults = job.custom_defaults
+        defaults_changed = self._defaults != previous_defaults
+        if job.stats_default_day is not None and job.stats_default_day != self._stats_default_day:
+            self._stats_default_day = job.stats_default_day
+            self.statsChanged.emit()
+        if job.pricing_etag is not None:
+            self._pricing_etag = job.pricing_etag
+        if job.custom_config is not None:
+            try:
+                self._apply_custom(job.custom_config)
+            except ValueError as exc:
+                self._fail("custom_invalid", exc)
+                return False
+        elif defaults_changed:
+            self.customChanged.emit()
+        if job.exceptions is not None:
+            self._exceptions = self._clean_exceptions(job.exceptions)
+            self._list.set_exceptions(self._exceptions)
+            self.exceptionsChanged.emit()
         if job.rows is not None:
+            self._sync_revision = job.server_sync_revision
+            self._sync_at = job.server_sync_at
+            if job.server_sync_auto != self._server_sync_auto:
+                self._server_sync_auto = job.server_sync_auto
+                self.syncChanged.emit()
+            if job.pricing_auto_sync != self._pricing_auto_sync:
+                self._pricing_auto_sync = job.pricing_auto_sync
+                self.syncChanged.emit()
             self._rows = (self._with_default_estimates(job.rows[0], 0),
                           self._with_default_estimates(job.rows[1], 1))
             self._dates = (job.wiki, job.tracker)
@@ -1529,6 +1540,7 @@ class Market(QObject):
                 self._read()
             elif self._detail >= 0:
                 self.closeDetail()
+        return True
     def _fail(self, key: str, reason: object | None = None) -> None:
         self._error = True
         self._messages = [(key, {"reason": str(reason)} if reason else {})]
@@ -1566,13 +1578,14 @@ class Market(QObject):
             if error:
                 self._pricing_sync_in_flight = False
                 return
-            pricing_payload = cast(ServerPricingPayload, payload)
-            if pricing_payload.is_empty:
+            pricing_payload = cast("ServerPricingPayload | None", payload)
+            if pricing_payload is None or pricing_payload.is_empty:
                 self._pricing_sync_in_flight = False
                 return
+            manual = bool(tag[1]) if len(tag) > 1 else False
             self._submit(
-                self._writer, ("pricing_sync_apply",), jobs.run_job,
-                self.path, "server_pricing_apply", (pricing_payload,),
+                self._writer, ("pricing_sync_apply", manual), jobs.run_job,
+                self.path, "server_pricing_apply", (pricing_payload, manual),
             )
             return
         if tag[0] == "pricing_sync_apply":
@@ -1580,11 +1593,7 @@ class Market(QObject):
             if error:
                 return
             pricing_job = cast(jobs.Result, payload)
-            if pricing_job.custom_config is not None:
-                try:
-                    self._apply_custom(pricing_job.custom_config)
-                except ValueError:
-                    return
+            self._apply_refreshed_data(pricing_job)
             return
         if tag[0] == "sync_fetch":
             manual = bool(tag[1])
@@ -1650,14 +1659,6 @@ class Market(QObject):
                 key = "exception_export_failed"
             self._fail(key, error)
             return
-        if job.has_stats_start:
-            self._stats_start = job.stats_start
-            self._history.set_stats_start(self._stats_start)
-            self.statsChanged.emit()
-        if job.show_default_estimate is not None:
-            self._show_default_estimate = job.show_default_estimate
-            self._history.set_default_estimate_visible(self._show_default_estimate)
-            self.displayChanged.emit()
         if tag[0] == "job" and tag[1] == "import_exceptions" and job.exception_conflicts is not None:
             self._ready, self._error, self._messages = True, job.failed, job.messages
             self.stateChanged.emit()
@@ -1666,65 +1667,8 @@ class Market(QObject):
         if tag[0] == "job" and tag[1] == "import_exceptions":
             self._exception_import_path = None
         self._ready, self._error, self._messages = True, job.failed, job.messages
-        if job.rows is not None:
-            self._sync_revision = job.server_sync_revision
-            self._sync_at = job.server_sync_at
-            if job.server_sync_auto != self._server_sync_auto:
-                self._server_sync_auto = job.server_sync_auto
-                self.syncChanged.emit()
-            pricing_flags_changed = (
-                job.custom_estimate_auto_sync != self._custom_estimate_auto_sync
-                or job.bait_multipliers_auto_sync != self._bait_multipliers_auto_sync
-                or job.location_multipliers_auto_sync != self._location_multipliers_auto_sync
-            )
-            if pricing_flags_changed:
-                self._custom_estimate_auto_sync = job.custom_estimate_auto_sync
-                self._bait_multipliers_auto_sync = job.bait_multipliers_auto_sync
-                self._location_multipliers_auto_sync = job.location_multipliers_auto_sync
-                self.customChanged.emit()
-        if job.meta is not None:
-            self._meta = job.meta
-            self._list.set_meta(self._meta)
-        if job.factors is not None:
-            self._factors = job.factors
-            self._list.set_factors(self._factors)
-        if job.baits is not None:
-            self._baits = job.baits
-            self._list.set_baits(self._baits)
-            self.baitOptionsChanged.emit()
-        if job.sizes is not None:
-            self._sizes = job.sizes
-        if job.locations is not None:
-            self._locations = job.locations
-            self._list.set_locations(self._fish_locations, self._locations)
-        if job.fish_locations is not None:
-            self._fish_locations = job.fish_locations
-            self._list.set_locations(self._fish_locations, self._locations)
-        if job.custom_config is not None:
-            try:
-                self._apply_custom(job.custom_config)
-            except ValueError as exc:
-                self._fail("custom_invalid", exc)
-                return
-        if job.exceptions is not None:
-            self._exceptions = self._clean_exceptions(job.exceptions)
-            self._list.set_exceptions(self._exceptions)
-            self.exceptionsChanged.emit()
-        if job.rows is not None:
-            self._rows = (self._with_default_estimates(job.rows[0], 0),
-                          self._with_default_estimates(job.rows[1], 1))
-            self._dates = (job.wiki, job.tracker)
-            if job.language and job.language != self._lang:
-                self._set_language(job.language)
-            self._list.replace(self._rows[self._variant], self._lang, self._variant)
-            self.exceptionsChanged.emit()
-            if self._selected not in self._list.rows:
-                self._selected = -1
-                self.selectionChanged.emit()
-            if self._detail in self._list.rows:
-                self._read()
-            elif self._detail >= 0:
-                self.closeDetail()
+        if not self._apply_refreshed_data(job):
+            return
         theme = job.theme
         if theme and theme in THEMES and theme != self._theme:
             self._theme = theme
