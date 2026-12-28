@@ -37,6 +37,22 @@ ObservationRow: TypeAlias = tuple[int, str, int, int, str, str]
 # form instead of class syntax.  Values are normalized to floats by
 # ``estimate.normalize_config``; the default literal keeps ints because they
 # are JSON-friendly and compare equal to their float counterparts.
+# Parsed price-defaults document: formula constants plus the default first
+# statistics day. Kept separate from ``EstimateConfig`` because ``stats_from``
+# is UI configuration rather than part of the estimate formula.
+PriceDefaults = TypedDict(
+    "PriceDefaults",
+    {
+        "global": float,
+        "base": list[float],
+        "level_step": float,
+        "range_low": float,
+        "range_high": float,
+        "shiny_factor": float,
+        "stats_from": str | None,
+    },
+)
+
 EstimateConfig = TypedDict(
     "EstimateConfig",
     {

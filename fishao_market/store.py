@@ -17,17 +17,22 @@ from tempfile import NamedTemporaryFile
 from typing import TypeAlias, cast
 
 from .estimate import (
-    BUILTIN_EXCEPTIONS, DEFAULT_STATS_FROM, EXCEPTIONS_FORMAT, EXCEPTIONS_KIND, EstimateError,
-    default_config, effective_exception, estimate, load_baits, load_exception_file,
+    BAIT_MULTIPLIERS_KIND, BUILTIN_EXCEPTIONS, DEFAULT_STATS_FROM, DEFAULTS_FORMAT,
+    EXCEPTIONS_FORMAT, EXCEPTIONS_KIND, PRICE_DEFAULTS_KIND, EstimateError, default_config,
+    effective_exception, estimate, load_baits, load_exception_document, load_exception_file,
     load_factors, load_fish_locations, load_locations, load_meta, load_sizes,
-    normalize_config, normalize_exception, scale_price, shiny_estimate, shiny_price,
+    normalize_config, normalize_exception, normalize_location_factors,
+    parse_bait_multipliers_document, parse_price_defaults_document, scale_price,
+    shiny_estimate, shiny_price,
 )
 from .sources import (
-    Estimates, FishNames, MarketSnapshot, ServerSyncPayload, TrackerHistory, utc_stamp,
+    Estimates, FishNames, MarketSnapshot, ServerPricingPayload, ServerSyncPayload, TrackerHistory,
+    utc_stamp,
 )
 from .types import (
-    BackupData, CatalogRow, EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishFactors,
-    FishLocations, FishMeta, FishSizes, LocationCatalog, ObservationRow, PriceRange, SourceName,
+    BackupData, BaitFactors, CatalogRow, EstimateConfig, ExceptionMap, ExceptionRule, FishBaits,
+    FishFactors, FishLocations, FishMeta, FishSizes, LocationCatalog, LocationFactors,
+    ObservationRow, PriceDefaults, PriceRange, SourceName,
 )
 
 SEED_PATH: Path = Path(__file__).with_name("seed.json")
@@ -51,6 +56,13 @@ SERVER_SYNC_REVISION_KEY: str = "server_sync_revision"
 SERVER_SYNC_AT_KEY: str = "server_sync_at"
 SERVER_SYNC_AUTO_KEY: str = "server_sync_auto"
 DEFAULT_SERVER_SYNC_AUTO: bool = True
+PRICE_DEFAULTS_OVERRIDE_KEY: str = "price_defaults_override"
+BAIT_MULTIPLIERS_OVERRIDE_KEY: str = "bait_multipliers_override"
+LOCATION_MULTIPLIERS_OVERRIDE_KEY: str = "location_multipliers_override"
+SYSTEM_EXCEPTIONS_OVERRIDE_KEY: str = "system_exceptions_override"
+SERVER_PRICING_ETAG_KEY: str = "server_pricing_etag"
+PRICING_AUTO_SYNC_KEY: str = "pricing_auto_sync"
+DEFAULT_PRICING_AUTO_SYNC: bool = True
 RARITY_PRICE_START: str = "2026-12-01"  # First market day with within-rarity pricing.
 THEMES: tuple[str, ...] = ("deep_ocean", "dark_wood", "alpine_lake")
 DEFAULT_THEME: str = "alpine_lake"
@@ -349,6 +361,49 @@ def _encode_float(value: object) -> object:
     return float(cast(float, value))
 
 
+def _price_defaults_from_override(raw: object) -> PriceDefaults:
+    """Validate a stored/server price-defaults value map via its document format."""
+    if not isinstance(raw, dict):
+        raise EstimateError("Invalid price defaults override.")
+    document: dict[str, object] = {
+        **cast(dict[str, object], raw),
+        "format": DEFAULTS_FORMAT,
+        "kind": PRICE_DEFAULTS_KIND,
+    }
+    return parse_price_defaults_document(document)
+
+
+def _bait_factors_from_override(raw: object) -> BaitFactors:
+    """Validate a stored/server bait multiplier map via its document format."""
+    if not isinstance(raw, dict):
+        raise EstimateError("Invalid bait multipliers override.")
+    return parse_bait_multipliers_document({
+        "format": DEFAULTS_FORMAT,
+        "kind": BAIT_MULTIPLIERS_KIND,
+        "factors": raw,
+    })
+
+
+def _location_factors_from_override(raw: object) -> LocationFactors:
+    """Validate a stored/server location multiplier map."""
+    return normalize_location_factors(raw)
+
+
+def _system_exceptions_from_override(raw: object) -> ExceptionMap:
+    """Validate a stored/server system-exceptions map via its document format."""
+    if not isinstance(raw, dict):
+        raise EstimateError("Invalid system exceptions override.")
+    return load_exception_document({
+        "format": EXCEPTIONS_FORMAT,
+        "kind": EXCEPTIONS_KIND,
+        "exceptions": raw,
+    })
+
+
+def _json_compact(value: object) -> str:
+    return json.dumps(value, separators=(",", ":"), sort_keys=True)
+
+
 def atomic_json(path: Path, data: BackupData) -> None:
     """Write one JSON backup atomically, with tables formatted one row per line."""
     temp: Path | None = None
@@ -444,11 +499,26 @@ def validate_backup(data: BackupData) -> None:
         raise StoreError("Invalid settings.")
     if SERVER_SYNC_AUTO_KEY in settings and settings[SERVER_SYNC_AUTO_KEY] not in ("0", "1"):
         raise StoreError("Invalid settings.")
+    if PRICING_AUTO_SYNC_KEY in settings and settings[PRICING_AUTO_SYNC_KEY] not in ("0", "1"):
+        raise StoreError("Invalid settings.")
+    if len(settings.get(SERVER_PRICING_ETAG_KEY, "")) > 256:
+        raise StoreError("Invalid settings.")
     if settings.get("custom_estimate"):
         try:
             normalize_config(json.loads(settings["custom_estimate"]))
         except (ValueError, TypeError) as exc:
             raise StoreError("Invalid custom estimate settings.") from exc
+    for override_key, validator in (
+        (PRICE_DEFAULTS_OVERRIDE_KEY, _price_defaults_from_override),
+        (BAIT_MULTIPLIERS_OVERRIDE_KEY, _bait_factors_from_override),
+        (LOCATION_MULTIPLIERS_OVERRIDE_KEY, _location_factors_from_override),
+        (SYSTEM_EXCEPTIONS_OVERRIDE_KEY, _system_exceptions_from_override),
+    ):
+        if settings.get(override_key):
+            try:
+                validator(json.loads(settings[override_key]))
+            except (ValueError, TypeError) as exc:
+                raise StoreError("Invalid pricing override settings.") from exc
 
     # An optional day range marks a prices-only export. Both bounds are
     # optional, but at least one must be present, and every dated row has to
@@ -786,14 +856,14 @@ class Store:
         row = self.connection.execute(
             "SELECT value FROM settings WHERE key=?", (STATS_START_KEY,)).fetchone()
         if row is None:
-            return DEFAULT_STATS_FROM
+            return self.default_stats_from()
         raw = row[0]
         if not raw:
             return None
         try:
             return iso_day(raw).isoformat()
         except StoreError:
-            return DEFAULT_STATS_FROM
+            return self.default_stats_from()
 
     def set_stats_start(self, day: str | None) -> str | None:
         """Store an explicit statistics start; None means the whole history."""
@@ -813,20 +883,72 @@ class Store:
             self._set(SHOW_DEFAULT_ESTIMATE_KEY, "1" if enabled else "0")
         return enabled
 
+    def default_stats_from(self) -> str | None:
+        """Effective default statistics day: server override, else bundled default."""
+        raw = self.setting(PRICE_DEFAULTS_OVERRIDE_KEY)
+        if raw:
+            try:
+                return _price_defaults_from_override(json.loads(raw))["stats_from"]
+            except (ValueError, TypeError):
+                pass
+        return DEFAULT_STATS_FROM
+
+    def default_estimate_config(self) -> EstimateConfig:
+        """Effective default estimate config: bundled defaults plus server overrides."""
+        config = default_config()
+        raw = self.setting(PRICE_DEFAULTS_OVERRIDE_KEY)
+        if raw:
+            try:
+                price = _price_defaults_from_override(json.loads(raw))
+                config["global"] = price["global"]
+                config["base"] = list(price["base"])
+                config["level_step"] = price["level_step"]
+                config["range_low"] = price["range_low"]
+                config["range_high"] = price["range_high"]
+                config["shiny_factor"] = price["shiny_factor"]
+            except (ValueError, TypeError):
+                pass
+        raw = self.setting(BAIT_MULTIPLIERS_OVERRIDE_KEY)
+        if raw:
+            try:
+                config["bait_factors"] = dict(_bait_factors_from_override(json.loads(raw)))
+            except (ValueError, TypeError):
+                pass
+        raw = self.setting(LOCATION_MULTIPLIERS_OVERRIDE_KEY)
+        if raw:
+            try:
+                config["location_factors"] = dict(_location_factors_from_override(json.loads(raw)))
+            except (ValueError, TypeError):
+                pass
+        try:
+            return normalize_config(config)
+        except (ValueError, TypeError):
+            return default_config()
+
+    def system_exceptions(self) -> ExceptionMap:
+        """Effective system exceptions: server override, else bundled game rules."""
+        raw = self.setting(SYSTEM_EXCEPTIONS_OVERRIDE_KEY)
+        if raw:
+            try:
+                return _system_exceptions_from_override(json.loads(raw))
+            except (ValueError, TypeError):
+                pass
+        return BUILTIN_EXCEPTIONS
+
     def custom_estimate_config(self) -> EstimateConfig:
         raw = self.setting(CUSTOM_ESTIMATE_KEY)
         if not raw:
-            return default_config()
+            return self.default_estimate_config()
         try:
             return normalize_config(json.loads(raw))
         except (ValueError, TypeError):
             # A damaged setting must not prevent the catalog from opening.
-            return default_config()
+            return self.default_estimate_config()
 
     def set_custom_estimate(self, value: object) -> EstimateConfig:
         config = normalize_config(value)
         with self.connection:
-            self._set(CUSTOM_ESTIMATE_KEY, json.dumps(config, separators=(",", ":"), sort_keys=True))
+            self._set(CUSTOM_ESTIMATE_KEY, _json_compact(config))
             self._write_hud_metrics()
         return config
 
@@ -834,7 +956,7 @@ class Store:
         with self.connection:
             self.connection.execute("DELETE FROM settings WHERE key=?", (CUSTOM_ESTIMATE_KEY,))
             self._write_hud_metrics()
-        return default_config()
+        return self.default_estimate_config()
 
     def estimate_exceptions(self) -> ExceptionMap:
         raw = self.setting(ESTIMATE_EXCEPTIONS_KEY)
@@ -1220,6 +1342,66 @@ class Store:
         with self.connection:
             self._set(SERVER_SYNC_AUTO_KEY, "1" if enabled else "0")
         return enabled
+
+    def pricing_auto_sync(self) -> bool:
+        default = "1" if DEFAULT_PRICING_AUTO_SYNC else "0"
+        return self.setting(PRICING_AUTO_SYNC_KEY, default) == "1"
+
+    def set_pricing_auto_sync(self, enabled: bool) -> bool:
+        if type(enabled) is not bool:
+            raise StoreError(f"Unsupported pricing auto-sync setting: {enabled!r}.")
+        with self.connection:
+            self._set(PRICING_AUTO_SYNC_KEY, "1" if enabled else "0")
+        return enabled
+
+    def server_pricing_etag(self) -> str:
+        return self.setting(SERVER_PRICING_ETAG_KEY, "")
+
+    def apply_server_pricing(self, payload: ServerPricingPayload) -> bool:
+        """Store server defaults and system exceptions in their override layer.
+
+        User ``custom_estimate`` and user exceptions are never touched. Every
+        incoming section is validated before writing; a single transaction
+        updates only the changed override keys plus the response ETag and
+        recalculates the HUD metrics. Returns True if any override changed.
+        """
+        updates: dict[str, str] = {}
+        try:
+            if payload.price_defaults is not None:
+                price = _price_defaults_from_override(payload.price_defaults)
+                updates[PRICE_DEFAULTS_OVERRIDE_KEY] = _json_compact(price)
+            if payload.bait_factors is not None:
+                baits = _bait_factors_from_override(payload.bait_factors)
+                updates[BAIT_MULTIPLIERS_OVERRIDE_KEY] = _json_compact(baits)
+            if payload.location_factors is not None:
+                locations = _location_factors_from_override(payload.location_factors)
+                updates[LOCATION_MULTIPLIERS_OVERRIDE_KEY] = _json_compact(locations)
+            if payload.exceptions is not None:
+                exceptions = _system_exceptions_from_override({
+                    str(fish_id): dict(rule)
+                    for fish_id, rule in payload.exceptions.items()
+                })
+                updates[SYSTEM_EXCEPTIONS_OVERRIDE_KEY] = _json_compact({
+                    str(fish_id): rule for fish_id, rule in exceptions.items()
+                })
+        except (ValueError, TypeError) as exc:
+            raise StoreError("Invalid server pricing payload.") from exc
+        etag = payload.etag.strip()
+        if len(etag) > 256:
+            raise StoreError("Invalid server pricing ETag.")
+        changed_updates = {key: value for key, value in updates.items()
+                           if self.setting(key) != value}
+        etag_changed = self.server_pricing_etag() != etag
+        if not changed_updates and not etag_changed:
+            return False
+        with self.connection:
+            for key, value in changed_updates.items():
+                self._set(key, value)
+            if etag_changed:
+                self._set(SERVER_PRICING_ETAG_KEY, etag)
+            if changed_updates:
+                self._write_hud_metrics()
+        return bool(changed_updates)
 
     def apply_server_sync(self, payload: ServerSyncPayload) -> ServerSyncImport:
         """Validate and atomically merge one snapshot/delta from the sync server.
@@ -1821,9 +2003,10 @@ class Store:
         locations = self.locations()
         fish_locations = self.fish_locations()
         exceptions = self.estimate_exceptions()
+        system_exceptions = self.system_exceptions()
         effective_exceptions: dict[int, ExceptionRule | None] = {
-            fish_id: effective_exception(fish_id, exceptions)
-            for fish_id in set(exceptions) | set(BUILTIN_EXCEPTIONS)
+            fish_id: effective_exception(fish_id, exceptions, system_exceptions)
+            for fish_id in set(exceptions) | set(system_exceptions)
         }
         stamp = utc_stamp(datetime.now(UTC))
         records: list[tuple[

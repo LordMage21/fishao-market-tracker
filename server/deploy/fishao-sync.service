@@ -9,6 +9,7 @@ User=fishao-sync
 Group=fishao-sync
 ExecStart=/usr/local/bin/fishao-sync-server \
     --db /var/lib/fishao-sync/fishao_server.sqlite3 \
+    --pricing-dir /var/lib/fishao-sync/pricing \
     --bind 127.0.0.1 \
     --port 8080 \
     --threads 4 \

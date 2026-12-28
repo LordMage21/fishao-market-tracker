@@ -31,6 +31,18 @@ HTTP/1.1 server.
 | `GET /api/v1/ping` | Lightweight metadata & revision check (`ETag`, `304`, gzip). |
 | `GET /api/v1/sync` | Full canonical snapshot (catalog + metadata + estimates + wiki days + history). |
 | `GET /api/v1/sync?since=<rev>` | `304 Not Modified` if up to date, compact incremental delta if within the last 30 revisions, otherwise full snapshot. |
+| `GET /api/v1/pricing` | Combined pricing/defaults JSON (`price_defaults`, `bait_multipliers`, `location_multipliers`, `exceptions`; `ETag`, `304`, gzip, hot-reloaded). |
+
+## Pricing JSON Files
+
+The server does not keep its own copies of pricing defaults. `install.sh` seeds `--pricing-dir` (default: `<db-dir>/pricing`, `/var/lib/fishao-sync/pricing` in production) from the single source of truth in `fishao_market/`:
+
+- `price_defaults.json` — from `fishao_market/defaults/price_defaults.json` (formula constants + `stats_from`)
+- `bait_multipliers.json` — from `fishao_market/defaults/bait_multipliers.json` (per-bait `factors`)
+- `location_multipliers.json` — from `fishao_market/defaults/location_multipliers.json` (per-location `locations`)
+- `fish_exceptions.json` — from `fishao_market/fish_exceptions.json` (system exceptions)
+
+The endpoint wraps valid sections in `{"format":1,"kind":"fishao-market-pricing",...}`. Edits on disk are validated and hot-reloaded into RAM automatically within ~2 seconds without restarting the service; invalid edits are ignored so the last valid snapshot stays online.
 
 ## Build & Test (Linux)
 

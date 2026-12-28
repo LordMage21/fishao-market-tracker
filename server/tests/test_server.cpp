@@ -1,6 +1,7 @@
 #include "gzip_util.hpp"
 #include "http_server.hpp"
 #include "json.hpp"
+#include "pricing_config.hpp"
 #include "store.hpp"
 #include "time_util.hpp"
 #include "upstream.hpp"
@@ -288,6 +289,152 @@ void test_store_deltas_and_http_server() {
     std::filesystem::remove_all(tmp_dir);
 }
 
+void test_pricing_config_endpoints_and_hot_reload() {
+    auto tmp_dir = std::filesystem::temp_directory_path() /
+                   ("fishao_pricing_test_" + std::to_string(getpid()));
+    std::filesystem::remove_all(tmp_dir);
+    auto pricing_dir = tmp_dir / "pricing";
+    std::filesystem::create_directories(pricing_dir);
+
+    auto db_path = tmp_dir / "server.sqlite3";
+    auto price_path = pricing_dir / "price_defaults.json";
+    auto bait_path = pricing_dir / "bait_multipliers.json";
+    auto loc_path = pricing_dir / "location_multipliers.json";
+    auto exc_path = pricing_dir / "fish_exceptions.json";
+
+    {
+        std::ofstream(price_path) << R"({
+            "format": 1,
+            "kind": "fishao-market-price-defaults",
+            "note": "Initial test formula",
+            "global": 0.95,
+            "base": [6, 16, 42, 125, 410],
+            "level_step": 40,
+            "range_low": 0.8,
+            "range_high": 1.35,
+            "shiny_factor": 3.0,
+            "stats_from": "2026-12-14"
+        })";
+        std::ofstream(bait_path) << R"({
+            "format": 1,
+            "kind": "fishao-market-bait-multipliers",
+            "factors": {"monster": 2.5, "shark": 1.25}
+        })";
+        std::ofstream(loc_path) << R"({
+            "format": 1,
+            "kind": "fishao-market-location-multipliers",
+            "locations": [
+                {"id": 1, "name": "Laketown", "factor": 1.0},
+                {"id": 9, "name": "Thombani Town", "factor": 2.9}
+            ]
+        })";
+        std::ofstream(exc_path) << R"({
+            "format": 2,
+            "kind": "fishao-market-exceptions",
+            "exceptions": {
+                "184": {"location_factor": 2.2, "description": "Server rule"}
+            }
+        })";
+    }
+
+    fishao::Store store(db_path);
+    fishao::HttpServerConfig cfg;
+    cfg.bind_address = "127.0.0.1";
+    cfg.port = 0;
+    cfg.worker_threads = 1;
+    cfg.rate_limit_per_min = 0;
+    cfg.pricing_dir = pricing_dir;
+    cfg.pricing_reload_interval_ms = 50;
+
+    fishao::HttpServer server(store, cfg);
+    server.start();
+    uint16_t port = server.bound_port();
+    EXPECT(port > 0);
+
+    // 1. GET /api/v1/pricing (combined, gzipped + ETag + 304)
+    auto response = http_request(port,
+        "GET /api/v1/pricing HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n");
+    EXPECT(response.status == 200);
+    EXPECT(response.headers.find("Content-Encoding: gzip") != std::string::npos);
+    auto payload = fishao::json::parse(fishao::gzip::decompress(response.body));
+    EXPECT(payload.find("kind")->as_string() == "fishao-market-pricing");
+    EXPECT(payload.find("price_defaults")->find("kind")->as_string() == "fishao-market-price-defaults");
+    EXPECT(payload.find("price_defaults")->find("global")->as_double() == 0.95);
+    EXPECT(payload.find("price_defaults")->find("stats_from")->as_string() == "2026-12-14");
+    EXPECT(payload.find("bait_multipliers")->find("factors")->find("monster")->as_double() == 2.5);
+    EXPECT(payload.find("location_multipliers")->find("locations")->as_array().size() == 2);
+    EXPECT(payload.find("exceptions")->find("exceptions")->find("184")->find("location_factor")->as_double() == 2.2);
+
+    auto etag_pos = response.headers.find("ETag: ");
+    EXPECT(etag_pos != std::string::npos);
+    auto etag_end = response.headers.find("\r\n", etag_pos);
+    std::string etag = response.headers.substr(etag_pos + 6, etag_end - (etag_pos + 6));
+    auto not_modified = http_request(port,
+        "GET /api/v1/pricing HTTP/1.1\r\nHost: localhost\r\nIf-None-Match: " +
+        etag + "\r\nConnection: close\r\n\r\n");
+    EXPECT(not_modified.status == 304);
+    EXPECT(not_modified.body.empty());
+
+    // 2. Invalid edit keeps serving the last valid section.
+    {
+        std::ofstream(price_path) << R"({"format":1,"kind":"fishao-market-price-defaults","global":-5})";
+    }
+    server.reload_pricing();
+    auto still_valid = http_request(port,
+        "GET /api/v1/pricing HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    EXPECT(still_valid.status == 200);
+    auto still_json = fishao::json::parse(still_valid.body);
+    EXPECT(still_json.find("price_defaults")->find("global")->as_double() == 0.95);
+
+    // 3. Valid edit reloads cleanly and changes ETag.
+    {
+        std::ofstream(price_path) << R"({
+            "format": 1,
+            "kind": "fishao-market-price-defaults",
+            "global": 0.85,
+            "base": [5, 15, 40, 120, 400],
+            "level_step": 40,
+            "range_low": 0.75,
+            "range_high": 1.25,
+            "shiny_factor": 3.0,
+            "stats_from": null
+        })";
+    }
+    server.reload_pricing();
+    auto updated = http_request(port,
+        "GET /api/v1/pricing HTTP/1.1\r\nHost: localhost\r\nIf-None-Match: " +
+        etag + "\r\nConnection: close\r\n\r\n");
+    EXPECT(updated.status == 200);
+    auto updated_json = fishao::json::parse(updated.body);
+    EXPECT(updated_json.find("price_defaults")->find("global")->as_double() == 0.85);
+    EXPECT(updated_json.find("price_defaults")->find("stats_from")->is_null());
+
+    // 4. Removed file drops only its section; the rest stays online.
+    std::filesystem::remove(bait_path);
+    server.reload_pricing();
+    auto without_bait = http_request(port,
+        "GET /api/v1/pricing HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    EXPECT(without_bait.status == 200);
+    auto without_json = fishao::json::parse(without_bait.body);
+    EXPECT(without_json.find("bait_multipliers") == nullptr);
+    EXPECT(without_json.find("price_defaults") != nullptr);
+    EXPECT(without_json.find("exceptions") != nullptr);
+
+    // 5. Compatibility: an older pricing directory without fish_exceptions.json
+    // still serves the remaining sections (clients keep their current exception layer).
+    std::filesystem::remove(exc_path);
+    server.reload_pricing();
+    auto without_exceptions = http_request(port,
+        "GET /api/v1/pricing HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    EXPECT(without_exceptions.status == 200);
+    auto without_exc_json = fishao::json::parse(without_exceptions.body);
+    EXPECT(without_exc_json.find("exceptions") == nullptr);
+    EXPECT(without_exc_json.find("price_defaults") != nullptr);
+
+    server.stop();
+    std::filesystem::remove_all(tmp_dir);
+}
+
 }  // namespace
 
 int main() {
@@ -295,6 +442,7 @@ int main() {
     test_time_and_scaling();
     test_upstream_parsers();
     test_store_deltas_and_http_server();
+    test_pricing_config_endpoints_and_hot_reload();
     std::cout << "ALL SERVER TESTS PASSED" << std::endl;
     return 0;
 }
