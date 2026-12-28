@@ -910,3 +910,64 @@ repozitář (assety musí být veřejně dostupné). Instalátory nejsou podepsa
 [scripts/make_appimage.sh](../scripts/make_appimage.sh),
 [scripts/make_release_manifest.py](../scripts/make_release_manifest.py),
 [tests/test_version.py](../tests/test_version.py).
+
+## 29. Serverová vrstva výchozích hodnot výpočtu a systémových výjimek
+
+**Kontext:** Při herních změnách výkupního vzorce (globální koeficient, základy
+vzácností, rozmezí, násobky návnad nebo lokací) a systémových výjimek musel
+uživatel dřív čekat na nový release aplikace, nebo hodnoty ručně přepisovat.
+Zároveň musí zůstat zachována uživatelská konfigurace i uživatelské výjimky,
+offline-first provoz při výpadku serveru a jediný zdroj pravdy pro výchozí data.
+
+**Rozhodnutí:**
+- Jediným zdrojem pravdy jsou přibalené soubory v `fishao_market/`:
+  `defaults/price_defaults.json` (vzorec + `stats_from`),
+  `defaults/bait_multipliers.json`, `defaults/location_multipliers.json`
+  a `fish_exceptions.json` (systémové výjimky). Server nemá vlastní duplicitní
+  kopii defaults; `install.sh` z těchto souborů pouze seeduje `--pricing-dir`
+  (v produkci `/var/lib/fishao-sync/pricing`), pokud v něm ještě nejsou.
+- C++20 server čtyři soubory validuje a skládá do jednoho dokumentu
+  (`format: 1`, `kind: "fishao-market-pricing"`, sekce `price_defaults`,
+  `bait_multipliers`, `location_multipliers`, `exceptions`) na
+  `GET /api/v1/pricing` s `ETag`/`304`, gzipem a hot-reloadem (`PricingConfigStore`)
+  bez restartu služby; chybná úprava na disku ponechá poslední platnou sekci.
+- Klient stahuje celý dokument jedním požadavkem s `If-None-Match` (ETag v
+  `server_pricing_etag`); odpověď `304` znamená žádný zápis. Neplatná odpověď
+  nebo výpadek sítě nechá lokální data beze změny.
+- Vrstvení: přibalené defaults (offline základ) → serverové override
+  (`price_defaults_override`, `bait_multipliers_override`,
+  `location_multipliers_override`, `system_exceptions_override`) → uživatelský
+  `custom_estimate` a uživatelské `estimate_exceptions`, které mají vždy
+  přednost. Server nikdy nepřepisuje uživatelskou konfiguraci ani uživatelské
+  výjimky; **Obnovit výchozí** vrátí efektivní serverový default.
+- Systémové výjimky ze serveru nahrazují přibalená pravidla jako systémová
+  vrstva; uživatelská výjimka je stále přebíjí. Změna kteréhokoli overridu
+  přepočítá `fish_hud_metrics`.
+- Zpětná kompatibilita: sekce payloadu jsou volitelné, takže starší server bez
+  `exceptions` nebo starší pricing adresář bez `fish_exceptions.json` funguje
+  dál a chybějící sekce ponechá stávající override beze změny; uživatelské
+  zálohy a nastavení z 1.0.0 zůstávají čitelné.
+- V Nastavení je jediný přepínač `pricing_auto_sync` (výchozí `True`). Při startu
+  se stahuje jen když je zapnutý i `server_sync_auto` a je nakonfigurovaná URL;
+  ruční synchronizace stahuje vždy. `--check` ani offline režim server
+  nekontaktují. Záloha validuje override klíče i `pricing_auto_sync`.
+
+**Důsledky:** Správce dokáže zareagovat na vyvážení cen i systémové výjimky ve
+hře úpravou souborů na serveru bez vydávání nové verze aplikace, zatímco
+uživatelé nepřicházejí o vlastní úpravy. Přibalené soubory zůstávají základem
+pro čerstvou instalaci, offline provoz a další build.
+
+**Kód:** [fishao_market/defaults/price_defaults.json](../fishao_market/defaults/price_defaults.json),
+[fishao_market/defaults/bait_multipliers.json](../fishao_market/defaults/bait_multipliers.json),
+[fishao_market/defaults/location_multipliers.json](../fishao_market/defaults/location_multipliers.json),
+[fishao_market/fish_exceptions.json](../fishao_market/fish_exceptions.json),
+[server/src/pricing_config.hpp](../server/src/pricing_config.hpp),
+[server/src/pricing_config.cpp](../server/src/pricing_config.cpp),
+[server/src/http_server.cpp](../server/src/http_server.cpp),
+[server/deploy/install.sh](../server/deploy/install.sh),
+[fishao_market/estimate.py](../fishao_market/estimate.py),
+[fishao_market/sources.py](../fishao_market/sources.py),
+[fishao_market/store.py](../fishao_market/store.py),
+[fishao_market/ui/jobs.py](../fishao_market/ui/jobs.py),
+[fishao_market/ui/controller.py](../fishao_market/ui/controller.py),
+[fishao_market/ui/qml/SettingsDialog.qml](../fishao_market/ui/qml/SettingsDialog.qml).

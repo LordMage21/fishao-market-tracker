@@ -13,8 +13,9 @@ from typing import Literal, cast
 
 from .. import sources
 from ..store import (
-    DEFAULT_HUD_AUTO_ARM, DEFAULT_HUD_OPACITY, DEFAULT_HUD_STYLE, DEFAULT_SERVER_SYNC_AUTO,
-    DEFAULT_THEME, HUD_STYLES, THEMES, Fish, FishHistory, Store, StoreError, market_day,
+    DEFAULT_HUD_AUTO_ARM, DEFAULT_HUD_OPACITY, DEFAULT_HUD_STYLE, DEFAULT_PRICING_AUTO_SYNC,
+    DEFAULT_SERVER_SYNC_AUTO, DEFAULT_THEME, HUD_STYLES, THEMES, Fish, FishHistory, Store,
+    StoreError, market_day,
 )
 from ..types import (
     EstimateConfig, ExceptionMap, FishBaits, FishFactors, FishLocations, FishMeta, FishSizes,
@@ -42,6 +43,9 @@ class Result:
     has_stats_start: bool = False
     show_default_estimate: bool | None = None
     custom_config: EstimateConfig | None = None
+    custom_defaults: EstimateConfig | None = None
+    stats_default_day: str | None = None
+    system_exceptions: ExceptionMap | None = None
     meta: FishMeta | None = None
     factors: FishFactors | None = None
     baits: FishBaits | None = None
@@ -53,6 +57,8 @@ class Result:
     server_sync_revision: int = 0
     server_sync_at: str = ""
     server_sync_auto: bool = DEFAULT_SERVER_SYNC_AUTO
+    pricing_auto_sync: bool = DEFAULT_PRICING_AUTO_SYNC
+    pricing_etag: str | None = None
 
     def note(self, key: str, **values: object) -> None:
         """Append one localized status line for the UI thread to render."""
@@ -95,6 +101,9 @@ def refresh(store: Store, result: Result, *, language: bool = False) -> Result:
     result.wiki = store.last_wiki_day() or ""
     result.tracker = store.setting("estimates_at")[:10]
     result.custom_config = store.custom_estimate_config()
+    result.custom_defaults = store.default_estimate_config()
+    result.stats_default_day = store.default_stats_from() or ""
+    result.system_exceptions = store.system_exceptions()
     result.meta = store.fish_meta()
     result.factors = store.fish_factors()
     result.baits = store.fish_baits()
@@ -114,6 +123,8 @@ def refresh(store: Store, result: Result, *, language: bool = False) -> Result:
     result.server_sync_revision = store.server_sync_revision()
     result.server_sync_at = store.server_sync_at()
     result.server_sync_auto = store.server_sync_auto()
+    result.pricing_auto_sync = store.pricing_auto_sync()
+    result.pricing_etag = store.server_pricing_etag()
     return result
 
 
@@ -250,6 +261,20 @@ def run_job(path: Path, action: str, args: tuple[object, ...]) -> Result:
         if action == "server_sync_auto":
             result.server_sync_auto = store.set_server_sync_auto(cast(bool, args[0]))
             return result
+        if action == "pricing_auto_sync":
+            result.pricing_auto_sync = store.set_pricing_auto_sync(cast(bool, args[0]))
+            return result
+        if action == "server_pricing_apply":
+            pricing_payload = cast(sources.ServerPricingPayload, args[0])
+            manual = bool(args[1]) if len(args) > 1 else False
+            if not manual and not (store.pricing_auto_sync() and store.server_sync_auto()):
+                result.pricing_etag = store.server_pricing_etag()
+                return result
+            changed = store.apply_server_pricing(pricing_payload)
+            result.pricing_etag = store.server_pricing_etag()
+            if changed:
+                return refresh(store, result)
+            return result
         if action == "stats_start":
             store.set_stats_start(cast("str | None", args[0]))
             return refresh(store, result)
@@ -367,6 +392,14 @@ def run_job(path: Path, action: str, args: tuple[object, ...]) -> Result:
 def fetch_server_sync(base_url: str, since_revision: int) -> sources.ServerSyncPayload | None:
     """Fetch full or incremental updates from the sync server without touching SQLite."""
     return sources.fetch_server_sync(base_url, since_revision)
+
+
+def fetch_server_pricing(
+    base_url: str,
+    etag: str,
+) -> sources.ServerPricingPayload | None:
+    """Fetch the combined pricing payload without touching SQLite."""
+    return sources.fetch_server_pricing(base_url, etag)
 
 
 def load_history(path: Path, fish_id: int, shiny: int) -> FishHistory:

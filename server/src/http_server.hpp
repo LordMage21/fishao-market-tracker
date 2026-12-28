@@ -1,9 +1,12 @@
 #pragma once
 
+#include "pricing_config.hpp"
 #include "store.hpp"
 
 #include <atomic>
 #include <cstdint>
+#include <filesystem>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -21,6 +24,8 @@ struct HttpServerConfig {
     int write_timeout_sec = 15;
     int keepalive_timeout_sec = 10;
     bool trust_proxy = false;  // Honor CF-Connecting-IP / X-Forwarded-For from loopback peers.
+    std::filesystem::path pricing_dir;  // Directory with price_defaults/bait/location/exceptions JSONs.
+    int pricing_reload_interval_ms = 2000;  // Hot-reload poll cadence for pricing JSON files.
 };
 
 class HttpServer {
@@ -39,6 +44,8 @@ public:
     /// Actual listening port (useful when config.port == 0 in tests).
     uint16_t bound_port() const { return bound_port_.load(); }
     uint64_t total_requests() const { return total_requests_.load(); }
+    /// Force an immediate reload of pricing JSON documents from disk.
+    void reload_pricing();
 
 private:
     int create_listen_socket(uint16_t port, bool reuse_port, uint16_t* actual_port);
@@ -46,6 +53,7 @@ private:
 
     Store& store_;
     HttpServerConfig config_;
+    std::unique_ptr<PricingConfigStore> pricing_;
     std::atomic<bool> running_{false};
     std::atomic<uint16_t> bound_port_{0};
     std::atomic<uint64_t> total_requests_{0};
