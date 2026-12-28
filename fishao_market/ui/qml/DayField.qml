@@ -20,6 +20,13 @@ Item {
     property string defaultButtonObjectName: "dayDefaultButton"
     // ISO day offered as the statistics default; empty hides the button and marking.
     property string defaultDay: ""
+    // False hides the clear button and the calendar's "no bound" button:
+    // a manual price always needs a concrete day, unlike a stats/export bound.
+    property bool allowClear: true
+    // True makes Sundays unselectable (the market is closed then).
+    property bool forbidSundays: false
+    // Label used in Accessible.name; falls back to the statistics wording.
+    property string fieldLabel: ""
     property string placeholder: words.stats_all_days || "Všechny dny"
     signal picked(string day)
     signal cleared()
@@ -60,6 +67,8 @@ Item {
         today.setHours(23, 59, 59, 999)
         if (day > today)
             return
+        if (root.forbidSundays && day.getDay() === 0)
+            return
         root.picked(Qt.formatDate(day, "yyyy-MM-dd"))
         calendarDialog.close()
     }
@@ -77,7 +86,7 @@ Item {
             hoverEnabled: true
             focusPolicy: Qt.StrongFocus
             onClicked: root.openPicker()
-            Accessible.name: (root.words.stats_from || "Počítat od") + ": " + root.displayText
+            Accessible.name: (root.fieldLabel || root.words.stats_from || "Počítat od") + ": " + root.displayText
             contentItem: RowLayout {
                 spacing: 6
                 Text {
@@ -131,7 +140,7 @@ Item {
 
         ToolButton {
             id: clearButton
-            visible: root.value.length > 0
+            visible: root.allowClear && root.value.length > 0
             implicitWidth: 32
             implicitHeight: 32
             text: "\u00d7"
@@ -216,6 +225,7 @@ Item {
                         && month === root.dateValue(root.defaultDay).getMonth()
                         && year === root.dateValue(root.defaultDay).getFullYear()
                     readonly property bool inMonth: month === root.shownMonth
+                    readonly property bool isSunday: new Date(year, month - 1, day).getDay() === 0
                     Rectangle {
                         anchors.centerIn: parent
                         width: 32; height: 32; radius: 16
@@ -230,7 +240,7 @@ Item {
                         text: dayCell.day
                         color: dayCell.isSelected ? Theme.paper
                                : dayCell.isDefault ? Theme.teal
-                               : dayCell.inMonth ? Theme.ink : Theme.muted
+                               : dayCell.inMonth && !(root.forbidSundays && dayCell.isSunday) ? Theme.ink : Theme.muted
                         font.pixelSize: 13
                         font.weight: (dayCell.isSelected || dayCell.isDefault)
                                      ? Font.DemiBold : Font.Normal
@@ -240,6 +250,7 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 ActionButton {
+                    visible: root.allowClear
                     text: root.placeholder
                     onClicked: {
                         root.cleared()

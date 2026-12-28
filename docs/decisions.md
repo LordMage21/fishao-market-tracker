@@ -986,7 +986,10 @@ posílají do `main.qml` signál s explicitním `fishId` a variantou právě
 zobrazenou v detailu a dialog si tento cíl ("snapshot") podrží po celou
 dobu otevření. Slot `Market.manual(fish_id, variant, day, amount, replace)`
 a `Market.deleteManualPrice(fish_id, variant, day)` tak nemění svůj cíl
-podle skrytého stavu výběru ani katalogového přepínače. Mazání smaže jen
+podle skrytého stavu výběru ani katalogového přepínače. Den se pro přidání
+i mazání vybírá ze sdíleného kalendáře `DayField` (předvyplněný aktuálním
+tržním dnem, neděle zablokovaná, prázdná hodnota nepřípustná); úložiště
+datum dál validuje jako rezervní síť. Mazání smaže jen
 záznam se zdrojem `manual` (`Store.remove_manual`); ceny z wiki a Trackeru
 a odvozené zářivé ceny smazat nelze a wiki cena vlastní záznam při dalším
 stažení dál napevno přepíše. Editace jednotlivých bodů grafu se záměrně
@@ -1001,7 +1004,8 @@ mazání jen vlastních cen a zachování wiki/T​racker cen.
 
 **Kód:** [ui/qml/DetailPane.qml](../fishao_market/ui/qml/DetailPane.qml)
 (`addManualPriceButton`, `removeManualPriceButton`),
-[ui/qml/main.qml](../fishao_market/ui/qml/main.qml) (`manualDialog`),
+[ui/qml/main.qml](../fishao_market/ui/qml/main.qml) (`manualDialog`, `manualDayField`),
+[ui/qml/DayField.qml](../fishao_market/ui/qml/DayField.qml) (`allowClear`, `forbidSundays`, `fieldLabel`),
 [ui/controller.py](../fishao_market/ui/controller.py) (`manual`,
 `deleteManualPrice`), [ui/jobs.py](../fishao_market/ui/jobs.py) (`run_job`),
 [store.py](../fishao_market/store.py) (`Store.add_manual`,

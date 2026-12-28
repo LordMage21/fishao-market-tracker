@@ -2920,6 +2920,7 @@ class UiTests(unittest.TestCase):
 
     def test_detail_add_and_remove_own_price_buttons(self) -> None:
         from PySide6.QtCore import QMetaObject
+        from PySide6.QtQml import QQmlExpression
 
         self.start()
         engine = QQmlApplicationEngine()
@@ -2959,6 +2960,33 @@ class UiTests(unittest.TestCase):
             self.assertEqual(dialog.property("targetVariant"), 1)
             self.assertTrue(str(header.property("text")).startswith("#17"))
             self.assertTrue(root.findChild(QObject, "manualSaveButton").property("visible"))
+            self.assertFalse(root.findChild(QObject, "manualSaveButton").property("enabled"))
+
+            # The day comes from the shared calendar field, preset to the trade day.
+            manual_day = root.findChild(QObject, "manualDayField")
+            self.assertIsNotNone(manual_day)
+            assert manual_day is not None
+            self.assertEqual(manual_day.property("value"), self.market.tradeDay())
+            self.assertFalse(manual_day.property("allowClear"))
+            self.assertTrue(manual_day.property("forbidSundays"))
+            QQmlExpression(engine.rootContext(), manual_day, "openPicker()").evaluate()
+            APP.processEvents()
+            calendar = root.findChild(QObject, "manualDayDialog")
+            self.assertIsNotNone(calendar)
+            assert calendar is not None
+            self.assertTrue(calendar.property("visible"))
+            # 2026-11-15 is a Sunday: the market is closed, so it cannot be picked.
+            QQmlExpression(engine.rootContext(), manual_day,
+                           "chooseDate(new Date(2026, 10, 15))").evaluate()
+            APP.processEvents()
+            self.assertEqual(manual_day.property("value"), self.market.tradeDay())
+            self.assertTrue(calendar.property("visible"))
+            QQmlExpression(engine.rootContext(), manual_day,
+                           "chooseDate(new Date(2026, 10, 11))").evaluate()
+            APP.processEvents()
+            self.assertEqual(manual_day.property("value"), "2026-11-11")
+            self.assertFalse(calendar.property("visible"))
+            self.assertTrue(dialog.property("visible"))
             QMetaObject.invokeMethod(dialog, "close")
             pump(lambda: not dialog.property("visible"))
 
@@ -2968,6 +2996,8 @@ class UiTests(unittest.TestCase):
             self.assertEqual(dialog.property("targetVariant"), 1)
             self.assertTrue(root.findChild(QObject, "manualRemoveButton").property("visible"))
             self.assertFalse(root.findChild(QObject, "manualSaveButton").property("visible"))
+            self.assertEqual(root.findChild(QObject, "manualDayField").property("value"),
+                             self.market.tradeDay())
             QMetaObject.invokeMethod(dialog, "close")
             pump(lambda: not dialog.property("visible"))
 

@@ -87,6 +87,7 @@ TEXT: dict[str, tuple[str, str]] = {
     "manual_title": ("Ruční záznam ceny", "Manual price entry"),
     "manual_remove_title": ("Smazat ruční záznam ceny", "Delete manual price entry"),
     "manual_day": ("Tržní den (UTC, RRRR-MM-DD)", "Market day (UTC, YYYY-MM-DD)"),
+    "manual_pick_day": ("Vyber tržní den", "Pick a market day"),
     "manual_price": ("Cena (FB)", "Price (FB)"),
     "save": ("Uložit", "Save"),
     "cancel": ("Zrušit", "Cancel"),

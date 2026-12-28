@@ -749,13 +749,11 @@ ApplicationWindow {
         width: 400
         anchors.centerIn: Overlay.overlay
         onOpened: {
-            dayField.text = window.ctrl.tradeDay()
+            manualDayField.value = window.ctrl.tradeDay()
             priceField.text = ""
             replaceBox.checked = false
             if (manualDialog.mode === "add")
                 priceField.forceActiveFocus()
-            else
-                dayField.forceActiveFocus()
         }
         ColumnLayout {
             anchors.fill: parent; spacing: 8
@@ -766,7 +764,19 @@ ApplicationWindow {
                 font.weight: Font.DemiBold; color: Theme.ink
             }
             Label { text: window.w.manual_day; color: Theme.muted; font.pixelSize: 12 }
-            TextField { id: dayField; Layout.fillWidth: true; placeholderText: "2026-11-26" }
+            DayField {
+                id: manualDayField
+                objectName: "manualDayField"
+                buttonObjectName: "manualDayButton"
+                dialogObjectName: "manualDayDialog"
+                Layout.fillWidth: true
+                words: window.w
+                placeholder: window.w.manual_pick_day || ""
+                fieldLabel: window.w.manual_day || ""
+                allowClear: false
+                forbidSundays: true
+                onPicked: day => manualDayField.value = day
+            }
             Label {
                 visible: manualDialog.mode === "add"
                 text: window.w.manual_price; color: Theme.muted; font.pixelSize: 12
@@ -787,20 +797,22 @@ ApplicationWindow {
                 ActionButton {
                     objectName: "manualSaveButton"
                     visible: manualDialog.mode === "add"
+                    enabled: manualDayField.value.length > 0 && priceField.text.length > 0
                     text: window.w.save; primary: true
                     onClicked: {
                         window.ctrl.manual(manualDialog.targetFishId, manualDialog.targetVariant,
-                                           dayField.text, priceField.text, replaceBox.checked)
+                                           manualDayField.value, priceField.text, replaceBox.checked)
                         manualDialog.close()
                     }
                 }
                 ActionButton {
                     objectName: "manualRemoveButton"
                     visible: manualDialog.mode === "delete"
+                    enabled: manualDayField.value.length > 0
                     text: window.w.manual_remove
                     onClicked: {
                         window.ctrl.deleteManualPrice(manualDialog.targetFishId,
-                                                      manualDialog.targetVariant, dayField.text)
+                                                      manualDialog.targetVariant, manualDayField.value)
                         manualDialog.close()
                     }
                 }
