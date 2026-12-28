@@ -24,7 +24,7 @@ funkcích začni v [mapě kódu](docs/code-map.md), důvody rozhodnutí najdeš 
 
 Hotové balíčky (**Windows instalátor** `.exe` a **Linux AppImage**) pro nejnovější
 verzi najdeš na [GitHub Releases](../../releases) a na
-<https://fishao.kvalitak.me/>. Aktuální verze je `1.0.0`.
+<https://fishao.kvalitak.me/>. Aktuální verze je `1.1.0`.
 
 **Windows**
 
