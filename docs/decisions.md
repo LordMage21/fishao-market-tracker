@@ -989,7 +989,10 @@ a `Market.deleteManualPrice(fish_id, variant, day)` tak nemění svůj cíl
 podle skrytého stavu výběru ani katalogového přepínače. Den se pro přidání
 i mazání vybírá ze sdíleného kalendáře `DayField` (předvyplněný aktuálním
 tržním dnem, neděle zablokovaná, prázdná hodnota nepřípustná); úložiště
-datum dál validuje jako rezervní síť. Ruční zápis smí vzniknout jen do
+datum dál validuje jako rezervní síť. Reload historie téže ryby (přidání či
+smazání ceny, přepnutí varianty) zachovává scroll pozici grafu; otevření
+jiné ryby začíná na konci (`History.preserveScroll`, nastavuje controller
+před reloadem). Ruční zápis smí vzniknout jen do
 prázdného dne nebo automatickým přepisem vlastního záznamu; den s cenou
 z wiki nebo Trackeru je pro ruční zápis chráněný (žádné potvrzovací
 zaškrtávací pole). Mazání smaže jen
@@ -1011,7 +1014,9 @@ mazání jen vlastních cen a zachování wiki/Tracker cen.
 [ui/qml/main.qml](../fishao_market/ui/qml/main.qml) (`manualDialog`, `manualDayField`),
 [ui/qml/DayField.qml](../fishao_market/ui/qml/DayField.qml) (`allowClear`, `forbidSundays`, `fieldLabel`),
 [ui/controller.py](../fishao_market/ui/controller.py) (`manual`,
-`deleteManualPrice`), [ui/jobs.py](../fishao_market/ui/jobs.py) (`run_job`),
+`deleteManualPrice`, `_read`), [ui/history.py](../fishao_market/ui/history.py)
+(`preserveScroll`), [ui/qml/HistoryChart.qml](../fishao_market/ui/qml/HistoryChart.qml),
+[ui/jobs.py](../fishao_market/ui/jobs.py) (`run_job`),
 [store.py](../fishao_market/store.py) (`Store.add_manual`,
 `Store.remove_manual`), [text.py](../fishao_market/text.py),
 [tests/test_market.py](../tests/test_market.py), [tests/test_ui.py](../tests/test_ui.py).

@@ -11,7 +11,7 @@ Pythonem je v [rozhodnutích](decisions.md); soubory a symboly v [mapě kódu](c
 | [qml/main.qml](../fishao_market/ui/qml/main.qml) | Hlavní okno, hlavička, menu, dialogy (ruční cena, výpočet cen, výjimky, synchronizace, Tracker, export/import, CSV) a přepínání stránek. |
 | [qml/CatalogPane.qml](../fishao_market/ui/qml/CatalogPane.qml) | Tabulka katalogu (včetně sloupce miniatur `fishImage`), hledání, řazení, tlačítka aktualizací a přepínač Běžné/Zářivé. |
 | [qml/DetailPane.qml](../fishao_market/ui/qml/DetailPane.qml) | Detail ryby (včetně `detailFishImage`) s historií, statistikami a grafem. |
-| [qml/HistoryChart.qml](../fishao_market/ui/qml/HistoryChart.qml) | Vykreslení grafu na `Canvas`, hover a tooltip. |
+| [qml/HistoryChart.qml](../fishao_market/ui/qml/HistoryChart.qml) | Vykreslení grafu na `Canvas`, hover a tooltip; při reloadu téže ryby (`History.preserveScroll`) zachovává scroll pozici, nová ryba začíná na konci. |
 | [qml/EstimateValueField.qml](../fishao_market/ui/qml/EstimateValueField.qml) | Číselné pole s výchozí hodnotou a tlačítkem pro návrat na ni; používá se v editoru výjimek. |
 | [qml/BaitPickerField.qml](../fishao_market/ui/qml/BaitPickerField.qml) | Náhled vybraných návnad s resetem; kliknutím otevírá dialog výběru, ne textové pole. |
 | [qml/BaitPickerDialog.qml](../fishao_market/ui/qml/BaitPickerDialog.qml) | Modální výběr návnad ve dvou sloupcích; potvrzuje se tlačítkem **Použít**. |

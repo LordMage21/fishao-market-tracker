@@ -1725,6 +1725,62 @@ class UiTests(unittest.TestCase):
         engine.deleteLater()
         APP.processEvents()
 
+    def test_chart_keeps_scroll_position_when_price_changes(self) -> None:
+        jobs.prepare(self.database)
+        with closing(Store(self.database)) as store:
+            day = date(2026, 1, 1)
+            for index in range(60):
+                if day.weekday() != 6:
+                    store.add_manual(17, day.isoformat(), 0, 10 + index % 7)
+                day += timedelta(days=1)
+        self.start()
+        engine = QQmlApplicationEngine()
+        engine.rootContext().setContextProperty("market", self.market)
+        qml = Path(__file__).parent.parent / "fishao_market" / "ui" / "qml" / "main.qml"
+        engine.load(QUrl.fromLocalFile(str(qml)))
+        root = engine.rootObjects()[0]
+        try:
+            self.market.openFish(17)
+            pump(lambda: not self.market.historyLoading)
+            chart = root.findChild(QObject, "historyChart")
+            scroller = root.findChild(QObject, "historyScroller")
+            self.assertIsNotNone(chart)
+            self.assertIsNotNone(scroller)
+            assert chart is not None and scroller is not None
+            pump(lambda: scroller.property("atXEnd"))
+            max_x = chart.property("contentWidth") - scroller.property("width")
+            self.assertGreater(max_x, 100)
+            target = max_x // 3
+            scroller.setProperty("contentX", target)
+            APP.processEvents()
+            self.assertAlmostEqual(scroller.property("contentX"), target, delta=1)
+
+            # Adding a price reloads the same fish: the position must stay put.
+            self.market.manual(17, 0, "2026-03-10", "42")
+            pump(lambda: not self.market.busy and not self.market.historyLoading)
+            APP.processEvents()
+            self.assertAlmostEqual(scroller.property("contentX"), target, delta=1)
+
+            # Deleting it afterwards likewise keeps the position.
+            self.market.deleteManualPrice(17, 0, "2026-03-10")
+            pump(lambda: not self.market.busy and not self.market.historyLoading)
+            APP.processEvents()
+            self.assertAlmostEqual(scroller.property("contentX"), target, delta=1)
+
+            # Whoever sits at the end stays at the end, so the newest point shows.
+            scroller.setProperty("contentX", chart.property("contentWidth"))
+            APP.processEvents()
+            self.assertTrue(scroller.property("atXEnd"))
+            self.market.manual(17, 0, "2026-03-11", "43")
+            pump(lambda: not self.market.busy and not self.market.historyLoading)
+            APP.processEvents()
+            self.assertTrue(scroller.property("atXEnd"))
+            expected_end = chart.property("contentWidth") - scroller.property("width")
+            self.assertAlmostEqual(scroller.property("contentX"), expected_end, delta=1)
+        finally:
+            del engine
+            pump(lambda: True)
+
     def test_qml_single_click_opens_the_detail_page_in_the_main_window(self) -> None:
         from PySide6.QtCore import QPoint, Qt
         from PySide6.QtTest import QTest

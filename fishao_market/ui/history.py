@@ -54,7 +54,17 @@ class History(QObject):
         self.typical: int | float | None = None
         self.stats_start: str | None = None
         self.show_default_estimate: bool = True
+        self.keep_scroll: bool = False
         self.load(FishHistory((), None))
+
+    def set_preserve_scroll(self, keep: bool) -> None:
+        """Whether the next reloads keep the chart scroll position.
+
+        Set by the controller before a same-fish reload (price added/deleted,
+        variant switched); opening another fish resets it so the chart starts
+        scrolled to the end. Read by QML on every ``changed`` emission.
+        """
+        self.keep_scroll = keep
 
     def language(self, lang: Language) -> None:
         """Switch the localized labels used by tooltips and axis hints."""
@@ -97,6 +107,7 @@ class History(QObject):
         self.custom_estimate = custom
         self.changed.emit()
 
+    preserveScroll = Property(bool, lambda self: self.keep_scroll)
     # Typed for Python callers; QML still sees the runtime Property object.
     pointCount: int = Property(int, lambda self: len(self.prices), notify=changed)  # type: ignore[assignment]
     totalDays = Property(int, lambda self: self.total, notify=changed)

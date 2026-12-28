@@ -1133,7 +1133,7 @@ class Market(QObject):
         """Switch the open detail between regular and shiny prices."""
         if shiny in (0, 1) and self._detail >= 0 and shiny != self._detail_variant:
             self._detail_variant = shiny
-            self._read()
+            self._read(keep_scroll=True)
 
     @Slot()
     def closeDetail(self) -> None:
@@ -1145,10 +1145,13 @@ class Market(QObject):
         self.detailChanged.emit()
         self.detailClosed.emit()
 
-    def _read(self) -> None:
+    def _read(self, keep_scroll: bool = False) -> None:
         self._ticket += 1
         if self._pending_read:
             self._pending_read.cancel()
+        # Same-fish reloads (job results, variant switch) keep the chart
+        # position; opening a fish starts scrolled to the end.
+        self._history.set_preserve_scroll(keep_scroll)
         self._history.load(FishHistory((), None))
         self._history.set_stats_start(self._stats_start)
         self._history.set_default_estimate_visible(self._show_default_estimate)
@@ -1555,7 +1558,7 @@ class Market(QObject):
                 self._selected = -1
                 self.selectionChanged.emit()
             if self._detail in self._list.rows:
-                self._read()
+                self._read(keep_scroll=True)
             elif self._detail >= 0:
                 self.closeDetail()
         return True
