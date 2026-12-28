@@ -35,6 +35,7 @@ def parse_changelog(path: Path = CHANGELOG) -> list[ChangelogEntry]:
     section: str = ""
     items_en: list[str] = []
     items_cs: list[str] = []
+    item_open = False
 
     def flush() -> None:
         if current_version is not None:
@@ -54,11 +55,13 @@ def parse_changelog(path: Path = CHANGELOG) -> list[ChangelogEntry]:
             section = ""
             items_en = []
             items_cs = []
+            item_open = False
             continue
         if current_version is None:
             continue
         if line.startswith("### "):
             section = line[4:].strip().lower()
+            item_open = False
             continue
         if line.startswith("- "):
             item = line[2:].strip()
@@ -66,6 +69,15 @@ def parse_changelog(path: Path = CHANGELOG) -> list[ChangelogEntry]:
                 items_en.append(item)
             elif section == "czech":
                 items_cs.append(item)
+            item_open = section in ("english", "czech")
+            continue
+        # Wrapped markdown bullets continue on indented lines; join them so the
+        # manifest and release notes keep the whole item instead of its first line.
+        if item_open and line[:1].isspace() and line.strip():
+            items = items_en if section == "english" else items_cs
+            items[-1] = f"{items[-1]} {line.strip()}"
+        else:
+            item_open = False
     flush()
     return entries
 
