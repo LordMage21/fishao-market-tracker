@@ -52,6 +52,7 @@ class Catalog(QAbstractListModel):
         self.location_catalog: LocationCatalog = {}
         self.custom_values: dict[int, PriceRange] = {}
         self.exceptions: ExceptionMap = {}
+        self.system_exceptions: ExceptionMap = BUILTIN_EXCEPTIONS
         self.custom_config: EstimateConfig = default_config()
         self.lang: Language = "cs"
         self.query: str = ""
@@ -220,6 +221,13 @@ class Catalog(QAbstractListModel):
         if self.visible:
             self.dataChanged.emit(self.index(0), self.index(len(self.visible) - 1), [])
 
+    def set_system_exceptions(self, exceptions: ExceptionMap) -> None:
+        """Replace the effective system (bundled or server-synced) exceptions."""
+        self.system_exceptions = exceptions
+        self._compute_custom()
+        if self.visible:
+            self.dataChanged.emit(self.index(0), self.index(len(self.visible) - 1), [])
+
     def _compute_custom(self) -> None:
         """Recompute the custom estimate column, user exceptions included."""
         values: dict[int, PriceRange] = {}
@@ -238,13 +246,14 @@ class Catalog(QAbstractListModel):
                               locations=locations)
             )
         # Exceptions are rare: apply them after the normal table is built.
-        for fish_id in set(self.exceptions) | set(BUILTIN_EXCEPTIONS):
+        for fish_id in set(self.exceptions) | set(self.system_exceptions):
             meta = self.meta.get(fish_id)
             if fish_id not in values or meta is None:
                 continue
             factor = self.factors.get(fish_id, 1.0)
             baits = self.baits.get(fish_id, ())
-            exception = effective_exception(fish_id, self.exceptions)
+            exception = effective_exception(
+                fish_id, self.exceptions, self.system_exceptions)
             locations = self._location_levels(fish_id, exception)
             values[fish_id] = (
                 shiny_estimate(meta[0], meta[1], self.custom_config, factor, baits, exception,
