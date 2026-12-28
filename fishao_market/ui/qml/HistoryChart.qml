@@ -22,6 +22,13 @@ Item {
     property var frame: ({})
     // Qt boundary: QVariantMap returned by History.pick()/band_hover(), or an empty object.
     property var hover: ({})
+    // Last stable scroll position seen with real data. Tracked separately
+    // because the controller reloads via an empty intermediate history, which
+    // would clamp contentX to 0 before the real data arrives.
+    property real lastScrollX: 0
+    property bool lastScrollAtEnd: false
+    property real pendingRestoreX: -1
+    property bool pendingAtEnd: false
 
     onHoverChanged: { surface.requestPaint(); gutter.requestPaint() }
     onFrameChanged: { surface.requestPaint(); yAxis.requestPaint(); gutter.requestPaint() }
@@ -29,11 +36,34 @@ Item {
     onWidthChanged: { surface.requestPaint(); yAxis.requestPaint(); gutter.requestPaint() }
     onDayWidthChanged: refresh()
 
-    function refresh() {
+    function refresh(keepPosition) {
         if (!history) { frame = ({}); return }
+        if (keepPosition && pendingRestoreX < 0) {
+            pendingRestoreX = lastScrollX
+            pendingAtEnd = lastScrollAtEnd
+        }
         frame = history.frame(plotWidth)
         hover = {}
-        Qt.callLater(scrollToEnd)
+        Qt.callLater(function() {
+            if (keepPosition) {
+                // An empty intermediate frame during reload has no data yet:
+                // keep the pending position until the real frame arrives. If a
+                // queued callback already restored it, there is nothing to do.
+                if (pendingRestoreX >= 0 && chart.hist && chart.hist.pointCount > 0) {
+                    if (pendingAtEnd)
+                        chart.scrollToEnd()
+                    else
+                        scroller.contentX = Math.min(pendingRestoreX,
+                                                     Math.max(0, chart.contentWidth - scroller.width))
+                    chart.pendingRestoreX = -1
+                    chart.pendingAtEnd = false
+                }
+            } else {
+                chart.pendingRestoreX = -1
+                chart.pendingAtEnd = false
+                chart.scrollToEnd()
+            }
+        })
     }
     function scrollToEnd() {
         scroller.contentX = Math.max(0, scroller.contentWidth - scroller.width)
@@ -73,13 +103,19 @@ Item {
     }
     Connections {
         target: chart.hist
-        function onChanged() { chart.refresh() }
+        function onChanged() { chart.refresh(chart.hist ? chart.hist.preserveScroll : false) }
     }
     Connections {
         target: scroller
         function onContentXChanged() {
             chart.hover = {}
             surface.requestPaint()
+            // Remember the stable position only while real data is shown; the
+            // empty intermediate reload would otherwise overwrite it with 0.
+            if (chart.hist && chart.hist.pointCount > 0 && chart.pendingRestoreX < 0) {
+                chart.lastScrollX = scroller.contentX
+                chart.lastScrollAtEnd = scroller.atXEnd
+            }
         }
     }
 

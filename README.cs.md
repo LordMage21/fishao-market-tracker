@@ -238,9 +238,12 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   Tracker uvádí více různých cen, aplikace mezi nimi nehádá. Import Trackeru
   nepřepisuje existující záznamy. Záznam z wiki má přednost a při pozdějším
   stažení záznam Trackeru pro stejný den nahradí.
-- Pokud Tracker vyčerpá limit nebo přestane odpovídat, pořád můžeš ceny zadat
-  jako zálohu přes **Data a zálohy → Zadat cenu ze hry** (nejdřív vyber rybu) nebo
-  použít **Data a zálohy → Importovat historii z CSV**. Soubor musí být v UTF-8 a
+- Pokud Tracker vyčerpá limit nebo přestane odpovídat, pořád můžeš ceny přidat
+  ručně v otevřeném detailu ryby přes **Přidat cenu ze hry** (vpravo dole,
+  vedle **Smazat vlastní cenu** pro jejich odstranění; den s cenou z wiki
+  nebo Trackeru ručně zadat nelze, vlastní dřívější záznam pro stejný den
+  se přepíše automaticky), nebo použít
+  **Data a zálohy → Importovat historii z CSV**. Soubor musí být v UTF-8 a
   obsahovat datum tržního dne, herní ID a cenu v FB:
 
   ```csv

@@ -67,8 +67,9 @@ Kód: [store.py](../fishao_market/store.py) (`Store.setting`, `Store._set`,
 
 - Jeden záznam na rybu, variantu a den.
 - Import Trackeru **nepřepisuje** existující záznamy; konflikt se jen započítá.
-- Ruční cena nejde zapsat na den, který už má wiki cenu; u ruční/Tracker ceny
-  se nahrazení musí potvrdit.
+- Ruční cena jde zapsat jen na den bez záznamu, nebo přepisem vlastního
+  ručního záznamu (automaticky, bez potvrzení). Den s cenou z wiki nebo
+  Trackeru je pro ruční zápis chráněný.
 - Wiki snímek má přednost. Opakovaná aktualizace ve stejný den nahradí dnešní
   snímek novějšími cenami.
 - Neúplný nebo zastaralý wiki snímek se odmítne a historie zůstane beze změny.

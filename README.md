@@ -250,9 +250,12 @@ Windows. Moving history between Windows and Linux works via JSON backups.
   multiple conflicting prices for the same day, the app does not guess between
   them. Tracker imports never overwrite existing records. Wiki prices take
   precedence and replace a Tracker price for the same day if fetched later.
-- If Tracker hits its rate limit or is unavailable, you can still enter prices
-  manually via **Data & backups → Enter in-game price…** (select a fish first)
-  or use **Data & backups → Import history from CSV…**. The CSV file must be
+- If Tracker hits its rate limit or is unavailable, you can still add prices
+  manually in the open fish detail via **Add in-game price** (bottom right,
+  next to **Delete own price** for removing them again; a day with a wiki or
+  Tracker price cannot be entered manually, your own earlier entry for the
+  same day is replaced automatically), or use
+  **Data & backups → Import history from CSV…**. The CSV file must be
   UTF-8 encoded with market day date, fish ID, and price in FB:
 
   ```csv
