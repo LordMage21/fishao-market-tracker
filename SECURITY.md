@@ -30,4 +30,4 @@ Out of scope:
 ## Supported versions
 
 Only the latest release receives security fixes. The current supported
-version is **1.0.0**; see [Releases](../../releases) on GitHub.
+version is **1.1.0**; see [Releases](../../releases) on GitHub.
