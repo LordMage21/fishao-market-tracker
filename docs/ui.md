@@ -11,13 +11,13 @@ Pythonem je v [rozhodnutích](decisions.md); soubory a symboly v [mapě kódu](c
 | [qml/main.qml](../fishao_market/ui/qml/main.qml) | Hlavní okno, hlavička, menu, dialogy (ruční cena, výpočet cen, výjimky, synchronizace, Tracker, export/import, CSV) a přepínání stránek. |
 | [qml/CatalogPane.qml](../fishao_market/ui/qml/CatalogPane.qml) | Tabulka katalogu (včetně sloupce miniatur `fishImage`), hledání, řazení, tlačítka aktualizací a přepínač Běžné/Zářivé. |
 | [qml/DetailPane.qml](../fishao_market/ui/qml/DetailPane.qml) | Detail ryby (včetně `detailFishImage`) s historií, statistikami a grafem. |
-| [qml/HistoryChart.qml](../fishao_market/ui/qml/HistoryChart.qml) | Vykreslení grafu na `Canvas`, hover a tooltip. |
+| [qml/HistoryChart.qml](../fishao_market/ui/qml/HistoryChart.qml) | Vykreslení grafu na `Canvas`, hover a tooltip; při reloadu téže ryby (`History.preserveScroll`) zachovává scroll pozici, nová ryba začíná na konci. |
 | [qml/EstimateValueField.qml](../fishao_market/ui/qml/EstimateValueField.qml) | Číselné pole s výchozí hodnotou a tlačítkem pro návrat na ni; používá se v editoru výjimek. |
 | [qml/BaitPickerField.qml](../fishao_market/ui/qml/BaitPickerField.qml) | Náhled vybraných návnad s resetem; kliknutím otevírá dialog výběru, ne textové pole. |
 | [qml/BaitPickerDialog.qml](../fishao_market/ui/qml/BaitPickerDialog.qml) | Modální výběr návnad ve dvou sloupcích; potvrzuje se tlačítkem **Použít**. |
 | [qml/BaitFactorsDialog.qml](../fishao_market/ui/qml/BaitFactorsDialog.qml) | Modální nastavení násobků všech návnad pro **Výpočet cen**. |
 | [qml/EstimateFormulaDialog.qml](../fishao_market/ui/qml/EstimateFormulaDialog.qml) | Modální nastavení konstant vlastního odhadu. |
-| [qml/DayField.qml](../fishao_market/ui/qml/DayField.qml) | Sdílené pole dne s kalendářem; používá se i pro výběr dne, od kterého se počítají statistiky (instance `statsStartField` v `main.qml`). |
+| [qml/DayField.qml](../fishao_market/ui/qml/DayField.qml) | Sdílené pole dne s kalendářem; používá se pro výběr dne, od kterého se počítají statistiky (instance `statsStartField`), pro rozsah exportu a v dialogu ruční ceny (`manualDayField`, `allowClear: false`, `forbidSundays: true`). |
 | [qml/StateBadge.qml](../fishao_market/ui/qml/StateBadge.qml) | Jednotný štítek celkového stavu výjimky (`Systémová`, `Vlastní`, `Systémová · Vlastní`) s tooltipem. |
 | [qml/ActionButton.qml](../fishao_market/ui/qml/ActionButton.qml) | Společný styl tlačítek (primární/sekundární, hint, tmavá hlavička). |
 | [qml/VariantSwitch.qml](../fishao_market/ui/qml/VariantSwitch.qml) | Přepínač Běžné/Zářivé. |
@@ -81,7 +81,8 @@ slot, aby se ostatní řádky neposunuly.
 | `setVariant(0/1)` | Přepne Běžné/Zářivé ryby. |
 | `selectFish(id)`, `openFish(id)`, `closeDetail()` | Práce s výběrem a detailem. |
 | `setDetailVariant(0/1)` | Přepne variantu v otevřeném detailu. |
-| `manual(day, amount, replace)` | Ruční cena. |
+| `manual(fishId, variant, day, amount)` | Ruční cena pro explicitní rybu a variantu z detailu; vlastní záznam přepíše automaticky. |
+| `deleteManualPrice(fishId, variant, day)` | Smaže vlastní ruční cenu pro explicitní rybu, variantu a den. |
 | `saveCustomFormula(...)`, `saveBaitFactors(...)`, `resetCustomEstimate()` | Uloží části výpočtu cen nebo obnoví výchozí konfiguraci. |
 | `setStatsStart(day)`, `setShowDefaultEstimate(visible)` | Nastaví počátek statistik a viditelnost výchozího odhadu. |
 | `fileAction("export" / "export_exceptions" / "restore" / "csv", url)` | Práce se soubory. |

@@ -971,3 +971,52 @@ pro čerstvou instalaci, offline provoz a další build.
 [fishao_market/ui/jobs.py](../fishao_market/ui/jobs.py),
 [fishao_market/ui/controller.py](../fishao_market/ui/controller.py),
 [fishao_market/ui/qml/SettingsDialog.qml](../fishao_market/ui/qml/SettingsDialog.qml).
+
+## 30. Ruční ceny se přidávají a mažou z detailu ryby, mazat lze jen vlastní
+
+**Kontext:** Zadávání ceny ze hry přes nabídku Data a zálohy bylo matoucí:
+uživatel nemusel vědět, které rybě (a které variantě běžná/zářivá) cenu
+přidává, protože dialog bral rybu z výběru v tabulce a variantu z přepínače
+katalogu, ne z otevřeného detailu. Chyběla také cesta, jak vlastní záznam
+odstranit.
+
+**Rozhodnutí:** Přidávání i mazání vlastní ceny žije v otevřeném detailu
+ryby vpravo dole: tlačítka **Přidat cenu ze hry** a **Smazat vlastní cenu**
+posílají do `main.qml` signál s explicitním `fishId` a variantou právě
+zobrazenou v detailu a dialog si tento cíl ("snapshot") podrží po celou
+dobu otevření. Slot `Market.manual(fish_id, variant, day, amount)`
+a `Market.deleteManualPrice(fish_id, variant, day)` tak nemění svůj cíl
+podle skrytého stavu výběru ani katalogového přepínače. Den se pro přidání
+i mazání vybírá ze sdíleného kalendáře `DayField` (předvyplněný aktuálním
+tržním dnem, neděle zablokovaná, prázdná hodnota nepřípustná); úložiště
+datum dál validuje jako rezervní síť. Reload historie téže ryby (přidání či
+smazání ceny, přepnutí varianty) zachovává scroll pozici grafu; otevření
+jiné ryby začíná na konci (`History.preserveScroll`, nastavuje controller
+před reloadem). Ruční zápis smí vzniknout jen do
+prázdného dne nebo automatickým přepisem vlastního záznamu; den s cenou
+z wiki nebo Trackeru je pro ruční zápis chráněný (žádné potvrzovací
+zaškrtávací pole). Mazání smaže jen
+záznam se zdrojem `manual` (`Store.remove_manual`); ceny z wiki a Trackeru
+a odvozené zářivé ceny smazat nelze a wiki cena vlastní záznam při dalším
+stažení dál napevno přepíše. Protože Tracker cenu nelze ručně přepsat ani
+smazat, její opravu zajišťuje až pozdější wiki snímek. Editace jednotlivých bodů grafu se záměrně
+nedělá — špatnou cenu uživatel smaže a zadá znovu. Formát zálohy se nemění.
+
+**Důsledky:** Uživatel vždy vidí v hlavičce dialogu rybu a variantu, které
+se změna týká. Smazaná vlastní cena může po merge obnově zálohy nebo dalším
+syncu znovu přijít ze zálohy/zdroje, protože mazání je lokální a bez
+tombstones; vrstvy wiki a Tracker zůstávají kanonické a úplnost wiki snímků
+v záloze se nerozbíjí. Testy pokrývají snapshot varianty z detailu,
+mazání jen vlastních cen a zachování wiki/Tracker cen.
+
+**Kód:** [ui/qml/DetailPane.qml](../fishao_market/ui/qml/DetailPane.qml)
+(`addManualPriceButton`, `removeManualPriceButton`),
+[ui/qml/main.qml](../fishao_market/ui/qml/main.qml) (`manualDialog`, `manualDayField`),
+[ui/qml/DayField.qml](../fishao_market/ui/qml/DayField.qml) (`allowClear`, `forbidSundays`, `fieldLabel`),
+[ui/controller.py](../fishao_market/ui/controller.py) (`manual`,
+`deleteManualPrice`, `_read`), [ui/history.py](../fishao_market/ui/history.py)
+(`preserveScroll`), [ui/qml/HistoryChart.qml](../fishao_market/ui/qml/HistoryChart.qml),
+[ui/jobs.py](../fishao_market/ui/jobs.py) (`run_job`),
+[store.py](../fishao_market/store.py) (`Store.add_manual`,
+`Store.remove_manual`), [text.py](../fishao_market/text.py),
+[tests/test_market.py](../tests/test_market.py), [tests/test_ui.py](../tests/test_ui.py).

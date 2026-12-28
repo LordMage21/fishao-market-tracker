@@ -1133,7 +1133,7 @@ class Market(QObject):
         """Switch the open detail between regular and shiny prices."""
         if shiny in (0, 1) and self._detail >= 0 and shiny != self._detail_variant:
             self._detail_variant = shiny
-            self._read()
+            self._read(keep_scroll=True)
 
     @Slot()
     def closeDetail(self) -> None:
@@ -1145,10 +1145,13 @@ class Market(QObject):
         self.detailChanged.emit()
         self.detailClosed.emit()
 
-    def _read(self) -> None:
+    def _read(self, keep_scroll: bool = False) -> None:
         self._ticket += 1
         if self._pending_read:
             self._pending_read.cancel()
+        # Same-fish reloads (job results, variant switch) keep the chart
+        # position; opening a fish starts scrolled to the end.
+        self._history.set_preserve_scroll(keep_scroll)
         self._history.load(FishHistory((), None))
         self._history.set_stats_start(self._stats_start)
         self._history.set_default_estimate_visible(self._show_default_estimate)
@@ -1458,11 +1461,10 @@ class Market(QObject):
         """The current market day; Sunday keeps Saturday's prices."""
         return market_day().isoformat()
 
-    @Slot(str, str, bool)
-    def manual(self, day: str, amount: str, replace: bool) -> None:
-        """Store a manual price for the selected fish and day."""
-        fish = self._selected if self._selected >= 0 else self._detail
-        if fish < 0:
+    @Slot(int, int, str, str)
+    def manual(self, fish_id: int, variant: int, day: str, amount: str) -> None:
+        """Store a manual price for the given fish, variant and day."""
+        if fish_id < 0 or variant not in (0, 1):
             return
         try:
             value = int(amount)
@@ -1471,7 +1473,14 @@ class Market(QObject):
         except ValueError:
             self._fail("bad_price")
             return
-        self._job("manual", fish, day.strip(), self._variant, value, replace)
+        self._job("manual", fish_id, day.strip(), variant, value)
+
+    @Slot(int, int, str)
+    def deleteManualPrice(self, fish_id: int, variant: int, day: str) -> None:
+        """Delete the user's own manual price for the given fish, variant and day."""
+        if fish_id < 0 or variant not in (0, 1):
+            return
+        self._job("manual_delete", fish_id, day.strip(), variant)
 
     def _apply_refreshed_data(self, job: jobs.Result) -> bool:
         """Apply refreshed catalog, pricing defaults, exceptions and HUD data from a job.
@@ -1549,7 +1558,7 @@ class Market(QObject):
                 self._selected = -1
                 self.selectionChanged.emit()
             if self._detail in self._list.rows:
-                self._read()
+                self._read(keep_scroll=True)
             elif self._detail >= 0:
                 self.closeDetail()
         return True
@@ -1662,7 +1671,7 @@ class Market(QObject):
         if error:
             if tag[0] == "job" and tag[1] == "import_exceptions":
                 self._exception_import_path = None
-            key = "bad_day" if tag[1] == "manual" and isinstance(error, ValueError) else "operation_error"
+            key = "bad_day" if tag[1] in ("manual", "manual_delete") and isinstance(error, ValueError) else "operation_error"
             if tag[1] == "wiki" and getattr(error, "status", None) == 403:
                 key = "source_forbidden"
             elif tag[1] == "import_exceptions":

@@ -15,6 +15,8 @@ Rectangle {
     Component.onCompleted: { if (market && market.words) cachedWords = market.words }
     // Qt boundary: QVariantMap of statistic values from Market.detailStats.
     readonly property var stats: market ? market.detailStats : ({})
+    signal addPriceRequested(int fishId, int variant)
+    signal removePriceRequested(int fishId, int variant)
     readonly property History hist: market ? market.history : null
     readonly property bool loading: market ? market.historyLoading : false
     color: Theme.paper; radius: 12; border.color: Theme.line
@@ -297,11 +299,30 @@ Rectangle {
             emptyText: detail.w.chart_empty || ""
             sparseText: detail.w.chart_sparse || ""
         }
-        Label {
+        RowLayout {
             Layout.fillWidth: true
             Layout.margins: 12; Layout.bottomMargin: 10
-            text: (detail.w.chart_hint || "") + (detail.loading ? "  ·  " + (detail.w.history_loading || "") : "")
-            color: Theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap
+            spacing: 8
+            Label {
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignVCenter
+                text: (detail.w.chart_hint || "") + (detail.loading ? "  ·  " + (detail.w.history_loading || "") : "")
+                color: Theme.muted; font.pixelSize: 12; wrapMode: Text.Wrap
+            }
+            ActionButton {
+                objectName: "removeManualPriceButton"
+                Layout.alignment: Qt.AlignVCenter
+                text: detail.w.manual_remove_button || ""
+                enabled: !!detail.market && detail.market.detailId >= 0 && !detail.market.busy
+                onClicked: detail.removePriceRequested(detail.market.detailId, detail.market.detailVariant)
+            }
+            ActionButton {
+                objectName: "addManualPriceButton"
+                Layout.alignment: Qt.AlignVCenter
+                text: detail.w.manual_button || ""
+                enabled: !!detail.market && detail.market.detailId >= 0 && !detail.market.busy
+                onClicked: detail.addPriceRequested(detail.market.detailId, detail.market.detailVariant)
+            }
         }
     }
 
