@@ -1,15 +1,15 @@
 {
-  "version": "1.0.0",
-  "released_at": "2026-12-27",
+  "version": "1.1.0",
+  "released_at": "2026-12-28",
   "platforms": {
     "windows": {
       "label": "Windows",
       "format": ".exe",
       "arch": "64-bit",
-      "filename": "FishaoMarket-Setup-1.0.0.exe",
-      "url": "https://github.com/LordMage21/fishao-market-tracker/releases/download/v1.0.0/FishaoMarket-Setup-1.0.0.exe",
+      "filename": "FishaoMarket-Setup-1.1.0.exe",
+      "url": "https://github.com/LordMage21/fishao-market-tracker/releases/download/v1.1.0/FishaoMarket-Setup-1.1.0.exe",
       "size": "45 MB",
-      "sha256": "cb8e27270234b2ecb304dc080e4e237dedad42e6b91245ad27a40802fc1746be",
+      "sha256": "8779725a4f1805173cc128b04d901d1877b5f134d465194487d128a6b74d48f8",
       "available": true,
       "hint_cs": "Klasický 64-bit instalátor (.exe) pro Windows 10/11",
       "hint_en": "Standard 64-bit installer (.exe) for Windows 10/11"
@@ -18,16 +18,32 @@
       "label": "Linux",
       "format": ".AppImage",
       "arch": "x86_64",
-      "filename": "FishaoMarket-1.0.0-x86_64.AppImage",
-      "url": "https://github.com/LordMage21/fishao-market-tracker/releases/download/v1.0.0/FishaoMarket-1.0.0-x86_64.AppImage",
+      "filename": "FishaoMarket-1.1.0-x86_64.AppImage",
+      "url": "https://github.com/LordMage21/fishao-market-tracker/releases/download/v1.1.0/FishaoMarket-1.1.0-x86_64.AppImage",
       "size": "95 MB",
-      "sha256": "140856ee4a25f9ed18558c3c18258af0f5fbf5d7166f299f05c1d416756e7a83",
+      "sha256": "55dca6275dca4db9b31126cb587ce3d6a0334636aafd988c3632cfcd607140d2",
       "available": true,
       "hint_cs": "Jediný spustitelný soubor (.AppImage) · X11 & Wayland",
       "hint_en": "Single executable bundle (.AppImage) · X11 & Wayland"
     }
   },
   "changelog": [
+    {
+      "version": "1.1.0",
+      "date": "2026-12-28",
+      "items_cs": [
+        "Výchozí hodnoty výpočtu cen, násobky návnad a lokací a systémové výjimky se synchronizují z centrálního serveru, takže herní změny dorazí bez nového vydání aplikace; uživatelské úpravy mají dál přednost.",
+        "Ceny ze hry se nově přidávají z otevřeného detailu ryby (**Přidat cenu ze hry** vpravo dole) místo nabídky Data a zálohy, vždy pro přesně tu rybu a variantu, která je v detailu zobrazená. Den se vybírá z kalendáře (předvyplněný aktuálním tržním dnem, neděle zablokované).",
+        "Vlastní ruční ceny lze v detailu ryby opět odstranit tlačítkem **Smazat vlastní cenu**; ceny z wiki a Trackeru smazat ani ručně přepsat nelze, zatímco opakované zadání dne s vlastním dřívějším záznamem ho přepíše automaticky.",
+        "Graf historie cen si po přidání nebo smazání ceny téže ryby drží scroll pozici."
+      ],
+      "items_en": [
+        "Pricing defaults, bait and location multipliers and system exceptions are synced from the central server, so game changes arrive without a new app release; user overrides still take precedence.",
+        "Manual in-game prices are now added from the open fish detail (**Add in-game price**, bottom right) instead of the Data & backups menu, always targeting the exact fish and variant shown there. The day is picked from a calendar (preset to the current market day, Sundays blocked).",
+        "Own manual prices can be removed again via **Delete own price** in the fish detail; wiki and Tracker prices cannot be deleted or replaced manually, while re-adding a day with your own earlier entry replaces it automatically.",
+        "The price history chart keeps its scroll position after adding or deleting a price for the same fish."
+      ]
+    },
     {
       "version": "1.0.0",
       "date": "2026-12-27",
