@@ -300,6 +300,7 @@ void test_pricing_config_endpoints_and_hot_reload() {
     auto price_path = pricing_dir / "price_defaults.json";
     auto bait_path = pricing_dir / "bait_multipliers.json";
     auto loc_path = pricing_dir / "location_multipliers.json";
+    auto exc_path = pricing_dir / "fish_exceptions.json";
 
     {
         std::ofstream(price_path) << R"({
@@ -326,6 +327,13 @@ void test_pricing_config_endpoints_and_hot_reload() {
                 {"id": 1, "name": "Laketown", "factor": 1.0},
                 {"id": 9, "name": "Thombani Town", "factor": 2.9}
             ]
+        })";
+        std::ofstream(exc_path) << R"({
+            "format": 2,
+            "kind": "fishao-market-exceptions",
+            "exceptions": {
+                "184": {"location_factor": 2.2, "description": "Server rule"}
+            }
         })";
     }
 
@@ -355,6 +363,7 @@ void test_pricing_config_endpoints_and_hot_reload() {
     EXPECT(payload.find("price_defaults")->find("stats_from")->as_string() == "2026-12-14");
     EXPECT(payload.find("bait_multipliers")->find("factors")->find("monster")->as_double() == 2.5);
     EXPECT(payload.find("location_multipliers")->find("locations")->as_array().size() == 2);
+    EXPECT(payload.find("exceptions")->find("exceptions")->find("184")->find("location_factor")->as_double() == 2.2);
 
     auto etag_pos = response.headers.find("ETag: ");
     EXPECT(etag_pos != std::string::npos);
@@ -409,6 +418,18 @@ void test_pricing_config_endpoints_and_hot_reload() {
     auto without_json = fishao::json::parse(without_bait.body);
     EXPECT(without_json.find("bait_multipliers") == nullptr);
     EXPECT(without_json.find("price_defaults") != nullptr);
+    EXPECT(without_json.find("exceptions") != nullptr);
+
+    // 5. Compatibility: an older pricing directory without fish_exceptions.json
+    // still serves the remaining sections (clients keep their current exception layer).
+    std::filesystem::remove(exc_path);
+    server.reload_pricing();
+    auto without_exceptions = http_request(port,
+        "GET /api/v1/pricing HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    EXPECT(without_exceptions.status == 200);
+    auto without_exc_json = fishao::json::parse(without_exceptions.body);
+    EXPECT(without_exc_json.find("exceptions") == nullptr);
+    EXPECT(without_exc_json.find("price_defaults") != nullptr);
 
     server.stop();
     std::filesystem::remove_all(tmp_dir);

@@ -19,7 +19,7 @@ from typing import TypeAlias, cast
 from .estimate import (
     BAIT_MULTIPLIERS_KIND, BUILTIN_EXCEPTIONS, DEFAULT_STATS_FROM, DEFAULTS_FORMAT,
     EXCEPTIONS_FORMAT, EXCEPTIONS_KIND, PRICE_DEFAULTS_KIND, EstimateError, default_config,
-    effective_exception, estimate, load_baits, load_exception_file,
+    effective_exception, estimate, load_baits, load_exception_document, load_exception_file,
     load_factors, load_fish_locations, load_locations, load_meta, load_sizes,
     normalize_config, normalize_exception, normalize_location_factors,
     parse_bait_multipliers_document, parse_price_defaults_document, scale_price,
@@ -59,6 +59,7 @@ DEFAULT_SERVER_SYNC_AUTO: bool = True
 PRICE_DEFAULTS_OVERRIDE_KEY: str = "price_defaults_override"
 BAIT_MULTIPLIERS_OVERRIDE_KEY: str = "bait_multipliers_override"
 LOCATION_MULTIPLIERS_OVERRIDE_KEY: str = "location_multipliers_override"
+SYSTEM_EXCEPTIONS_OVERRIDE_KEY: str = "system_exceptions_override"
 SERVER_PRICING_ETAG_KEY: str = "server_pricing_etag"
 PRICING_AUTO_SYNC_KEY: str = "pricing_auto_sync"
 DEFAULT_PRICING_AUTO_SYNC: bool = True
@@ -388,6 +389,17 @@ def _location_factors_from_override(raw: object) -> LocationFactors:
     return normalize_location_factors(raw)
 
 
+def _system_exceptions_from_override(raw: object) -> ExceptionMap:
+    """Validate a stored/server system-exceptions map via its document format."""
+    if not isinstance(raw, dict):
+        raise EstimateError("Invalid system exceptions override.")
+    return load_exception_document({
+        "format": EXCEPTIONS_FORMAT,
+        "kind": EXCEPTIONS_KIND,
+        "exceptions": raw,
+    })
+
+
 def _json_compact(value: object) -> str:
     return json.dumps(value, separators=(",", ":"), sort_keys=True)
 
@@ -500,6 +512,7 @@ def validate_backup(data: BackupData) -> None:
         (PRICE_DEFAULTS_OVERRIDE_KEY, _price_defaults_from_override),
         (BAIT_MULTIPLIERS_OVERRIDE_KEY, _bait_factors_from_override),
         (LOCATION_MULTIPLIERS_OVERRIDE_KEY, _location_factors_from_override),
+        (SYSTEM_EXCEPTIONS_OVERRIDE_KEY, _system_exceptions_from_override),
     ):
         if settings.get(override_key):
             try:
@@ -911,6 +924,16 @@ class Store:
             return normalize_config(config)
         except (ValueError, TypeError):
             return default_config()
+
+    def system_exceptions(self) -> ExceptionMap:
+        """Effective system exceptions: server override, else bundled game rules."""
+        raw = self.setting(SYSTEM_EXCEPTIONS_OVERRIDE_KEY)
+        if raw:
+            try:
+                return _system_exceptions_from_override(json.loads(raw))
+            except (ValueError, TypeError):
+                pass
+        return BUILTIN_EXCEPTIONS
 
     def custom_estimate_config(self) -> EstimateConfig:
         raw = self.setting(CUSTOM_ESTIMATE_KEY)
@@ -1335,12 +1358,12 @@ class Store:
         return self.setting(SERVER_PRICING_ETAG_KEY, "")
 
     def apply_server_pricing(self, payload: ServerPricingPayload) -> bool:
-        """Store server defaults in their override layer.
+        """Store server defaults and system exceptions in their override layer.
 
-        User ``custom_estimate`` is never touched. Every incoming section is
-        validated before writing; a single transaction updates only the changed
-        override keys plus the response ETag and recalculates the HUD metrics.
-        Returns True if any override changed.
+        User ``custom_estimate`` and user exceptions are never touched. Every
+        incoming section is validated before writing; a single transaction
+        updates only the changed override keys plus the response ETag and
+        recalculates the HUD metrics. Returns True if any override changed.
         """
         updates: dict[str, str] = {}
         try:
@@ -1353,6 +1376,14 @@ class Store:
             if payload.location_factors is not None:
                 locations = _location_factors_from_override(payload.location_factors)
                 updates[LOCATION_MULTIPLIERS_OVERRIDE_KEY] = _json_compact(locations)
+            if payload.exceptions is not None:
+                exceptions = _system_exceptions_from_override({
+                    str(fish_id): dict(rule)
+                    for fish_id, rule in payload.exceptions.items()
+                })
+                updates[SYSTEM_EXCEPTIONS_OVERRIDE_KEY] = _json_compact({
+                    str(fish_id): rule for fish_id, rule in exceptions.items()
+                })
         except (ValueError, TypeError) as exc:
             raise StoreError("Invalid server pricing payload.") from exc
         etag = payload.etag.strip()
@@ -1972,9 +2003,10 @@ class Store:
         locations = self.locations()
         fish_locations = self.fish_locations()
         exceptions = self.estimate_exceptions()
+        system_exceptions = self.system_exceptions()
         effective_exceptions: dict[int, ExceptionRule | None] = {
-            fish_id: effective_exception(fish_id, exceptions)
-            for fish_id in set(exceptions) | set(BUILTIN_EXCEPTIONS)
+            fish_id: effective_exception(fish_id, exceptions, system_exceptions)
+            for fish_id in set(exceptions) | set(system_exceptions)
         }
         stamp = utc_stamp(datetime.now(UTC))
         records: list[tuple[

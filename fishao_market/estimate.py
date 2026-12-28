@@ -499,9 +499,18 @@ def load_builtin_exceptions(path: str | Path = EXCEPTIONS_PATH) -> ExceptionMap:
     return load_exception_file(path)
 
 
-def effective_exception(fish_id: int, user_exceptions: ExceptionMap | None = None) -> ExceptionRule | None:
-    """Merge the built-in game rules with one user exception for a fish."""
-    merged = BUILTIN_EXCEPTIONS.get(fish_id, {}).copy()
+def effective_exception(
+    fish_id: int,
+    user_exceptions: ExceptionMap | None = None,
+    system_exceptions: ExceptionMap | None = None,
+) -> ExceptionRule | None:
+    """Merge system (bundled or server-overridden) and user rules for a fish.
+
+    ``system_exceptions`` is the effective built-in layer; ``None`` means the
+    bundled ``BUILTIN_EXCEPTIONS``. User values always win over system rules.
+    """
+    system = BUILTIN_EXCEPTIONS if system_exceptions is None else system_exceptions
+    merged = system.get(fish_id, {}).copy()
     if user_exceptions is None:
         return merged or None
     merged.update(user_exceptions.get(fish_id, {}))

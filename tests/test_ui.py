@@ -2959,6 +2959,13 @@ class UiTests(unittest.TestCase):
                     {"id": 9, "name": "Thombani Town", "factor": 3.2},
                 ],
             },
+            "exceptions": {
+                "format": 2,
+                "kind": "fishao-market-exceptions",
+                "exceptions": {
+                    "184": {"location_factor": 2.5, "description": "Server rule"},
+                },
+            },
         }).encode("utf-8")
 
         class PricingSyncHandler(BaseHTTPRequestHandler):
@@ -3009,6 +3016,8 @@ class UiTests(unittest.TestCase):
                     self.assertFalse(ctrl.customModified)
                     self.assertEqual(ctrl.statsDefaultDay, "2026-12-20")
                     self.assertEqual(ctrl.statsStart, "2026-12-20")
+                    self.assertEqual(ctrl._system_exceptions[184]["location_factor"], 2.5)
+                    self.assertEqual(ctrl.exceptionFor(184)["location_factorReset"], 2.5)
                     self.assertTrue(ctrl.pricingAutoSync)
                     self.assertIn("/api/v1/pricing", [path for path, _ in requested])
 
@@ -3088,6 +3097,7 @@ class UiTests(unittest.TestCase):
                     self.assertEqual(pricing_requests[-1][1], etag)
                     self.assertEqual(ctrl3.customConfig["global"], 1.25)
                     self.assertEqual(ctrl3.customDefaults["global"], 0.85)
+                    self.assertEqual(ctrl3._system_exceptions[184]["location_factor"], 2.5)
                 finally:
                     ctrl3.shutdown()
         finally:

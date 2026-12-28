@@ -170,13 +170,13 @@ a žádný sdílený kód nepoužívá linuxové cesty ani příkazy.
   už trh používá nový model a data se dál nepřepočítávají. Neexistuje
   jednorázová migrace starších databází.
 - Výjimky mění jen výpočet. Systémová pravidla jsou data v
-  `fish_exceptions.json`; uživatelská výjimka je uložená zvlášť, má přednost a
-  celkové **Obnovit** se vrací k systémové hodnotě. Reset jednotlivého pole
-  vrací jeho výchozí hodnotu. Stejný verzovaný formát používá import a export
-  uživatelských výjimek.
-- Výchozí hodnoty výpočtu jdou pro nainstalovanou aplikaci aktualizovat ze
-  serveru bez nového buildu; serverové override nikdy nepřepisují uživatelský
-  `custom_estimate`.
+  `fish_exceptions.json` s volitelnou serverovou override vrstvou; uživatelská
+  výjimka je uložená zvlášť, má přednost a celkové **Obnovit** se vrací
+  k systémové hodnotě. Reset jednotlivého pole vrací jeho výchozí hodnotu.
+  Stejný verzovaný formát používá import a export uživatelských výjimek.
+- Výchozí hodnoty výpočtu a systémové výjimky jdou pro nainstalovanou aplikaci
+  aktualizovat ze serveru bez nového buildu; serverové override nikdy
+  nepřepisují uživatelský `custom_estimate` ani uživatelské výjimky.
 
 ## Kam dál
 

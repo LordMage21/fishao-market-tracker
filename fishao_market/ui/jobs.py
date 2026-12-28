@@ -45,6 +45,7 @@ class Result:
     custom_config: EstimateConfig | None = None
     custom_defaults: EstimateConfig | None = None
     stats_default_day: str | None = None
+    system_exceptions: ExceptionMap | None = None
     meta: FishMeta | None = None
     factors: FishFactors | None = None
     baits: FishBaits | None = None
@@ -102,6 +103,7 @@ def refresh(store: Store, result: Result, *, language: bool = False) -> Result:
     result.custom_config = store.custom_estimate_config()
     result.custom_defaults = store.default_estimate_config()
     result.stats_default_day = store.default_stats_from() or ""
+    result.system_exceptions = store.system_exceptions()
     result.meta = store.fish_meta()
     result.factors = store.fish_factors()
     result.baits = store.fish_baits()

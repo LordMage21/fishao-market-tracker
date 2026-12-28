@@ -166,8 +166,10 @@ Windows. Moving history between Windows and Linux works via JSON backups.
   bait types rather than free text; **Default baits** restores the fish's
   default baits, and changes are written only after confirming and saving the
   exception.
-  Built-in rules live in `fishao_market/fish_exceptions.json` and use the same
-  JSON format as user exception exports. The built-in `#184 Flying Fish`
+  Built-in rules live in `fishao_market/fish_exceptions.json` (the offline
+  baseline; the server can update them through the same pricing-sync payload)
+  and use the same JSON format as user exception exports. User exceptions
+  always take priority over the built-in layer. The built-in `#184 Flying Fish`
   exception gives the fish its own location multiplier of `2.0×` per the
   December 19, 2026 game rule (it was `1.0×`); it overrides the Seagull Harbor
   location multiplier (`2.5×`) and applies to both Default and Custom estimates.
@@ -303,7 +305,7 @@ or catalog, saved data remains accessible, though the parser may need an update.
 
 | Action | Request count |
 |---|---:|
-| Automatic startup / manual server sync | **2** – prices plus pricing defaults (`304 Not Modified` each when up to date; defaults can be turned off in Settings, or a compact gzipped delta/snapshot comes from the [C++20 sync server](server/README.md)) |
+| Automatic startup / manual server sync | **2** – prices plus pricing defaults/system exceptions (`304 Not Modified` each when up to date; defaults can be turned off in Settings, or a compact gzipped delta/snapshot comes from the [C++20 sync server](server/README.md)) |
 | Update wiki prices | **1** (entire market) |
 | Catalog synchronization | **4** assets, **1** if wiki version is unchanged (+1 for today's prices if today's snapshot already exists), manual only |
 | Tracker – estimates | **2** (page + one data file) |

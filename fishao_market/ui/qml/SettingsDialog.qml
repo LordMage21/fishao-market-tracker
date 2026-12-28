@@ -569,7 +569,7 @@ Dialog {
             }
             Label {
                 Layout.fillWidth: true
-                text: settingsDialogRoot.w("settings_pricing_auto_sync_desc", "Fetches default formula values and multipliers from the central HTTPS server at startup. Your own saved price calculation always takes precedence.")
+                text: settingsDialogRoot.w("settings_pricing_auto_sync_desc", "Fetches default formula values, multipliers and system exceptions from the central HTTPS server at startup. Your own saved price calculation and user exceptions always take precedence.")
                 color: Theme.muted
                 font.pixelSize: 12
                 wrapMode: Text.Wrap

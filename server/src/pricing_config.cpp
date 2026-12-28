@@ -256,6 +256,161 @@ std::string canonicalize_location_multipliers(const json::Value& doc) {
     return out;
 }
 
+json::Value canonicalize_exception_rule(const json::Value& rule) {
+    static const std::set<std::string> kAllowed = {
+        "rating", "base", "factor", "locations", "location_factor", "baits",
+        "range_low", "range_high", "shiny", "size_min", "size_avg", "size_max",
+        "description",
+    };
+    if (!rule.is_object()) {
+        throw std::runtime_error("Exception rule must be an object");
+    }
+    for (const auto& [key, _] : rule.as_object()) {
+        if (kAllowed.find(key) == kAllowed.end()) {
+            throw std::runtime_error("Unknown exception field: " + key);
+        }
+    }
+    json::Object out;
+    if (const auto* val = rule.find("rating")) {
+        int64_t rating = require_int(val, "exception rating");
+        if (rating < 1 || rating > 5) throw std::runtime_error("Invalid exception rarity");
+        out["rating"] = json::Value(rating);
+    }
+    if (const auto* val = rule.find("base")) {
+        out["base"] = json::Value(require_positive_number(val, "exception base"));
+    }
+    if (const auto* val = rule.find("factor")) {
+        double factor = require_positive_number(val, "exception factor");
+        if (factor > 1.0) throw std::runtime_error("Exception factor must be <= 1");
+        out["factor"] = json::Value(factor);
+    }
+    if (const auto* val = rule.find("location_factor")) {
+        out["location_factor"] =
+            json::Value(require_positive_number(val, "exception location_factor"));
+    }
+    bool has_low = rule.find("range_low") != nullptr;
+    bool has_high = rule.find("range_high") != nullptr;
+    double range_low = 0.0;
+    double range_high = 0.0;
+    if (has_low) {
+        range_low = require_positive_number(rule.find("range_low"), "exception range_low");
+        out["range_low"] = json::Value(range_low);
+    }
+    if (has_high) {
+        range_high = require_positive_number(rule.find("range_high"), "exception range_high");
+        out["range_high"] = json::Value(range_high);
+    }
+    if (has_low && has_high && range_high < range_low) {
+        throw std::runtime_error("Invalid exception range");
+    }
+    if (const auto* val = rule.find("shiny")) {
+        double shiny = require_positive_number(val, "exception shiny");
+        if (shiny < 1.0) throw std::runtime_error("Exception shiny must be >= 1");
+        out["shiny"] = json::Value(shiny);
+    }
+    int64_t size_min = 0, size_avg = 0, size_max = 0;
+    bool has_min = rule.find("size_min") != nullptr;
+    bool has_avg = rule.find("size_avg") != nullptr;
+    bool has_max = rule.find("size_max") != nullptr;
+    if (has_min) {
+        size_min = require_int(rule.find("size_min"), "exception size_min");
+        if (size_min <= 0) throw std::runtime_error("Invalid exception size");
+        out["size_min"] = json::Value(size_min);
+    }
+    if (has_avg) {
+        size_avg = require_int(rule.find("size_avg"), "exception size_avg");
+        if (size_avg <= 0) throw std::runtime_error("Invalid exception size");
+        out["size_avg"] = json::Value(size_avg);
+    }
+    if (has_max) {
+        size_max = require_int(rule.find("size_max"), "exception size_max");
+        if (size_max <= 0) throw std::runtime_error("Invalid exception size");
+        out["size_max"] = json::Value(size_max);
+    }
+    if (has_min && has_avg && size_min > size_avg) {
+        throw std::runtime_error("Invalid exception size");
+    }
+    if (has_avg && has_max && size_avg > size_max) {
+        throw std::runtime_error("Invalid exception size");
+    }
+    if (has_min && has_max && size_min > size_max) {
+        throw std::runtime_error("Invalid exception size");
+    }
+    if (const auto* val = rule.find("locations")) {
+        if (!val->is_array() || val->as_array().size() > 100) {
+            throw std::runtime_error("Invalid exception locations");
+        }
+        json::Array locations;
+        std::set<int64_t> seen;
+        for (const auto& item : val->as_array()) {
+            int64_t loc = require_int(&item, "exception location");
+            if (loc <= 0) throw std::runtime_error("Invalid exception locations");
+            if (seen.insert(loc).second) locations.emplace_back(loc);
+        }
+        out["locations"] = json::Value(std::move(locations));
+    }
+    if (const auto* val = rule.find("baits")) {
+        if (!val->is_array()) throw std::runtime_error("Invalid exception baits");
+        json::Array baits;
+        for (const auto& item : val->as_array()) {
+            if (!item.is_string() || item.as_string().empty() ||
+                item.as_string().size() > 40 || !is_non_blank(item.as_string())) {
+                throw std::runtime_error("Invalid exception baits");
+            }
+            baits.push_back(item);
+        }
+        out["baits"] = json::Value(std::move(baits));
+    }
+    if (const auto* val = rule.find("description")) {
+        if (!val->is_string() || val->as_string().size() > 300) {
+            throw std::runtime_error("Invalid exception description");
+        }
+        std::string description = trim_copy(val->as_string());
+        if (!description.empty()) {
+            out["description"] = json::Value(std::move(description));
+        }
+    }
+    if (out.empty()) {
+        throw std::runtime_error("Empty exception rule");
+    }
+    return json::Value(std::move(out));
+}
+
+std::string canonicalize_exceptions(const json::Value& doc) {
+    static const std::set<std::string> kAllowed = {
+        "format", "kind", "exceptions",
+    };
+    check_envelope(doc, 2, "fishao-market-exceptions", kAllowed, "exceptions");
+
+    const auto* exceptions_val = doc.find("exceptions");
+    if (!exceptions_val || !exceptions_val->is_object()) {
+        throw std::runtime_error("exceptions must be an object");
+    }
+    std::set<int64_t> seen_ids;
+    json::Object canonical;
+    for (const auto& [raw_id, rule] : exceptions_val->as_object()) {
+        if (raw_id.empty() || raw_id.size() > 18) {
+            throw std::runtime_error("Invalid fish ID in exceptions document");
+        }
+        for (char c : raw_id) {
+            if (c < '0' || c > '9') {
+                throw std::runtime_error("Invalid fish ID in exceptions document");
+            }
+        }
+        int64_t fish_id = std::strtoll(raw_id.c_str(), nullptr, 10);
+        if (fish_id <= 0 || !seen_ids.insert(fish_id).second) {
+            throw std::runtime_error("Invalid or duplicate fish in exceptions document");
+        }
+        canonical[std::to_string(fish_id)] = canonicalize_exception_rule(rule);
+    }
+    std::string out;
+    out.reserve(256);
+    out += "{\"format\":2,\"kind\":\"fishao-market-exceptions\",\"exceptions\":";
+    out += json::dump(json::Value(std::move(canonical)));
+    out.push_back('}');
+    return out;
+}
+
 std::string read_bounded_file(const std::filesystem::path& path, size_t max_bytes) {
     std::ifstream in(path, std::ios::binary);
     if (!in) {
@@ -284,6 +439,7 @@ PricingConfigStore::PricingConfigStore(std::filesystem::path pricing_dir)
           {"price_defaults.json", "pd", Kind::PriceDefaults, {}, std::nullopt},
           {"bait_multipliers.json", "bm", Kind::BaitMultipliers, {}, std::nullopt},
           {"location_multipliers.json", "lm", Kind::LocationMultipliers, {}, std::nullopt},
+          {"fish_exceptions.json", "ex", Kind::Exceptions, {}, std::nullopt},
       }},
       published_(std::make_shared<PublishedPricing>()) {
     reload();
@@ -318,6 +474,8 @@ std::string PricingConfigStore::validate_and_canonicalize(Kind kind, const std::
             return canonicalize_bait_multipliers(doc);
         case Kind::LocationMultipliers:
             return canonicalize_location_multipliers(doc);
+        case Kind::Exceptions:
+            return canonicalize_exceptions(doc);
     }
     throw std::runtime_error("Unknown pricing document kind");
 }
@@ -361,7 +519,7 @@ bool PricingConfigStore::refresh_slot_locked(Slot& slot, bool force) {
 
 bool PricingConfigStore::publish_locked() {
     static constexpr const char* kSectionNames[] = {
-        "price_defaults", "bait_multipliers", "location_multipliers",
+        "price_defaults", "bait_multipliers", "location_multipliers", "exceptions",
     };
     std::string combined = "{\"format\":1,\"kind\":\"fishao-market-pricing\"";
     bool any = false;

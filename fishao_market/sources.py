@@ -20,12 +20,12 @@ from urllib.parse import urljoin, urlsplit
 from urllib.request import Request, urlopen
 
 from .estimate import (
-    EstimateError, parse_bait_multipliers_document, parse_location_multipliers_document,
-    parse_price_defaults_document,
+    EstimateError, load_exception_document, parse_bait_multipliers_document,
+    parse_location_multipliers_document, parse_price_defaults_document,
 )
 from .types import (
-    BaitFactors, FishBaits, FishFactors, FishLocations, FishMeta, FishSizes, LocationCatalog,
-    LocationFactors, PriceDefaults, PriceRange,
+    BaitFactors, ExceptionMap, FishBaits, FishFactors, FishLocations, FishMeta, FishSizes,
+    LocationCatalog, LocationFactors, PriceDefaults, PriceRange,
 )
 
 WIKI: str = "https://www.fishao.net"
@@ -163,11 +163,12 @@ class ServerSyncPayload:
 
 @dataclass(frozen=True)
 class ServerPricingPayload:
-    """Default pricing sections fetched from the central sync server."""
+    """Default pricing and system-exception sections from the sync server."""
 
     price_defaults: PriceDefaults | None = None
     bait_factors: BaitFactors | None = None
     location_factors: LocationFactors | None = None
+    exceptions: ExceptionMap | None = None
     etag: str = ""
 
     @property
@@ -177,6 +178,7 @@ class ServerPricingPayload:
             self.price_defaults is None
             and self.bait_factors is None
             and self.location_factors is None
+            and self.exceptions is None
         )
 
 
@@ -839,7 +841,8 @@ def parse_server_pricing(body: str) -> ServerPricingPayload:
     if doc.get("kind") != PRICING_KIND:
         raise SourceError("Unsupported pricing payload kind.")
     allowed = {
-        "format", "kind", "price_defaults", "bait_multipliers", "location_multipliers",
+        "format", "kind", "price_defaults", "bait_multipliers",
+        "location_multipliers", "exceptions",
     }
     unknown = sorted(set(doc) - allowed)
     if unknown:
@@ -857,12 +860,17 @@ def parse_server_pricing(body: str) -> ServerPricingPayload:
             parse_location_multipliers_document(doc["location_multipliers"])
             if "location_multipliers" in doc else None
         )
+        exceptions = (
+            load_exception_document(doc["exceptions"])
+            if "exceptions" in doc else None
+        )
     except (EstimateError, ValueError, TypeError) as exc:
         raise SourceError(str(exc)) from exc
     payload = ServerPricingPayload(
         price_defaults=price_defaults,
         bait_factors=bait_factors,
         location_factors=location_factors,
+        exceptions=exceptions,
     )
     if payload.is_empty:
         raise SourceError("Pricing payload is empty.")

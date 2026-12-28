@@ -197,7 +197,9 @@ class Market(QObject):
         self._list.set_baits(self._baits)
         self._list.set_locations(self._fish_locations, self._locations)
         self._exceptions: ExceptionMap = {}
+        self._system_exceptions: ExceptionMap = BUILTIN_EXCEPTIONS
         self._list.set_exceptions(self._exceptions)
+        self._list.set_system_exceptions(self._system_exceptions)
         self._exception_import_path: Path | None = None
         self._file_dialog_process: QProcess | None = None
         self._file_dialog_state: dict[str, bool] | None = None
@@ -431,10 +433,10 @@ class Market(QObject):
         return [
             {"fishId": fish_id, "name": self._fish_name(fish_id),
              "search": normalize(f"{row.name_cs} {row.name_en} #{fish_id}"),
-             "builtin": fish_id in BUILTIN_EXCEPTIONS,
+             "builtin": fish_id in self._system_exceptions,
              "custom": fish_id in self._exceptions,
              "state": self._exception_state(
-                 fish_id in BUILTIN_EXCEPTIONS, fish_id in self._exceptions)}
+                 fish_id in self._system_exceptions, fish_id in self._exceptions)}
             for fish_id, row in rows
         ]
 
@@ -479,14 +481,15 @@ class Market(QObject):
         return " · ".join(parts)
 
     def _exception_rows(self) -> QmlList:
-        ids = sorted(set(BUILTIN_EXCEPTIONS) | set(self._exceptions))
+        ids = sorted(set(self._system_exceptions) | set(self._exceptions))
         rows: QmlList = []
         for fish_id in ids:
             if fish_id not in self._meta:
                 continue
             user = self._exceptions.get(fish_id, {})
-            merged = effective_exception(fish_id, self._exceptions) or {}
-            builtin = BUILTIN_EXCEPTIONS.get(fish_id, {})
+            merged = effective_exception(
+                fish_id, self._exceptions, self._system_exceptions) or {}
+            builtin = self._system_exceptions.get(fish_id, {})
             rows.append({
                 "fishId": fish_id,
                 "name": self._fish_name(fish_id),
@@ -520,7 +523,7 @@ class Market(QObject):
         if meta is None:
             return {}
         fish_rating, fish_level = meta
-        builtin = BUILTIN_EXCEPTIONS.get(fish_id, {})
+        builtin = self._system_exceptions.get(fish_id, {})
         config = self._custom
         sizes = self._sizes.get(fish_id)
         rating = user.get("rating", builtin.get("rating", fish_rating))
@@ -573,7 +576,7 @@ class Market(QObject):
             return {}
         fish_id = int(fish_id)
         user = self._exceptions.get(fish_id, {})
-        builtin = BUILTIN_EXCEPTIONS.get(fish_id, {})
+        builtin = self._system_exceptions.get(fish_id, {})
         config = self._custom
         fish_rating, fish_level = meta
         fish_factor = self._factors.get(fish_id, 1.0)
@@ -654,7 +657,7 @@ class Market(QObject):
     def _merged_sizes(self, fish_id: int, rule: Mapping[str, object]) -> tuple[int, int, int] | None:
         """The effective size triple after user, built-in and catalog layers."""
         default = self._sizes.get(fish_id)
-        builtin = BUILTIN_EXCEPTIONS.get(fish_id, {})
+        builtin = self._system_exceptions.get(fish_id, {})
         values: list[int] = []
         for index, key in enumerate(("size_min", "size_avg", "size_max")):
             fallback = default[index] if default else None
@@ -675,8 +678,10 @@ class Market(QObject):
             sizes = self._merged_sizes(fish_id, user_draft)
             if sizes is not None:
                 validate_sizes(*sizes)
-            before = effective_exception(fish_id, self._exceptions)
-            after = effective_exception(fish_id, {fish_id: user_draft})
+            before = effective_exception(
+                fish_id, self._exceptions, self._system_exceptions)
+            after = effective_exception(
+                fish_id, {fish_id: user_draft}, self._system_exceptions)
             plain = self._estimate_for(fish_id, 0, self._custom, None)
             old = self._estimate_for(fish_id, 0, self._custom, before)
             new = self._estimate_for(fish_id, 0, self._custom, after)
@@ -694,7 +699,7 @@ class Market(QObject):
             "shinyBefore": price(shiny_old, self._lang),
             "shinyAfter": price(shiny_new, self._lang),
             "state": self._exception_state(
-                bool(BUILTIN_EXCEPTIONS.get(fish_id, {})), bool(user_draft)),
+                bool(self._system_exceptions.get(fish_id, {})), bool(user_draft)),
         }
 
     @Slot(int, "QVariantMap", result=bool)
@@ -711,7 +716,8 @@ class Market(QObject):
             # inherited from the catalog and end up below the other.
             self._estimate_for(
                 int(fish_id), 0, self._custom,
-                effective_exception(int(fish_id), {int(fish_id): data}),
+                effective_exception(
+                    int(fish_id), {int(fish_id): data}, self._system_exceptions),
             )
         except ValueError as exc:
             self._fail("exception_invalid", exc)
@@ -840,12 +846,15 @@ class Market(QObject):
         return calculator(meta[0], meta[1], config, factor, baits, exception, locations)
 
     def _default_for(self, fish_id: int, variant: int) -> PriceRange | None:
-        return self._estimate_for(fish_id, variant, self._defaults, effective_exception(fish_id))
+        return self._estimate_for(
+            fish_id, variant, self._defaults,
+            effective_exception(fish_id, None, self._system_exceptions),
+        )
 
     def _custom_for(self, fish_id: int) -> PriceRange | None:
         return self._estimate_for(
             fish_id, self._detail_variant, self._custom,
-            effective_exception(fish_id, self._exceptions),
+            effective_exception(fish_id, self._exceptions, self._system_exceptions),
         )
 
     def _with_default_estimates(self, rows: list[Fish], variant: int) -> list[Fish]:
@@ -1503,6 +1512,9 @@ class Market(QObject):
         if job.stats_default_day is not None and job.stats_default_day != self._stats_default_day:
             self._stats_default_day = job.stats_default_day
             self.statsChanged.emit()
+        if job.system_exceptions is not None:
+            self._system_exceptions = job.system_exceptions
+            self._list.set_system_exceptions(self._system_exceptions)
         if job.pricing_etag is not None:
             self._pricing_etag = job.pricing_etag
         if job.custom_config is not None:

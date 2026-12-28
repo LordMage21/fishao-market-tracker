@@ -48,6 +48,7 @@ Kód: [store.py](../fishao_market/store.py) (`SCHEMA`, `TABLES`,
 | `price_defaults_override` | Serverová vrstva výchozích konstant vzorce a `stats_from`; přebíjí `defaults/price_defaults.json`, ale ne uživatelský `custom_estimate`. |
 | `bait_multipliers_override` | Serverová vrstva výchozích násobků návnad; přebíjí `defaults/bait_multipliers.json`. |
 | `location_multipliers_override` | Serverová vrstva výchozích násobků lokací; přebíjí `defaults/location_multipliers.json`. |
+| `system_exceptions_override` | Serverová vrstva systémových výjimek; nahrazuje přibalený `fish_exceptions.json`, uživatelské `estimate_exceptions` mají přednost. |
 | `pricing_auto_sync` | `1` (výchozí) stahuje při startu `/api/v1/pricing`; `0` vypne automatické stahování výchozích hodnot. |
 | `server_pricing_etag` | ETag posledního úspěšně aplikovaného `/api/v1/pricing` pro `If-None-Match`/`304`. |
 | `catalog_added` | JSON mapa `{fish_id: "YYYY-MM-DD"}` pro ryby přidané synchronizací. |
@@ -367,8 +368,9 @@ Platí tři vrstvy:
 
 1. **Default ryby** – katalog a konfigurace. U Flying Fish je to level `60`.
 2. **Systémová výjimka** – pravidlo hry v
-   [fish_exceptions.json](../fishao_market/fish_exceptions.json). U Flying Fish
-   `location_factor: 2.0`.
+   [fish_exceptions.json](../fishao_market/fish_exceptions.json), případně
+   přebité serverovou vrstvou `system_exceptions_override` ze synchronizace.
+   U Flying Fish je v přibaleném souboru `location_factor: 2.0`.
 3. **Uživatelská výjimka** – volitelná pevná hodnota, která má přednost.
 
 Systémová pravidla jsou data, ne kód. `fish_exceptions.json` používá stejný

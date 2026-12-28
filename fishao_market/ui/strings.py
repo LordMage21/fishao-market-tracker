@@ -250,10 +250,10 @@ EXTRA: dict[str, LabelPair] = {
                                        "When turned off, the app never contacts the server automatically; manual updates remain available."),
     "settings_pricing_auto_sync": ("Automaticky synchronizovat výchozí hodnoty výpočtu ze serveru při spuštění",
                                    "Automatically sync pricing defaults from the server at startup"),
-    "settings_pricing_auto_sync_desc": ("Při startu načte výchozí vzorec a násobky návnad a lokací. "
-                                        "Vlastní uložený výpočet cen má vždy přednost.",
-                                        "Fetches the default formula and bait and location multipliers at startup. "
-                                        "Your own saved price calculation always takes precedence."),
+    "settings_pricing_auto_sync_desc": ("Při startu načte výchozí vzorec, násobky návnad a lokací a systémové výjimky. "
+                                        "Vlastní uložený výpočet cen i uživatelské výjimky mají vždy přednost.",
+                                        "Fetches the default formula, bait and location multipliers and system exceptions at startup. "
+                                        "Your own saved price calculation and user exceptions always take precedence."),
     "chart_accessible": ("Graf cenové historie", "Price history chart"),
     "sale_heading": ("Dnešní ziskovost", "Today's sale value"),
     "sale_hint": ("{offer} v pásmu {low}–{high}. Pozorované maximum: {observed}. Horní vlastní odhad: {custom}.",

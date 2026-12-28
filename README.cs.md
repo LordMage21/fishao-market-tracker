@@ -160,8 +160,10 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   otevře zaškrtávací seznam všech známých typů; **Obnovit** v dialogu vrátí
   výchozí návnady ryby a výběr se propíše do výjimky až po potvrzení a uloží
   se spolu s ní.
-  Systémová pravidla jsou v `fishao_market/fish_exceptions.json` a používají
-  stejný JSON formát jako export uživatelských výjimek. Vestavěná výjimka
+  Systémová pravidla jsou v `fishao_market/fish_exceptions.json` (offline
+  základ; server je může aktualizovat stejnou synchronizací výchozích hodnot)
+  a používají stejný JSON formát jako export uživatelských výjimek. Uživatelské
+  výjimky mají vždy přednost před systémovou vrstvou. Vestavěná výjimka
   `#184 Flying Fish` dává rybě vlastní násobek lokace `2,0×` podle pravidla
   z 19. 12. 2026 (dříve `1,0×`); přebije násobek lokace Seagull Harbor (`2,5×`),
   platí pro Výchozí i Vlastní odhad a uživatelská výjimka ji může přepsat.
@@ -291,7 +293,7 @@ zůstávají dostupná, ale čtečku může být potřeba upravit.
 
 | Akce | Počet požadavků |
 |---|---:|
-| Automatická / ruční synchronizace ze serveru | **2** – ceny a výchozí hodnoty výpočtu (`304 Not Modified` u každého, když jsi aktuální; výchozí hodnoty lze vypnout v Nastavení, případně komprimovaná delta nebo snímek z [C++20 sync serveru](server/README.md)) |
+| Automatická / ruční synchronizace ze serveru | **2** – ceny a výchozí hodnoty výpočtu/se systémovými výjimkami (`304 Not Modified` u každého, když jsi aktuální; výchozí hodnoty lze vypnout v Nastavení, případně komprimovaná delta nebo snímek z [C++20 sync serveru](server/README.md)) |
 | Aktualizovat ceny z wiki | **1** (celý trh) |
 | Synchronizace katalogu | **4** assety, **1** při nezměněné verzi wiki (+1 pro dnešní ceny, pokud dnes už snímek existuje), jen ručně |
 | Tracker – odhady | **2** (stránka + jeden soubor) |

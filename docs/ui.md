@@ -75,7 +75,7 @@ slot, aby se ostatní řádky neposunuly.
 | `updateFrom("wiki")` | Spustí aktualizaci cen z wiki. |
 | `loadTracker(history, estimates)` | Načte z Trackeru zvolené části. |
 | `syncCatalog(addNew, updateExisting)` | Ruční synchronizace katalogu. |
-| `syncServer()`, `setServerSyncAuto(enabled)`, `setPricingAutoSync(enabled)` | Ruční synchronizace z centrálního HTTPS serveru (ceny i výchozí hodnoty výpočtu) a uložení přepínačů automatické synchronizace při startu. |
+| `syncServer()`, `setServerSyncAuto(enabled)`, `setPricingAutoSync(enabled)` | Ruční synchronizace z centrálního HTTPS serveru (ceny i výchozí hodnoty/se systémovými výjimkami) a uložení přepínačů automatické synchronizace při startu. |
 | `saveEstimateException(fishId, draft)`, `deleteEstimateException(fishId)` | Uloží nebo odstraní uživatelskou výjimku. |
 | `exceptionFor(fishId)`, `exceptionPreview(fishId, draft)` | Načte hodnoty editoru a náhled bez výjimky, aktuální stav a stav po úpravě. |
 | `setVariant(0/1)` | Přepne Běžné/Zářivé ryby. |

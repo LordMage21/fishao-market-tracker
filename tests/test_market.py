@@ -1109,6 +1109,7 @@ class StoreTests(unittest.TestCase):
             global_value: float = 0.85,
             stats_from: str | None = "2026-12-20",
             bait: dict[str, float] | None = None,
+            location_factor: float = 3.0,
         ) -> dict[str, object]:
             return {
                 "format": 1,
@@ -1126,6 +1127,13 @@ class StoreTests(unittest.TestCase):
                         {"id": 1, "name": "Laketown", "factor": 1.0},
                         {"id": 9, "name": "Thombani Town", "factor": 3.1},
                     ],
+                },
+                "exceptions": {
+                    "format": 2,
+                    "kind": "fishao-market-exceptions",
+                    "exceptions": {
+                        "14": {"location_factor": location_factor, "description": "Server rule"},
+                    },
                 },
             }
 
@@ -1188,6 +1196,7 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(fetched.price_defaults["global"], 0.85)  # type: ignore[index]
             self.assertEqual(fetched.bait_factors, {"monster": 2.4, "shark": 1.5})
             self.assertEqual(fetched.location_factors, {"1": 1.0, "9": 3.1})
+            self.assertEqual(fetched.exceptions[14]["location_factor"], 3.0)  # type: ignore[index]
 
             # Sending the stored ETag yields 304 / None without a body.
             self.assertIsNone(fetch_server_pricing(url, etag))
@@ -1197,6 +1206,7 @@ class StoreTests(unittest.TestCase):
             self.assertTrue(self.store.pricing_auto_sync())
             self.assertTrue(self.store.default_estimate_config()["global"] == 0.9)
             self.assertEqual(self.store.default_stats_from(), "2026-12-14")
+            self.assertNotIn(14, self.store.system_exceptions())
 
             before_14 = self.store.hud_metrics(0)[14].custom_low
             self.assertTrue(self.store.apply_server_pricing(fetched))
@@ -1207,6 +1217,7 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(defaults["location_factors"]["9"], 3.1)
             self.assertEqual(self.store.default_stats_from(), "2026-12-20")
             self.assertEqual(self.store.stats_start(), "2026-12-20")
+            self.assertEqual(self.store.system_exceptions()[14]["location_factor"], 3.0)
             self.assertEqual(self.store.custom_estimate_config(), defaults)
             self.assertEqual(self.store.setting("custom_estimate"), "")
             self.assertNotEqual(self.store.hud_metrics(0)[14].custom_low, before_14)
@@ -1222,7 +1233,7 @@ class StoreTests(unittest.TestCase):
             self.store.set_custom_estimate(manual)
             second = parse_server_pricing(json.dumps(combined(
                 global_value=0.80, stats_from="2026-12-21",
-                bait={"monster": 2.2},
+                bait={"monster": 2.2}, location_factor=3.2,
             )))
             self.assertTrue(self.store.apply_server_pricing(second))
             user_config = self.store.custom_estimate_config()
@@ -1231,6 +1242,7 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(self.store.default_estimate_config()["global"], 0.80)
             self.assertEqual(self.store.default_estimate_config()["bait_factors"], {"monster": 2.2})
             self.assertEqual(self.store.default_stats_from(), "2026-12-21")
+            self.assertEqual(self.store.system_exceptions()[14]["location_factor"], 3.2)
             reset = self.store.reset_custom_estimate()
             self.assertEqual(reset["global"], 0.80)
             self.assertEqual(reset["bait_factors"], {"monster": 2.2})
@@ -1246,6 +1258,7 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(self.store.default_estimate_config()["global"], 0.81)
             self.assertEqual(self.store.default_estimate_config()["bait_factors"], {"monster": 2.2})
             self.assertEqual(self.store.default_estimate_config()["location_factors"]["9"], 3.1)
+            self.assertEqual(self.store.system_exceptions()[14]["location_factor"], 3.2)
             self.assertEqual(self.store.default_stats_from(), "2026-12-22")
 
             # One invalid section rejects the whole payload without touching data.
@@ -1274,6 +1287,7 @@ class StoreTests(unittest.TestCase):
                 "price_defaults_override",
                 "bait_multipliers_override",
                 "location_multipliers_override",
+                "system_exceptions_override",
             ):
                 self.assertIn(key, settings)
             for key in (
@@ -1281,6 +1295,7 @@ class StoreTests(unittest.TestCase):
                 "price_defaults_override",
                 "bait_multipliers_override",
                 "location_multipliers_override",
+                "system_exceptions_override",
             ):
                 bad_doc = json.loads(backup_path.read_text(encoding="utf-8"))
                 bad_doc["settings"][key] = "invalid" if key == "pricing_auto_sync" else "not json"

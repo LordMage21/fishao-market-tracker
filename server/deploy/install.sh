@@ -28,7 +28,8 @@ sudo chmod 0750 "${DATA_DIR}" "${DATA_DIR}/pricing"
 for pricing_spec in \
     "defaults/price_defaults.json:price_defaults.json" \
     "defaults/bait_multipliers.json:bait_multipliers.json" \
-    "defaults/location_multipliers.json:location_multipliers.json"; do
+    "defaults/location_multipliers.json:location_multipliers.json" \
+    "fish_exceptions.json:fish_exceptions.json"; do
     source_rel="${pricing_spec%%:*}"
     target_name="${pricing_spec##*:}"
     source_file="${REPO_ROOT}/fishao_market/${source_rel}"

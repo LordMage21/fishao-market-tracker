@@ -24,11 +24,12 @@ struct PublishedPricing {
     std::optional<CachedPricingDoc> combined;
 };
 
-/// Loads, validates, pre-gzips and hot-reloads the three source-of-truth JSON
-/// files from ``fishao_market/defaults`` (seeded into ``pricing_dir`` on deploy):
+/// Loads, validates, pre-gzips and hot-reloads the four source-of-truth JSON
+/// files from ``fishao_market`` (seeded into ``pricing_dir`` on deploy):
 ///   - ``price_defaults.json``       -> ``price_defaults`` section
 ///   - ``bait_multipliers.json``     -> ``bait_multipliers`` section
 ///   - ``location_multipliers.json`` -> ``location_multipliers`` section
+///   - ``fish_exceptions.json``      -> ``exceptions`` section
 ///
 /// All valid sections are combined into one ``GET /api/v1/pricing`` document.
 /// Invalid edits on disk log a warning and keep serving the last valid snapshot.
@@ -38,7 +39,7 @@ public:
 
     explicit PricingConfigStore(std::filesystem::path pricing_dir);
 
-    /// Force an immediate check & load of all three pricing source files.
+    /// Force an immediate check & load of all four pricing source files.
     void reload();
 
     /// Reload any file whose mtime or size changed since the last check.
@@ -63,6 +64,7 @@ private:
         PriceDefaults,
         BaitMultipliers,
         LocationMultipliers,
+        Exceptions,
     };
 
     struct Slot {
@@ -80,7 +82,7 @@ private:
 
     std::filesystem::path dir_;
     mutable std::mutex io_mutex_;
-    std::array<Slot, 3> slots_;
+    std::array<Slot, 4> slots_;
     mutable std::shared_mutex publish_mutex_;
     std::shared_ptr<const PublishedPricing> published_;
 };
