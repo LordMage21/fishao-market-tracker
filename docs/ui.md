@@ -81,7 +81,7 @@ slot, aby se ostatní řádky neposunuly.
 | `setVariant(0/1)` | Přepne Běžné/Zářivé ryby. |
 | `selectFish(id)`, `openFish(id)`, `closeDetail()` | Práce s výběrem a detailem. |
 | `setDetailVariant(0/1)` | Přepne variantu v otevřeném detailu. |
-| `manual(fishId, variant, day, amount, replace)` | Ruční cena pro explicitní rybu a variantu z detailu. |
+| `manual(fishId, variant, day, amount)` | Ruční cena pro explicitní rybu a variantu z detailu; vlastní záznam přepíše automaticky. |
 | `deleteManualPrice(fishId, variant, day)` | Smaže vlastní ruční cenu pro explicitní rybu, variantu a den. |
 | `saveCustomFormula(...)`, `saveBaitFactors(...)`, `resetCustomEstimate()` | Uloží části výpočtu cen nebo obnoví výchozí konfiguraci. |
 | `setStatsStart(day)`, `setShowDefaultEstimate(visible)` | Nastaví počátek statistik a viditelnost výchozího odhadu. |

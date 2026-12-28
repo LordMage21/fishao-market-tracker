@@ -1598,12 +1598,10 @@ class UiTests(unittest.TestCase):
     def test_jobs_manual_language_and_tracker_parts(self) -> None:
         jobs.prepare(self.database)
         # manual entry validates the day and stores the price
-        out = jobs.run_job(self.database, "manual", (17, "2026-11-11", 0, 33, False))
+        out = jobs.run_job(self.database, "manual", (17, "2026-11-11", 0, 33))
         self.assertEqual(out.messages[0][0], "manual_done")
-        # a second manual price without confirmation is not replaced
-        out = jobs.run_job(self.database, "manual", (17, "2026-11-11", 0, 34, False))
-        self.assertEqual(out.messages[0][0], "manual_replace")
-        out = jobs.run_job(self.database, "manual", (17, "2026-11-11", 0, 34, True))
+        # a second manual price replaces the own record automatically
+        out = jobs.run_job(self.database, "manual", (17, "2026-11-11", 0, 34))
         self.assertEqual(out.messages[0][0], "manual_done")
         with closing(Store(self.database, read_only=True)) as store:
             self.assertEqual(store.observation(17, "2026-11-11", 0), (34, "manual"))
@@ -1631,6 +1629,13 @@ class UiTests(unittest.TestCase):
         keys = [key for key, _ in out.messages]
         self.assertIn("tracker_history_done", keys)
         self.assertIn("tracker_estimates_done", keys)
+        # a Tracker price is protected like a wiki price: manual entry cannot replace it
+        with closing(Store(self.database, read_only=True)) as store:
+            tracker_price = store.observation(17, "2026-11-25", 0)
+        out = jobs.run_job(self.database, "manual", (17, "2026-11-25", 0, 99))
+        self.assertEqual(out.messages[0][0], "manual_exists")
+        with closing(Store(self.database, read_only=True)) as store:
+            self.assertEqual(store.observation(17, "2026-11-25", 0), tracker_price)
 
     def test_wiki_same_day_refresh_and_catalog_change_message(self) -> None:
         jobs.prepare(self.database)
@@ -2859,7 +2864,7 @@ class UiTests(unittest.TestCase):
                     # User runs an action while background auto-sync is in flight.
                     ctrl.openFish(17)
                     pump(lambda: not ctrl.historyLoading)
-                    ctrl.manual(17, 0, "2026-11-11", "33", False)
+                    ctrl.manual(17, 0, "2026-11-11", "33")
                     pump(lambda: not ctrl.busy)
                     user_status = ctrl.status
                     self.assertTrue(user_status)
@@ -3002,7 +3007,7 @@ class UiTests(unittest.TestCase):
             pump(lambda: not dialog.property("visible"))
 
             # End to end: an own shiny price is stored and removed, other variants stay.
-            self.market.manual(17, 1, "2026-11-11", "99", False)
+            self.market.manual(17, 1, "2026-11-11", "99")
             pump(lambda: not self.market.busy)
             with closing(Store(self.database, read_only=True)) as store:
                 self.assertEqual(store.observation(17, "2026-11-11", 1), (99, "manual"))

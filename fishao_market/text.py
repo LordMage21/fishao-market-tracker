@@ -94,10 +94,10 @@ TEXT: dict[str, tuple[str, str]] = {
     "bad_price": ("Zadej kladnou celou cenu v FB.", "Enter a positive whole amount in FB."),
     "bad_day": ("Zadej platné datum mimo neděli, nejvýše dnešní den (UTC).",
                 "Enter a valid non-Sunday date no later than today (UTC)."),
-    "manual_exists": ("Pro tento den už je u ryby cena z wiki. Ruční záznam ji nepřepíše.",
-                      "This fish already has a wiki price for that day. Manual entry will not overwrite it."),
-    "manual_replace": ("Nahradit uloženou cenu {price} FB pro tento den?",
-                       "Replace the saved price of {price} FB for this day?"),
+    "manual_exists": ("Pro tento den už je u ryby cena z wiki nebo Trackeru. "
+                      "Ruční záznam ji nepřepíše.",
+                      "This fish already has a wiki or Tracker price for that day. "
+                      "Manual entry will not overwrite it."),
     "manual_done": ("Ruční cena uložena.", "Manual price saved."),
     "manual_remove": ("Smazat cenu", "Delete price"),
     "manual_deleted": ("Vlastní cena smazána.", "Own price deleted."),

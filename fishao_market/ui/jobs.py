@@ -360,14 +360,9 @@ def run_job(path: Path, action: str, args: tuple[object, ...]) -> Result:
             history, estimates = args if args else (True, True)
             tracker(store, result, bool(history), bool(estimates))
         elif action == "manual":
-            fish, day, shiny, amount, replace = args
-            existing = store.observation(cast(int, fish), cast(str, day), cast(int, shiny))
-            if existing and existing[1] == "wiki":
-                result.note("manual_exists")
-                return result
-            if existing and not replace:
-                result.note("manual_replace", price=existing[0])
-                return result
+            fish, day, shiny, amount = args
+            # add_manual replaces only an existing manual row; a wiki or
+            # Tracker price for the day is protected and reported here.
             if not store.add_manual(cast(int, fish), cast(str, day), cast(int, shiny), cast(int, amount)):
                 result.note("manual_exists")
                 return result

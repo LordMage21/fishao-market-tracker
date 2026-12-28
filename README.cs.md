@@ -240,7 +240,9 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   stažení záznam Trackeru pro stejný den nahradí.
 - Pokud Tracker vyčerpá limit nebo přestane odpovídat, pořád můžeš ceny přidat
   ručně v otevřeném detailu ryby přes **Přidat cenu ze hry** (vpravo dole,
-  vedle **Smazat vlastní cenu** pro jejich odstranění), nebo použít
+  vedle **Smazat vlastní cenu** pro jejich odstranění; den s cenou z wiki
+  nebo Trackeru ručně zadat nelze, vlastní dřívější záznam pro stejný den
+  se přepíše automaticky), nebo použít
   **Data a zálohy → Importovat historii z CSV**. Soubor musí být v UTF-8 a
   obsahovat datum tržního dne, herní ID a cenu v FB:
 

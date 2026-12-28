@@ -751,7 +751,6 @@ ApplicationWindow {
         onOpened: {
             manualDayField.value = window.ctrl.tradeDay()
             priceField.text = ""
-            replaceBox.checked = false
             if (manualDialog.mode === "add")
                 priceField.forceActiveFocus()
         }
@@ -787,10 +786,6 @@ ApplicationWindow {
                 inputMethodHints: Qt.ImhDigitsOnly
                 validator: IntValidator { bottom: 1; top: 1000000000 }
             }
-            CheckBox {
-                id: replaceBox; visible: manualDialog.mode === "add"
-                text: window.w.manual_allow; font.pixelSize: 12
-            }
             RowLayout {
                 Layout.fillWidth: true; spacing: 8
                 Item { Layout.fillWidth: true }
@@ -801,7 +796,7 @@ ApplicationWindow {
                     text: window.w.save; primary: true
                     onClicked: {
                         window.ctrl.manual(manualDialog.targetFishId, manualDialog.targetVariant,
-                                           manualDayField.value, priceField.text, replaceBox.checked)
+                                           manualDayField.value, priceField.text)
                         manualDialog.close()
                     }
                 }

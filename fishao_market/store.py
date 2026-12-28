@@ -1915,6 +1915,11 @@ class Store:
         return FishHistory(observations, estimate)
 
     def add_manual(self, fish_id: int, day: str, shiny: int, price: int) -> bool:
+        """Store a manual price, replacing only an existing manual one.
+
+        Wiki and Tracker rows are protected (the user cannot overwrite or
+        delete them); an existing manual row is replaced automatically.
+        """
         _integer(fish_id)
         _integer(shiny, 0, 1)
         _integer(price)
@@ -1930,7 +1935,7 @@ class Store:
                 """INSERT INTO observations VALUES (?,?,?,?,?,?)
                    ON CONFLICT(fish_id,day,shiny) DO UPDATE SET
                    price=excluded.price, source=excluded.source, recorded_at=excluded.recorded_at
-                   WHERE observations.source IN ('manual','tracker')""",
+                   WHERE observations.source = 'manual'""",
                 (fish_id, day, shiny, price, "manual", utc_stamp(now)),
             ).rowcount)
             if changed:

@@ -444,6 +444,9 @@ class StoreTests(unittest.TestCase):
         self.assertTrue(self.store.remove_manual(14, "2026-01-05", 0))
         self.assertIsNone(self.store.observation(14, "2026-01-05", 0))
         self.assertEqual(self.store.observation(14, "2026-01-05", 1), (240, "manual"))
+        # a manual price replaces the user's own record automatically
+        self.assertTrue(self.store.add_manual(14, "2026-01-05", 1, 250))
+        self.assertEqual(self.store.observation(14, "2026-01-05", 1), (250, "manual"))
         self.assertFalse(self.store.remove_manual(14, "2026-01-05", 0))
         self.store.add_market(snapshot("2026-01-06"))
         self.assertFalse(self.store.remove_manual(14, "2026-01-06", 0))
@@ -455,6 +458,9 @@ class StoreTests(unittest.TestCase):
         assert tracker_price is not None
         self.assertEqual(tracker_price[1], "tracker")
         self.assertFalse(self.store.remove_manual(14, "2026-01-07", 0))
+        self.assertEqual(self.store.observation(14, "2026-01-07", 0), tracker_price)
+        # a Tracker price is protected like a wiki price: manual entry cannot replace it
+        self.assertFalse(self.store.add_manual(14, "2026-01-07", 0, 999))
         self.assertEqual(self.store.observation(14, "2026-01-07", 0), tracker_price)
 
     def test_shiny_history_derives_missing_days_and_exact_prices_win(self) -> None:
@@ -904,9 +910,10 @@ class StoreTests(unittest.TestCase):
         self.assertEqual((shiny.observed, shiny.typical, shiny.days), ((30, 90), 69, 3))
         backup = self.folder / "sources.json"
         self.store.export(backup)
-        self.store.add_manual(14, "2026-01-07", 0, 45)
-        self.assertEqual(self.store.observation(14, "2026-01-07", 0), (45, "manual"))
+        self.store.add_manual(14, "2026-01-08", 0, 45)
+        self.assertEqual(self.store.observation(14, "2026-01-08", 0), (45, "manual"))
         self.store.restore(backup)
+        self.assertIsNone(self.store.observation(14, "2026-01-08", 0))
         self.assertEqual(self.store.observation(14, "2026-01-07", 0), (23, "tracker"))
         self.store.add_market(snapshot("2026-01-07", 22))
         self.assertEqual(self.store.observation(14, "2026-01-07", 0), (22, "wiki"))

@@ -87,7 +87,8 @@ main.py
 - QML nikdy nevolá SQLite ani síť přímo; mluví jen s `Market`.
 - Veškerý čas je v UTC, dny ve formátu `YYYY-MM-DD`.
 - Jeden záznam ceny je unikátní kombinace `(fish_id, day, shiny)`.
-- Wiki cena má přednost před ruční a Tracker cenou.
+- Wiki cena má přednost před ruční a Tracker cenou. Ruční zápis nepřepíše
+  cenu z wiki ani Trackeru; vlastní ruční záznam přepíše automaticky.
 - Katalog se nemaže; nové ryby mají `catalog_added`.
 - Odvozená zářivá cena se neukládá do databáze.
 - Výjimky mění jen výpočet, ne katalog ani historii.

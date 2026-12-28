@@ -1458,8 +1458,8 @@ class Market(QObject):
         """The current market day; Sunday keeps Saturday's prices."""
         return market_day().isoformat()
 
-    @Slot(int, int, str, str, bool)
-    def manual(self, fish_id: int, variant: int, day: str, amount: str, replace: bool) -> None:
+    @Slot(int, int, str, str)
+    def manual(self, fish_id: int, variant: int, day: str, amount: str) -> None:
         """Store a manual price for the given fish, variant and day."""
         if fish_id < 0 or variant not in (0, 1):
             return
@@ -1470,7 +1470,7 @@ class Market(QObject):
         except ValueError:
             self._fail("bad_price")
             return
-        self._job("manual", fish_id, day.strip(), variant, value, replace)
+        self._job("manual", fish_id, day.strip(), variant, value)
 
     @Slot(int, int, str)
     def deleteManualPrice(self, fish_id: int, variant: int, day: str) -> None:

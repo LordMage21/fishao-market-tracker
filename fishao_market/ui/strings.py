@@ -197,7 +197,6 @@ EXTRA: dict[str, LabelPair] = {
                              "The wiki catalog has changed. Run Synchronization…"),
     "close": ("Zavřít detail", "Close details"),
     "clear": ("Vymazat hledání", "Clear search"),
-    "manual_allow": ("Nahradit případný dřívější ruční záznam či cenu Trackeru", "Replace an existing manual or Tracker price"),
     "restore_title": ("Obnovit lokální kopii?", "Restore the local copy?"),
     "hud_button_off": ("Herní HUD: vyp", "Game HUD: off"),
     "hud_button_ready": ("Herní HUD: připraven", "Game HUD: ready"),

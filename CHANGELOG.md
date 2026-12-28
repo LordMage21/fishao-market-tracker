@@ -13,7 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   always targeting the exact fish and variant shown there. The day is picked
   from a calendar (preset to the current market day, Sundays blocked).
 - Own manual prices can be removed again via **Delete own price** in the
-  fish detail; wiki and Tracker prices cannot be deleted.
+  fish detail; wiki and Tracker prices cannot be deleted or replaced
+  manually, while re-adding a day with your own earlier entry replaces it
+  automatically.
 
 ### Czech
 
@@ -22,7 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   a variantu, která je v detailu zobrazená. Den se vybírá z kalendáře
   (předvyplněný aktuálním tržním dnem, neděle zablokované).
 - Vlastní ruční ceny lze v detailu ryby opět odstranit tlačítkem **Smazat
-  vlastní cenu**; ceny z wiki a Trackeru smazat nelze.
+  vlastní cenu**; ceny z wiki a Trackeru smazat ani ručně přepsat nelze,
+  zatímco opakované zadání dne s vlastním dřívějším záznamem ho přepíše
+  automaticky.
 
 ## [1.0.0] - 2026-12-27
 
