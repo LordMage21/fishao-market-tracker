@@ -971,3 +971,39 @@ pro čerstvou instalaci, offline provoz a další build.
 [fishao_market/ui/jobs.py](../fishao_market/ui/jobs.py),
 [fishao_market/ui/controller.py](../fishao_market/ui/controller.py),
 [fishao_market/ui/qml/SettingsDialog.qml](../fishao_market/ui/qml/SettingsDialog.qml).
+
+## 30. Ruční ceny se přidávají a mažou z detailu ryby, mazat lze jen vlastní
+
+**Kontext:** Zadávání ceny ze hry přes nabídku Data a zálohy bylo matoucí:
+uživatel nemusel vědět, které rybě (a které variantě běžná/zářivá) cenu
+přidává, protože dialog bral rybu z výběru v tabulce a variantu z přepínače
+katalogu, ne z otevřeného detailu. Chyběla také cesta, jak vlastní záznam
+odstranit.
+
+**Rozhodnutí:** Přidávání i mazání vlastní ceny žije v otevřeném detailu
+ryby vpravo dole: tlačítka **Přidat cenu ze hry** a **Smazat vlastní cenu**
+posílají do `main.qml` signál s explicitním `fishId` a variantou právě
+zobrazenou v detailu a dialog si tento cíl ("snapshot") podrží po celou
+dobu otevření. Slot `Market.manual(fish_id, variant, day, amount, replace)`
+a `Market.deleteManualPrice(fish_id, variant, day)` tak nemění svůj cíl
+podle skrytého stavu výběru ani katalogového přepínače. Mazání smaže jen
+záznam se zdrojem `manual` (`Store.remove_manual`); ceny z wiki a Trackeru
+a odvozené zářivé ceny smazat nelze a wiki cena vlastní záznam při dalším
+stažení dál napevno přepíše. Editace jednotlivých bodů grafu se záměrně
+nedělá — špatnou cenu uživatel smaže a zadá znovu. Formát zálohy se nemění.
+
+**Důsledky:** Uživatel vždy vidí v hlavičce dialogu rybu a variantu, které
+se změna týká. Smazaná vlastní cena může po merge obnově zálohy nebo dalším
+syncu znovu přijít ze zálohy/zdroje, protože mazání je lokální a bez
+tombstones; vrstvy wiki a Tracker zůstávají kanonické a úplnost wiki snímků
+v záloze se nerozbíjí. Testy pokrývají snapshot varianty z detailu,
+mazání jen vlastních cen a zachování wiki/T​racker cen.
+
+**Kód:** [ui/qml/DetailPane.qml](../fishao_market/ui/qml/DetailPane.qml)
+(`addManualPriceButton`, `removeManualPriceButton`),
+[ui/qml/main.qml](../fishao_market/ui/qml/main.qml) (`manualDialog`),
+[ui/controller.py](../fishao_market/ui/controller.py) (`manual`,
+`deleteManualPrice`), [ui/jobs.py](../fishao_market/ui/jobs.py) (`run_job`),
+[store.py](../fishao_market/store.py) (`Store.add_manual`,
+`Store.remove_manual`), [text.py](../fishao_market/text.py),
+[tests/test_market.py](../tests/test_market.py), [tests/test_ui.py](../tests/test_ui.py).

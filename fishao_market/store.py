@@ -1937,6 +1937,20 @@ class Store:
                 self._write_hud_metrics()
             return changed
 
+    def remove_manual(self, fish_id: int, day: str, shiny: int) -> bool:
+        """Delete only the user's own manual price; wiki/Tracker rows stay intact."""
+        _integer(fish_id)
+        _integer(shiny, 0, 1)
+        _trade_day(day)
+        with self.connection:
+            changed = bool(self.connection.execute(
+                "DELETE FROM observations WHERE fish_id=? AND day=? AND shiny=? AND source='manual'",
+                (fish_id, day, shiny),
+            ).rowcount)
+            if changed:
+                self._write_hud_metrics()
+            return changed
+
     def summaries(
         self, shiny: int, today: str | None = None, stats_start: str | None = None,
     ) -> list[Fish]:

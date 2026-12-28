@@ -4,6 +4,24 @@ All notable changes to FISHAO Market are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### English
+
+- Manual in-game prices are now added from the open fish detail
+  (**Add in-game price**, bottom right) instead of the Data & backups menu,
+  always targeting the exact fish and variant shown there.
+- Own manual prices can be removed again via **Delete own price** in the
+  fish detail; wiki and Tracker prices cannot be deleted.
+
+### Czech
+
+- Ceny ze hry se nově přidávají z otevřeného detailu ryby (**Přidat cenu ze
+  hry** vpravo dole) místo nabídky Data a zálohy, vždy pro přesně tu rybu
+  a variantu, která je v detailu zobrazená.
+- Vlastní ruční ceny lze v detailu ryby opět odstranit tlačítkem **Smazat
+  vlastní cenu**; ceny z wiki a Trackeru smazat nelze.
+
 ## [1.0.0] - 2026-12-27
 
 ### English

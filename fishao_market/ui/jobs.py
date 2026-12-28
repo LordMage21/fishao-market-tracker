@@ -372,6 +372,12 @@ def run_job(path: Path, action: str, args: tuple[object, ...]) -> Result:
                 result.note("manual_exists")
                 return result
             result.note("manual_done")
+        elif action == "manual_delete":
+            fish, day, shiny = args
+            if store.remove_manual(cast(int, fish), cast(str, day), cast(int, shiny)):
+                result.note("manual_deleted")
+            else:
+                result.note("manual_delete_none")
         elif action == "server_sync_apply":
             sync_payload = cast(sources.ServerSyncPayload, args[0])
             sync_report = store.apply_server_sync(sync_payload)

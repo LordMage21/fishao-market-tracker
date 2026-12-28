@@ -43,7 +43,6 @@ ApplicationWindow {
     readonly property string marketStatus: ctrl ? ctrl.status : ""
     readonly property string marketSourceLine: ctrl ? ctrl.sourceLine : ""
     readonly property string marketVersion: ctrl ? ctrl.appVersion : ""
-    readonly property int marketSelectedId: ctrl ? ctrl.selectedId : -1
     readonly property int marketVariant: ctrl ? ctrl.variant : 0
     readonly property string marketLanguage: ctrl ? ctrl.language : "cs"
     readonly property int marketWikiCooldown: ctrl ? ctrl.wikiCooldown : 0
@@ -283,12 +282,6 @@ ApplicationWindow {
                 }
                 MenuSeparator {}
                 MenuItem {
-                    text: window.w.manual_button
-                    enabled: window.marketSelectedId >= 0
-                    onTriggered: manualDialog.open()
-                }
-                MenuSeparator {}
-                MenuItem {
                     text: window.w.sync
                     enabled: window.marketReady && !window.marketBusy
                     onTriggered: syncDialog.open()
@@ -383,6 +376,18 @@ ApplicationWindow {
                 anchors.fill: parent
                 visible: window.marketDetailId >= 0
                 market: window.ctrl
+                onAddPriceRequested: (fishId, variant) => {
+                    manualDialog.targetFishId = fishId
+                    manualDialog.targetVariant = variant
+                    manualDialog.mode = "add"
+                    manualDialog.open()
+                }
+                onRemovePriceRequested: (fishId, variant) => {
+                    manualDialog.targetFishId = fishId
+                    manualDialog.targetVariant = variant
+                    manualDialog.mode = "delete"
+                    manualDialog.open()
+                }
             }
         }
     }
@@ -733,7 +738,13 @@ ApplicationWindow {
 
     Dialog {
         id: manualDialog
-        title: window.w.manual_title
+        objectName: "manualDialog"
+        // Snapshot of the fish/variant chosen in the detail page; the dialog
+        // must never silently retarget another fish or variant.
+        property string mode: "add"
+        property int targetFishId: -1
+        property int targetVariant: 0
+        title: manualDialog.mode === "delete" ? window.w.manual_remove_title : window.w.manual_title
         modal: true
         width: 400
         anchors.centerIn: Overlay.overlay
@@ -741,30 +752,57 @@ ApplicationWindow {
             dayField.text = window.ctrl.tradeDay()
             priceField.text = ""
             replaceBox.checked = false
-            priceField.forceActiveFocus()
+            if (manualDialog.mode === "add")
+                priceField.forceActiveFocus()
+            else
+                dayField.forceActiveFocus()
         }
         ColumnLayout {
             anchors.fill: parent; spacing: 8
             Label {
-                text: "#" + window.marketSelectedId + "  " + window.marketFishName
-                    + " · " + (window.marketVariant === 0 ? window.w.regular : window.w.shiny)
+                objectName: "manualDialogHeader"
+                text: "#" + manualDialog.targetFishId + "  " + window.marketFishName
+                    + " · " + (manualDialog.targetVariant === 0 ? window.w.regular : window.w.shiny)
                 font.weight: Font.DemiBold; color: Theme.ink
             }
             Label { text: window.w.manual_day; color: Theme.muted; font.pixelSize: 12 }
             TextField { id: dayField; Layout.fillWidth: true; placeholderText: "2026-11-26" }
-            Label { text: window.w.manual_price; color: Theme.muted; font.pixelSize: 12 }
+            Label {
+                visible: manualDialog.mode === "add"
+                text: window.w.manual_price; color: Theme.muted; font.pixelSize: 12
+            }
             TextField {
-                id: priceField; Layout.fillWidth: true
+                id: priceField; visible: manualDialog.mode === "add"
+                Layout.fillWidth: true
                 inputMethodHints: Qt.ImhDigitsOnly
                 validator: IntValidator { bottom: 1; top: 1000000000 }
             }
-            CheckBox { id: replaceBox; text: window.w.manual_allow; font.pixelSize: 12 }
+            CheckBox {
+                id: replaceBox; visible: manualDialog.mode === "add"
+                text: window.w.manual_allow; font.pixelSize: 12
+            }
             RowLayout {
-                Layout.fillWidth: true
+                Layout.fillWidth: true; spacing: 8
                 Item { Layout.fillWidth: true }
                 ActionButton {
+                    objectName: "manualSaveButton"
+                    visible: manualDialog.mode === "add"
                     text: window.w.save; primary: true
-                    onClicked: { window.ctrl.manual(dayField.text, priceField.text, replaceBox.checked); manualDialog.close() }
+                    onClicked: {
+                        window.ctrl.manual(manualDialog.targetFishId, manualDialog.targetVariant,
+                                           dayField.text, priceField.text, replaceBox.checked)
+                        manualDialog.close()
+                    }
+                }
+                ActionButton {
+                    objectName: "manualRemoveButton"
+                    visible: manualDialog.mode === "delete"
+                    text: window.w.manual_remove
+                    onClicked: {
+                        window.ctrl.deleteManualPrice(manualDialog.targetFishId,
+                                                      manualDialog.targetVariant, dayField.text)
+                        manualDialog.close()
+                    }
                 }
                 ActionButton {
                     text: window.w.cancel

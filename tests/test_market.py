@@ -438,6 +438,25 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.store.summaries(0)[0].typical, 75)
         self.assertEqual(self.store.summaries(1)[0].estimate, (60, 240))
 
+    def test_remove_manual_deletes_only_own_prices(self) -> None:
+        self.assertTrue(self.store.add_manual(14, "2026-01-05", 0, 80))
+        self.assertTrue(self.store.add_manual(14, "2026-01-05", 1, 240))
+        self.assertTrue(self.store.remove_manual(14, "2026-01-05", 0))
+        self.assertIsNone(self.store.observation(14, "2026-01-05", 0))
+        self.assertEqual(self.store.observation(14, "2026-01-05", 1), (240, "manual"))
+        self.assertFalse(self.store.remove_manual(14, "2026-01-05", 0))
+        self.store.add_market(snapshot("2026-01-06"))
+        self.assertFalse(self.store.remove_manual(14, "2026-01-06", 0))
+        self.assertEqual(self.store.observation(14, "2026-01-06", 0), (40, "wiki"))
+        self.store.add_tracker_history(TrackerHistory(
+            "2026-01-07T12:00:00+00:00", {(14, "2026-01-07"): 33}))
+        tracker_price = self.store.observation(14, "2026-01-07", 0)
+        self.assertIsNotNone(tracker_price)
+        assert tracker_price is not None
+        self.assertEqual(tracker_price[1], "tracker")
+        self.assertFalse(self.store.remove_manual(14, "2026-01-07", 0))
+        self.assertEqual(self.store.observation(14, "2026-01-07", 0), tracker_price)
+
     def test_shiny_history_derives_missing_days_and_exact_prices_win(self) -> None:
         self.store.add_market(snapshot("2026-01-05", 10))
         self.store.add_manual(14, "2026-01-06", 0, 12)

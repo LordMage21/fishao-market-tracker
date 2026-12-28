@@ -1607,6 +1607,13 @@ class UiTests(unittest.TestCase):
         self.assertEqual(out.messages[0][0], "manual_done")
         with closing(Store(self.database, read_only=True)) as store:
             self.assertEqual(store.observation(17, "2026-11-11", 0), (34, "manual"))
+        # deleting removes only the own manual price, a second delete reports none left
+        out = jobs.run_job(self.database, "manual_delete", (17, "2026-11-11", 0))
+        self.assertEqual(out.messages[0][0], "manual_deleted")
+        out = jobs.run_job(self.database, "manual_delete", (17, "2026-11-11", 0))
+        self.assertEqual(out.messages[0][0], "manual_delete_none")
+        with closing(Store(self.database, read_only=True)) as store:
+            self.assertIsNone(store.observation(17, "2026-11-11", 0))
         jobs.run_job(self.database, "language", ("en",))
         with closing(Store(self.database, read_only=True)) as store:
             self.assertEqual(store.setting("language"), "en")
@@ -2852,7 +2859,7 @@ class UiTests(unittest.TestCase):
                     # User runs an action while background auto-sync is in flight.
                     ctrl.openFish(17)
                     pump(lambda: not ctrl.historyLoading)
-                    ctrl.manual("2026-11-11", "33", False)
+                    ctrl.manual(17, 0, "2026-11-11", "33", False)
                     pump(lambda: not ctrl.busy)
                     user_status = ctrl.status
                     self.assertTrue(user_status)
@@ -2907,6 +2914,76 @@ class UiTests(unittest.TestCase):
             self.assertTrue(detail_image.property("source").toString().endswith("/17.webp"))
             self.assertGreater(detail_image.property("width"), 100)
             self.assertGreater(detail_image.property("height"), title.property("height"))
+        finally:
+            del engine
+            pump(lambda: True)
+
+    def test_detail_add_and_remove_own_price_buttons(self) -> None:
+        from PySide6.QtCore import QMetaObject
+
+        self.start()
+        engine = QQmlApplicationEngine()
+        engine.rootContext().setContextProperty("market", self.market)
+        qml = Path(__file__).parent.parent / "fishao_market" / "ui" / "qml" / "main.qml"
+        problems = []
+        engine.warnings.connect(lambda warnings: problems.extend(w.toString() for w in warnings))
+        engine.load(QUrl.fromLocalFile(str(qml)))
+        self.assertTrue(engine.rootObjects(), problems)
+        root = engine.rootObjects()[0]
+        try:
+            pump(lambda: self.market.catalog.rowCount() == 615)
+            self.market.setVariant(0)
+            self.market.openFish(17)
+            pump(lambda: not self.market.historyLoading)
+            self.market.setDetailVariant(1)
+            pump(lambda: not self.market.historyLoading)
+            add_button = root.findChild(QObject, "addManualPriceButton")
+            remove_button = root.findChild(QObject, "removeManualPriceButton")
+            dialog = root.findChild(QObject, "manualDialog")
+            header = root.findChild(QObject, "manualDialogHeader")
+            self.assertIsNotNone(add_button)
+            self.assertIsNotNone(remove_button)
+            self.assertIsNotNone(dialog)
+            self.assertIsNotNone(header)
+            assert add_button is not None and remove_button is not None
+            assert dialog is not None and header is not None
+            self.assertTrue(add_button.property("visible"))
+            self.assertTrue(remove_button.property("visible"))
+            pump(lambda: add_button.property("enabled") and remove_button.property("enabled"))
+
+            # The dialog targets the fish/variant shown in the detail, not the catalog switch.
+            QMetaObject.invokeMethod(add_button, "click")
+            pump(lambda: dialog.property("visible"))
+            self.assertEqual(dialog.property("mode"), "add")
+            self.assertEqual(dialog.property("targetFishId"), 17)
+            self.assertEqual(dialog.property("targetVariant"), 1)
+            self.assertTrue(str(header.property("text")).startswith("#17"))
+            self.assertTrue(root.findChild(QObject, "manualSaveButton").property("visible"))
+            QMetaObject.invokeMethod(dialog, "close")
+            pump(lambda: not dialog.property("visible"))
+
+            QMetaObject.invokeMethod(remove_button, "click")
+            pump(lambda: dialog.property("visible"))
+            self.assertEqual(dialog.property("mode"), "delete")
+            self.assertEqual(dialog.property("targetVariant"), 1)
+            self.assertTrue(root.findChild(QObject, "manualRemoveButton").property("visible"))
+            self.assertFalse(root.findChild(QObject, "manualSaveButton").property("visible"))
+            QMetaObject.invokeMethod(dialog, "close")
+            pump(lambda: not dialog.property("visible"))
+
+            # End to end: an own shiny price is stored and removed, other variants stay.
+            self.market.manual(17, 1, "2026-11-11", "99", False)
+            pump(lambda: not self.market.busy)
+            with closing(Store(self.database, read_only=True)) as store:
+                self.assertEqual(store.observation(17, "2026-11-11", 1), (99, "manual"))
+            self.market.deleteManualPrice(17, 0, "2026-11-11")
+            pump(lambda: not self.market.busy)
+            with closing(Store(self.database, read_only=True)) as store:
+                self.assertEqual(store.observation(17, "2026-11-11", 1), (99, "manual"))
+            self.market.deleteManualPrice(17, 1, "2026-11-11")
+            pump(lambda: not self.market.busy)
+            with closing(Store(self.database, read_only=True)) as store:
+                self.assertIsNone(store.observation(17, "2026-11-11", 1))
         finally:
             del engine
             pump(lambda: True)
