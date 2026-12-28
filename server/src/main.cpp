@@ -32,6 +32,8 @@ void print_usage(const char* prog) {
         << "  --trust-proxy         Trust CF-Connecting-IP / X-Forwarded-For from loopback proxy\n"
         << "  --seed <backup.json>  Seed empty DB from a FISHAO JSON backup\n"
         << "  --meta-dir <dir>      Directory with fish_meta.json, fish_factors.json, fish_baits.json\n"
+        << "  --pricing-dir <dir>   Directory with custom_estimate.json, bait_multipliers.json, location_multipliers.json\n"
+        << "                        (default: <db-dir>/pricing)\n"
         << "  --sync-now            Run one upstream sync immediately on startup\n"
         << "  --sync-only           Run seed/sync and exit without starting the HTTP server\n"
         << "  --no-scheduler        Disable the background daily UTC sync scheduler\n"
@@ -66,6 +68,7 @@ int main(int argc, char** argv) {
         else if (arg == "--trust-proxy") http_cfg.trust_proxy = true;
         else if (arg == "--seed") seed_path = need("--seed");
         else if (arg == "--meta-dir") meta_dir = need("--meta-dir");
+        else if (arg == "--pricing-dir") http_cfg.pricing_dir = need("--pricing-dir");
         else if (arg == "--sync-now") sync_now = true;
         else if (arg == "--sync-only") sync_only = true;
         else if (arg == "--no-scheduler") enable_scheduler = false;
@@ -77,6 +80,10 @@ int main(int argc, char** argv) {
             print_usage(argv[0]);
             return 2;
         }
+    }
+
+    if (http_cfg.pricing_dir.empty()) {
+        http_cfg.pricing_dir = db_path.parent_path() / "pricing";
     }
 
     std::signal(SIGPIPE, SIG_IGN);

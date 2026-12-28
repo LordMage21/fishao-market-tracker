@@ -16,6 +16,7 @@ find_package(ZLIB REQUIRED)
 
 add_library(fishao_sync_core STATIC
     src/store.cpp
+    src/pricing_config.cpp
     src/upstream.cpp
     src/http_server.cpp
     src/scheduler.cpp

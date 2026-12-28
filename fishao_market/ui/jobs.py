@@ -13,8 +13,9 @@ from typing import Literal, cast
 
 from .. import sources
 from ..store import (
-    DEFAULT_HUD_AUTO_ARM, DEFAULT_HUD_OPACITY, DEFAULT_HUD_STYLE, DEFAULT_SERVER_SYNC_AUTO,
-    DEFAULT_THEME, HUD_STYLES, THEMES, Fish, FishHistory, Store, StoreError, market_day,
+    DEFAULT_HUD_AUTO_ARM, DEFAULT_HUD_OPACITY, DEFAULT_HUD_STYLE, DEFAULT_PRICING_AUTO_SYNC,
+    DEFAULT_SERVER_SYNC_AUTO, DEFAULT_THEME, HUD_STYLES, THEMES, Fish, FishHistory, Store,
+    StoreError, market_day,
 )
 from ..types import (
     EstimateConfig, ExceptionMap, FishBaits, FishFactors, FishLocations, FishMeta, FishSizes,
@@ -53,6 +54,9 @@ class Result:
     server_sync_revision: int = 0
     server_sync_at: str = ""
     server_sync_auto: bool = DEFAULT_SERVER_SYNC_AUTO
+    custom_estimate_auto_sync: bool = DEFAULT_PRICING_AUTO_SYNC
+    bait_multipliers_auto_sync: bool = DEFAULT_PRICING_AUTO_SYNC
+    location_multipliers_auto_sync: bool = DEFAULT_PRICING_AUTO_SYNC
 
     def note(self, key: str, **values: object) -> None:
         """Append one localized status line for the UI thread to render."""
@@ -114,6 +118,9 @@ def refresh(store: Store, result: Result, *, language: bool = False) -> Result:
     result.server_sync_revision = store.server_sync_revision()
     result.server_sync_at = store.server_sync_at()
     result.server_sync_auto = store.server_sync_auto()
+    result.custom_estimate_auto_sync = store.custom_estimate_auto_sync()
+    result.bait_multipliers_auto_sync = store.bait_multipliers_auto_sync()
+    result.location_multipliers_auto_sync = store.location_multipliers_auto_sync()
     return result
 
 
@@ -250,6 +257,21 @@ def run_job(path: Path, action: str, args: tuple[object, ...]) -> Result:
         if action == "server_sync_auto":
             result.server_sync_auto = store.set_server_sync_auto(cast(bool, args[0]))
             return result
+        if action == "custom_estimate_auto_sync":
+            result.custom_estimate_auto_sync = store.set_custom_estimate_auto_sync(cast(bool, args[0]))
+            return result
+        if action == "bait_multipliers_auto_sync":
+            result.bait_multipliers_auto_sync = store.set_bait_multipliers_auto_sync(cast(bool, args[0]))
+            return result
+        if action == "location_multipliers_auto_sync":
+            result.location_multipliers_auto_sync = store.set_location_multipliers_auto_sync(cast(bool, args[0]))
+            return result
+        if action == "server_pricing_apply":
+            pricing_payload = cast(sources.ServerPricingPayload, args[0])
+            config, changed = store.apply_server_pricing(pricing_payload)
+            if changed:
+                result.custom_config = config
+            return result
         if action == "stats_start":
             store.set_stats_start(cast("str | None", args[0]))
             return refresh(store, result)
@@ -367,6 +389,21 @@ def run_job(path: Path, action: str, args: tuple[object, ...]) -> Result:
 def fetch_server_sync(base_url: str, since_revision: int) -> sources.ServerSyncPayload | None:
     """Fetch full or incremental updates from the sync server without touching SQLite."""
     return sources.fetch_server_sync(base_url, since_revision)
+
+
+def fetch_server_pricing(
+    base_url: str,
+    fetch_formula: bool,
+    fetch_baits: bool,
+    fetch_locations: bool,
+) -> sources.ServerPricingPayload:
+    """Fetch enabled standalone pricing JSON files from the sync server without touching SQLite."""
+    return sources.fetch_server_pricing(
+        base_url,
+        fetch_formula=fetch_formula,
+        fetch_baits=fetch_baits,
+        fetch_locations=fetch_locations,
+    )
 
 
 def load_history(path: Path, fish_id: int, shiny: int) -> FishHistory:

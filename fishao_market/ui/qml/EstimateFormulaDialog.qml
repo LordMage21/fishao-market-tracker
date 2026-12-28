@@ -11,6 +11,8 @@ Dialog {
     property var defaults: ({})
     // Qt boundary: QVariantMap of localized strings (Market.words).
     property var words: ({})
+    property bool autoSync: true
+    signal autoSyncToggled(bool enabled)
     signal applied(var values)
 
     function format(value) {
@@ -179,6 +181,24 @@ Dialog {
                 Layout.fillWidth: true
                 validator: DoubleValidator { bottom: 1; top: 1000 }
             }
+        }
+
+        CheckBox {
+            id: autoSyncBox
+            objectName: "customEstimateAutoSync"
+            Layout.fillWidth: true
+            text: root.words.custom_estimate_auto_sync || "Automaticky aktualizovat hodnoty ze serveru při spuštění"
+            Accessible.name: text
+            checked: root.autoSync
+            onToggled: root.autoSyncToggled(checked)
+        }
+        Label {
+            Layout.fillWidth: true
+            text: root.words.custom_estimate_auto_sync_desc || ""
+            visible: text.length > 0
+            color: Theme.muted
+            font.pixelSize: 12
+            wrapMode: Text.Wrap
         }
 
         RowLayout {

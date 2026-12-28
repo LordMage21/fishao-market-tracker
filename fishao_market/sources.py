@@ -19,8 +19,13 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin, urlsplit
 from urllib.request import Request, urlopen
 
+from .estimate import (
+    EstimateError, parse_bait_multipliers_document, parse_custom_estimate_document,
+    parse_location_multipliers_document,
+)
 from .types import (
-    FishBaits, FishFactors, FishLocations, FishMeta, FishSizes, LocationCatalog, PriceRange,
+    BaitFactors, CustomFormula, FishBaits, FishFactors, FishLocations, FishMeta, FishSizes,
+    LocationCatalog, LocationFactors, PriceRange,
 )
 
 WIKI: str = "https://www.fishao.net"
@@ -152,6 +157,24 @@ class ServerSyncPayload:
     estimates: tuple[tuple[int, int, int], ...]
     wiki_days: tuple[tuple[str, str], ...]
     observations: tuple[tuple[int, str, int, int, str, str], ...]
+
+
+@dataclass(frozen=True)
+class ServerPricingPayload:
+    """Standalone pricing JSON sections fetched from the central sync server."""
+
+    formula: CustomFormula | None = None
+    bait_factors: BaitFactors | None = None
+    location_factors: LocationFactors | None = None
+
+    @property
+    def is_empty(self) -> bool:
+        """Return True when no pricing section could be fetched."""
+        return (
+            self.formula is None
+            and self.bait_factors is None
+            and self.location_factors is None
+        )
 
 
 def utc_stamp(now: datetime) -> str:
@@ -771,3 +794,121 @@ def fetch_server_sync(
         raise SourceHttpError(code, msg) from exc
     except (URLError, OSError, EOFError, ValueError, zlib.error) as exc:
         raise SourceError(str(exc)) from exc
+
+
+def _fetch_sync_json(url: str, *, timeout: float = 5.0) -> str:
+    """Download one bounded JSON response from the sync server, decoding optional gzip."""
+    headers: dict[str, str] = {
+        "User-Agent": "FishaoMarket/1.0",
+        "Accept": "application/json",
+        "Accept-Encoding": "gzip",
+    }
+    request = Request(url, headers=headers)
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            raw = response.read(MAX_RESPONSE + 1)
+            if len(raw) > MAX_RESPONSE:
+                raise SourceError("Sync response exceeds the size limit.")
+            encoding = response.headers.get("Content-Encoding", "").strip().lower()
+            if encoding == "gzip":
+                with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
+                    raw = stream.read(MAX_RESPONSE + 1)
+                if len(raw) > MAX_RESPONSE:
+                    raise SourceError("Sync response exceeds the size limit.")
+            elif encoding not in ("", "identity"):
+                raise SourceError("Unsupported sync response encoding.")
+            return raw.decode("utf-8")
+    except HTTPError as exc:
+        code = exc.code
+        msg = str(exc)
+        exc.close()
+        raise SourceHttpError(code, msg) from exc
+    except (URLError, OSError, EOFError, ValueError, zlib.error) as exc:
+        raise SourceError(str(exc)) from exc
+
+
+def parse_server_custom_estimate(body: str) -> CustomFormula:
+    """Validate and decode the standalone custom-estimate JSON from the sync server."""
+    try:
+        return parse_custom_estimate_document(json.loads(body))
+    except (ValueError, EstimateError) as exc:
+        raise SourceError(str(exc)) from exc
+
+
+def parse_server_bait_multipliers(body: str) -> BaitFactors:
+    """Validate and decode the standalone bait-multipliers JSON from the sync server."""
+    try:
+        return parse_bait_multipliers_document(json.loads(body))
+    except (ValueError, EstimateError) as exc:
+        raise SourceError(str(exc)) from exc
+
+
+def parse_server_location_multipliers(body: str) -> LocationFactors:
+    """Validate and decode the standalone location-multipliers JSON from the sync server."""
+    try:
+        return parse_location_multipliers_document(json.loads(body))
+    except (ValueError, EstimateError) as exc:
+        raise SourceError(str(exc)) from exc
+
+
+def fetch_server_custom_estimate(base_url: str, *, timeout: float = 5.0) -> CustomFormula:
+    """Fetch and validate ``GET /api/v1/custom-estimate`` from the sync server."""
+    cleaned = resolve_sync_url(base_url)
+    if not cleaned:
+        raise SourceError("Invalid sync server address.")
+    return parse_server_custom_estimate(_fetch_sync_json(f"{cleaned}/api/v1/custom-estimate", timeout=timeout))
+
+
+def fetch_server_bait_multipliers(base_url: str, *, timeout: float = 5.0) -> BaitFactors:
+    """Fetch and validate ``GET /api/v1/bait-multipliers`` from the sync server."""
+    cleaned = resolve_sync_url(base_url)
+    if not cleaned:
+        raise SourceError("Invalid sync server address.")
+    return parse_server_bait_multipliers(_fetch_sync_json(f"{cleaned}/api/v1/bait-multipliers", timeout=timeout))
+
+
+def fetch_server_location_multipliers(base_url: str, *, timeout: float = 5.0) -> LocationFactors:
+    """Fetch and validate ``GET /api/v1/location-multipliers`` from the sync server."""
+    cleaned = resolve_sync_url(base_url)
+    if not cleaned:
+        raise SourceError("Invalid sync server address.")
+    return parse_server_location_multipliers(
+        _fetch_sync_json(f"{cleaned}/api/v1/location-multipliers", timeout=timeout)
+    )
+
+
+def fetch_server_pricing(
+    base_url: str,
+    *,
+    fetch_formula: bool = True,
+    fetch_baits: bool = True,
+    fetch_locations: bool = True,
+    timeout: float = 5.0,
+) -> ServerPricingPayload:
+    """Fetch whichever pricing JSON documents are enabled, isolating errors per section."""
+    cleaned = resolve_sync_url(base_url)
+    if not cleaned:
+        return ServerPricingPayload()
+    formula: CustomFormula | None = None
+    bait_factors: BaitFactors | None = None
+    location_factors: LocationFactors | None = None
+    if fetch_formula:
+        try:
+            formula = fetch_server_custom_estimate(cleaned, timeout=timeout)
+        except SourceError:
+            formula = None
+    if fetch_baits:
+        try:
+            bait_factors = fetch_server_bait_multipliers(cleaned, timeout=timeout)
+        except SourceError:
+            bait_factors = None
+    if fetch_locations:
+        try:
+            location_factors = fetch_server_location_multipliers(cleaned, timeout=timeout)
+        except SourceError:
+            location_factors = None
+    return ServerPricingPayload(
+        formula=formula,
+        bait_factors=bait_factors,
+        location_factors=location_factors,
+    )

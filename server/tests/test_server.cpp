@@ -1,6 +1,7 @@
 #include "gzip_util.hpp"
 #include "http_server.hpp"
 #include "json.hpp"
+#include "pricing_config.hpp"
 #include "store.hpp"
 #include "time_util.hpp"
 #include "upstream.hpp"
@@ -288,6 +289,139 @@ void test_store_deltas_and_http_server() {
     std::filesystem::remove_all(tmp_dir);
 }
 
+void test_pricing_config_endpoints_and_hot_reload() {
+    auto tmp_dir = std::filesystem::temp_directory_path() /
+                   ("fishao_pricing_test_" + std::to_string(getpid()));
+    std::filesystem::remove_all(tmp_dir);
+    auto pricing_dir = tmp_dir / "pricing";
+    std::filesystem::create_directories(pricing_dir);
+
+    auto db_path = tmp_dir / "server.sqlite3";
+    auto custom_path = pricing_dir / "custom_estimate.json";
+    auto bait_path = pricing_dir / "bait_multipliers.json";
+    auto loc_path = pricing_dir / "location_multipliers.json";
+
+    {
+        std::ofstream(custom_path) << R"({
+            "format": 1,
+            "kind": "fishao-market-custom-estimate",
+            "note": "Initial test formula",
+            "global": 0.95,
+            "base": [6, 16, 42, 125, 410],
+            "level_step": 40,
+            "range_low": 0.8,
+            "range_high": 1.35,
+            "shiny_factor": 3.0
+        })";
+        std::ofstream(bait_path) << R"({
+            "format": 1,
+            "kind": "fishao-market-bait-multipliers",
+            "factors": {"monster": 2.5, "shark": 1.25}
+        })";
+        std::ofstream(loc_path) << R"({
+            "format": 1,
+            "kind": "fishao-market-location-multipliers",
+            "locations": [
+                {"id": 1, "name": "Laketown", "factor": 1.0},
+                {"id": 9, "name": "Thombani Town", "factor": 2.9}
+            ]
+        })";
+    }
+
+    fishao::Store store(db_path);
+    fishao::HttpServerConfig cfg;
+    cfg.bind_address = "127.0.0.1";
+    cfg.port = 0;
+    cfg.worker_threads = 1;
+    cfg.rate_limit_per_min = 0;
+    cfg.pricing_dir = pricing_dir;
+    cfg.pricing_reload_interval_ms = 50;
+
+    fishao::HttpServer server(store, cfg);
+    server.start();
+    uint16_t port = server.bound_port();
+    EXPECT(port > 0);
+
+    // 1. GET /api/v1/custom-estimate (gzipped + ETag + 304)
+    auto ce = http_request(port,
+        "GET /api/v1/custom-estimate HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n");
+    EXPECT(ce.status == 200);
+    EXPECT(ce.headers.find("Content-Encoding: gzip") != std::string::npos);
+    auto ce_json = fishao::json::parse(fishao::gzip::decompress(ce.body));
+    EXPECT(ce_json.find("kind")->as_string() == "fishao-market-custom-estimate");
+    EXPECT(ce_json.find("global")->as_double() == 0.95);
+    EXPECT(ce_json.find("base")->as_array().size() == 5);
+    EXPECT(ce_json.find("base")->as_array()[4].as_double() == 410.0);
+
+    auto etag_pos = ce.headers.find("ETag: ");
+    EXPECT(etag_pos != std::string::npos);
+    auto etag_end = ce.headers.find("\r\n", etag_pos);
+    std::string ce_etag = ce.headers.substr(etag_pos + 6, etag_end - (etag_pos + 6));
+    auto ce_304 = http_request(port,
+        "GET /api/v1/custom-estimate HTTP/1.1\r\nHost: localhost\r\nIf-None-Match: " +
+        ce_etag + "\r\nConnection: close\r\n\r\n");
+    EXPECT(ce_304.status == 304);
+    EXPECT(ce_304.body.empty());
+
+    // 2. GET /api/v1/bait-multipliers
+    auto bm = http_request(port,
+        "GET /api/v1/bait-multipliers HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    EXPECT(bm.status == 200);
+    auto bm_json = fishao::json::parse(bm.body);
+    EXPECT(bm_json.find("kind")->as_string() == "fishao-market-bait-multipliers");
+    EXPECT(bm_json.find("factors")->find("monster")->as_double() == 2.5);
+    EXPECT(bm_json.find("factors")->find("shark")->as_double() == 1.25);
+
+    // 3. GET /api/v1/location-multipliers
+    auto lm = http_request(port,
+        "GET /api/v1/location-multipliers HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    EXPECT(lm.status == 200);
+    auto lm_json = fishao::json::parse(lm.body);
+    EXPECT(lm_json.find("kind")->as_string() == "fishao-market-location-multipliers");
+    EXPECT(lm_json.find("locations")->as_array().size() == 2);
+    EXPECT(lm_json.find("locations")->as_array()[1].find("factor")->as_double() == 2.9);
+
+    // 4. Invalid edit keeps serving the last valid custom estimate document.
+    {
+        std::ofstream(custom_path) << R"({"format":1,"kind":"fishao-market-custom-estimate","global":-5})";
+    }
+    server.reload_pricing();
+    auto ce_still_valid = http_request(port,
+        "GET /api/v1/custom-estimate HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    EXPECT(ce_still_valid.status == 200);
+    EXPECT(fishao::json::parse(ce_still_valid.body).find("global")->as_double() == 0.95);
+
+    // 5. Valid edit reloads cleanly and changes ETag.
+    {
+        std::ofstream(custom_path) << R"({
+            "format": 1,
+            "kind": "fishao-market-custom-estimate",
+            "global": 0.85,
+            "base": [5, 15, 40, 120, 400],
+            "level_step": 40,
+            "range_low": 0.75,
+            "range_high": 1.25,
+            "shiny_factor": 3.0
+        })";
+    }
+    server.reload_pricing();
+    auto ce_updated = http_request(port,
+        "GET /api/v1/custom-estimate HTTP/1.1\r\nHost: localhost\r\nIf-None-Match: " +
+        ce_etag + "\r\nConnection: close\r\n\r\n");
+    EXPECT(ce_updated.status == 200);
+    EXPECT(fishao::json::parse(ce_updated.body).find("global")->as_double() == 0.85);
+
+    // 6. Removed file returns 404 Not Found.
+    std::filesystem::remove(bait_path);
+    server.reload_pricing();
+    auto bm_404 = http_request(port,
+        "GET /api/v1/bait-multipliers HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    EXPECT(bm_404.status == 404);
+
+    server.stop();
+    std::filesystem::remove_all(tmp_dir);
+}
+
 }  // namespace
 
 int main() {
@@ -295,6 +429,7 @@ int main() {
     test_time_and_scaling();
     test_upstream_parsers();
     test_store_deltas_and_http_server();
+    test_pricing_config_endpoints_and_hot_reload();
     std::cout << "ALL SERVER TESTS PASSED" << std::endl;
     return 0;
 }

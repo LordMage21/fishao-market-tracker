@@ -65,6 +65,9 @@ ApplicationWindow {
     readonly property var marketCustomConfig: ctrl ? ctrl.customConfig : ({})
     // Qt boundary: QVariantMap from Market.customDefaults.
     readonly property var marketCustomDefaults: ctrl ? ctrl.customDefaults : ({})
+    readonly property bool marketCustomEstimateAutoSync: ctrl ? ctrl.customEstimateAutoSync : true
+    readonly property bool marketBaitMultipliersAutoSync: ctrl ? ctrl.baitMultipliersAutoSync : true
+    readonly property bool marketLocationMultipliersAutoSync: ctrl ? ctrl.locationMultipliersAutoSync : true
     // Qt boundary: QVariantList of location multiplier rows from Market.locationFactorRows.
     readonly property var marketLocationFactorRows: ctrl ? ctrl.locationFactorRows : []
     readonly property string marketStatsStart: ctrl ? ctrl.statsStart : ""
@@ -1699,6 +1702,8 @@ ApplicationWindow {
         options: window.marketBaitOptions
         factors: window.marketCustomConfig["bait_factors"] || ({})
         defaults: window.marketCustomDefaults["bait_factors"] || ({})
+        autoSync: window.marketBaitMultipliersAutoSync
+        onAutoSyncToggled: enabled => { if (window.ctrl) window.ctrl.setBaitMultipliersAutoSync(enabled) }
         onApplied: values => {
             if (window.ctrl.saveBaitFactors(values))
                 baitFactorsDialog.close()
@@ -1711,6 +1716,8 @@ ApplicationWindow {
         words: window.w
         rows: window.marketLocationFactorRows
         defaults: window.marketCustomDefaults["location_factors"] || ({})
+        autoSync: window.marketLocationMultipliersAutoSync
+        onAutoSyncToggled: enabled => { if (window.ctrl) window.ctrl.setLocationMultipliersAutoSync(enabled) }
         onApplied: values => {
             if (window.ctrl.saveLocationFactors(values))
                 locationFactorsDialog.close()
@@ -1723,6 +1730,8 @@ ApplicationWindow {
         words: window.w
         values: window.marketCustomConfig
         defaults: window.marketCustomDefaults
+        autoSync: window.marketCustomEstimateAutoSync
+        onAutoSyncToggled: enabled => { if (window.ctrl) window.ctrl.setCustomEstimateAutoSync(enabled) }
         onApplied: values => {
             var base = values["base"] || []
             if (window.ctrl.saveCustomFormula(

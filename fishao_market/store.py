@@ -23,7 +23,8 @@ from .estimate import (
     normalize_config, normalize_exception, scale_price, shiny_estimate, shiny_price,
 )
 from .sources import (
-    Estimates, FishNames, MarketSnapshot, ServerSyncPayload, TrackerHistory, utc_stamp,
+    Estimates, FishNames, MarketSnapshot, ServerPricingPayload, ServerSyncPayload, TrackerHistory,
+    utc_stamp,
 )
 from .types import (
     BackupData, CatalogRow, EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishFactors,
@@ -51,6 +52,10 @@ SERVER_SYNC_REVISION_KEY: str = "server_sync_revision"
 SERVER_SYNC_AT_KEY: str = "server_sync_at"
 SERVER_SYNC_AUTO_KEY: str = "server_sync_auto"
 DEFAULT_SERVER_SYNC_AUTO: bool = True
+CUSTOM_ESTIMATE_AUTO_SYNC_KEY: str = "custom_estimate_auto_sync"
+BAIT_MULTIPLIERS_AUTO_SYNC_KEY: str = "bait_multipliers_auto_sync"
+LOCATION_MULTIPLIERS_AUTO_SYNC_KEY: str = "location_multipliers_auto_sync"
+DEFAULT_PRICING_AUTO_SYNC: bool = True
 RARITY_PRICE_START: str = "2026-12-01"  # First market day with within-rarity pricing.
 THEMES: tuple[str, ...] = ("deep_ocean", "dark_wood", "alpine_lake")
 DEFAULT_THEME: str = "alpine_lake"
@@ -444,6 +449,13 @@ def validate_backup(data: BackupData) -> None:
         raise StoreError("Invalid settings.")
     if SERVER_SYNC_AUTO_KEY in settings and settings[SERVER_SYNC_AUTO_KEY] not in ("0", "1"):
         raise StoreError("Invalid settings.")
+    for pricing_sync_key in (
+        CUSTOM_ESTIMATE_AUTO_SYNC_KEY,
+        BAIT_MULTIPLIERS_AUTO_SYNC_KEY,
+        LOCATION_MULTIPLIERS_AUTO_SYNC_KEY,
+    ):
+        if pricing_sync_key in settings and settings[pricing_sync_key] not in ("0", "1"):
+            raise StoreError("Invalid settings.")
     if settings.get("custom_estimate"):
         try:
             normalize_config(json.loads(settings["custom_estimate"]))
@@ -1220,6 +1232,67 @@ class Store:
         with self.connection:
             self._set(SERVER_SYNC_AUTO_KEY, "1" if enabled else "0")
         return enabled
+
+    def custom_estimate_auto_sync(self) -> bool:
+        default = "1" if DEFAULT_PRICING_AUTO_SYNC else "0"
+        return self.setting(CUSTOM_ESTIMATE_AUTO_SYNC_KEY, default) == "1"
+
+    def set_custom_estimate_auto_sync(self, enabled: bool) -> bool:
+        if type(enabled) is not bool:
+            raise StoreError(f"Unsupported custom estimate auto-sync setting: {enabled!r}.")
+        with self.connection:
+            self._set(CUSTOM_ESTIMATE_AUTO_SYNC_KEY, "1" if enabled else "0")
+        return enabled
+
+    def bait_multipliers_auto_sync(self) -> bool:
+        default = "1" if DEFAULT_PRICING_AUTO_SYNC else "0"
+        return self.setting(BAIT_MULTIPLIERS_AUTO_SYNC_KEY, default) == "1"
+
+    def set_bait_multipliers_auto_sync(self, enabled: bool) -> bool:
+        if type(enabled) is not bool:
+            raise StoreError(f"Unsupported bait multipliers auto-sync setting: {enabled!r}.")
+        with self.connection:
+            self._set(BAIT_MULTIPLIERS_AUTO_SYNC_KEY, "1" if enabled else "0")
+        return enabled
+
+    def location_multipliers_auto_sync(self) -> bool:
+        default = "1" if DEFAULT_PRICING_AUTO_SYNC else "0"
+        return self.setting(LOCATION_MULTIPLIERS_AUTO_SYNC_KEY, default) == "1"
+
+    def set_location_multipliers_auto_sync(self, enabled: bool) -> bool:
+        if type(enabled) is not bool:
+            raise StoreError(f"Unsupported location multipliers auto-sync setting: {enabled!r}.")
+        with self.connection:
+            self._set(LOCATION_MULTIPLIERS_AUTO_SYNC_KEY, "1" if enabled else "0")
+        return enabled
+
+    def apply_server_pricing(self, payload: ServerPricingPayload) -> tuple[EstimateConfig, bool]:
+        """Merge enabled pricing sections from the server into ``custom_estimate``.
+
+        Re-checks each section's auto-sync flag so a user who disabled one while
+        the background fetch was in flight keeps their manual edits. Returns
+        ``(effective_config, changed)``.
+        """
+        current = self.custom_estimate_config()
+        updated: EstimateConfig = normalize_config(current)
+        if payload.formula is not None and self.custom_estimate_auto_sync():
+            updated["global"] = payload.formula["global"]
+            updated["base"] = list(payload.formula["base"])
+            updated["level_step"] = payload.formula["level_step"]
+            updated["range_low"] = payload.formula["range_low"]
+            updated["range_high"] = payload.formula["range_high"]
+            updated["shiny_factor"] = payload.formula["shiny_factor"]
+        if payload.bait_factors is not None and self.bait_multipliers_auto_sync():
+            updated["bait_factors"] = dict(payload.bait_factors)
+        if payload.location_factors is not None and self.location_multipliers_auto_sync():
+            updated["location_factors"] = dict(payload.location_factors)
+        normalized = normalize_config(updated)
+        if normalized == current:
+            return current, False
+        with self.connection:
+            self._set(CUSTOM_ESTIMATE_KEY, json.dumps(normalized, separators=(",", ":"), sort_keys=True))
+            self._write_hud_metrics()
+        return normalized, True
 
     def apply_server_sync(self, payload: ServerSyncPayload) -> ServerSyncImport:
         """Validate and atomically merge one snapshot/delta from the sync server.

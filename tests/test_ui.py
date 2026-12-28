@@ -2556,12 +2556,14 @@ class UiTests(unittest.TestCase):
                     pump(lambda: ctrl.ready and ctrl.syncState == "synced")
                     self.assertFalse(ctrl.failed)
                     self.assertIn("2026-12-16", ctrl.sourceLine)
-                    self.assertEqual(len(requests_seen), 1)
+                    sync_reqs = [p for p in requests_seen if p.startswith("/api/v1/sync")]
+                    self.assertEqual(len(sync_reqs), 1)
                     # Manual sync now gets 304 Not Modified without altering local data.
                     ctrl.syncServer()
                     pump(lambda: not ctrl.syncing)
                     self.assertEqual(ctrl.syncState, "synced")
-                    self.assertEqual(len(requests_seen), 2)
+                    sync_reqs = [p for p in requests_seen if p.startswith("/api/v1/sync")]
+                    self.assertEqual(len(sync_reqs), 2)
                 finally:
                     ctrl.shutdown()
         finally:
@@ -2922,6 +2924,153 @@ class UiTests(unittest.TestCase):
             sizes = set(ico.info.get("sizes", set()))
             self.assertIn((16, 16), sizes)
             self.assertIn((256, 256), sizes)
+
+    def test_startup_pricing_sync_and_dialog_checkboxes(self) -> None:
+        import json
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        requested_paths: list[str] = []
+        custom_body = json.dumps({
+            "format": 1,
+            "kind": "fishao-market-custom-estimate",
+            "global": 0.85,
+            "base": [6, 16, 42, 125, 410],
+            "level_step": 40,
+            "range_low": 0.75,
+            "range_high": 1.35,
+            "shiny_factor": 3.0,
+        }).encode("utf-8")
+        bait_body = json.dumps({
+            "format": 1,
+            "kind": "fishao-market-bait-multipliers",
+            "factors": {"monster": 2.5},
+        }).encode("utf-8")
+        loc_body = json.dumps({
+            "format": 1,
+            "kind": "fishao-market-location-multipliers",
+            "locations": [
+                {"id": 1, "name": "Laketown", "factor": 1.0},
+                {"id": 9, "name": "Thombani Town", "factor": 3.2},
+            ],
+        }).encode("utf-8")
+
+        class PricingSyncHandler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+            def do_GET(self) -> None:
+                requested_paths.append(self.path)
+                if self.path.startswith("/api/v1/sync"):
+                    self.send_response(304)
+                    self.end_headers()
+                elif self.path == "/api/v1/custom-estimate":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(custom_body)))
+                    self.end_headers()
+                    self.wfile.write(custom_body)
+                elif self.path == "/api/v1/bait-multipliers":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(bait_body)))
+                    self.end_headers()
+                    self.wfile.write(bait_body)
+                elif self.path == "/api/v1/location-multipliers":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(loc_body)))
+                    self.end_headers()
+                    self.wfile.write(loc_body)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), PricingSyncHandler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                base = Path(folder)
+                db_path = base / "fishao.sqlite3"
+                ctrl = Market(db_path, sync_url=f"http://127.0.0.1:{port}")
+                try:
+                    ctrl.start()
+                    pump(lambda: ctrl.ready and ctrl.customConfig["global"] == 0.85)
+                    self.assertEqual(ctrl.customConfig["global"], 0.85)
+                    self.assertEqual(ctrl.customConfig["bait_factors"], {"monster": 2.5})
+                    self.assertEqual(ctrl.customConfig["location_factors"]["9"], 3.2)
+                    self.assertTrue(ctrl.customEstimateAutoSync)
+                    self.assertTrue(ctrl.baitMultipliersAutoSync)
+                    self.assertTrue(ctrl.locationMultipliersAutoSync)
+
+                    # Verify all three QML dialogs expose the checkbox checked by default
+                    # and stay bound to the controller properties.
+                    engine = QQmlApplicationEngine()
+                    engine.rootContext().setContextProperty("market", ctrl)
+                    qml = Path(__file__).parent.parent / "fishao_market" / "ui" / "qml" / "main.qml"
+                    engine.load(QUrl.fromLocalFile(str(qml)))
+                    try:
+                        self.assertTrue(engine.rootObjects())
+                        root = engine.rootObjects()[0]
+                        ce_box = root.findChild(QObject, "customEstimateAutoSync")
+                        bm_box = root.findChild(QObject, "baitMultipliersAutoSync")
+                        lm_box = root.findChild(QObject, "locationMultipliersAutoSync")
+                        self.assertIsNotNone(ce_box)
+                        self.assertIsNotNone(bm_box)
+                        self.assertIsNotNone(lm_box)
+                        assert ce_box is not None and bm_box is not None and lm_box is not None
+                        self.assertTrue(ce_box.property("checked"))
+                        self.assertTrue(bm_box.property("checked"))
+                        self.assertTrue(lm_box.property("checked"))
+
+                        ctrl.setCustomEstimateAutoSync(False)
+                        ctrl.setBaitMultipliersAutoSync(False)
+                        ctrl.setLocationMultipliersAutoSync(False)
+                        pump(
+                            lambda: not ctrl.customEstimateAutoSync
+                            and not ctrl.baitMultipliersAutoSync
+                            and not ctrl.locationMultipliersAutoSync
+                        )
+                        self.assertFalse(ce_box.property("checked"))
+                        self.assertFalse(bm_box.property("checked"))
+                        self.assertFalse(lm_box.property("checked"))
+                    finally:
+                        del engine
+                        pump(lambda: True)
+                finally:
+                    ctrl.shutdown()
+
+                # Persisted disabled checkboxes stop pricing requests on the next startup
+                # and preserve manual edits.
+                with closing(Store(db_path)) as store:
+                    self.assertFalse(store.custom_estimate_auto_sync())
+                    self.assertFalse(store.bait_multipliers_auto_sync())
+                    self.assertFalse(store.location_multipliers_auto_sync())
+                    manual = store.custom_estimate_config()
+                    manual["global"] = 1.25
+                    manual["bait_factors"] = {"monster": 3.5}
+                    store.set_custom_estimate(manual)
+                    # Re-enable ONLY location multipliers auto-sync.
+                    store.set_location_multipliers_auto_sync(True)
+
+                requested_paths.clear()
+                ctrl2 = Market(db_path, sync_url=f"http://127.0.0.1:{port}")
+                try:
+                    ctrl2.start()
+                    pump(lambda: ctrl2.ready and ctrl2.syncState == "synced" and not ctrl2._pricing_sync_in_flight)
+                    self.assertNotIn("/api/v1/custom-estimate", requested_paths)
+                    self.assertNotIn("/api/v1/bait-multipliers", requested_paths)
+                    self.assertIn("/api/v1/location-multipliers", requested_paths)
+                    self.assertEqual(ctrl2.customConfig["global"], 1.25)
+                    self.assertEqual(ctrl2.customConfig["bait_factors"], {"monster": 3.5})
+                    self.assertEqual(ctrl2.customConfig["location_factors"]["9"], 3.2)
+                finally:
+                    ctrl2.shutdown()
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 if __name__ == "__main__":

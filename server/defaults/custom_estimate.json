@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "kind": "fishao-market-custom-estimate",
+  "note": "Server custom estimate formula constants. Edit on the server to push updated values to clients with auto-sync enabled.",
+  "global": 0.9,
+  "base": [
+    5,
+    15,
+    40,
+    120,
+    400
+  ],
+  "level_step": 40,
+  "range_low": 0.8,
+  "range_high": 1.3,
+  "shiny_factor": 3.0
+}

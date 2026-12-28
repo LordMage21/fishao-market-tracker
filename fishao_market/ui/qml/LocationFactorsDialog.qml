@@ -13,6 +13,8 @@ Dialog {
     property var defaults: ({})
     // Qt boundary: JavaScript object holding the edited text for each location.
     property var draftValues: ({})
+    property bool autoSync: true
+    signal autoSyncToggled(bool enabled)
     signal applied(var values)
 
     function format(value) {
@@ -143,6 +145,24 @@ Dialog {
                     onTextEdited: root.setValue(locationRow.modelData.key, text)
                 }
             }
+        }
+
+        CheckBox {
+            id: autoSyncBox
+            objectName: "locationMultipliersAutoSync"
+            Layout.fillWidth: true
+            text: root.words.location_multipliers_auto_sync || "Automaticky aktualizovat násobky ze serveru při spuštění"
+            Accessible.name: text
+            checked: root.autoSync
+            onToggled: root.autoSyncToggled(checked)
+        }
+        Label {
+            Layout.fillWidth: true
+            text: root.words.location_multipliers_auto_sync_desc || ""
+            visible: text.length > 0
+            color: Theme.muted
+            font.pixelSize: 12
+            wrapMode: Text.Wrap
         }
 
         RowLayout {

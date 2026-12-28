@@ -19,9 +19,26 @@ echo "[2/5] Creating dedicated service user and data directory..."
 if ! id -u fishao-sync >/dev/null 2>&1; then
     sudo useradd --system --no-create-home --shell /usr/sbin/nologin fishao-sync
 fi
-sudo mkdir -p "${DATA_DIR}"
-sudo chown fishao-sync:fishao-sync "${DATA_DIR}"
-sudo chmod 0750 "${DATA_DIR}"
+sudo mkdir -p "${DATA_DIR}" "${DATA_DIR}/pricing"
+sudo chown -R fishao-sync:fishao-sync "${DATA_DIR}"
+sudo chmod 0750 "${DATA_DIR}" "${DATA_DIR}/pricing"
+
+# Seed standalone pricing JSON files only if missing so operator edits are preserved on upgrade.
+if [ ! -f "${DATA_DIR}/pricing/custom_estimate.json" ] && [ -f "${REPO_ROOT}/server/defaults/custom_estimate.json" ]; then
+    sudo install -o fishao-sync -g fishao-sync -m 0644 \
+        "${REPO_ROOT}/server/defaults/custom_estimate.json" \
+        "${DATA_DIR}/pricing/custom_estimate.json"
+fi
+if [ ! -f "${DATA_DIR}/pricing/bait_multipliers.json" ] && [ -f "${REPO_ROOT}/fishao_market/defaults/bait_multipliers.json" ]; then
+    sudo install -o fishao-sync -g fishao-sync -m 0644 \
+        "${REPO_ROOT}/fishao_market/defaults/bait_multipliers.json" \
+        "${DATA_DIR}/pricing/bait_multipliers.json"
+fi
+if [ ! -f "${DATA_DIR}/pricing/location_multipliers.json" ] && [ -f "${REPO_ROOT}/fishao_market/defaults/location_multipliers.json" ]; then
+    sudo install -o fishao-sync -g fishao-sync -m 0644 \
+        "${REPO_ROOT}/fishao_market/defaults/location_multipliers.json" \
+        "${DATA_DIR}/pricing/location_multipliers.json"
+fi
 
 echo "[3/5] Installing binary and seeding database if empty..."
 sudo systemctl stop fishao-sync.service 2>/dev/null || true

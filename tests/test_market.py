@@ -18,9 +18,11 @@ from unittest.mock import patch
 
 from fishao_market.sources import (
     CatalogAssetCache, CatalogChanged, Estimates, MarketClosed, MarketSnapshot, ServerCatalogRow,
-    ServerSyncPayload, SourceError, SourceHttpError, TrackerHistory, _check_market_date, _get,
-    fetch_catalog_details, fetch_estimates, fetch_market, fetch_server_sync, fetch_tracker_history,
-    parse_estimates, parse_market, parse_server_sync, parse_tracker_month, read_tracker_csv,
+    ServerPricingPayload, ServerSyncPayload, SourceError, SourceHttpError, TrackerHistory,
+    _check_market_date, _get, fetch_catalog_details, fetch_estimates, fetch_market,
+    fetch_server_pricing, fetch_server_sync, fetch_tracker_history, parse_estimates, parse_market,
+    parse_server_bait_multipliers, parse_server_custom_estimate,
+    parse_server_location_multipliers, parse_server_sync, parse_tracker_month, read_tracker_csv,
     resolve_sync_url,
 )
 from fishao_market.store import (
@@ -1089,6 +1091,132 @@ class StoreTests(unittest.TestCase):
         exported["settings"]["server_sync_auto"] = "2"
         with self.assertRaises(StoreError):
             validate_backup(exported)
+
+    def test_fetch_and_apply_server_pricing_independently(self) -> None:
+        custom_body = gzip.compress(json.dumps({
+            "format": 1,
+            "kind": "fishao-market-custom-estimate",
+            "global": 0.85,
+            "base": [6, 16, 42, 125, 410],
+            "level_step": 40,
+            "range_low": 0.75,
+            "range_high": 1.35,
+            "shiny_factor": 3.0,
+        }).encode("utf-8"))
+        bait_body = json.dumps({
+            "format": 1,
+            "kind": "fishao-market-bait-multipliers",
+            "factors": {"monster": 2.4, "shark": 1.5},
+        }).encode("utf-8")
+        loc_body = json.dumps({
+            "format": 1,
+            "kind": "fishao-market-location-multipliers",
+            "locations": [
+                {"id": 1, "name": "Laketown", "factor": 1.0},
+                {"id": 9, "name": "Thombani Town", "factor": 3.1},
+            ],
+        }).encode("utf-8")
+
+        class PricingHandler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+            def do_GET(self) -> None:
+                if self.path == "/api/v1/custom-estimate":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Encoding", "gzip")
+                    self.send_header("Content-Length", str(len(custom_body)))
+                    self.end_headers()
+                    self.wfile.write(custom_body)
+                elif self.path == "/api/v1/bait-multipliers":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(bait_body)))
+                    self.end_headers()
+                    self.wfile.write(bait_body)
+                elif self.path == "/api/v1/location-multipliers":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(loc_body)))
+                    self.end_headers()
+                    self.wfile.write(loc_body)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+        # Parser error paths raise SourceError.
+        with self.assertRaises(SourceError):
+            parse_server_custom_estimate("{not json")
+        with self.assertRaises(SourceError):
+            parse_server_bait_multipliers('{"format":1,"kind":"wrong"}')
+        with self.assertRaises(SourceError):
+            parse_server_location_multipliers('{"format":1,"kind":"fishao-market-location-multipliers","locations":[]}')
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), PricingHandler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{port}"
+            fetched = fetch_server_pricing(url)
+            self.assertFalse(fetched.is_empty)
+            self.assertIsNotNone(fetched.formula)
+            self.assertEqual(fetched.bait_factors, {"monster": 2.4, "shark": 1.5})
+            self.assertEqual(fetched.location_factors, {"1": 1.0, "9": 3.1})
+
+            # All three auto-sync flags default to True.
+            self.assertTrue(self.store.custom_estimate_auto_sync())
+            self.assertTrue(self.store.bait_multipliers_auto_sync())
+            self.assertTrue(self.store.location_multipliers_auto_sync())
+
+            # Disable bait auto-sync and set a manual bait factor first.
+            manual_cfg = self.store.custom_estimate_config()
+            manual_cfg["bait_factors"] = {"monster": 4.0}
+            self.store.set_custom_estimate(manual_cfg)
+            self.assertFalse(self.store.set_bait_multipliers_auto_sync(False))
+
+            # Applying the full payload updates formula & locations, but preserves manual baits.
+            applied, changed = self.store.apply_server_pricing(fetched)
+            self.assertTrue(changed)
+            self.assertEqual(applied["global"], 0.85)
+            self.assertEqual(applied["base"], [6.0, 16.0, 42.0, 125.0, 410.0])
+            self.assertEqual(applied["location_factors"]["9"], 3.1)
+            self.assertEqual(applied["bait_factors"], {"monster": 4.0})
+
+            # Applying again with identical data is a no-op.
+            _, changed_again = self.store.apply_server_pricing(fetched)
+            self.assertFalse(changed_again)
+
+            # All three flags validate cleanly in JSON backups.
+            self.store.set_custom_estimate_auto_sync(False)
+            self.store.set_location_multipliers_auto_sync(False)
+            backup_path = self.folder / "pricing-flags-backup.json"
+            self.store.export(backup_path)
+            exported = read_backup(backup_path)
+            settings = exported["settings"]
+            assert isinstance(settings, dict)
+            self.assertEqual(settings["custom_estimate_auto_sync"], "0")
+            self.assertEqual(settings["bait_multipliers_auto_sync"], "0")
+            self.assertEqual(settings["location_multipliers_auto_sync"], "0")
+            for key in (
+                "custom_estimate_auto_sync",
+                "bait_multipliers_auto_sync",
+                "location_multipliers_auto_sync",
+            ):
+                bad_doc = json.loads(backup_path.read_text(encoding="utf-8"))
+                bad_doc["settings"][key] = "invalid"
+                with self.assertRaises(StoreError):
+                    validate_backup(bad_doc)
+
+            # Empty payload or offline URL returns empty payload without raising.
+            self.assertTrue(fetch_server_pricing("").is_empty)
+            self.assertTrue(
+                ServerPricingPayload().is_empty
+            )
+        finally:
+            server.shutdown()
+            server.server_close()
 
     def test_hud_metrics_lifecycle_and_migration(self) -> None:
         self.assertEqual(hud_score_tone(None), "neutral")

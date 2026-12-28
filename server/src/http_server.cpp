@@ -258,8 +258,9 @@ struct Connection {
     std::string read_buf;
     std::string resp_headers;
     std::string owned_body;  // Only for tiny dynamic responses (/health, errors).
-    // Zero-copy view into immutable PublishedState when serving /api/v1/*.
+    // Zero-copy view into immutable PublishedState / PublishedPricing when serving /api/v1/*.
     std::shared_ptr<const PublishedState> pinned_state;
+    std::shared_ptr<const PublishedPricing> pinned_pricing;
     const char* body_ptr = nullptr;
     size_t body_len = 0;
     size_t header_sent = 0;
@@ -270,6 +271,7 @@ struct Connection {
         resp_headers.clear();
         owned_body.clear();
         pinned_state.reset();
+        pinned_pricing.reset();
         body_ptr = nullptr;
         body_len = 0;
         header_sent = 0;
@@ -280,7 +282,17 @@ struct Connection {
 }  // namespace
 
 HttpServer::HttpServer(Store& store, HttpServerConfig config)
-    : store_(store), config_(std::move(config)) {}
+    : store_(store),
+      config_(std::move(config)),
+      pricing_(config_.pricing_dir.empty()
+                   ? nullptr
+                   : std::make_unique<PricingConfigStore>(config_.pricing_dir)) {}
+
+void HttpServer::reload_pricing() {
+    if (pricing_) {
+        pricing_->reload();
+    }
+}
 
 HttpServer::~HttpServer() {
     stop();
@@ -369,7 +381,7 @@ void HttpServer::stop() {
     listen_fds_.clear();
 }
 
-void HttpServer::worker_loop(int /*worker_id*/, int listen_fd) {
+void HttpServer::worker_loop(int worker_id, int listen_fd) {
     int ep = ::epoll_create1(EPOLL_CLOEXEC);
     if (ep < 0) return;
 
@@ -462,17 +474,17 @@ void HttpServer::worker_loop(int /*worker_id*/, int listen_fd) {
             return;
         }
 
-        auto send_not_modified = [&]() {
+        auto send_not_modified = [&](const std::string& etag) {
             c.resp_headers.reserve(200);
             c.resp_headers += "HTTP/1.1 304 Not Modified\r\nETag: ";
-            c.resp_headers += state->etag;
+            c.resp_headers += etag;
             c.resp_headers += "\r\nCache-Control: public, max-age=30\r\n"
                               "X-Content-Type-Options: nosniff\r\n";
             c.resp_headers += c.keep_alive ? "Connection: keep-alive\r\n\r\n" : "Connection: close\r\n\r\n";
         };
 
-        auto send_cached = [&](const PrebuiltPayload& payload, const char* cache_control) {
-            c.pinned_state = state;
+        auto send_cached = [&](const PrebuiltPayload& payload, const std::string& etag,
+                               const char* cache_control) {
             const std::string& chosen = req.accepts_gzip ? payload.gzip : payload.raw;
             c.body_ptr = is_head ? nullptr : chosen.data();
             c.body_len = is_head ? 0 : chosen.size();
@@ -481,7 +493,7 @@ void HttpServer::worker_loop(int /*worker_id*/, int listen_fd) {
             c.resp_headers += "HTTP/1.1 200 OK\r\n"
                               "Content-Type: application/json; charset=utf-8\r\n"
                               "ETag: ";
-            c.resp_headers += state->etag;
+            c.resp_headers += etag;
             c.resp_headers += "\r\nCache-Control: ";
             c.resp_headers += cache_control;
             c.resp_headers += "\r\nVary: Accept-Encoding\r\n"
@@ -497,9 +509,10 @@ void HttpServer::worker_loop(int /*worker_id*/, int listen_fd) {
 
         if (req.path == "/api/v1/ping") {
             if (etag_matches(req.if_none_match, state->etag)) {
-                send_not_modified();
+                send_not_modified(state->etag);
             } else {
-                send_cached(state->ping, "public, max-age=30");
+                c.pinned_state = state;
+                send_cached(state->ping, state->etag, "public, max-age=30");
             }
             return;
         }
@@ -508,17 +521,46 @@ void HttpServer::worker_loop(int /*worker_id*/, int listen_fd) {
             int64_t since = parse_since_param(req.query);
             if ((since >= 0 && since == state->revision && state->revision > 0) ||
                 etag_matches(req.if_none_match, state->etag)) {
-                send_not_modified();
+                send_not_modified(state->etag);
                 return;
             }
+            c.pinned_state = state;
             if (since > 0 && since < state->revision) {
                 auto it = state->deltas.find(since);
                 if (it != state->deltas.end()) {
-                    send_cached(it->second, "public, max-age=60");
+                    send_cached(it->second, state->etag, "public, max-age=60");
                     return;
                 }
             }
-            send_cached(state->full, "public, max-age=60");
+            send_cached(state->full, state->etag, "public, max-age=60");
+            return;
+        }
+
+        if (req.path == "/api/v1/custom-estimate" ||
+            req.path == "/api/v1/bait-multipliers" ||
+            req.path == "/api/v1/location-multipliers") {
+            if (pricing_) {
+                auto pricing_state = pricing_->published();
+                const std::optional<CachedPricingDoc>* doc = nullptr;
+                if (req.path == "/api/v1/custom-estimate") {
+                    doc = &pricing_state->custom_estimate;
+                } else if (req.path == "/api/v1/bait-multipliers") {
+                    doc = &pricing_state->bait_multipliers;
+                } else {
+                    doc = &pricing_state->location_multipliers;
+                }
+                if (doc->has_value()) {
+                    if (etag_matches(req.if_none_match, (*doc)->etag)) {
+                        send_not_modified((*doc)->etag);
+                    } else {
+                        c.pinned_pricing = pricing_state;
+                        send_cached((*doc)->payload, (*doc)->etag, "public, max-age=60");
+                    }
+                    return;
+                }
+            }
+            make_simple("404 Not Found", "application/json; charset=utf-8",
+                        "{\"error\":\"not_found\"}", is_head);
             return;
         }
 
@@ -568,6 +610,7 @@ void HttpServer::worker_loop(int /*worker_id*/, int listen_fd) {
     };
 
     int64_t last_sweep_ms = steady_ms();
+    int64_t last_pricing_check_ms = last_sweep_ms;
 
     while (running_.load(std::memory_order_relaxed)) {
         int nfds = ::epoll_wait(ep, events, kMaxEpollEvents, 200);
@@ -696,6 +739,13 @@ void HttpServer::worker_loop(int /*worker_id*/, int listen_fd) {
                 if (idle_ms > limit_ms) expired.push_back(cfd);
             }
             for (int cfd : expired) close_conn(cfd);
+        }
+
+        // Worker 0 periodically checks pricing JSON files for hot-reload without touching disk on the hot path.
+        if (worker_id == 0 && pricing_ && config_.pricing_reload_interval_ms > 0 &&
+            now_ms - last_pricing_check_ms >= config_.pricing_reload_interval_ms) {
+            last_pricing_check_ms = now_ms;
+            pricing_->reload_if_changed();
         }
     }
 

@@ -23,11 +23,11 @@ from ..estimate import (
     normalize_config, normalize_exception, shiny_estimate, validate_sizes,
 )
 from ..hud.service import ShopHudService
-from ..sources import ServerSyncPayload, resolve_sync_url
+from ..sources import ServerPricingPayload, ServerSyncPayload, resolve_sync_url
 from ..store import (
-    DEFAULT_HUD_AUTO_ARM, DEFAULT_HUD_OPACITY, DEFAULT_HUD_STYLE, DEFAULT_SERVER_SYNC_AUTO,
-    DEFAULT_THEME, HUD_STYLES, MAX_HUD_OPACITY, MAX_PRICE, MIN_HUD_OPACITY, THEMES, Fish,
-    FishHistory, market_day, normalize,
+    DEFAULT_HUD_AUTO_ARM, DEFAULT_HUD_OPACITY, DEFAULT_HUD_STYLE, DEFAULT_PRICING_AUTO_SYNC,
+    DEFAULT_SERVER_SYNC_AUTO, DEFAULT_THEME, HUD_STYLES, MAX_HUD_OPACITY, MAX_PRICE,
+    MIN_HUD_OPACITY, THEMES, Fish, FishHistory, market_day, normalize,
 )
 from ..types import (
     BaitFactors, EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishFactors,
@@ -158,6 +158,10 @@ class Market(QObject):
         self._sync_at: str = ""
         self._sync_in_flight: bool = False
         self._sync_started_once: bool = False
+        self._custom_estimate_auto_sync: bool = DEFAULT_PRICING_AUTO_SYNC
+        self._bait_multipliers_auto_sync: bool = DEFAULT_PRICING_AUTO_SYNC
+        self._location_multipliers_auto_sync: bool = DEFAULT_PRICING_AUTO_SYNC
+        self._pricing_sync_in_flight: bool = False
         self._list: Catalog = Catalog(self)
         self._history: History = History(self)
         self._shop_hud: ShopHudService = ShopHudService(
@@ -277,6 +281,9 @@ class Market(QObject):
     detailStats = Property("QVariantMap", lambda self: self._detail_stats(), notify=detailChanged)  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
     customConfig = Property("QVariantMap", lambda self: self._custom, notify=customChanged)  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
     customDefaults = Property("QVariantMap", lambda self: default_config(), constant=True)  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
+    customEstimateAutoSync = Property(bool, lambda self: self._custom_estimate_auto_sync, notify=customChanged)
+    baitMultipliersAutoSync = Property(bool, lambda self: self._bait_multipliers_auto_sync, notify=customChanged)
+    locationMultipliersAutoSync = Property(bool, lambda self: self._location_multipliers_auto_sync, notify=customChanged)
     statsStart = Property(str, lambda self: self._stats_start or "", notify=statsChanged)
     statsDefaultDay = Property(str, lambda self: DEFAULT_STATS_FROM or "", constant=True)
     showDefaultEstimate = Property(
@@ -1061,6 +1068,42 @@ class Market(QObject):
             self.syncChanged.emit()
         self._submit(self._writer, ("setting",), jobs.run_job, self.path, "server_sync_auto", (value,))
 
+    @Slot(bool)
+    def setCustomEstimateAutoSync(self, enabled: bool) -> None:
+        """Persist whether startup automatically updates custom estimate formula values from the server."""
+        value = bool(enabled)
+        if value != self._custom_estimate_auto_sync:
+            self._custom_estimate_auto_sync = value
+            self.customChanged.emit()
+        self._submit(
+            self._writer, ("setting",), jobs.run_job, self.path,
+            "custom_estimate_auto_sync", (value,),
+        )
+
+    @Slot(bool)
+    def setBaitMultipliersAutoSync(self, enabled: bool) -> None:
+        """Persist whether startup automatically updates bait multipliers from the server."""
+        value = bool(enabled)
+        if value != self._bait_multipliers_auto_sync:
+            self._bait_multipliers_auto_sync = value
+            self.customChanged.emit()
+        self._submit(
+            self._writer, ("setting",), jobs.run_job, self.path,
+            "bait_multipliers_auto_sync", (value,),
+        )
+
+    @Slot(bool)
+    def setLocationMultipliersAutoSync(self, enabled: bool) -> None:
+        """Persist whether startup automatically updates location multipliers from the server."""
+        value = bool(enabled)
+        if value != self._location_multipliers_auto_sync:
+            self._location_multipliers_auto_sync = value
+            self.customChanged.emit()
+        self._submit(
+            self._writer, ("setting",), jobs.run_job, self.path,
+            "location_multipliers_auto_sync", (value,),
+        )
+
     @Slot(result=bool)
     def resetCaptureSelection(self) -> bool:
         """Forget the saved HUD capture target; return whether it worked."""
@@ -1166,12 +1209,36 @@ class Market(QObject):
         )
         return True
 
+    def _start_pricing_sync(self, *, manual: bool = False) -> bool:
+        """Fetch enabled standalone pricing JSON documents on the background sync worker."""
+        if not manual and not self._effective_auto_sync():
+            return False
+        if not self._sync_url or self._pricing_sync_in_flight or self._closed:
+            return False
+        fetch_formula = self._custom_estimate_auto_sync
+        fetch_baits = self._bait_multipliers_auto_sync
+        fetch_locations = self._location_multipliers_auto_sync
+        if not (fetch_formula or fetch_baits or fetch_locations):
+            return False
+        self._pricing_sync_in_flight = True
+        self._submit(
+            self._sync_net,
+            ("pricing_sync_fetch",),
+            jobs.fetch_server_pricing,
+            self._sync_url,
+            fetch_formula,
+            fetch_baits,
+            fetch_locations,
+        )
+        return True
+
     @Slot()
     def syncServer(self) -> None:
         """Manually trigger synchronization from the central price server."""
         if not self._ready or not self._sync_url or self._sync_in_flight or self._remaining("server") > 0:
             return
         if self._start_server_sync(manual=True):
+            self._start_pricing_sync(manual=True)
             self._start_cooldown("server", 15)
 
     def _job(self, action: str, *args: object) -> bool:
@@ -1495,6 +1562,30 @@ class Market(QObject):
             if error:
                 self._fail("local_error", error)
             return
+        if tag[0] == "pricing_sync_fetch":
+            if error:
+                self._pricing_sync_in_flight = False
+                return
+            pricing_payload = cast(ServerPricingPayload, payload)
+            if pricing_payload.is_empty:
+                self._pricing_sync_in_flight = False
+                return
+            self._submit(
+                self._writer, ("pricing_sync_apply",), jobs.run_job,
+                self.path, "server_pricing_apply", (pricing_payload,),
+            )
+            return
+        if tag[0] == "pricing_sync_apply":
+            self._pricing_sync_in_flight = False
+            if error:
+                return
+            pricing_job = cast(jobs.Result, payload)
+            if pricing_job.custom_config is not None:
+                try:
+                    self._apply_custom(pricing_job.custom_config)
+                except ValueError:
+                    return
+            return
         if tag[0] == "sync_fetch":
             manual = bool(tag[1])
             if error:
@@ -1581,6 +1672,16 @@ class Market(QObject):
             if job.server_sync_auto != self._server_sync_auto:
                 self._server_sync_auto = job.server_sync_auto
                 self.syncChanged.emit()
+            pricing_flags_changed = (
+                job.custom_estimate_auto_sync != self._custom_estimate_auto_sync
+                or job.bait_multipliers_auto_sync != self._bait_multipliers_auto_sync
+                or job.location_multipliers_auto_sync != self._location_multipliers_auto_sync
+            )
+            if pricing_flags_changed:
+                self._custom_estimate_auto_sync = job.custom_estimate_auto_sync
+                self._bait_multipliers_auto_sync = job.bait_multipliers_auto_sync
+                self._location_multipliers_auto_sync = job.location_multipliers_auto_sync
+                self.customChanged.emit()
         if job.meta is not None:
             self._meta = job.meta
             self._list.set_meta(self._meta)
@@ -1660,6 +1761,7 @@ class Market(QObject):
             self._sync_started_once = True
             if self._effective_auto_sync() and self._sync_url:
                 self._start_server_sync(manual=False)
+            self._start_pricing_sync(manual=False)
 
     def shutdown(self) -> None:
         """Stop timers and workers once the main window has closed."""

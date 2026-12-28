@@ -10,8 +10,8 @@ from pathlib import Path
 from typing import cast
 
 from .types import (
-    BaitFactors, EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishFactors, FishMeta,
-    FishLocations, FishSizes, LocationCatalog, LocationFactors,
+    BaitFactors, CustomFormula, EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishFactors,
+    FishLocations, FishMeta, FishSizes, LocationCatalog, LocationFactors,
 )
 
 META_PATH: Path = Path(__file__).with_name("fish_meta.json")
@@ -32,6 +32,7 @@ EXCEPTIONS_KIND: str = "fishao-market-exceptions"
 # a game balance update is an edit to these JSON files, not a code change.
 DEFAULTS_FORMAT: int = 1
 PRICE_DEFAULTS_KIND: str = "fishao-market-price-defaults"
+CUSTOM_ESTIMATE_KIND: str = "fishao-market-custom-estimate"
 BAIT_MULTIPLIERS_KIND: str = "fishao-market-bait-multipliers"
 LOCATION_MULTIPLIERS_KIND: str = "fishao-market-location-multipliers"
 
@@ -167,15 +168,103 @@ def normalize_config(value: object) -> EstimateConfig:
     return config
 
 
+def _validate_defaults_envelope(
+    data: object, kind: str, label: str, allowed_keys: Collection[str] | None = None,
+) -> dict[str, object]:
+    """Validate format, kind, optional note and allowed keys of a pricing JSON document."""
+    if (
+        not isinstance(data, dict)
+        or type(data.get("format")) is not int
+        or data["format"] != DEFAULTS_FORMAT
+        or data.get("kind") != kind
+    ):
+        raise EstimateError(f"Unsupported {label}.")
+    raw = cast(dict[str, object], data)
+    if allowed_keys is not None:
+        unknown = sorted(set(raw) - set(allowed_keys))
+        if unknown:
+            raise EstimateError(f"Unknown field in {label}: {unknown[0]}.")
+    if "note" in raw:
+        note = raw["note"]
+        if not isinstance(note, str) or len(note) > 300:
+            raise EstimateError(f"Invalid note in {label}.")
+    return raw
+
+
 def _defaults_document(path: str | Path, kind: str, label: str) -> dict[str, object]:
     """Read one versioned built-in defaults document."""
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError, UnicodeError) as exc:
         raise EstimateError(f"The {label} could not be read.") from exc
-    if not isinstance(data, dict) or data.get("format") != DEFAULTS_FORMAT or data.get("kind") != kind:
-        raise EstimateError(f"Unsupported {label}.")
-    return cast(dict[str, object], data)
+    return _validate_defaults_envelope(data, kind, label)
+
+
+def parse_custom_estimate_document(data: object) -> CustomFormula:
+    """Validate one standalone custom-estimate formula JSON document."""
+    document = _validate_defaults_envelope(
+        data,
+        CUSTOM_ESTIMATE_KIND,
+        "custom estimate",
+        (
+            "format", "kind", "note", "global", "base", "level_step",
+            "range_low", "range_high", "shiny_factor",
+        ),
+    )
+    raw_base = document.get("base")
+    if not isinstance(raw_base, (list, tuple)) or len(raw_base) != 5:
+        raise EstimateError("The estimate needs five rarity bases.")
+    formula: CustomFormula = {
+        "global": _number(document.get("global"), "The global coefficient"),
+        "base": [_number(item, f"The rarity {index + 1} base") for index, item in enumerate(raw_base)],
+        "level_step": _number(document.get("level_step"), "The level step"),
+        "range_low": _number(document.get("range_low"), "The lower range multiplier"),
+        "range_high": _number(document.get("range_high"), "The upper range multiplier"),
+        "shiny_factor": _number(document.get("shiny_factor"), "The shiny price multiplier"),
+    }
+    if formula["range_high"] < formula["range_low"]:
+        raise EstimateError("The upper range multiplier must be at least the lower one.")
+    if formula["shiny_factor"] < 1:
+        raise EstimateError("The shiny price multiplier must be at least 1.")
+    return formula
+
+
+def parse_bait_multipliers_document(data: object) -> BaitFactors:
+    """Validate one standalone bait-multipliers JSON document."""
+    document = _validate_defaults_envelope(
+        data,
+        BAIT_MULTIPLIERS_KIND,
+        "bait multipliers",
+        ("format", "kind", "note", "factors"),
+    )
+    return _bait_factors(document.get("factors"))
+
+
+def parse_location_multipliers_document(data: object) -> LocationFactors:
+    """Validate one standalone location-multipliers JSON document."""
+    document = _validate_defaults_envelope(
+        data,
+        LOCATION_MULTIPLIERS_KIND,
+        "location multipliers",
+        ("format", "kind", "note", "locations"),
+    )
+    raw_locations = document.get("locations")
+    if not isinstance(raw_locations, list) or not raw_locations:
+        raise EstimateError("The location multipliers are empty.")
+    result: LocationFactors = {}
+    for entry in cast(list[object], raw_locations):
+        if not isinstance(entry, dict):
+            raise EstimateError("Invalid location multiplier.")
+        fields = cast(dict[str, object], entry)
+        location_id = fields.get("id")
+        if type(location_id) is not int or location_id <= 0 or str(location_id) in result:
+            raise EstimateError("Invalid location multiplier.")
+        name = fields.get("name")
+        if not isinstance(name, str) or not name.strip() or len(name) > 80:
+            raise EstimateError("Invalid location multiplier name.")
+        result[str(location_id)] = _number(
+            fields.get("factor"), f"The location {location_id} multiplier")
+    return result
 
 
 def _load_price_formula(path: str | Path = PRICE_DEFAULTS_PATH) -> dict[str, object]:
@@ -195,8 +284,9 @@ def _load_price_formula(path: str | Path = PRICE_DEFAULTS_PATH) -> dict[str, obj
 
 def load_bait_multipliers(path: str | Path = BAIT_MULTIPLIERS_PATH) -> BaitFactors:
     """Load the bundled default bait multipliers; unlisted baits default to 1."""
-    document = _defaults_document(path, BAIT_MULTIPLIERS_KIND, "bait multipliers")
-    return _bait_factors(document.get("factors"))
+    return parse_bait_multipliers_document(
+        _defaults_document(path, BAIT_MULTIPLIERS_KIND, "bait multipliers")
+    )
 
 
 def load_location_multipliers(path: str | Path = LOCATION_MULTIPLIERS_PATH) -> LocationFactors:
@@ -206,24 +296,9 @@ def load_location_multipliers(path: str | Path = LOCATION_MULTIPLIERS_PATH) -> L
     only the ID and factor are used. Thombani Town and Marshville deviate from
     their level factor after the December 2026 rebalance.
     """
-    document = _defaults_document(path, LOCATION_MULTIPLIERS_KIND, "location multipliers")
-    raw_locations = document.get("locations")
-    if not isinstance(raw_locations, list) or not raw_locations:
-        raise EstimateError("The location multipliers are empty.")
-    result: LocationFactors = {}
-    for entry in cast(list[object], raw_locations):
-        if not isinstance(entry, dict):
-            raise EstimateError("Invalid location multiplier.")
-        fields = cast(dict[str, object], entry)
-        location_id = fields.get("id")
-        if type(location_id) is not int or location_id <= 0 or str(location_id) in result:
-            raise EstimateError("Invalid location multiplier.")
-        name = fields.get("name")
-        if not isinstance(name, str) or not name.strip() or len(name) > 80:
-            raise EstimateError("Invalid location multiplier name.")
-        result[str(location_id)] = _number(
-            fields.get("factor"), f"The location {location_id} multiplier")
-    return result
+    return parse_location_multipliers_document(
+        _defaults_document(path, LOCATION_MULTIPLIERS_KIND, "location multipliers")
+    )
 
 
 def load_default_config(

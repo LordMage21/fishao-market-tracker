@@ -8,14 +8,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from fishao_market.estimate import (
-    BUILTIN_EXCEPTIONS, DEFAULT_CONFIG, EXCEPTIONS_FORMAT, EXCEPTIONS_PATH, EstimateError,
-    default_config, effective_exception, estimate, load_bait_multipliers, load_baits,
-    load_builtin_exceptions, load_default_config, load_exception_document,
-    load_exception_file, load_factors, load_fish_locations, load_locations,
-    load_location_multipliers, load_meta,
-    load_sizes, load_stats_from, normalize_config, normalize_exception, rarity_multiplier,
-    shiny_estimate,
-    shiny_price, validate_sizes,
+    BUILTIN_EXCEPTIONS, CUSTOM_ESTIMATE_KIND, DEFAULT_CONFIG, EXCEPTIONS_FORMAT, EXCEPTIONS_PATH,
+    EstimateError, default_config, effective_exception, estimate, load_bait_multipliers,
+    load_baits, load_builtin_exceptions, load_default_config, load_exception_document,
+    load_exception_file, load_factors, load_fish_locations, load_location_multipliers,
+    load_locations, load_meta, load_sizes, load_stats_from, normalize_config, normalize_exception,
+    parse_bait_multipliers_document, parse_custom_estimate_document,
+    parse_location_multipliers_document, rarity_multiplier, shiny_estimate, shiny_price,
+    validate_sizes,
 )
 from fishao_market.store import SEED_PATH, read_exception_export
 from fishao_market.ui.strings import BAIT_LABELS
@@ -376,6 +376,57 @@ class EstimateTests(unittest.TestCase):
             "star": ("Svítivčí návnada", "Star Lure"),
             "tuna": ("Návnada na tuňáky", "Tuna Lure"),
         })
+
+    def test_standalone_pricing_json_document_parsers(self) -> None:
+        server_default = (
+            Path(__file__).resolve().parent.parent / "server" / "defaults" / "custom_estimate.json"
+        )
+        formula = parse_custom_estimate_document(json.loads(server_default.read_text(encoding="utf-8")))
+        self.assertEqual(formula["global"], DEFAULT_CONFIG["global"])
+        self.assertEqual(formula["base"], DEFAULT_CONFIG["base"])
+        self.assertEqual(formula["level_step"], DEFAULT_CONFIG["level_step"])
+        self.assertEqual(formula["range_low"], DEFAULT_CONFIG["range_low"])
+        self.assertEqual(formula["range_high"], DEFAULT_CONFIG["range_high"])
+        self.assertEqual(formula["shiny_factor"], DEFAULT_CONFIG["shiny_factor"])
+
+        for bad_formula in (
+            {"format": 1, "kind": "wrong", "global": 1, "base": [1, 2, 3, 4, 5],
+             "level_step": 40, "range_low": 0.8, "range_high": 1.3, "shiny_factor": 3},
+            {"format": 1, "kind": CUSTOM_ESTIMATE_KIND, "global": 1, "base": [1, 2, 3, 4, 5],
+             "level_step": 40, "range_low": 1.5, "range_high": 1.2, "shiny_factor": 3},
+            {"format": 1, "kind": CUSTOM_ESTIMATE_KIND, "global": 1, "base": [1, 2, 3, 4, 5],
+             "level_step": 40, "range_low": 0.8, "range_high": 1.3, "shiny_factor": 0.5},
+            {"format": 1, "kind": CUSTOM_ESTIMATE_KIND, "extra": 1, "global": 1,
+             "base": [1, 2, 3, 4, 5], "level_step": 40, "range_low": 0.8, "range_high": 1.3,
+             "shiny_factor": 3},
+        ):
+            with self.subTest(bad_formula=bad_formula), self.assertRaises(EstimateError):
+                parse_custom_estimate_document(bad_formula)
+
+        baits = parse_bait_multipliers_document({
+            "format": 1,
+            "kind": "fishao-market-bait-multipliers",
+            "factors": {"monster": 2.5, "fish": 1.0, "shark": 1.2},
+        })
+        self.assertEqual(baits, {"monster": 2.5, "shark": 1.2})
+        with self.assertRaises(EstimateError):
+            parse_bait_multipliers_document({
+                "format": 1, "kind": "fishao-market-bait-multipliers", "factors": {"monster": 0},
+            })
+
+        locations = parse_location_multipliers_document({
+            "format": 1,
+            "kind": "fishao-market-location-multipliers",
+            "locations": [
+                {"id": 1, "name": "Laketown", "factor": 1.0},
+                {"id": 9, "name": "Thombani Town", "factor": 2.9},
+            ],
+        })
+        self.assertEqual(locations, {"1": 1.0, "9": 2.9})
+        with self.assertRaises(EstimateError):
+            parse_location_multipliers_document({
+                "format": 1, "kind": "fishao-market-location-multipliers", "locations": [],
+            })
 
 
 if __name__ == "__main__":
