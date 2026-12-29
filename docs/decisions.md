@@ -1082,8 +1082,8 @@ pro HUD potřebuje pro pohodlné používání, ale jen pro osobní potřebu.
 - Pomocné skripty zapisují jen do ignorovaného `local_data/`:
   `scripts/build_asset_pack.py` sestaví kompletní pack z lokální PNG cache;
   `make_fish_thumbnails.py` už nemá `--download`.
-- Před vydáním 2.0.0 bude přepsána historie (bez zmíněných cest), smazány staré
-  tagy a releases; veřejné balíčky obsahují jen `LICENSE` a `NOTICE`.
+- Při vydání 2.0.0 byla historie přepsána bez zmíněných cest, staré tagy a
+  releases byly smazány; veřejné balíčky obsahují jen `LICENSE` a `NOTICE`.
 
 **Důsledky:** Veřejný repozitář je právně čistší a MIT licence se vztahuje jen
 na původní kód a assety. Uživatelé s vlastním packem získají plnou funkčnost

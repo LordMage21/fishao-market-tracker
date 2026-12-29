@@ -24,7 +24,7 @@ guidelines. To find files and symbols quickly, start with the
 
 Prebuilt **Windows installer** (`.exe`) and **Linux AppImage** for the latest
 version are available on [GitHub Releases](../../releases) and at
-<https://fishao.kvalitak.me/>. The current version is `1.1.0`.
+<https://fishao.kvalitak.me/>. The current version is `2.0.0`.
 
 **Windows**
 

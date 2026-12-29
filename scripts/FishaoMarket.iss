@@ -1,7 +1,7 @@
 ; Inno Setup installer for FISHAO Market (per-user, no UAC).
-; Build after PyInstaller: ISCC /DMyAppVersion=1.1.0 scripts\FishaoMarket.iss
+; Build after PyInstaller: ISCC /DMyAppVersion=2.0.0 scripts\FishaoMarket.iss
 #ifndef MyAppVersion
-  #define MyAppVersion "1.1.0"
+  #define MyAppVersion "2.0.0"
 #endif
 
 #define MyAppName "FISHAO Market"
