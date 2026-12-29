@@ -605,9 +605,13 @@ Dialog {
             Label {
                 objectName: "assetPackPathLabel"
                 Layout.fillWidth: true
-                text: settingsDialogRoot.ctrl && settingsDialogRoot.ctrl.assetPackRoot
-                      ? settingsDialogRoot.ctrl.assetPackRoot
-                      : settingsDialogRoot.w("settings_assets_auto", "Auto-detect (none found)")
+                text: settingsDialogRoot.ctrl && String(settingsDialogRoot.ctrl.assetPackDir).length > 0
+                      ? settingsDialogRoot.w("settings_assets_selected", "Selected path:") + " "
+                            + settingsDialogRoot.ctrl.assetPackDir
+                      : settingsDialogRoot.ctrl && settingsDialogRoot.ctrl.assetPackRoot
+                        ? settingsDialogRoot.w("settings_assets_auto_found", "Auto-detected:") + " "
+                              + settingsDialogRoot.ctrl.assetPackRoot
+                        : settingsDialogRoot.w("settings_assets_auto", "Auto-detect (none found)")
                 color: Theme.ink
                 font.pixelSize: 12
                 elide: Text.ElideMiddle
@@ -617,6 +621,15 @@ Dialog {
                 Layout.fillWidth: true
                 text: settingsDialogRoot.assetPackStatus()
                 color: Theme.muted
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+            Label {
+                objectName: "assetPackErrorLabel"
+                Layout.fillWidth: true
+                visible: settingsDialogRoot.ctrl && String(settingsDialogRoot.ctrl.assetPackError).length > 0
+                text: settingsDialogRoot.w("settings_assets_invalid", "Selected folder is not a usable fish asset pack.")
+                color: Theme.down
                 font.pixelSize: 12
                 wrapMode: Text.Wrap
             }
@@ -631,7 +644,10 @@ Dialog {
                 ActionButton {
                     objectName: "assetPackClearButton"
                     text: settingsDialogRoot.w("settings_assets_clear", "Clear path")
-                    enabled: settingsDialogRoot.ctrl ? String(settingsDialogRoot.ctrl.assetPackDir).length > 0 : false
+                    enabled: settingsDialogRoot.ctrl
+                             ? (String(settingsDialogRoot.ctrl.assetPackDir).length > 0
+                                || String(settingsDialogRoot.ctrl.assetPackError).length > 0)
+                             : false
                     onClicked: if (settingsDialogRoot.ctrl) settingsDialogRoot.ctrl.setAssetPackDir("")
                 }
             }

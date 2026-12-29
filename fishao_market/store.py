@@ -16,6 +16,7 @@ from statistics import median
 from tempfile import NamedTemporaryFile
 from typing import TypeAlias, cast
 
+from .assets import inspect_asset_pack
 from .estimate import (
     BAIT_MULTIPLIERS_KIND, BUILTIN_EXCEPTIONS, DEFAULT_STATS_FROM, DEFAULTS_FORMAT,
     EXCEPTIONS_FORMAT, EXCEPTIONS_KIND, PRICE_DEFAULTS_KIND, EstimateError, default_config,
@@ -1373,6 +1374,8 @@ class Store:
             candidate = Path(value).expanduser()
             if not candidate.is_dir():
                 raise StoreError("Asset pack directory does not exist.")
+            if inspect_asset_pack(candidate).is_empty:
+                raise StoreError("Selected directory is not a usable fish asset pack.")
             try:
                 value = str(candidate.resolve())
             except OSError as exc:

@@ -165,6 +165,7 @@ class Market(QObject):
         self._pricing_sync_in_flight: bool = False
         self._asset_pack_dir: str = ""
         self._asset_pack: AssetPackInfo = AssetPackInfo()
+        self._asset_pack_error: str = ""
         self._asset_revision: int = 0
         self._list: Catalog = Catalog(self)
         self._history: History = History(self)
@@ -328,6 +329,7 @@ class Market(QObject):
     assetPackHasDescriptors = Property(
         bool, lambda self: self._asset_pack.descriptors is not None, notify=assetsChanged,
     )
+    assetPackError = Property(str, lambda self: self._asset_pack_error, notify=assetsChanged)
     assetRevision = Property(int, lambda self: self._asset_revision, notify=assetsChanged)
 
     def _name(self, alternate: bool) -> str:
@@ -1535,11 +1537,14 @@ class Market(QObject):
             self._asset_pack.fish_count,
             self._asset_pack.descriptors,
             self._asset_pack.source,
+            self._asset_pack_error,
         )
         if job.asset_pack_dir is not None:
             self._asset_pack_dir = job.asset_pack_dir
         if job.asset_pack is not None:
             self._asset_pack = job.asset_pack
+        if job.asset_pack_dir is not None:
+            self._asset_pack_error = ""
         self._shop_hud.set_asset_pack_dir(self._asset_pack_dir)
         new = (
             self._asset_pack_dir,
@@ -1547,6 +1552,7 @@ class Market(QObject):
             self._asset_pack.fish_count,
             self._asset_pack.descriptors,
             self._asset_pack.source,
+            self._asset_pack_error,
         )
         if new != old:
             self._asset_revision += 1
@@ -1668,7 +1674,8 @@ class Market(QObject):
             return
         if tag[0] == "asset_pack":
             if error:
-                self._fail("local_error", error)
+                self._asset_pack_error = str(error) or "invalid"
+                self.assetsChanged.emit()
                 return
             self._apply_asset_pack(cast(jobs.Result, payload))
             self.stateChanged.emit()

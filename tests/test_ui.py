@@ -3035,13 +3035,30 @@ class UiTests(unittest.TestCase):
             self.assertFalse(bool(clear.property("enabled")))
             self.market.setAssetPackDir(str(pack))
             pump(lambda: self.market.assetPackRoot == str(pack.resolve()))
-            pump(lambda: path_label.property("text") == str(pack.resolve()))
-            self.assertEqual(path_label.property("text"), str(pack.resolve()))
+            pump(lambda: str(path_label.property("text")).endswith(str(pack.resolve())))
+            self.assertTrue(str(path_label.property("text")).endswith(str(pack.resolve())))
             self.assertIn("1", str(status_label.property("text")))
             self.assertTrue(bool(clear.property("enabled")))
             self.market.setAssetPackDir("")
             pump(lambda: self.market.assetPackRoot == "")
-            pump(lambda: path_label.property("text") != str(pack.resolve()))
+            pump(lambda: str(path_label.property("text")) != "Selected path: " + str(pack.resolve()))
+            self.assertFalse(bool(clear.property("enabled")))
+
+            # An empty/invalid folder is rejected and does not replace the state.
+            bad = self.base / "not-a-pack"
+            bad.mkdir()
+            self.market.setAssetPackDir(str(bad))
+            pump(lambda: self.market.assetPackError != "")
+            self.assertEqual(self.market.assetPackRoot, "")
+            error_label = root.findChild(QObject, "assetPackErrorLabel")
+            self.assertIsNotNone(error_label)
+            assert error_label is not None
+            pump(lambda: bool(error_label.property("visible")))
+            self.assertTrue(bool(error_label.property("visible")))
+            pump(lambda: bool(clear.property("enabled")))
+            self.assertTrue(bool(clear.property("enabled")))
+            self.market.setAssetPackDir("")
+            pump(lambda: self.market.assetPackError == "")
             self.assertFalse(bool(clear.property("enabled")))
         finally:
             del engine
