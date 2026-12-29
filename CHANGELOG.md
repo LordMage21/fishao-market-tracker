@@ -4,6 +4,43 @@ All notable changes to FISHAO Market are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.0.0] - 2026-12-29
+
+### English
+
+- **Breaking:** bundled FISHAO fish thumbnails and HUD icon descriptors were
+  removed from the repository and release packages. Without an external asset
+  pack, fish images use the original neutral placeholder and HUD fish
+  recognition is disabled.
+- You can select a compatible external asset pack in **Settings → External fish
+  assets** or let the app auto-detect `local_data/fish_assets/` when running
+  from source. Applying it updates thumbnails and HUD support without restart;
+  the public repository ships no third-party artwork.
+- Added `NOTICE` and packaged `LICENSE` and `NOTICE` in the Windows installer
+  and Linux AppImage. The MIT license applies only to original project code and
+  assets; FISHAO game content and user-supplied asset packs are excluded.
+- `main.py --check` succeeds without HUD descriptors and prints an informational
+  note; the HUD reports a dedicated missing asset-pack message.
+- Local helper scripts build an asset pack only into the gitignored
+  `local_data/` directory; `make_fish_thumbnails.py` no longer downloads PNGs.
+
+### Czech
+
+- **Breaking:** přibalené miniatury ryb FISHAO a HUD deskriptory byly
+  odstraněny z repozitáře i release balíčků. Bez externího asset packu se
+  zobrazuje původní neutrální placeholder a HUD rozpoznávání ryb je vypnuté.
+- V **Nastavení → Externí assety ryb** lze vybrat kompatibilní externí asset
+  pack, případně ho aplikace sama najde v `local_data/fish_assets/` při běhu
+  ze zdrojů. Projeví se bez restartu; veřejný repozitář neobsahuje žádný herní
+  artwork.
+- Přidán `NOTICE` a do Windows instalátoru i Linux AppImage se přibalují
+  `LICENSE` a `NOTICE`. MIT licence se vztahuje jen na původní kód a assety
+  projektu; herní obsah FISHAO a uživatelské asset packy jsou vyloučeny.
+- `main.py --check` projde i bez HUD deskriptorů a vypíše informativní
+  poznámku; HUD hlásí vlastní hlášku o chybějícím asset packu.
+- Lokální pomocné skripty vytvářejí asset pack jen v ignorovaném
+  `local_data/`; `make_fish_thumbnails.py` už nestahuje PNG.
+
 ## [1.1.0] - 2026-12-28
 
 ### English
