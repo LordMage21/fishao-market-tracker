@@ -335,6 +335,56 @@ in Settings takes effect without restart. The public package does not include
 these files; you are responsible for making sure you have the right to use
 them.
 
+### Building a pack from your own PNG images
+
+If you have your own fish PNGs, you can turn them into a compatible pack. The
+helper script is part of the source repository (not the installed app), so
+clone or download the repository first; it never downloads images and works
+only with the files you provide.
+
+1. **Name the images by fish ID.** Every fish ID from `fishao_market/seed.json`
+   (currently 615 fish) needs a matching PNG: `17.png` for fish `#17`,
+   `184.png` for fish `#184`, etc. Missing files stop the build and the script
+   lists their IDs.
+2. **Use RGBA PNGs with transparent background.** The script crops to the
+   visible (non-transparent) area, scales the image to 160 px wide, converts it
+   to WebP and computes the FMD3 HUD descriptors from the same sprite. A solid
+   white or otherwise opaque background will remain in the thumbnail.
+3. **Install the development dependencies** (Pillow is the only extra package
+   needed). From the repository root:
+
+   Windows (PowerShell):
+   ```powershell
+   py -3 -m pip install -r requirements-dev.txt
+   ```
+   Linux:
+   ```sh
+   python3 -m pip install -r requirements-dev.txt
+   ```
+   If your Linux distribution blocks system-wide pip installs, create a
+   virtual environment first (`python3 -m venv .venv`, then
+   `. .venv/bin/activate`) and run the install command inside it.
+4. **Build the pack.** Run from the repository root:
+   ```powershell
+   py -3 scripts\build_asset_pack.py --cache-dir C:\path\to\pngs --output-dir C:\path\to\fish_assets
+   ```
+   ```sh
+   python3 scripts/build_asset_pack.py --cache-dir /path/to/pngs --output-dir /path/to/fish_assets
+   ```
+   Without the options it reads `local_data/fish_icons/` and writes
+   `local_data/fish_assets/`. The output contains
+   `fish/<id>.webp`, `fish_icon_descriptors.bin` and `manifest.json`.
+5. **Connect it in the app.** Open **Settings → External fish assets**, click
+   **Choose folder…** and select the `fish_assets` folder. The status should
+   show the number of thumbnails and `HUD descriptors: yes`; the change applies
+   without restart. The app also auto-detects `local_data/fish_assets/` when
+   running from source.
+6. **If something goes wrong:** “not a usable fish asset pack” means the
+   selected folder has no `fish/` subfolder with WebP files and no
+   `fish_icon_descriptors.bin`; a build error prints the missing PNG IDs or the
+   missing input folder. Check that the PNGs are not fully transparent and are
+   named by numeric fish ID.
+
 ## License and third-party content
 
 The source code and original project assets created for FISHAO Market are
