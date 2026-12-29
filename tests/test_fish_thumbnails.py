@@ -74,23 +74,35 @@ class ThumbnailScriptTests(unittest.TestCase):
 
 
 class BundledThumbnailsTests(unittest.TestCase):
-    """Verify committed thumbnails cover the full seed catalog."""
+    """Verify the public repo does not bundle fish artwork; local packs can be built."""
 
-    def test_bundled_webp_matches_seed_catalog(self) -> None:
-        seed = json.loads(SEED_PATH.read_text(encoding="utf-8"))
-        expected = sorted(row[0] for row in seed["catalog"])
-        files = sorted(ASSETS_DIR.glob("*.webp"), key=lambda path: int(path.stem))
-        self.assertEqual([int(path.stem) for path in files], expected)
-        self.assertEqual(len(files), 615)
-        total = sum(path.stat().st_size for path in files)
-        self.assertLess(total, 5 * 1024 * 1024, "thumbnails should stay compact")
-        for path in files[::50]:
-            with Image.open(path) as image:
-                self.assertEqual(image.format, "WEBP")
-                self.assertIn(image.mode, ("RGB", "RGBA"))
-                self.assertLessEqual(image.width, 160)
-                self.assertGreater(image.width, 0)
-                self.assertGreater(image.height, 0)
+    def test_repository_has_no_bundled_fish_assets(self) -> None:
+        self.assertFalse(ASSETS_DIR.exists())
+        self.assertFalse((ROOT / "fishao_market" / "fish_icon_descriptors.bin").exists())
+        self.assertTrue((ROOT / "fishao_market" / "ui" / "assets" / "fish-placeholder.png").is_file())
+
+    def test_local_asset_pack_builder_creates_complete_pack(self) -> None:
+        from scripts import build_asset_pack
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            seed = root / "seed.json"
+            cache = root / "cache"
+            output = root / "pack"
+            cache.mkdir()
+            seed.write_text(json.dumps({"catalog": [[14, "A", "A"], [15, "B", "B"]]}),
+                            encoding="utf-8")
+            _sprite(240, 100).save(cache / "14.png")
+            _sprite(180, 90).save(cache / "15.png")
+            count, descriptor_bytes = build_asset_pack.build_pack(seed, cache, output)
+            self.assertEqual(count, 2)
+            self.assertGreater(descriptor_bytes, 0)
+            self.assertTrue((output / "fish" / "14.webp").is_file())
+            self.assertTrue((output / "fish" / "15.webp").is_file())
+            self.assertTrue((output / "fish_icon_descriptors.bin").is_file())
+            manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["fish_count"], 2)
+            self.assertTrue(manifest["has_descriptors"])
 
 
 if __name__ == "__main__":

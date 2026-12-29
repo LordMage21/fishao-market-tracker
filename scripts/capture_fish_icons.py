@@ -1,8 +1,8 @@
-"""Harvest FISHAO wiki fish PNGs locally and build offline ``FMD3`` descriptors.
+"""Build a local external asset pack's FMD3 descriptors from cached fish PNGs.
 
-The raw PNGs stay strictly in a gitignored cache directory (``local_data/`` by
-default).  Only the compact little-endian ``FMD3`` binary descriptor table is
-intended to be committed for offline HUD icon matching.
+The public repository ships no FISHAO artwork. Raw PNGs and generated
+descriptors stay in the gitignored ``local_data/`` directory, which the app can
+use as an external asset pack when configured in Settings.
 
 Both reference sprites and shop queries are measured inside the same *fixed*
 icon frame (32×12 cells, aspect ratio preserved, no tight crop/stretch), see
@@ -10,7 +10,6 @@ icon frame (32×12 cells, aspect ratio preserved, no tight crop/stretch), see
 
 Example usage:
 
-    python3 scripts/capture_fish_icons.py
     python3 scripts/capture_fish_icons.py --rebuild-only
 """
 
@@ -47,7 +46,7 @@ from fishao_market.sources import BROWSER_HEADERS
 ICON_URL_TEMPLATE: str = "https://www.fishao.net/images/fish/{fish_id}.png"
 DEFAULT_SEED: Path = Path("fishao_market/seed.json")
 DEFAULT_CACHE_DIR: Path = Path("local_data/fish_icons")
-DEFAULT_OUTPUT: Path = Path("fishao_market/fish_icon_descriptors.bin")
+DEFAULT_OUTPUT: Path = Path("local_data/fish_assets/fish_icon_descriptors.bin")
 DEFAULT_DELAY: float = 0.30
 ETAGS_FILENAME: str = "etags.json"
 

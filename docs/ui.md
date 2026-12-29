@@ -23,7 +23,7 @@ Pythonem je v [rozhodnutích](decisions.md); soubory a symboly v [mapě kódu](c
 | [qml/VariantSwitch.qml](../fishao_market/ui/qml/VariantSwitch.qml) | Přepínač Běžné/Zářivé. |
 | [qml/RarityStars.qml](../fishao_market/ui/qml/RarityStars.qml) | Pět hvězd pro vzácnost, plné zlaté a prázdné šedé. |
 | [qml/Theme.qml](../fishao_market/ui/qml/Theme.qml) | Barevná paleta a základní vizuální konstanty. |
-| [qml/SettingsDialog.qml](../fishao_market/ui/qml/SettingsDialog.qml) | Modální dialog Nastavení: vzhled, styl a průhlednost HUDu, automatické vyzbrojení HUDu a přepínače automatické synchronizace ze serveru (`serverSyncAuto`, `pricingAutoSync`). |
+| [qml/SettingsDialog.qml](../fishao_market/ui/qml/SettingsDialog.qml) | Modální dialog Nastavení: vzhled, styl a průhlednost HUDu, automatické vyzbrojení HUDu, přepínače automatické synchronizace ze serveru (`serverSyncAuto`, `pricingAutoSync`) a volba složky externího asset packu (`assetPackFolderDialog`). |
 | [qml/qmldir](../fishao_market/ui/qml/qmldir) | Registrace QML modulu. |
 
 `Market` se do QML vkládá jako kontextová proměnná `market`. QML nesmí
@@ -59,6 +59,7 @@ pro QML. Drží stav, fronty úloh a cooldowny; samotnou práci předává do
 | `baitOptions` | Lokalizovaný seznam všech známých typů návnad (`key`, `label`) pro dialog výběru. |
 | `wikiCooldown`, `trackerCooldown`, `serverSyncCooldown` | Zbývající sekundy ochrany aktualizací. |
 | `syncState`, `syncing`, `serverSyncAvailable`, `serverSyncAuto`, `pricingAutoSync` | Stav centrální synchronizace, probíhající běh, dostupnost URL a přepínače automatického startovního syncu cen a výchozích hodnot. |
+| `assetPackDir`, `assetPackRoot`, `assetPackSource`, `assetPackFishCount`, `assetPackHasDescriptors`, `assetRevision` | Nastavená cesta k externímu asset packu, nalezený pack, počet miniatur, dostupnost HUD deskriptorů a verze pro překreslení obrázků; `fishImageSource(id, revision)` vrátí URL miniatury nebo placeholderu. |
 | `customDefaults`, `statsDefaultDay`, `customModified` | Efektivní výchozí výpočet (přibalený + serverový override), výchozí statistický den a příznak vlastní úpravy vůči efektivnímu defaultu. |
 | `status`, `sourceLine` | Textový stav a datum posledních zdrojů. |
 | `shopHud` | Stav HUDu: `enabled`, `scanning`, `shopOpen`, `buttonText`, `hotkeyText`, `statusText`, `diagnosticsText`, `hudStyle`, `hudOpacity`, `captureResetAvailable`; akce `toggle()`, `toggleScanning()`, `setEnabled(bool)`, `set_hud_style`/`set_hud_opacity` a `resetCaptureSelection()`. |
@@ -76,6 +77,7 @@ slot, aby se ostatní řádky neposunuly.
 | `loadTracker(history, estimates)` | Načte z Trackeru zvolené části. |
 | `syncCatalog(addNew, updateExisting)` | Ruční synchronizace katalogu. |
 | `syncServer()`, `setServerSyncAuto(enabled)`, `setPricingAutoSync(enabled)` | Ruční synchronizace z centrálního HTTPS serveru (ceny i výchozí hodnoty/se systémovými výjimkami) a uložení přepínačů automatické synchronizace při startu. |
+| `setAssetPackDir(path)`, `setAssetPackFolder(url)` | Uloží nebo vymaže cestu k lokálnímu externímu asset packu (miniatury + HUD deskriptory). |
 | `saveEstimateException(fishId, draft)`, `deleteEstimateException(fishId)` | Uloží nebo odstraní uživatelskou výjimku. |
 | `exceptionFor(fishId)`, `exceptionPreview(fishId, draft)` | Načte hodnoty editoru a náhled bez výjimky, aktuální stav a stav po úpravě. |
 | `setVariant(0/1)` | Přepne Běžné/Zářivé ryby. |

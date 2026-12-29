@@ -20,10 +20,11 @@ class LicenseNoticeTests(unittest.TestCase):
             "GamoVation B.V.",
             "registered trademark",
             "not affiliated with, sponsored, endorsed, or approved",
-            "NOT covered by the MIT License",
-            "fishao_market/ui/assets/fish/*.webp",
-            "fishao_market/fish_icon_descriptors.bin",
-            "docs/images/*.png",
+            "does not bundle FISHAO",
+            "Optional external asset pack",
+            "fish/<fish_id>.webp",
+            "fish_icon_descriptors.bin",
+            "fishao_market/ui/assets/fish-placeholder.png",
             "such requests will be honoured",
         ):
             self.assertIn(required, notice)

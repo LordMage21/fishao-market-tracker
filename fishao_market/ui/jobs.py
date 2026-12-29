@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 from typing import Literal, cast
 
 from .. import sources
+from ..assets import AssetPackInfo, resolve_asset_pack
 from ..store import (
     DEFAULT_HUD_AUTO_ARM, DEFAULT_HUD_OPACITY, DEFAULT_HUD_STYLE, DEFAULT_PRICING_AUTO_SYNC,
     DEFAULT_SERVER_SYNC_AUTO, DEFAULT_THEME, HUD_STYLES, THEMES, Fish, FishHistory, Store,
@@ -59,6 +60,8 @@ class Result:
     server_sync_auto: bool = DEFAULT_SERVER_SYNC_AUTO
     pricing_auto_sync: bool = DEFAULT_PRICING_AUTO_SYNC
     pricing_etag: str | None = None
+    asset_pack_dir: str | None = None
+    asset_pack: AssetPackInfo | None = None
 
     def note(self, key: str, **values: object) -> None:
         """Append one localized status line for the UI thread to render."""
@@ -68,6 +71,15 @@ class Result:
 def _job_path(value: object) -> Path:
     """The controller always dispatches local paths as ``Path`` objects."""
     return Path(cast("str | Path", value))
+
+
+def _refresh_asset_pack(store: Store, result: Result) -> None:
+    """Resolve the configured/detected asset pack and publish its status."""
+    configured = store.asset_pack_dir()
+    result.asset_pack_dir = configured
+    result.asset_pack = resolve_asset_pack(
+        configured, data_dir=Path(store.path).parent
+    )
 
 
 def prepare(path: Path) -> Result:
@@ -125,6 +137,7 @@ def refresh(store: Store, result: Result, *, language: bool = False) -> Result:
     result.server_sync_auto = store.server_sync_auto()
     result.pricing_auto_sync = store.pricing_auto_sync()
     result.pricing_etag = store.server_pricing_etag()
+    _refresh_asset_pack(store, result)
     return result
 
 
@@ -263,6 +276,10 @@ def run_job(path: Path, action: str, args: tuple[object, ...]) -> Result:
             return result
         if action == "pricing_auto_sync":
             result.pricing_auto_sync = store.set_pricing_auto_sync(cast(bool, args[0]))
+            return result
+        if action == "asset_pack_dir":
+            store.set_asset_pack_dir(cast("str | None", args[0]))
+            _refresh_asset_pack(store, result)
             return result
         if action == "server_pricing_apply":
             pricing_payload = cast(sources.ServerPricingPayload, args[0])

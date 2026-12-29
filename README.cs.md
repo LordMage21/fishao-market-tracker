@@ -6,11 +6,9 @@ Offline-first přehled výkupních cen pro fanouškovský remake FISHAO. Aplikac
 okamžitě spouští nad lokální databází bez účtu a bez nutnosti internetu; když je
 připojená, na pozadí při startu automaticky ověří centrální sync server a stáhne
 nejnovější denní ceny i případné změny katalogu (bez internetu tiše funguje
-offline s lokální historií). Katalog i detail zobrazují u každé ryby její
-obrázek (přibalené offline miniatury všech 615 druhů). Rozhraní je postavené na
-**PySide6 + Qt Quick (QML)**.
-
-![FISHAO Market – Katalog ryb](docs/images/readme-catalog-cs.png)
+offline s lokální historií). Katalog i detail zobrazují u každé ryby miniatury
+z volitelného externího asset packu, nebo neutrální placeholder, pokud pack není
+nastavený. Rozhraní je postavené na **PySide6 + Qt Quick (QML)**.
 
 ## Dokumentace
 
@@ -75,8 +73,6 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   čáru s hodnotou; chybějící dny zůstávají mezerami. Modrý **Vlastní odhad**
   je v grafu vždy; fialový **Výchozí odhad** se zobrazí jen po zapnutí
   v **Výpočtu cen**. Hover na okraj pásu ukáže horní nebo spodní hranici odhadu.
-
-![FISHAO Market – Detail ryby a graf cenové historie](docs/images/readme-detail-cs.png)
 
 - **Pozorované rozpětí** je minimum až maximum od dvou zaznamenaných tržních
   dnů. **Typická cena** je medián ze záznamů od data **Počítat od** (výchozí
@@ -186,8 +182,6 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
   ztratí fokus nebo se minimalizuje; po ukončení hry se samo zastaví a HUD
   zůstane připravený. Wayland neumí portabilně zjistit aktivní okno, takže tam
   snímání zastaví až zkratka nebo ukončení hry.
-
-![FISHAO Market – Herní HUD v obchodě](docs/images/shop-hud-ingame.png)
 
   - Zkratka je registrovaná nativně (`RegisterHotKey` na Windows, `XGrabKey` na
     X11, `GlobalShortcuts` portál na Waylandu). Aplikace **neinstaluje globální
@@ -307,21 +301,37 @@ nestahují, dokud se nezmění jejich přesná URL. Uzavřené měsíce Trackeru
 nestahují a selhání se automaticky neopakuje. Wiki odpovědi se přenášejí
 komprimované (gzip); limit 4 MB platí i po rozbalení.
 
+## Externí asset pack ryb
+
+Veřejný repozitář **neobsahuje žádný herní artwork FISHAO ani HUD deskriptory**.
+Pokud máš vlastní kompatibilní lokální asset pack, vyber jeho složku v
+**Nastavení → Externí assety ryb** (případně ho aplikace sama najde v
+`local_data/fish_assets/` při běhu ze zdrojů). Očekávaný obsah:
+
+```text
+fish_assets/
+  fish/<fish_id>.webp            # 160px miniatury, jedna pro každé ID ryby
+  fish_icon_descriptors.bin      # volitelné FMD3 deskriptory pro HUD rozpoznávání
+  manifest.json                  # volitelné
+```
+
+Bez packu katalog i detail zobrazí původní neutrální placeholder a HUD v obchodě
+nedokáže ryby rozpoznat. Zbytek aplikace, historie cen, odhady, výjimky i sync
+fungují normálně. Cesta z Nastavení se projeví bez restartu. Veřejný balíček
+tyto soubory neobsahuje; za práva k jejich použití odpovídá uživatel.
+
 ## Licence a obsah třetích stran
 
 Zdrojový kód a původní assety vytvořené pro FISHAO Market jsou pod
 [MIT licencí](LICENSE). **Ta se nevztahuje na herní obsah FISHAO**: FISHAO je
 registrovaná ochranná známka společnosti GamoVation B.V. a rybí artwork, názvy,
-herní data, odvozené miniatury, HUD deskriptory i screenshoty v dokumentaci
-zůstávají majetkem GamoVation B.V. nebo jejich vlastníků. FISHAO Market je
-neoficiální nekomerční fanouškovský projekt a není přidružený k GamoVation B.V.,
-sponzorovaný, podporovaný ani schválený.
+herní data i volitelné uživatelské asset packy zůstávají majetkem GamoVation
+B.V. nebo jejich vlastníků. FISHAO Market je neoficiální nekomerční
+fanouškovský projekt a není přidružený k GamoVation B.V., sponzorovaný,
+podporovaný ani schválený.
 
-Přesný rozsah a seznam přibaleného obsahu třetích stran je v [NOTICE](NOTICE).
-Tento obsah je přibalený pro offline interoperabilitu a komunitní použití bez
-jakéhokoli nároku na licenci; veřejné šíření buildů s ním vyžaduje souhlas
-držitele práv, nebo odstranění/nahrazení těchto souborů. Release balíčky
-přibalují `LICENSE` a `NOTICE` vedle aplikace.
+Přesný rozsah je v [NOTICE](NOTICE). Release balíčky přibalují `LICENSE` a
+`NOTICE` vedle aplikace.
 
 ## Vývoj
 

@@ -15,7 +15,6 @@ from scripts import capture_fish_icons as icons
 
 ROOT: Path = Path(__file__).resolve().parent.parent
 SEED_PATH: Path = ROOT / "fishao_market" / "seed.json"
-DESCRIPTORS_PATH: Path = ROOT / "fishao_market" / "fish_icon_descriptors.bin"
 
 
 def _make_sprite(
@@ -191,21 +190,10 @@ class CliAndSafetyTests(unittest.TestCase):
 
 
 class BundledDescriptorsTests(unittest.TestCase):
-    """Verify the committed ``fishao_market/fish_icon_descriptors.bin`` artifact."""
+    """Verify the public repo does not bundle FMD3 descriptors."""
 
-    def test_bundled_fmd3_file_matches_seed_catalog(self) -> None:
-        self.assertTrue(DESCRIPTORS_PATH.is_file(), f"Missing {DESCRIPTORS_PATH}")
-        data = DESCRIPTORS_PATH.read_bytes()
-        records = icons.unpack_fmd3(data)
-        expected_ids = icons.load_seed_fish_ids(SEED_PATH)
-        self.assertEqual(len(records), len(expected_ids))
-        self.assertEqual([rec.fish_id for rec in records], expected_ids)
-        self.assertEqual(len(data), 16 + len(expected_ids) * 1600)
-        for rec in records:
-            self.assertTrue(any(value > 0 for value in rec.occ_32x12))
-            self.assertTrue(any(value > 0 for value in rec.joint_ab))
-            self.assertGreater(sum(rec.hist_l), 0)
-            self.assertGreater(rec.src_aspect_milli, 0)
+    def test_repository_has_no_bundled_descriptors(self) -> None:
+        self.assertFalse((ROOT / "fishao_market" / "fish_icon_descriptors.bin").exists())
 
 
 if __name__ == "__main__":

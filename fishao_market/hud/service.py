@@ -54,6 +54,7 @@ class ShopHudService(QObject):
         self._db_path: Path | None = db_path
         self._rust_binary: Path | None = rust_binary
         self._rust_descriptors: Path | None = rust_descriptors
+        self._asset_pack_dir: str = ""
         self._hotkey: HotkeyBackend = (
             hotkey_backend if hotkey_backend is not None else create_hotkey_backend()
         )
@@ -240,19 +241,36 @@ class ShopHudService(QObject):
             return self._rust_binary if self._rust_binary.is_file() else None
         return find_rust_hud_binary()
 
+    def set_asset_pack_dir(self, path: str) -> None:
+        """Update the configured external asset pack path for future HUD starts."""
+        value = str(path or "").strip()
+        if value != self._asset_pack_dir:
+            self._asset_pack_dir = value
+            self.stateChanged.emit()
+
     def _resolved_descriptors(self) -> Path | None:
         if self._rust_descriptors is not None:
             return self._rust_descriptors if self._rust_descriptors.is_file() else None
-        return find_descriptors_path()
+        return find_descriptors_path(
+            configured=self._asset_pack_dir,
+            data_dir=self._data_dir,
+        )
 
     def _start_scanning(self) -> None:
         if self._proc is not None or self._closed:
             return
         binary = self._resolved_binary()
         descriptors = self._resolved_descriptors()
-        if binary is None or descriptors is None or self._db_path is None:
+        if binary is None or self._db_path is None:
             self._error = self._words.get(
-                "hud_engine_missing", "Rust HUD engine or descriptors are missing."
+                "hud_engine_missing", "The native HUD engine (fishao-hud-rs) is missing."
+            )
+            self.stateChanged.emit()
+            return
+        if descriptors is None:
+            self._error = self._words.get(
+                "hud_descriptors_missing",
+                "The external fish asset pack is missing HUD descriptors; configure it in Settings.",
             )
             self.stateChanged.emit()
             return

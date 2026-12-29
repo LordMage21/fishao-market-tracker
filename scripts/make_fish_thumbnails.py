@@ -1,13 +1,13 @@
-"""Build bundled 160 px WebP fish thumbnails from the local Wiki PNG cache.
+"""Build 160 px WebP thumbnails for a local external fish asset pack.
 
-The source PNGs stay in the gitignored ``local_data/fish_icons`` cache; only the
-compact WebP thumbnails under ``fishao_market/ui/assets/fish/`` are committed and
-packaged into the application (offline, no runtime downloads).
+Source PNGs and generated thumbnails stay in the gitignored ``local_data/``
+directory; the public repository does not bundle FISHAO artwork. The default
+output is ``local_data/fish_assets/fish/``, which the app can use as an
+external asset pack.
 
 Example usage:
 
     python3 scripts/make_fish_thumbnails.py
-    python3 scripts/make_fish_thumbnails.py --download --delay 0.05
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ import capture_fish_icons as icons  # noqa: E402
 
 DEFAULT_SEED: Path = Path("fishao_market/seed.json")
 DEFAULT_CACHE_DIR: Path = Path("local_data/fish_icons")
-DEFAULT_OUTPUT_DIR: Path = Path("fishao_market/ui/assets/fish")
+DEFAULT_OUTPUT_DIR: Path = Path("local_data/fish_assets/fish")
 DEFAULT_WIDTH: int = 160
 DEFAULT_QUALITY: int = 85
 
@@ -80,15 +80,13 @@ def build_thumbnails(
 
 def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Build bundled WebP fish thumbnails from the local Wiki PNG cache."
+        description="Build WebP fish thumbnails for a local external asset pack."
     )
     parser.add_argument("--seed", type=Path, default=DEFAULT_SEED)
     parser.add_argument("--cache-dir", type=Path, default=DEFAULT_CACHE_DIR)
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
     parser.add_argument("--width", type=int, default=DEFAULT_WIDTH)
     parser.add_argument("--quality", type=int, default=DEFAULT_QUALITY)
-    parser.add_argument("--delay", type=float, default=0.30)
-    parser.add_argument("--download", action="store_true", help="Download missing Wiki PNGs first.")
     return parser.parse_args(argv)
 
 
@@ -99,12 +97,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("Error: width must be > 0 and quality in 1..100.", file=sys.stderr)
         return 2
     fish_ids = icons.load_seed_fish_ids(args.seed)
-    if args.download:
-        try:
-            icons.harvest_icons(fish_ids, args.cache_dir, args.delay)
-        except icons.HarvestAbortError as exc:
-            print(f"ABORTED (thumbnails untouched): {exc}", file=sys.stderr)
-            return 1
     missing, total = build_thumbnails(
         fish_ids, args.cache_dir, args.output_dir, args.width, args.quality
     )

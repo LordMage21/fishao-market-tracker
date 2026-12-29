@@ -71,7 +71,8 @@ python3 -m unittest discover -s tests
 | [test_timeline.py](../tests/test_timeline.py) | Vzorkování grafu. |
 | [test_capture.py](../tests/test_capture.py) | Screenshot helper pro PR (prostředí a výběr scén). |
 | [test_fish_icon_descriptors.py](../tests/test_fish_icon_descriptors.py) | Generování deskriptorů ikon ryb (`scripts/capture_fish_icons.py`). |
-| [test_fish_thumbnails.py](../tests/test_fish_thumbnails.py) | Generování WebP miniatur a jejich přítomnost v balíku. |
+| [test_fish_thumbnails.py](../tests/test_fish_thumbnails.py) | Generování WebP miniatur a lokálního asset packu; veřejný balík bez herních assetů. |
+| [test_assets.py](../tests/test_assets.py) | Hledání externího asset packu, nastavení cesty a validace zálohy. |
 | [test_kde_dialog.py](../tests/test_kde_dialog.py) | KDE souborový dialog (bez PySide6). |
 | [test_rust_bridge.py](../tests/test_rust_bridge.py) | Rust HUD bridge, lifecycle subprocessu, hotkey chyby a reset výběru obrazovky. |
 | [test_ui.py](../tests/test_ui.py) | Qt Quick v režimu `offscreen`; bez PySide6 se přeskočí. |
@@ -280,17 +281,18 @@ Do popisu PR pak vlož stabilní raw odkaz s commitem:
 Gist je „secret“ jen v tom smyslu, že nejde veřejně vyhledat; kdo má odkaz,
 obrázek uvidí – přesně to reviewer potřebuje.
 
-## Údržba přibalených dat
+## Údržba přibalených dat a lokálního asset packu
 
 ```powershell
 py -3 -m scripts.capture_seed
 py -3 -m scripts.capture_meta
-py -3 scripts/make_fish_thumbnails.py
+py -3 scripts/build_asset_pack.py
 ```
 
-- `make_fish_thumbnails` vygeneruje WebP miniatury 160 px do
-  `fishao_market/ui/assets/fish/` z lokální PNG cache (`local_data/fish_icons/`,
-  případně s `--download`).
+- `build_asset_pack` vytvoří kompletní lokální externí pack v
+  `local_data/fish_assets/` z lokální PNG cache (`local_data/fish_icons/`):
+  WebP miniatury, `fish_icon_descriptors.bin` a `manifest.json`. Do veřejného
+  repozitáře se nic z toho necommituje.
 - `capture_seed` stáhne aktuální katalog a přepíše `fishao_market/seed.json`.
   Seed je záměrně jen katalog — bez historie cen i odhadů.
 - `capture_meta` obnoví `fishao_market/fish_meta.json`, `fish_factors.json`,
@@ -298,7 +300,10 @@ py -3 scripts/make_fish_thumbnails.py
   z wiki assetů.
 
 Tyto skripty jsou určené pro maintainery. Uživatelské databáze nemění. Po
-spuštění zkontroluj diff a spusť testy.
+spuštění zkontroluj diff a spusť testy. Veřejný repozitář nesmí obsahovat herní
+artwork ani FMD3 deskriptory — hlídají to `tests/test_fish_thumbnails.py`,
+`tests/test_fish_icon_descriptors.py`, `tests/test_assets.py` a kontrola v
+`scripts/FishaoMarket.spec`.
 
 ## Verzování a release
 

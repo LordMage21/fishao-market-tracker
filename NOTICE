@@ -2,17 +2,18 @@ FISHAO Market — NOTICE
 
 Copyright (c) 2026 LordMage21 and contributors.
 
-This repository contains both original project work and third-party game
-content. The MIT License in LICENSE does not apply to the third-party content
-listed below.
+This repository contains original project work only. It does not bundle FISHAO
+game artwork, fish thumbnails, or HUD icon descriptors. The MIT License in
+LICENSE does not apply to third-party game content that a user may supply
+separately.
 
 1. Project license (MIT)
 
-The MIT License in LICENSE applies only to the original source code and
-original assets created for FISHAO Market, such as the QML interface, the
-application icon (fishao_market/ui/assets/app-icon.png and app-icon.ico), the
-documentation text, and the build and maintenance scripts, unless a file says
-otherwise.
+The MIT License in LICENSE applies to the original source code and original
+assets created for FISHAO Market, such as the QML interface, the application
+icon (fishao_market/ui/assets/app-icon.png and app-icon.ico), the neutral fish
+placeholder (fishao_market/ui/assets/fish-placeholder.png), the documentation
+text, and the build and maintenance scripts, unless a file says otherwise.
 
 2. FISHAO game content and trademarks
 
@@ -25,33 +26,33 @@ affiliated with, sponsored, endorsed, or approved by GamoVation B.V. No
 permission or license from GamoVation B.V. is granted or implied by this
 repository or by the MIT License.
 
-3. Bundled third-party content excluded from the MIT License
+3. Optional external asset pack (not part of this repository)
 
-The following content is derived from or contains FISHAO game material and is
-NOT covered by the MIT License:
+The app can read an optional user-supplied asset pack from a folder selected in
+Settings or from a local unpacked directory such as
+local_data/fish_assets/. The expected layout is:
 
-- fishao_market/ui/assets/fish/*.webp — 160 px WebP thumbnails derived from
-  fish PNG artwork published on fishao.net/images/fish/;
-- fishao_market/fish_icon_descriptors.bin — perceptual FMD3 descriptors
-  computed from the same fish sprites;
-- fishao_market/seed.json, fish_meta.json, fish_factors.json,
-  fish_baits.json, fish_sizes.json, locations.json, fish_locations.json,
-  fish_exceptions.json and fishao_market/defaults/*.json — FISHAO fish names,
-  statistics, prices and game rules sourced from the game and community wiki;
-- docs/images/*.png — documentation screenshots depicting the application and
-  FISHAO game artwork.
+  fish/<fish_id>.webp
+  fish_icon_descriptors.bin
+  manifest.json (optional)
 
-These files are included to support offline interoperability and community
-use; no ownership or license to them is asserted. If you redistribute,
-publish, or sell builds containing these files, you are responsible for
-ensuring that you have the necessary permission from the rights holders.
-Without such permission, remove or replace these files before public
-distribution.
+The public repository intentionally does not include these files. Any fish
+artwork, thumbnails, or descriptors placed in an external asset pack remain
+the property of their respective rights holders and are not covered by the MIT
+License. Users are responsible for ensuring that they have the right to use
+such a pack. Without a pack, the app uses its original neutral placeholder and
+HUD fish recognition is disabled.
 
-Rights holders may request removal of third-party content through the
-repository's issue tracker; such requests will be honoured.
+4. Bundled FISHAO metadata
 
-4. Third-party software
+The bundled JSON files (fish names, statistics, prices and game rules) are
+included so the offline catalog and price calculation work. Rights to FISHAO
+names, game content and trademarks remain with GamoVation B.V. or their
+respective owners and are not licensed under the MIT License. Rights holders
+may request removal of such content through the repository's issue tracker;
+such requests will be honoured.
+
+5. Third-party software
 
 Python, Qt/PySide6, Rust crates, and other dependencies remain under their own
 licenses. Their license terms are not changed by the MIT License in LICENSE.

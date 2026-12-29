@@ -18,6 +18,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Fusion")
 os.environ.setdefault("FISHAO_SYNC_URL", "off")
+os.environ.setdefault("FISHAO_ASSET_PACK", "off")
 
 from fishao_market.ui.app import _prefer_portal_file_dialogs
 
@@ -2937,6 +2938,8 @@ class UiTests(unittest.TestCase):
             server.server_close()
 
     def test_catalog_and_detail_show_fish_thumbnails(self) -> None:
+        from PIL import Image
+
         self.start()
         engine = QQmlApplicationEngine()
         engine.rootContext().setContextProperty("market", self.market)
@@ -2960,9 +2963,11 @@ class UiTests(unittest.TestCase):
             APP.processEvents()
             assert pane is not None
             pane.setProperty("testIndex", 0)
-            pump(lambda: str(pane.property("testFishImageSource")).endswith("/17.webp"))
-            self.assertTrue(str(pane.property("testFishImageSource")).endswith("/17.webp"),
-                            pane.property("testFishImageSource"))
+            pump(lambda: str(pane.property("testFishImageSource")).endswith("fish-placeholder.png"))
+            self.assertTrue(
+                str(pane.property("testFishImageSource")).endswith("fish-placeholder.png"),
+                pane.property("testFishImageSource"),
+            )
 
             self.market.openFish(17)
             pump(lambda: not self.market.historyLoading)
@@ -2972,9 +2977,72 @@ class UiTests(unittest.TestCase):
             self.assertIsNotNone(detail_image)
             self.assertIsNotNone(title)
             assert detail_image is not None and title is not None
-            self.assertTrue(detail_image.property("source").toString().endswith("/17.webp"))
+            self.assertTrue(
+                detail_image.property("source").toString().endswith("fish-placeholder.png"))
             self.assertGreater(detail_image.property("width"), 100)
             self.assertGreater(detail_image.property("height"), title.property("height"))
+
+            # Choosing a user-supplied pack switches the images without restart.
+            pack = self.base / "external-pack"
+            (pack / "fish").mkdir(parents=True)
+            Image.new("RGBA", (16, 12), (30, 120, 140, 255)).save(
+                pack / "fish" / "17.webp", "WEBP")
+            self.market.setAssetPackDir(str(pack))
+            pump(lambda: self.market.assetPackRoot == str(pack.resolve()))
+            pane.setProperty("testIndex", -1)
+            pane.setProperty("testIndex", 0)
+            pump(lambda: str(pane.property("testFishImageSource")).endswith("/17.webp"))
+            self.assertTrue(str(pane.property("testFishImageSource")).endswith("/17.webp"))
+            pump(lambda: detail_image.property("source").toString().endswith("/17.webp"))
+            self.assertTrue(detail_image.property("source").toString().endswith("/17.webp"))
+            self.assertEqual(self.market.assetPackFishCount, 1)
+            self.assertFalse(self.market.assetPackHasDescriptors)
+        finally:
+            del engine
+            pump(lambda: True)
+
+    def test_settings_dialog_external_asset_pack_controls(self) -> None:
+        from PySide6.QtCore import QMetaObject
+
+        self.start()
+        pack = self.base / "external-pack"
+        (pack / "fish").mkdir(parents=True)
+        (pack / "fish" / "17.webp").write_bytes(b"webp")
+        (pack / "fish_icon_descriptors.bin").write_bytes(b"fmd3")
+        engine = QQmlApplicationEngine()
+        engine.rootContext().setContextProperty("market", self.market)
+        qml = Path(__file__).parent.parent / "fishao_market" / "ui" / "qml" / "main.qml"
+        engine.load(QUrl.fromLocalFile(str(qml)))
+        try:
+            self.assertTrue(engine.rootObjects())
+            root = engine.rootObjects()[0]
+            dialog = root.findChild(QObject, "settingsDialog")
+            choose = root.findChild(QObject, "assetPackChooseButton")
+            clear = root.findChild(QObject, "assetPackClearButton")
+            folder = root.findChild(QObject, "assetPackFolderDialog")
+            path_label = root.findChild(QObject, "assetPackPathLabel")
+            status_label = root.findChild(QObject, "assetPackStatusLabel")
+            for item, name in (
+                (dialog, "settingsDialog"), (choose, "assetPackChooseButton"),
+                (clear, "assetPackClearButton"), (folder, "assetPackFolderDialog"),
+                (path_label, "assetPackPathLabel"), (status_label, "assetPackStatusLabel"),
+            ):
+                self.assertIsNotNone(item, name)
+            assert dialog is not None and clear is not None
+            assert path_label is not None and status_label is not None
+            QMetaObject.invokeMethod(dialog, "open")
+            APP.processEvents()
+            self.assertFalse(bool(clear.property("enabled")))
+            self.market.setAssetPackDir(str(pack))
+            pump(lambda: self.market.assetPackRoot == str(pack.resolve()))
+            pump(lambda: path_label.property("text") == str(pack.resolve()))
+            self.assertEqual(path_label.property("text"), str(pack.resolve()))
+            self.assertIn("1", str(status_label.property("text")))
+            self.assertTrue(bool(clear.property("enabled")))
+            self.market.setAssetPackDir("")
+            pump(lambda: self.market.assetPackRoot == "")
+            pump(lambda: path_label.property("text") != str(pack.resolve()))
+            self.assertFalse(bool(clear.property("enabled")))
         finally:
             del engine
             pump(lambda: True)

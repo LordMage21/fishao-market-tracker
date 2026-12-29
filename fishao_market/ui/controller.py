@@ -17,6 +17,7 @@ from PySide6.QtCore import (
 )
 
 from .. import __version__
+from ..assets import AssetPackInfo, thumbnail_path
 from ..estimate import (
     BUILTIN_EXCEPTIONS, DEFAULT_STATS_FROM, default_config, effective_exception, estimate,
     load_baits, load_factors, load_fish_locations, load_locations, load_meta, load_sizes,
@@ -137,6 +138,7 @@ class Market(QObject):
     restoreChosen = Signal(str)
     cooldownChanged = Signal()
     syncChanged = Signal()
+    assetsChanged = Signal()
     _delivered = Signal(object)
 
     def __init__(
@@ -161,6 +163,9 @@ class Market(QObject):
         self._pricing_auto_sync: bool = DEFAULT_PRICING_AUTO_SYNC
         self._pricing_etag: str = ""
         self._pricing_sync_in_flight: bool = False
+        self._asset_pack_dir: str = ""
+        self._asset_pack: AssetPackInfo = AssetPackInfo()
+        self._asset_revision: int = 0
         self._list: Catalog = Catalog(self)
         self._history: History = History(self)
         self._shop_hud: ShopHudService = ShopHudService(
@@ -311,6 +316,19 @@ class Market(QObject):
     syncing = Property(bool, lambda self: self._sync_in_flight, notify=syncChanged)
     serverSyncAvailable = Property(bool, lambda self: bool(self._sync_url), constant=True)
     serverSyncAuto = Property(bool, lambda self: self._server_sync_auto, notify=syncChanged)
+    assetPackDir = Property(str, lambda self: self._asset_pack_dir, notify=assetsChanged)
+    assetPackRoot = Property(
+        str, lambda self: str(self._asset_pack.root) if self._asset_pack.root else "",
+        notify=assetsChanged,
+    )
+    assetPackSource = Property(str, lambda self: self._asset_pack.source, notify=assetsChanged)
+    assetPackFishCount = Property(
+        int, lambda self: self._asset_pack.fish_count, notify=assetsChanged,
+    )
+    assetPackHasDescriptors = Property(
+        bool, lambda self: self._asset_pack.descriptors is not None, notify=assetsChanged,
+    )
+    assetRevision = Property(int, lambda self: self._asset_revision, notify=assetsChanged)
 
     def _name(self, alternate: bool) -> str:
         row = self._list.rows.get(self._detail)
@@ -1088,6 +1106,31 @@ class Market(QObject):
             "pricing_auto_sync", (value,),
         )
 
+    @Slot(str)
+    def setAssetPackDir(self, path: str) -> None:
+        """Persist the external fish asset pack directory (empty clears it)."""
+        if not self._ready:
+            return
+        self._submit(
+            self._writer, ("asset_pack",), jobs.run_job, self.path,
+            "asset_pack_dir", (path,),
+        )
+
+    @Slot(QUrl)
+    def setAssetPackFolder(self, url: QUrl) -> None:
+        """Persist a folder chosen by the QML FolderDialog."""
+        if url.isLocalFile():
+            self.setAssetPackDir(url.toLocalFile())
+
+    @Slot(int, int, result=str)
+    def fishImageSource(self, fish_id: int, revision: int = 0) -> str:
+        """Local URL of one fish thumbnail from the external pack or our placeholder."""
+        del revision
+        path = thumbnail_path(self._asset_pack, int(fish_id))
+        if path is None:
+            path = Path(__file__).resolve().parent / "assets" / "fish-placeholder.png"
+        return QUrl.fromLocalFile(str(path)).toString()
+
     @Slot(result=bool)
     def resetCaptureSelection(self) -> bool:
         """Forget the saved HUD capture target; return whether it worked."""
@@ -1482,12 +1525,40 @@ class Market(QObject):
             return
         self._job("manual_delete", fish_id, day.strip(), variant)
 
+    def _apply_asset_pack(self, job: jobs.Result) -> None:
+        """Apply asset pack status from a job and refresh QML image bindings."""
+        if job.asset_pack_dir is None and job.asset_pack is None:
+            return
+        old = (
+            self._asset_pack_dir,
+            self._asset_pack.root,
+            self._asset_pack.fish_count,
+            self._asset_pack.descriptors,
+            self._asset_pack.source,
+        )
+        if job.asset_pack_dir is not None:
+            self._asset_pack_dir = job.asset_pack_dir
+        if job.asset_pack is not None:
+            self._asset_pack = job.asset_pack
+        self._shop_hud.set_asset_pack_dir(self._asset_pack_dir)
+        new = (
+            self._asset_pack_dir,
+            self._asset_pack.root,
+            self._asset_pack.fish_count,
+            self._asset_pack.descriptors,
+            self._asset_pack.source,
+        )
+        if new != old:
+            self._asset_revision += 1
+            self.assetsChanged.emit()
+
     def _apply_refreshed_data(self, job: jobs.Result) -> bool:
         """Apply refreshed catalog, pricing defaults, exceptions and HUD data from a job.
 
         Returns False when a stored custom estimate is invalid (the failure was
         already reported via ``_fail``).
         """
+        self._apply_asset_pack(job)
         if job.has_stats_start:
             self._stats_start = job.stats_start
             self._history.set_stats_start(self._stats_start)
@@ -1594,6 +1665,13 @@ class Market(QObject):
         if tag[0] == "setting":
             if error:
                 self._fail("local_error", error)
+            return
+        if tag[0] == "asset_pack":
+            if error:
+                self._fail("local_error", error)
+                return
+            self._apply_asset_pack(cast(jobs.Result, payload))
+            self.stateChanged.emit()
             return
         if tag[0] == "pricing_sync_fetch":
             if error:
