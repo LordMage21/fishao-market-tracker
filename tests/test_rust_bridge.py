@@ -145,7 +145,7 @@ class RustBridgeTests(unittest.TestCase):
             desc.write_bytes(b"desc")
             with patch.dict(os.environ, {}, clear=False):
                 os.environ.pop("FISHAO_ASSET_PACK", None)
-                self.assertEqual(find_descriptors_path(root), desc)
+                self.assertEqual(find_descriptors_path(root), desc.resolve())
 
             with patch.dict(os.environ, {"FISHAO_HUD_RUST_BIN": str(root / "missing")}):
                 self.assertIsNone(find_rust_hud_binary(root))
@@ -159,7 +159,7 @@ class RustBridgeTests(unittest.TestCase):
                 os.environ.pop("FISHAO_HUD_DESCRIPTORS", None)
                 self.assertEqual(
                     find_descriptors_path(root, configured=str(configured)),
-                    configured / "fish_icon_descriptors.bin",
+                    (configured / "fish_icon_descriptors.bin").resolve(),
                 )
 
     def test_build_command_always_uses_native_overlay(self) -> None:

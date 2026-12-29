@@ -40,7 +40,7 @@ class AssetPackResolverTests(unittest.TestCase):
             info = inspect_asset_pack(fish_only)
             self.assertEqual(info.fish_count, 2)
             self.assertIsNone(info.descriptors)
-            self.assertEqual(thumbnail_path(info, 17), fish_only / "fish" / "17.webp")
+            self.assertEqual(thumbnail_path(info, 17), (fish_only / "fish" / "17.webp").resolve())
             self.assertIsNone(thumbnail_path(info, 999))
             desc_only = root / "desc-only"
             _make_pack(desc_only, descriptors=True)
