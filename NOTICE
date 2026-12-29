@@ -1,0 +1,59 @@
+FISHAO Market — NOTICE
+
+Copyright (c) 2026 LordMage21 and contributors.
+
+This repository contains both original project work and third-party game
+content. The MIT License in LICENSE does not apply to the third-party content
+listed below.
+
+1. Project license (MIT)
+
+The MIT License in LICENSE applies only to the original source code and
+original assets created for FISHAO Market, such as the QML interface, the
+application icon (fishao_market/ui/assets/app-icon.png and app-icon.ico), the
+documentation text, and the build and maintenance scripts, unless a file says
+otherwise.
+
+2. FISHAO game content and trademarks
+
+FISHAO is a registered trademark of GamoVation B.V. Fish artwork, bait images,
+fish names, game data, and other FISHAO game assets are the intellectual
+property of GamoVation B.V. or their respective owners.
+
+FISHAO Market is an unofficial, non-commercial fan project. It is not
+affiliated with, sponsored, endorsed, or approved by GamoVation B.V. No
+permission or license from GamoVation B.V. is granted or implied by this
+repository or by the MIT License.
+
+3. Bundled third-party content excluded from the MIT License
+
+The following content is derived from or contains FISHAO game material and is
+NOT covered by the MIT License:
+
+- fishao_market/ui/assets/fish/*.webp — 160 px WebP thumbnails derived from
+  fish PNG artwork published on fishao.net/images/fish/;
+- fishao_market/fish_icon_descriptors.bin — perceptual FMD3 descriptors
+  computed from the same fish sprites;
+- fishao_market/seed.json, fish_meta.json, fish_factors.json,
+  fish_baits.json, fish_sizes.json, locations.json, fish_locations.json,
+  fish_exceptions.json and fishao_market/defaults/*.json — FISHAO fish names,
+  statistics, prices and game rules sourced from the game and community wiki;
+- docs/images/*.png — documentation screenshots depicting the application and
+  FISHAO game artwork.
+
+These files are included to support offline interoperability and community
+use; no ownership or license to them is asserted. If you redistribute,
+publish, or sell builds containing these files, you are responsible for
+ensuring that you have the necessary permission from the rights holders.
+Without such permission, remove or replace these files before public
+distribution.
+
+Rights holders may request removal of third-party content through the
+repository's issue tracker; such requests will be honoured.
+
+4. Third-party software
+
+Python, Qt/PySide6, Rust crates, and other dependencies remain under their own
+licenses. Their license terms are not changed by the MIT License in LICENSE.
+See requirements.txt, requirements-dev.txt, hud_rs/Cargo.lock, and the
+respective upstream projects for details.

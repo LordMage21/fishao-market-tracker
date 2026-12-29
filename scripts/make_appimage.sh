@@ -52,6 +52,8 @@ EOF
 ICON="$ROOT/fishao_market/ui/assets/app-icon.png"
 cp "$ICON" "$APPDIR/fishao-market.png"
 cp "$ICON" "$APPDIR/.DirIcon"
+cp "$ROOT/LICENSE" "$APPDIR/LICENSE"
+cp "$ROOT/NOTICE" "$APPDIR/NOTICE"
 
 if [ ! -x "$TOOL" ]; then
     mkdir -p "$(dirname "$TOOL")"

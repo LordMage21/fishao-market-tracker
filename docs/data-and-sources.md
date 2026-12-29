@@ -354,6 +354,10 @@ Kód: [estimate.py](../fishao_market/estimate.py) (`DEFAULT_CONFIG`,
 `normalize_config`, `estimate`, `shiny_estimate`), [store.py](../fishao_market/store.py)
 (`Store.custom_estimate_config`, `Store.set_custom_estimate`).
 
+Přibalené miniatury ryb, FMD3 deskriptory, herní metadata a screenshoty obsahují
+obsah FISHAO, který vlastní GamoVation B.V. a **není** součástí MIT licence —
+viz [NOTICE](../NOTICE).
+
 ## Výjimky odhadu
 
 **Spravovat výjimky…** na hlavní stránce vedle **Výpočet cen** umožňuje pro

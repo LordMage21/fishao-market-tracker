@@ -319,6 +319,23 @@ re-downloaded until their exact URL changes. Closed Tracker months are not
 fetched again, and failed requests are never retried automatically. Wiki
 responses use gzip compression, and a 4 MB limit applies after decompression.
 
+## License and third-party content
+
+The source code and original project assets created for FISHAO Market are
+licensed under the [MIT License](LICENSE). **That license does not cover FISHAO
+game content**: FISHAO is a registered trademark of GamoVation B.V., and fish
+artwork, names, game data, derived thumbnails, HUD descriptors, and
+documentation screenshots remain the property of GamoVation B.V. or their
+respective owners. FISHAO Market is an unofficial non-commercial fan project
+and is not affiliated with, sponsored, endorsed, or approved by GamoVation
+B.V.
+
+See [NOTICE](NOTICE) for the exact scope and the list of bundled third-party
+content. That content is included for offline interoperability and community
+use without any license claim; public redistribution of builds containing it
+requires permission from the rights holder or removal/replacement of those
+files. Release packages ship `LICENSE` and `NOTICE` alongside the application.
+
 ## Development
 
 Build only for the platform you run or release on—you do not need to build

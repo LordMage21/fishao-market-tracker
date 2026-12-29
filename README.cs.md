@@ -307,6 +307,22 @@ nestahují, dokud se nezmění jejich přesná URL. Uzavřené měsíce Trackeru
 nestahují a selhání se automaticky neopakuje. Wiki odpovědi se přenášejí
 komprimované (gzip); limit 4 MB platí i po rozbalení.
 
+## Licence a obsah třetích stran
+
+Zdrojový kód a původní assety vytvořené pro FISHAO Market jsou pod
+[MIT licencí](LICENSE). **Ta se nevztahuje na herní obsah FISHAO**: FISHAO je
+registrovaná ochranná známka společnosti GamoVation B.V. a rybí artwork, názvy,
+herní data, odvozené miniatury, HUD deskriptory i screenshoty v dokumentaci
+zůstávají majetkem GamoVation B.V. nebo jejich vlastníků. FISHAO Market je
+neoficiální nekomerční fanouškovský projekt a není přidružený k GamoVation B.V.,
+sponzorovaný, podporovaný ani schválený.
+
+Přesný rozsah a seznam přibaleného obsahu třetích stran je v [NOTICE](NOTICE).
+Tento obsah je přibalený pro offline interoperabilitu a komunitní použití bez
+jakéhokoli nároku na licenci; veřejné šíření buildů s ním vyžaduje souhlas
+držitele práv, nebo odstranění/nahrazení těchto souborů. Release balíčky
+přibalují `LICENSE` a `NOTICE` vedle aplikace.
+
 ## Vývoj
 
 Build se dělá vždy jen pro platformu, na které aplikaci používáš nebo vydáváš.
