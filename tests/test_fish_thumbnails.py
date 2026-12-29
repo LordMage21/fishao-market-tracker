@@ -79,7 +79,15 @@ class BundledThumbnailsTests(unittest.TestCase):
     def test_repository_has_no_bundled_fish_assets(self) -> None:
         self.assertFalse(ASSETS_DIR.exists())
         self.assertFalse((ROOT / "fishao_market" / "fish_icon_descriptors.bin").exists())
-        self.assertTrue((ROOT / "fishao_market" / "ui" / "assets" / "fish-placeholder.png").is_file())
+        placeholder = ROOT / "fishao_market" / "ui" / "assets" / "fish-placeholder.png"
+        self.assertTrue(placeholder.is_file())
+        with Image.open(placeholder) as image:
+            self.assertEqual(image.size, (240, 160))
+            self.assertEqual(image.mode, "RGBA")
+            bbox = image.getchannel("A").getbbox()
+            self.assertIsNotNone(bbox)
+            assert bbox is not None
+            self.assertGreater(bbox[2] - bbox[0], 120)
 
     def test_local_asset_pack_builder_creates_complete_pack(self) -> None:
         from scripts import build_asset_pack
