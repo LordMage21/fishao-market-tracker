@@ -15,6 +15,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..assets import resolve_asset_pack
+
 
 def _exe_name() -> str:
     return "fishao-hud-rs.exe" if sys.platform == "win32" else "fishao-hud-rs"
@@ -53,18 +55,19 @@ def find_rust_hud_binary(root: Path | None = None) -> Path | None:
     return None
 
 
-def find_descriptors_path(root: Path | None = None) -> Path | None:
-    """Locate ``fish_icon_descriptors.bin`` (``FMD3``), or ``None`` if absent."""
+def find_descriptors_path(
+    root: Path | None = None,
+    *,
+    configured: str = "",
+    data_dir: Path | None = None,
+) -> Path | None:
+    """Locate ``fish_icon_descriptors.bin`` (``FMD3``) in the external asset pack."""
     env_path = os.environ.get("FISHAO_HUD_DESCRIPTORS", "").strip()
     if env_path:
         candidate = Path(env_path)
         return candidate if candidate.is_file() else None
-
-    if root is not None:
-        candidate = root / "fishao_market" / "fish_icon_descriptors.bin"
-    else:
-        candidate = Path(__file__).resolve().parent.parent / "fish_icon_descriptors.bin"
-    return candidate if candidate.is_file() else None
+    pack = resolve_asset_pack(configured, data_dir=data_dir, source_root=root)
+    return pack.descriptors
 
 
 @dataclass(frozen=True)

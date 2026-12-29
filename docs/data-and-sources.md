@@ -51,6 +51,7 @@ Kód: [store.py](../fishao_market/store.py) (`SCHEMA`, `TABLES`,
 | `system_exceptions_override` | Serverová vrstva systémových výjimek; nahrazuje přibalený `fish_exceptions.json`, uživatelské `estimate_exceptions` mají přednost. |
 | `pricing_auto_sync` | `1` (výchozí) stahuje při startu `/api/v1/pricing`; `0` vypne automatické stahování výchozích hodnot. |
 | `server_pricing_etag` | ETag posledního úspěšně aplikovaného `/api/v1/pricing` pro `If-None-Match`/`304`. |
+| `asset_pack_dir` | Volitelná absolutní cesta k externímu asset packu (miniatury ryb + FMD3 deskriptory); prázdná hodnota = automatické hledání. |
 | `catalog_added` | JSON mapa `{fish_id: "YYYY-MM-DD"}` pro ryby přidané synchronizací. |
 | `fish_meta_extra` | JSON mapa `{fish_id: [vzácnost, level]}` pro nové a aktualizované ryby. |
 | `fish_factor_extra` | JSON mapa `{fish_id: factor}` pro změny faktoru vůči přibalenému `fish_factors.json`. `1` znamená běžnou rybu. |
@@ -354,9 +355,12 @@ Kód: [estimate.py](../fishao_market/estimate.py) (`DEFAULT_CONFIG`,
 `normalize_config`, `estimate`, `shiny_estimate`), [store.py](../fishao_market/store.py)
 (`Store.custom_estimate_config`, `Store.set_custom_estimate`).
 
-Přibalené miniatury ryb, FMD3 deskriptory, herní metadata a screenshoty obsahují
-obsah FISHAO, který vlastní GamoVation B.V. a **není** součástí MIT licence —
-viz [NOTICE](../NOTICE).
+Herní metadata a názvy v přibalených JSON souborech obsahují obsah FISHAO,
+který vlastní GamoVation B.V. a **není** součástí MIT licence — viz
+[NOTICE](../NOTICE). Miniatury ryb a FMD3 deskriptory se do repozitáře
+nepřibalují; uživatel si je může připojit jako volitelný externí asset pack
+(`fish/*.webp`, `fish_icon_descriptors.bin`) v Nastavení. Bez packu aplikace
+zobrazuje původní placeholder a HUD rozpoznávání je vypnuté.
 
 ## Výjimky odhadu
 

@@ -338,7 +338,11 @@ Rectangle {
                             Layout.preferredWidth: 64
                             Layout.preferredHeight: 44
                             Layout.alignment: Qt.AlignVCenter
-                            source: "../assets/fish/" + row.fishId + ".webp"
+                            source: {
+                                if (!market) return ""
+                                market.assetRevision
+                                return market.fishImageSource(row.fishId, market.assetRevision)
+                            }
                             sourceSize.width: 128
                             sourceSize.height: 88
                             fillMode: Image.PreserveAspectFit

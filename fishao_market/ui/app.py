@@ -270,12 +270,12 @@ def _check() -> int:
                     raise RuntimeError("The QML catalog widgets are missing.")
                 if root.findChild(QObject, "hudToggle") is None:
                     raise RuntimeError("The QML HUD toggle widget is missing.")
-                from ..hud.rust_bridge import find_descriptors_path, find_rust_hud_binary
+                from ..hud.rust_bridge import find_rust_hud_binary
 
                 if find_rust_hud_binary() is None:
                     raise RuntimeError("The native HUD binary (fishao-hud-rs) is missing.")
-                if find_descriptors_path() is None:
-                    raise RuntimeError("The bundled FMD3 descriptors are missing.")
+                if not market.assetPackHasDescriptors:
+                    print("note: external HUD descriptors are not configured; HUD recognition is disabled.")
                 print("check ok:", market.catalog.rowCount(), "fish,",
                       market.history.pointCount, "points for fish #17")
                 finish()

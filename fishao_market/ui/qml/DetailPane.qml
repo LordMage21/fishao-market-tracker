@@ -76,7 +76,8 @@ Rectangle {
                 Layout.preferredHeight: 96
                 Layout.alignment: Qt.AlignVCenter
                 source: detail.market && detail.market.detailId >= 0
-                        ? "../assets/fish/" + detail.market.detailId + ".webp" : ""
+                        ? detail.market.fishImageSource(
+                              detail.market.detailId, detail.market.assetRevision) : ""
                 fillMode: Image.PreserveAspectFit
                 smooth: true
                 asynchronous: true

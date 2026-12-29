@@ -6,11 +6,10 @@ Offline-first buyback price overview for the fan-made FISHAO remake. The app
 opens immediately from your local database without requiring an account or
 internet connection; when online, it automatically checks the central sync
 server in the background on startup to pull the latest daily prices and catalog
-updates (and silently stays offline when disconnected). Every fish shows its
-bundled offline thumbnail in the catalog and detail view. The interface is built
-with **PySide6 + Qt Quick (QML)**.
-
-![FISHAO Market – Fish catalog](docs/images/readme-catalog-en.png)
+updates (and silently stays offline when disconnected). Every fish shows a
+thumbnail from an optional user-supplied asset pack, or a neutral placeholder
+when no pack is configured. The interface is built with **PySide6 + Qt Quick
+(QML)**.
 
 ## Documentation
 
@@ -77,8 +76,6 @@ Windows. Moving history between Windows and Linux works via JSON backups.
   band is always shown on the chart; the purple **Default estimate** band
   appears only when enabled in **Price calculation**. Hovering over a band edge
   shows its upper or lower bound.
-
-![FISHAO Market – Fish detail and price history chart](docs/images/readme-detail-en.png)
 
 - **Observed range** shows the minimum to maximum once at least two market days
   have been recorded. **Typical price** is the median of records starting from
@@ -195,8 +192,6 @@ Windows. Moving history between Windows and Linux works via JSON backups.
   automatically when the game exits while leaving the HUD armed. Wayland cannot
   portably detect the active window, so capture stops only via the shortcut or
   when the game exits.
-
-![FISHAO Market – In-game Fishmarket HUD overlay](docs/images/shop-hud-ingame.png)
 
   - The shortcut is registered natively (`RegisterHotKey` on Windows, `XGrabKey`
     on X11, `GlobalShortcuts` portal on Wayland). The app **does not install a
@@ -319,22 +314,39 @@ re-downloaded until their exact URL changes. Closed Tracker months are not
 fetched again, and failed requests are never retried automatically. Wiki
 responses use gzip compression, and a 4 MB limit applies after decompression.
 
+## External fish asset pack
+
+The public repository ships **no FISHAO fish artwork or HUD icon descriptors**.
+If you have your own compatible local asset pack, select its folder in
+**Settings → External fish assets** (or let the app auto-detect
+`local_data/fish_assets/` when running from source). Expected contents:
+
+```text
+fish_assets/
+  fish/<fish_id>.webp            # 160 px thumbnails, one per fish ID
+  fish_icon_descriptors.bin      # optional FMD3 descriptors for HUD recognition
+  manifest.json                  # optional
+```
+
+Without a pack the catalog and detail show the original neutral placeholder
+and the HUD cannot recognize fish in the shop. The rest of the app, price
+history, estimates, exceptions and server sync work normally. Applying a path
+in Settings takes effect without restart. The public package does not include
+these files; you are responsible for making sure you have the right to use
+them.
+
 ## License and third-party content
 
 The source code and original project assets created for FISHAO Market are
 licensed under the [MIT License](LICENSE). **That license does not cover FISHAO
 game content**: FISHAO is a registered trademark of GamoVation B.V., and fish
-artwork, names, game data, derived thumbnails, HUD descriptors, and
-documentation screenshots remain the property of GamoVation B.V. or their
-respective owners. FISHAO Market is an unofficial non-commercial fan project
-and is not affiliated with, sponsored, endorsed, or approved by GamoVation
-B.V.
+artwork, names, game data, and optional user-supplied asset packs remain the
+property of GamoVation B.V. or their respective owners. FISHAO Market is an
+unofficial non-commercial fan project and is not affiliated with, sponsored,
+endorsed, or approved by GamoVation B.V.
 
-See [NOTICE](NOTICE) for the exact scope and the list of bundled third-party
-content. That content is included for offline interoperability and community
-use without any license claim; public redistribution of builds containing it
-requires permission from the rights holder or removal/replacement of those
-files. Release packages ship `LICENSE` and `NOTICE` alongside the application.
+See [NOTICE](NOTICE) for the exact scope. Release packages ship `LICENSE` and
+`NOTICE` alongside the application.
 
 ## Development
 

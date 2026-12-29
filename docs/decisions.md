@@ -766,8 +766,7 @@ Offline kontrola vizuálu je možná příkazem `--replay <png> --render-preview
 [hud_rs/src/shop/stream.rs](../hud_rs/src/shop/stream.rs),
 [hud_rs/src/main.rs](../hud_rs/src/main.rs),
 [fishao_market/hud/rust_bridge.py](../fishao_market/hud/rust_bridge.py),
-[fishao_market/hud/service.py](../fishao_market/hud/service.py),
-[docs/images/hud-tiles/](../docs/images/hud-tiles/).
+[fishao_market/hud/service.py](../fishao_market/hud/service.py).
 
 ## 25. První release: Rust-only HUD, jediný formát dat a čistý repozitář
 
@@ -1023,6 +1022,8 @@ mazání jen vlastních cen a zachování wiki/Tracker cen.
 
 ## 31. Licenční rozsah: MIT jen pro původní kód a assety, herní obsah patří GamoVation
 
+**Aktualizováno rozhodnutím 32:** herní miniatury, FMD3 deskriptory i screenshoty byly z veřejného repa odstraněny a aplikace je načítá jen z volitelného externího asset packu.
+
 **Kontext:** Repozitář používá MIT licenci, ale aplikace a release balíčky
 obsahují i herní obsah FISHAO — odvozené WebP miniatury ryb, FMD3 deskriptory,
 herní metadata a screenshoty. Herní artwork a ochranné známky vlastní
@@ -1057,3 +1058,46 @@ veřejnou distribuci je jasně oddělený kód od herního obsahu a známý krok
 [scripts/FishaoMarket.iss](../scripts/FishaoMarket.iss),
 [scripts/make_appimage.sh](../scripts/make_appimage.sh),
 [tests/test_license.py](../tests/test_license.py).
+
+## 32. Externí asset pack: veřejný repozitář bez herního obsahu (verze 2.0.0)
+
+**Kontext:** Herní artwork GamoVation nelze publikovat pod MIT a GamoVation na
+žádosti o souhlas nereaguje. Aplikace přitom miniatury ryb a FMD3 deskriptory
+pro HUD potřebuje pro pohodlné používání, ale jen pro osobní potřebu.
+
+**Rozhodnutí:**
+- Veřejný repozitář a veřejné buildy neobsahují `fishao_market/ui/assets/fish/`,
+  `fish_icon_descriptors.bin` ani screenshoty v `docs/images/` s herním obsahem.
+  UI používá původní neutrální `fish-placeholder.png`.
+- Volitelný externí asset pack má strukturu `fish/<id>.webp`,
+  `fish_icon_descriptors.bin` a volitelný `manifest.json`. Klient ho hledá v
+  pořadí: cesta v Nastavení (`asset_pack_dir`), `FISHAO_ASSET_PACK`,
+  `local_data/fish_assets/` při běhu ze zdrojů, `fish_assets/` v datovém
+  adresáři a vedle spustitelného souboru. Hodnota `off` v `FISHAO_ASSET_PACK`
+  automatické hledání vypne.
+- V Nastavení je volba složky (`FolderDialog`) a stav počtu miniatur a HUD
+  deskriptorů; změna se projeví bez restartu. Chybějící pack nebo deskriptory
+  nespadnou: UI zobrazí placeholder, HUD ohlásí `hud_descriptors_missing` a
+  `--check` projde s poznámkou.
+- Pomocné skripty zapisují jen do ignorovaného `local_data/`:
+  `scripts/build_asset_pack.py` sestaví kompletní pack z lokální PNG cache;
+  `make_fish_thumbnails.py` už nemá `--download`.
+- Před vydáním 2.0.0 bude přepsána historie (bez zmíněných cest), smazány staré
+  tagy a releases; veřejné balíčky obsahují jen `LICENSE` a `NOTICE`.
+
+**Důsledky:** Veřejný repozitář je právně čistší a MIT licence se vztahuje jen
+na původní kód a assety. Uživatelé s vlastním packem získají plnou funkčnost
+(miniatury i HUD), bez něj aplikace běží dál v omezeném režimu.
+
+**Kód:** [fishao_market/assets.py](../fishao_market/assets.py),
+[fishao_market/store.py](../fishao_market/store.py),
+[fishao_market/ui/controller.py](../fishao_market/ui/controller.py),
+[fishao_market/ui/jobs.py](../fishao_market/ui/jobs.py),
+[fishao_market/hud/rust_bridge.py](../fishao_market/hud/rust_bridge.py),
+[fishao_market/hud/service.py](../fishao_market/hud/service.py),
+[fishao_market/ui/qml/CatalogPane.qml](../fishao_market/ui/qml/CatalogPane.qml),
+[fishao_market/ui/qml/DetailPane.qml](../fishao_market/ui/qml/DetailPane.qml),
+[fishao_market/ui/qml/SettingsDialog.qml](../fishao_market/ui/qml/SettingsDialog.qml),
+[scripts/build_asset_pack.py](../scripts/build_asset_pack.py),
+[scripts/FishaoMarket.spec](../scripts/FishaoMarket.spec),
+[tests/test_assets.py](../tests/test_assets.py).

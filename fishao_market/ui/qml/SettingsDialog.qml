@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import FishaoMarket 1.0
 
@@ -54,6 +55,16 @@ Dialog {
         overlayChoice = id
         if (ctrl && typeof ctrl.setHudStyle === "function")
             ctrl.setHudStyle(id)
+    }
+    function assetPackStatus() {
+        if (!ctrl) return ""
+        if (!ctrl.assetPackRoot) return w("settings_assets_none", "No usable asset pack found.")
+        var desc = ctrl.assetPackHasDescriptors
+            ? w("settings_assets_yes", "yes")
+            : w("settings_assets_no", "no")
+        return w("settings_assets_found", "Found: {count} thumbnails, HUD descriptors: {desc}")
+            .replace("{count}", String(ctrl.assetPackFishCount))
+            .replace("{desc}", desc)
     }
 
     component ThemeCard: Rectangle {
@@ -573,6 +584,63 @@ Dialog {
                 color: Theme.muted
                 font.pixelSize: 12
                 wrapMode: Text.Wrap
+            }
+
+            Item { Layout.fillWidth: true; Layout.preferredHeight: 10 }
+
+            Label {
+                Layout.fillWidth: true
+                text: settingsDialogRoot.w("settings_assets_section", "External fish assets")
+                color: Theme.ink
+                font.pixelSize: 16
+                font.weight: Font.DemiBold
+            }
+            Label {
+                Layout.fillWidth: true
+                text: settingsDialogRoot.w("settings_assets_desc", "This repository does not bundle FISHAO artwork. Choose a folder with your own compatible asset pack (fish/*.webp and fish_icon_descriptors.bin).")
+                color: Theme.muted
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+            Label {
+                objectName: "assetPackPathLabel"
+                Layout.fillWidth: true
+                text: settingsDialogRoot.ctrl && settingsDialogRoot.ctrl.assetPackRoot
+                      ? settingsDialogRoot.ctrl.assetPackRoot
+                      : settingsDialogRoot.w("settings_assets_auto", "Auto-detect (none found)")
+                color: Theme.ink
+                font.pixelSize: 12
+                elide: Text.ElideMiddle
+            }
+            Label {
+                objectName: "assetPackStatusLabel"
+                Layout.fillWidth: true
+                text: settingsDialogRoot.assetPackStatus()
+                color: Theme.muted
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                ActionButton {
+                    objectName: "assetPackChooseButton"
+                    text: settingsDialogRoot.w("settings_assets_choose", "Choose folder…")
+                    onClicked: assetPackFolderDialog.open()
+                }
+                ActionButton {
+                    objectName: "assetPackClearButton"
+                    text: settingsDialogRoot.w("settings_assets_clear", "Clear path")
+                    enabled: settingsDialogRoot.ctrl ? String(settingsDialogRoot.ctrl.assetPackDir).length > 0 : false
+                    onClicked: if (settingsDialogRoot.ctrl) settingsDialogRoot.ctrl.setAssetPackDir("")
+                }
+            }
+            FolderDialog {
+                id: assetPackFolderDialog
+                objectName: "assetPackFolderDialog"
+                title: settingsDialogRoot.w("settings_assets_choose", "Choose folder…")
+                onAccepted: if (settingsDialogRoot.ctrl)
+                    settingsDialogRoot.ctrl.setAssetPackFolder(selectedFolder)
             }
         }
     }

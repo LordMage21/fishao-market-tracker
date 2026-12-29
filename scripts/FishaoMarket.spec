@@ -3,11 +3,14 @@ import sys
 
 root = Path(SPECPATH).parent
 package = root / "fishao_market"
+for forbidden in (package / "ui" / "assets" / "fish", package / "fish_icon_descriptors.bin"):
+    if forbidden.exists():
+        raise SystemExit(f"Third-party fish assets must not be packaged: {forbidden}")
 datas: list[tuple[str, str]] = []
 binaries: list[tuple[str, str]] = []
 for filename in ("seed.json", "fish_meta.json", "fish_factors.json", "fish_baits.json",
                  "fish_sizes.json", "locations.json", "fish_locations.json",
-                 "fish_exceptions.json", "fish_icon_descriptors.bin"):
+                 "fish_exceptions.json"):
     datas.append((str(package / filename), "fishao_market"))
 for filename in ("price_defaults.json", "bait_multipliers.json",
                  "location_multipliers.json"):

@@ -63,6 +63,7 @@ SYSTEM_EXCEPTIONS_OVERRIDE_KEY: str = "system_exceptions_override"
 SERVER_PRICING_ETAG_KEY: str = "server_pricing_etag"
 PRICING_AUTO_SYNC_KEY: str = "pricing_auto_sync"
 DEFAULT_PRICING_AUTO_SYNC: bool = True
+ASSET_PACK_DIR_KEY: str = "asset_pack_dir"
 RARITY_PRICE_START: str = "2026-12-01"  # First market day with within-rarity pricing.
 THEMES: tuple[str, ...] = ("deep_ocean", "dark_wood", "alpine_lake")
 DEFAULT_THEME: str = "alpine_lake"
@@ -502,6 +503,8 @@ def validate_backup(data: BackupData) -> None:
     if PRICING_AUTO_SYNC_KEY in settings and settings[PRICING_AUTO_SYNC_KEY] not in ("0", "1"):
         raise StoreError("Invalid settings.")
     if len(settings.get(SERVER_PRICING_ETAG_KEY, "")) > 256:
+        raise StoreError("Invalid settings.")
+    if len(settings.get(ASSET_PACK_DIR_KEY, "")) > 1024 or "\x00" in settings.get(ASSET_PACK_DIR_KEY, ""):
         raise StoreError("Invalid settings.")
     if settings.get("custom_estimate"):
         try:
@@ -1356,6 +1359,30 @@ class Store:
 
     def server_pricing_etag(self) -> str:
         return self.setting(SERVER_PRICING_ETAG_KEY, "")
+
+    def asset_pack_dir(self) -> str:
+        """Configured external asset pack path, or an empty string for auto-detect."""
+        return self.setting(ASSET_PACK_DIR_KEY, "")
+
+    def set_asset_pack_dir(self, path: str | None) -> str:
+        """Persist the external asset pack directory (empty means auto-detect)."""
+        value = (path or "").strip()
+        if value:
+            if "\x00" in value or len(value) > 1024:
+                raise StoreError("Invalid asset pack directory.")
+            candidate = Path(value).expanduser()
+            if not candidate.is_dir():
+                raise StoreError("Asset pack directory does not exist.")
+            try:
+                value = str(candidate.resolve())
+            except OSError as exc:
+                raise StoreError("Invalid asset pack directory.") from exc
+        with self.connection:
+            if value:
+                self._set(ASSET_PACK_DIR_KEY, value)
+            else:
+                self.connection.execute("DELETE FROM settings WHERE key=?", (ASSET_PACK_DIR_KEY,))
+        return value
 
     def apply_server_pricing(self, payload: ServerPricingPayload) -> bool:
         """Store server defaults and system exceptions in their override layer.

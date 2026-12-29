@@ -140,15 +140,27 @@ class RustBridgeTests(unittest.TestCase):
                 os.environ.pop("FISHAO_HUD_DESCRIPTORS", None)
                 self.assertEqual(find_rust_hud_binary(root), release)
 
-            desc = root / "fishao_market" / "fish_icon_descriptors.bin"
+            desc = root / "local_data" / "fish_assets" / "fish_icon_descriptors.bin"
             desc.parent.mkdir(parents=True, exist_ok=True)
             desc.write_bytes(b"desc")
-            self.assertEqual(find_descriptors_path(root), desc)
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("FISHAO_ASSET_PACK", None)
+                self.assertEqual(find_descriptors_path(root), desc)
 
             with patch.dict(os.environ, {"FISHAO_HUD_RUST_BIN": str(root / "missing")}):
                 self.assertIsNone(find_rust_hud_binary(root))
             with patch.dict(os.environ, {"FISHAO_HUD_DESCRIPTORS": str(root / "missing")}):
                 self.assertIsNone(find_descriptors_path(root))
+
+            configured = root / "custom-pack"
+            configured.mkdir()
+            (configured / "fish_icon_descriptors.bin").write_bytes(b"custom")
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("FISHAO_HUD_DESCRIPTORS", None)
+                self.assertEqual(
+                    find_descriptors_path(root, configured=str(configured)),
+                    configured / "fish_icon_descriptors.bin",
+                )
 
     def test_build_command_always_uses_native_overlay(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
@@ -275,6 +287,25 @@ class HudServiceTests(unittest.TestCase):
         service.toggleScanning()
         self.assertFalse(bool(service.scanning))
         self.assertIn("engine missing", service.statusText)
+
+    def test_missing_descriptors_reports_asset_pack_error(self) -> None:
+        service = ShopHudService(
+            data_dir=self.base,
+            db_path=self.db,
+            rust_binary=self.binary,
+            rust_descriptors=self.base / "missing-descriptors.bin",
+            hotkey_backend=_FakeHotkey(),
+        )
+        service.set_language("en", {
+            "hud_ready": "ready", "hud_descriptors_missing": "descriptors missing",
+            "hud_error": "error", "hud_watching": "watching", "hud_open": "open",
+            "hud_button_off": "off", "hud_button_ready": "ready",
+            "hud_button_scanning": "scanning", "hud_off": "off",
+        })
+        service.setEnabled(True)
+        service.toggleScanning()
+        self.assertFalse(bool(service.scanning))
+        self.assertIn("descriptors missing", service.statusText)
 
     def test_hotkey_failure_disables_hud(self) -> None:
         service = self._service(_FakeHotkey(fail=True))
