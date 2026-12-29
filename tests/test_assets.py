@@ -116,8 +116,12 @@ class AssetPackSettingsTests(unittest.TestCase):
                 self.assertEqual(store.asset_pack_dir(), "")
                 with self.assertRaises(StoreError):
                     store.set_asset_pack_dir(str(root / "missing"))
+                empty_dir = root / "empty"
+                empty_dir.mkdir()
+                with self.assertRaises(StoreError):
+                    store.set_asset_pack_dir(str(empty_dir))
                 pack = root / "pack"
-                pack.mkdir()
+                _make_pack(pack, fish_ids=(17,), descriptors=True)
                 saved = store.set_asset_pack_dir(str(pack))
                 self.assertEqual(saved, str(pack.resolve()))
                 self.assertEqual(store.asset_pack_dir(), saved)
