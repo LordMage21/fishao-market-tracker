@@ -320,6 +320,55 @@ nedokáže ryby rozpoznat. Zbytek aplikace, historie cen, odhady, výjimky i syn
 fungují normálně. Cesta z Nastavení se projeví bez restartu. Veřejný balíček
 tyto soubory neobsahuje; za práva k jejich použití odpovídá uživatel.
 
+### Vytvoření packu z vlastních PNG obrázků
+
+Pokud máš vlastní PNG obrázky ryb, můžeš z nich vytvořit kompatibilní pack.
+Pomocný skript je součástí zdrojového repozitáře (ne instalované aplikace), takže
+si nejdřív naklonuj nebo stáhni repozitář; sám nic nestahuje a pracuje jen
+s obrázky, které mu dáš.
+
+1. **Pojmenuj obrázky podle ID ryby.** Každé ID ryby z
+   `fishao_market/seed.json` (aktuálně 615 ryb) potřebuje odpovídající PNG:
+   `17.png` pro rybu `#17`, `184.png` pro rybu `#184` atd. Chybějící soubory
+   build zastaví a skript vypíše jejich ID.
+2. **Použij RGBA PNG s průhledným pozadím.** Skript ořízne obrázek na viditelnou
+   (neprůhlednou) část, zmenší ho na 160 px šířky, převede na WebP a z téhož
+   obrázku spočítá FMD3 deskriptory pro HUD. Neprůhledné bílé nebo jiné pozadí
+   zůstane v miniatuře vidět.
+3. **Nainstaluj vývojové závislosti** (jediný potřebný balíček navíc je Pillow).
+   Ze složky repozitáře:
+
+   Windows (PowerShell):
+   ```powershell
+   py -3 -m pip install -r requirements-dev.txt
+   ```
+   Linux:
+   ```sh
+   python3 -m pip install -r requirements-dev.txt
+   ```
+   Pokud Linux blokuje instalaci přes systémový pip, vytvoř si virtuální
+   prostředí (`python3 -m venv .venv`, potom `. .venv/bin/activate`) a příkaz
+   spusť v něm.
+4. **Sestav pack.** Spusť ze složky repozitáře:
+   ```powershell
+   py -3 scripts\build_asset_pack.py --cache-dir C:\cesta\k\png --output-dir C:\cesta\k\fish_assets
+   ```
+   ```sh
+   python3 scripts/build_asset_pack.py --cache-dir /cesta/k/png --output-dir /cesta/k/fish_assets
+   ```
+   Bez voleb skript čte `local_data/fish_icons/` a zapisuje do
+   `local_data/fish_assets/`. Výstup obsahuje `fish/<id>.webp`,
+   `fish_icon_descriptors.bin` a `manifest.json`.
+5. **Připoj pack v aplikaci.** Otevři **Nastavení → Externí assety ryb**, klikni
+   na **Vybrat složku…** a vyber složku `fish_assets`. Stav by měl ukázat počet
+   miniatur a `HUD deskriptory: ano`; změna platí bez restartu. Při běhu ze
+   zdrojů aplikace `local_data/fish_assets/` najde i sama.
+6. **Když něco nefunguje:** hláška „Vybraná složka není platný fish asset pack“
+   znamená, že složka nemá podsložku `fish/` s WebP soubory ani
+   `fish_icon_descriptors.bin`; chyba buildu vypíše chybějící ID PNG nebo
+   chybějící vstupní složku. Zkontroluj, že PNG nejsou celé průhledné a jsou
+   pojmenované číselným ID ryby.
+
 ## Licence a obsah třetích stran
 
 Zdrojový kód a původní assety vytvořené pro FISHAO Market jsou pod
