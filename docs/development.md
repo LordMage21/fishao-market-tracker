@@ -327,14 +327,15 @@ Postup vydání:
 
 ## Release checklist
 
-1. `py -3 -m unittest discover -s tests` na cílové platformě.
+1. `py -3 -m unittest discover -s tests` na cílové platformě (včetně `tests/test_license.py`).
 2. `py -3 main.py --check` a `cargo test --locked` v `hud_rs/`.
 3. Aktualizuj README nebo dokumentaci, pokud se změnilo chování nebo rozhodnutí.
 4. Build jen pro cílovou platformu:
    - Windows: `.\build.cmd` a `FishaoMarket.exe --check`,
    - Linux: `sh build.sh` a `FishaoMarket --check`.
    Build ověřuje, že balík obsahuje spustitelnou binárku `fishao-hud-rs`.
-5. Commitni pouze zdroje, testy a dokumentaci; ne `build/`, `dist/`, databáze
+5. Ověř, že Windows instalátor i Linux AppImage obsahují `LICENSE` a `NOTICE`.
+6. Commitni pouze zdroje, testy a dokumentaci; ne `build/`, `dist/`, databáze
    ani logy.
 
 ## Časté problémy

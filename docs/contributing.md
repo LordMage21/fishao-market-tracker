@@ -9,7 +9,7 @@ změn, které jdou snadno ověřit a nezhoršují chování při výpadku sítě
   issue nebo napiš, co plánuješ.
 - Menší opravy a dokumentaci můžeš poslat rovnou jako pull request.
 - Repozitář: <https://github.com/LordMage21/fishao-market-tracker>
-- Licence: MIT.
+- Licence: MIT pro původní kód a assety projektu; herní obsah FISHAO (artwork, názvy, data) patří GamoVation B.V. a pod MIT nepatří — viz [NOTICE](../NOTICE).
 - Trvalá rozhodnutí a směr jsou v [rozhodnutích](decisions.md); pokud měníš
   některé z nich, uprav i dokument rozhodnutí.
 

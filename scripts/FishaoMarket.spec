@@ -14,6 +14,8 @@ for filename in ("price_defaults.json", "bait_multipliers.json",
     datas.append((str(package / "defaults" / filename), "fishao_market/defaults"))
 datas.append((str(package / "ui" / "qml"), "fishao_market/ui/qml"))
 datas.append((str(package / "ui" / "assets"), "fishao_market/ui/assets"))
+for filename in ("LICENSE", "NOTICE"):
+    datas.append((str(root / filename), "."))
 
 rust_hud_name = "fishao-hud-rs.exe" if sys.platform == "win32" else "fishao-hud-rs"
 rust_hud_bin = root / "hud_rs" / "target" / "release" / rust_hud_name

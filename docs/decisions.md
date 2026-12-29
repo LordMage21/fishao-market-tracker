@@ -1020,3 +1020,40 @@ mazání jen vlastních cen a zachování wiki/Tracker cen.
 [store.py](../fishao_market/store.py) (`Store.add_manual`,
 `Store.remove_manual`), [text.py](../fishao_market/text.py),
 [tests/test_market.py](../tests/test_market.py), [tests/test_ui.py](../tests/test_ui.py).
+
+## 31. Licenční rozsah: MIT jen pro původní kód a assety, herní obsah patří GamoVation
+
+**Kontext:** Repozitář používá MIT licenci, ale aplikace a release balíčky
+obsahují i herní obsah FISHAO — odvozené WebP miniatury ryb, FMD3 deskriptory,
+herní metadata a screenshoty. Herní artwork a ochranné známky vlastní
+GamoVation B.V.; MIT licence na ně nemůže vztahovat. Podle zkušeností komunity
+GamoVation na žádosti o souhlas nereaguje, takže nelze spoléhat na získání
+písemného povolení.
+
+**Rozhodnutí:**
+- MIT licence v `LICENSE` se vztahuje výslovně jen na původní kód a původní
+  assety projektu (QML, app icon, texty, build skripty). Herní obsah FISHAO,
+  ochranné známky a odvozená data jsou z MIT vyloučeny.
+- Kořenový `NOTICE` vyjmenovává přibalený obsah třetích stran, vlastníka práv,
+  neoficiální status projektu a postup při žádosti držitele práv o odstranění.
+  `LICENSE` a `NOTICE` jsou přibalené v PyInstaller balíčku, Windows instalátoru
+  i Linux AppImage.
+- Repozitář zůstává neoficiální komunitní projekt bez nároku na licenci herního
+  obsahu. Veřejné vydání buildů s herními assety vyžaduje písemný souhlas
+  držitele práv, nebo odstranění/nahrazení těchto souborů vlastními assety.
+- Soukromý repozitář pro dva lidi snižuje praktickou expozici, ale nezakládá
+  licenci k hernímu obsahu; i v soukromém režimu zůstává právní riziko nižší,
+  nikoliv nulové. Při přechodu na veřejné vydání je nutné assety vyřešit.
+
+**Důsledky:** Uživatelé a přispěvatelé už nebudou mít dojem, že se MIT vztahuje
+na herní artwork. Pro osobní/soukromé použití zůstává aplikace funkční; pro
+veřejnou distribuci je jasně oddělený kód od herního obsahu a známý krok
+(odstranit/nahradit assety nebo získat souhlas).
+
+**Kód:** [LICENSE](../LICENSE), [NOTICE](../NOTICE),
+[README.md](../README.md), [README.cs.md](../README.cs.md),
+[docs/contributing.md](contributing.md),
+[scripts/FishaoMarket.spec](../scripts/FishaoMarket.spec),
+[scripts/FishaoMarket.iss](../scripts/FishaoMarket.iss),
+[scripts/make_appimage.sh](../scripts/make_appimage.sh),
+[tests/test_license.py](../tests/test_license.py).
