@@ -103,9 +103,12 @@ def refresh(store: Store, result: Result, *, language: bool = False) -> Result:
     """Reload every catalog value the UI shows from the local database."""
     today = market_day().isoformat()
     stats_start = store.stats_start()
+    result.system_exceptions = store.system_exceptions()
+    result.exceptions = store.estimate_exceptions()
+    fish_stats_starts = store.exception_stats_starts(result.exceptions, result.system_exceptions)
     result.rows = (
-        store.summaries(0, today, stats_start),
-        store.summaries(1, today, stats_start),
+        store.summaries(0, today, stats_start, fish_stats_starts),
+        store.summaries(1, today, stats_start, fish_stats_starts),
     )
     result.stats_start = stats_start
     result.has_stats_start = True
@@ -115,14 +118,12 @@ def refresh(store: Store, result: Result, *, language: bool = False) -> Result:
     result.custom_config = store.custom_estimate_config()
     result.custom_defaults = store.default_estimate_config()
     result.stats_default_day = store.default_stats_from() or ""
-    result.system_exceptions = store.system_exceptions()
     result.meta = store.fish_meta()
     result.factors = store.fish_factors()
     result.baits = store.fish_baits()
     result.sizes = store.fish_sizes()
     result.locations = store.locations()
     result.fish_locations = store.fish_locations()
-    result.exceptions = store.estimate_exceptions()
     if language:
         # Stored settings are written through the validated UI slots.
         result.language = cast(Language, store.setting("language", "cs"))

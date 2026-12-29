@@ -50,6 +50,10 @@ class History(QObject):
         self.prices: tuple[int, ...] = ()
         self.data: FishHistory = FishHistory((), None)
         self.custom_estimate: PriceRange | None = None
+        self.base_estimate: PriceRange | None = None
+        self.base_custom_estimate: PriceRange | None = None
+        self.exception_from: str | None = None
+        self.system_exception_from: str | None = None
         self.observed: PriceRange | None = None
         self.typical: int | float | None = None
         self.stats_start: str | None = None
@@ -71,10 +75,23 @@ class History(QObject):
         self.lang, self.words = lang, strings(lang)
         self.changed.emit()
 
-    def load(self, data: FishHistory, *, custom: PriceRange | None = None) -> None:
+    def load(
+        self,
+        data: FishHistory,
+        *,
+        custom: PriceRange | None = None,
+        exception_from: str | None = None,
+        system_exception_from: str | None = None,
+        base_estimate: PriceRange | None = None,
+        base_custom_estimate: PriceRange | None = None,
+    ) -> None:
         """Replace the series; the view is always the complete history."""
         self.data = data
         self.custom_estimate = custom
+        self.exception_from = exception_from
+        self.system_exception_from = system_exception_from
+        self.base_estimate = base_estimate
+        self.base_custom_estimate = base_custom_estimate
         days = [date.fromisoformat(row.day).toordinal() for row in data.observations]
         self.origin = days[0] if days else 1
         self.total = max(1, days[-1] - self.origin + 1) if days else 1
@@ -83,10 +100,17 @@ class History(QObject):
         self._recompute_stats()
         self.changed.emit()
 
+    def _effective_stats_start(self) -> str | None:
+        """Later of the global ``stats_start`` and the fish's ``exception_from``."""
+        if self.stats_start and self.exception_from:
+            return max(self.stats_start, self.exception_from)
+        return self.exception_from or self.stats_start
+
     def _recompute_stats(self) -> None:
+        effective_start = self._effective_stats_start()
         stats_prices = [
             row.price for row in self.data.observations
-            if not self.stats_start or row.day >= self.stats_start
+            if not effective_start or row.day >= effective_start
         ]
         self.observed, self.typical = price_stats(stats_prices)
 
@@ -102,9 +126,12 @@ class History(QObject):
             self.show_default_estimate = visible
             self.changed.emit()
 
-    def set_custom_estimate(self, custom: PriceRange | None) -> None:
+    def set_custom_estimate(
+        self, custom: PriceRange | None, *, base_custom: PriceRange | None = None,
+    ) -> None:
         """Replace the custom-estimate band drawn behind the price line."""
         self.custom_estimate = custom
+        self.base_custom_estimate = base_custom
         self.changed.emit()
 
     preserveScroll = Property(bool, lambda self: self.keep_scroll)
@@ -134,14 +161,53 @@ class History(QObject):
                 "value": price(row.price, self.lang),
                 "source": self.words["chart_source_" + row.source]}
 
+    def _split_band(
+        self,
+        after: PriceRange | None,
+        before: PriceRange | None,
+        split_day: str | None,
+    ) -> tuple[list[int], list[int], float]:
+        """Split one estimate band at ``split_day`` (left: without, right: with exception)."""
+        if after is None:
+            return [], [], -1.0
+        if not split_day or before is None or before == after or not self.data.observations:
+            return list(after), [], -1.0
+        first_day = self.data.observations[0].day
+        last_day = self.data.observations[-1].day
+        if split_day <= first_day:
+            return list(after), [], -1.0
+        if split_day > last_day:
+            return list(before), [], -1.0
+        try:
+            ordinal = date.fromisoformat(split_day).toordinal()
+        except ValueError:
+            return list(after), [], -1.0
+        # Place the split on the left edge of ``split_day`` so it separates the
+        # day before from ``split_day`` instead of cutting through its marker.
+        return list(after), list(before), self.x(ordinal - self.origin)
+
     @Slot(float, float, result="QVariantMap")
-    def band_hover(self, value: float, tolerance: float) -> QmlMap:
-        """Describe the estimate band edge nearest to ``value``, if any."""
+    @Slot(float, float, float, result="QVariantMap")
+    def band_hover(self, value: float, tolerance: float, fraction: float = -1.0) -> QmlMap:
+        """Describe the estimate band edge nearest to ``value``, if any.
+
+        When ``fraction`` (0..1 along the chart axis) is provided, split bands
+        report the pre-exception range to the left of the split and the
+        post-exception range from the split onward.
+        """
         hits: list[BandHit] = []
         if self.show_default_estimate and self.data.estimate:
-            self._band_hits(hits, self.data.estimate, "estimate", value, tolerance)
+            after, before, split_x = self._split_band(
+                self.data.estimate, self.base_estimate, self.system_exception_from)
+            band = before if before and 0 <= fraction < split_x else after
+            if len(band) == 2:
+                self._band_hits(hits, (band[0], band[1]), "estimate", value, tolerance)
         if self.custom_estimate:
-            self._band_hits(hits, self.custom_estimate, "custom", value, tolerance)
+            after, before, split_x = self._split_band(
+                self.custom_estimate, self.base_custom_estimate, self.exception_from)
+            band = before if before and 0 <= fraction < split_x else after
+            if len(band) == 2:
+                self._band_hits(hits, (band[0], band[1]), "custom", value, tolerance)
         if not hits:
             return {}
         _, _, key, edge, amount = min(hits)
@@ -170,10 +236,14 @@ class History(QObject):
         values = list(self.prices)
         estimate = self.data.estimate if self.show_default_estimate else None
         custom = self.custom_estimate
-        if estimate:
-            values.extend(estimate)
-        if custom:
-            values.extend(custom)
+        band, band_before, band_split_x = self._split_band(
+            estimate, self.base_estimate, self.system_exception_from)
+        custom_band, custom_before, custom_split_x = self._split_band(
+            custom, self.base_custom_estimate, self.exception_from)
+        values.extend(band)
+        values.extend(band_before)
+        values.extend(custom_band)
+        values.extend(custom_before)
         if not values:
             return {}
         # The annotations keep the arithmetic readable for mypy; the runtime
@@ -202,24 +272,44 @@ class History(QObject):
             level(center, "custom", center)
         runs = sample_runs(self.offsets, self.prices, 0, self.total, pixels)
         stats_line: dict[str, object] = {}
-        if self.stats_start:
+        exception_line: dict[str, object] = {}
+        first_day = self.data.observations[0].day if self.data.observations else ""
+        last_day = self.data.observations[-1].day if self.data.observations else ""
+        if self.exception_from and self.data.observations:
+            try:
+                exc_day = date.fromisoformat(self.exception_from)
+            except ValueError:
+                exc_day = None
+            if exc_day is not None and first_day <= self.exception_from <= last_day:
+                exception_line = {
+                    "x": self.x(exc_day.toordinal() - self.origin),
+                    "label": self.words["chart_exception_from"].format(
+                        day=display_day(self.exception_from)),
+                }
+        # Show the global stats line whenever it is strictly later than the
+        # exception date (or when the exception has no date).
+        if self.stats_start and self.data.observations and (
+            not self.exception_from or self.stats_start > self.exception_from
+        ):
             try:
                 stats_day = date.fromisoformat(self.stats_start)
             except ValueError:
                 stats_day = None
-            if stats_day is not None:
-                x = self.x(stats_day.toordinal() - self.origin + .5)
-                if 0 <= x <= 1:
-                    stats_line = {
-                        "x": x,
-                        "label": self.words["chart_stats_start"].format(
-                            day=display_day(self.stats_start)),
-                    }
-        return {"low": low, "high": high, "band": list(estimate or ()),
-                "customBand": list(custom or ()), "levels": levels,
+            if stats_day is not None and first_day <= self.stats_start <= last_day:
+                # Place on the left edge of ``stats_day`` to match ``exceptionLine``.
+                stats_line = {
+                    "x": self.x(stats_day.toordinal() - self.origin),
+                    "label": self.words["chart_stats_start"].format(
+                        day=display_day(self.stats_start)),
+                }
+        return {"low": low, "high": high, "band": band, "bandBefore": band_before,
+                "bandSplitX": band_split_x, "customBand": custom_band,
+                "customBandBefore": custom_before, "customBandSplitX": custom_split_x,
+                "levels": levels,
                 "yTicks": list(range(ceil(low / yt) * yt, floor(high / yt) * yt + 1, yt)),
                 "xTicks": [[self.x(d + .5), short_day(date.fromordinal(self.origin + d).isoformat())] for d in dates]
                 if self.prices else [],
                 "runs": [[[self.x(self.offsets[i]), self.prices[i]] for i in run] for run in runs],
                 "statsLine": stats_line,
+                "exceptionLine": exception_line,
                 "markers": self.total / pixels <= .22}

@@ -84,6 +84,7 @@ ExceptionRule = TypedDict(
         "size_min": int,
         "size_avg": int,
         "size_max": int,
+        "effective_from": str | None,
         "description": str,
     },
     total=False,

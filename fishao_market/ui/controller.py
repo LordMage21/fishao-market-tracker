@@ -7,6 +7,7 @@ import re
 from collections.abc import Buffer
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
+from datetime import UTC, date, datetime
 from math import ceil
 from pathlib import Path
 from time import monotonic
@@ -20,8 +21,8 @@ from .. import __version__
 from ..assets import AssetPackInfo, thumbnail_path
 from ..estimate import (
     BUILTIN_EXCEPTIONS, DEFAULT_STATS_FROM, default_config, effective_exception, estimate,
-    load_baits, load_factors, load_fish_locations, load_locations, load_meta, load_sizes,
-    normalize_config, normalize_exception, shiny_estimate, validate_sizes,
+    exception_effective_from, load_baits, load_factors, load_fish_locations, load_locations,
+    load_meta, load_sizes, normalize_config, normalize_exception, shiny_estimate, validate_sizes,
 )
 from ..hud.service import ShopHudService
 from ..sources import ServerPricingPayload, ServerSyncPayload, resolve_sync_url
@@ -51,8 +52,8 @@ class ExceptionField(NamedTuple):
     key: str
     summary_label: str | None
     suffix: str
-    kind: Literal["number", "factor", "baits", "locations"]
-    summary: Literal["suffix", "label", "factor", "baits", "locations"]
+    kind: Literal["number", "factor", "baits", "locations", "day"]
+    summary: Literal["suffix", "label", "factor", "baits", "locations", "day"]
 
 
 EXCEPTION_FIELDS: tuple[ExceptionField, ...] = (
@@ -68,6 +69,7 @@ EXCEPTION_FIELDS: tuple[ExceptionField, ...] = (
     ExceptionField("range_low", "exception_range_low", "×", "number", "label"),
     ExceptionField("range_high", "exception_range", "×", "number", "label"),
     ExceptionField("shiny", "exception_shiny", "×", "number", "label"),
+    ExceptionField("effective_from", None, "", "day", "day"),
 )
 
 # File-picker actions: (is_save, extension, title string key, filter string
@@ -477,6 +479,13 @@ class Market(QObject):
             return self._bait_text(cast("tuple[str, ...]", value))
         return number(cast("int | float", value), self._lang) + field.suffix
 
+    @staticmethod
+    def _format_day(day: str) -> str:
+        try:
+            return date.fromisoformat(day).strftime("%d-%m-%Y")
+        except ValueError:
+            return day
+
     def _exception_summary(self, exception: Mapping[str, object]) -> str:
         parts: list[str] = []
         for field in EXCEPTION_FIELDS:
@@ -494,6 +503,10 @@ class Market(QObject):
             elif field.summary == "locations":
                 parts.append(self._words["exception_locations_value"].format(
                     locations=self._location_text(cast("tuple[int, ...]", value))))
+            elif field.summary == "day":
+                if isinstance(value, str) and value:
+                    parts.append(self._words["exception_effective_from_value"].format(
+                        day=self._format_day(value)))
             else:
                 assert field.summary_label is not None  # "label" fields name a word key.
                 parts.append(f"{self._words[field.summary_label]} "
@@ -561,6 +574,7 @@ class Market(QObject):
             "range_low": builtin.get("range_low", config["range_low"]),
             "range_high": builtin.get("range_high", config["range_high"]),
             "shiny": builtin.get("shiny", config["shiny_factor"]),
+            "effective_from": builtin.get("effective_from") or "",
         }
 
     def _prune_inherited(self, fish_id: int, data: ExceptionRule) -> ExceptionRule:
@@ -578,6 +592,8 @@ class Market(QObject):
                     "range_low", "range_high", "shiny", "size_min", "size_avg", "size_max"):
             if key in clean and clean[key] == resets[key]:
                 clean.pop(key)
+        if "effective_from" in clean and (clean["effective_from"] or "") == resets["effective_from"]:
+            clean.pop("effective_from")
         return cast(ExceptionRule, clean)
 
     def _clean_exceptions(self, exceptions: ExceptionMap) -> ExceptionMap:
@@ -618,6 +634,7 @@ class Market(QObject):
             "range_low": config["range_low"],
             "range_high": config["range_high"],
             "shiny": config["shiny_factor"],
+            "effective_from": "",
         }
         resets = self._exception_resets(fish_id, user)
         result: QmlMap = {
@@ -627,6 +644,8 @@ class Market(QObject):
         for field in EXCEPTION_FIELDS:
             result.update(self._exception_field(
                 user, builtin, field.key, defaults[field.key], resets[field.key]))
+        if result["effective_from"] is None:
+            result["effective_from"] = ""
         for key in ("factor", "factorDefault", "factorReset"):
             result[key] = 1 / cast(float, result[key])
         for key in ("baits", "baitsDefault", "baitsReset"):
@@ -670,6 +689,9 @@ class Market(QObject):
             data["factor"] = 1 / multiplier
         if "baits" in draft and draft["baits"] is not None:
             data["baits"] = draft["baits"]
+        if "effective_from" in draft:
+            raw_day = draft["effective_from"]
+            data["effective_from"] = None if raw_day is None or raw_day == "" else raw_day
         if "description" in draft and draft["description"]:
             data["description"] = draft["description"]
         return normalize_exception(data)
@@ -741,6 +763,10 @@ class Market(QObject):
             )
         except ValueError as exc:
             self._fail("exception_invalid", exc)
+            return False
+        effective_from = exception_effective_from(data)
+        if effective_from is not None and effective_from > datetime.now(UTC).date().isoformat():
+            self._fail("exception_effective_from_future")
             return False
         if not data:
             return self.deleteEstimateException(fish_id)
@@ -843,7 +869,10 @@ class Market(QObject):
         self._custom = normalize_config(config)
         self._list.set_custom(self._custom)
         if self._detail >= 0:
-            self._history.set_custom_estimate(self._custom_for(self._detail))
+            self._history.set_custom_estimate(
+                self._custom_for(self._detail),
+                base_custom=self._estimate_for(self._detail, self._detail_variant, self._custom, None),
+            )
         self.customChanged.emit()
 
     def _estimate_for(
@@ -1660,12 +1689,25 @@ class Market(QObject):
                 # Detail jobs always deliver a fish history.
                 history = cast(FishHistory, payload)
                 default = self._default_for(self._detail, self._detail_variant)
+                plain_default = self._estimate_for(
+                    self._detail, self._detail_variant, self._defaults, None)
+                plain_custom = self._estimate_for(
+                    self._detail, self._detail_variant, self._custom, None)
+                system_rule = effective_exception(self._detail, None, self._system_exceptions)
+                effective_rule = effective_exception(
+                    self._detail, self._exceptions, self._system_exceptions)
                 if default is not None:
                     history = FishHistory(history.observations, default)
-                self._history.load(history)
                 self._history.set_stats_start(self._stats_start)
                 self._history.set_default_estimate_visible(self._show_default_estimate)
-                self._history.set_custom_estimate(self._custom_for(self._detail))
+                self._history.load(
+                    history,
+                    custom=self._custom_for(self._detail),
+                    exception_from=exception_effective_from(effective_rule),
+                    system_exception_from=exception_effective_from(system_rule),
+                    base_estimate=plain_default,
+                    base_custom_estimate=plain_custom,
+                )
             self.detailChanged.emit()
             return
         if tag[0] == "setting":

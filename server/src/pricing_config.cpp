@@ -260,7 +260,7 @@ json::Value canonicalize_exception_rule(const json::Value& rule) {
     static const std::set<std::string> kAllowed = {
         "rating", "base", "factor", "locations", "location_factor", "baits",
         "range_low", "range_high", "shiny", "size_min", "size_avg", "size_max",
-        "description",
+        "effective_from", "description",
     };
     if (!rule.is_object()) {
         throw std::runtime_error("Exception rule must be an object");
@@ -360,6 +360,12 @@ json::Value canonicalize_exception_rule(const json::Value& rule) {
             baits.push_back(item);
         }
         out["baits"] = json::Value(std::move(baits));
+    }
+    if (const auto* val = rule.find("effective_from")) {
+        if (!val->is_string() || !valid_iso_date(val->as_string())) {
+            throw std::runtime_error("Invalid exception effective_from");
+        }
+        out["effective_from"] = *val;
     }
     if (const auto* val = rule.find("description")) {
         if (!val->is_string() || val->as_string().size() > 300) {

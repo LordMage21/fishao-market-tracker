@@ -332,7 +332,7 @@ void test_pricing_config_endpoints_and_hot_reload() {
             "format": 2,
             "kind": "fishao-market-exceptions",
             "exceptions": {
-                "184": {"location_factor": 2.2, "description": "Server rule"}
+                "184": {"location_factor": 2.2, "effective_from": "2026-12-19", "description": "Server rule"}
             }
         })";
     }
@@ -364,6 +364,7 @@ void test_pricing_config_endpoints_and_hot_reload() {
     EXPECT(payload.find("bait_multipliers")->find("factors")->find("monster")->as_double() == 2.5);
     EXPECT(payload.find("location_multipliers")->find("locations")->as_array().size() == 2);
     EXPECT(payload.find("exceptions")->find("exceptions")->find("184")->find("location_factor")->as_double() == 2.2);
+    EXPECT(payload.find("exceptions")->find("exceptions")->find("184")->find("effective_from")->as_string() == "2026-12-19");
 
     auto etag_pos = response.headers.find("ETag: ");
     EXPECT(etag_pos != std::string::npos);
@@ -378,6 +379,7 @@ void test_pricing_config_endpoints_and_hot_reload() {
     // 2. Invalid edit keeps serving the last valid section.
     {
         std::ofstream(price_path) << R"({"format":1,"kind":"fishao-market-price-defaults","global":-5})";
+        std::ofstream(exc_path) << R"({"format":2,"kind":"fishao-market-exceptions","exceptions":{"184":{"effective_from":"19.12.2026"}}})";
     }
     server.reload_pricing();
     auto still_valid = http_request(port,
@@ -385,6 +387,7 @@ void test_pricing_config_endpoints_and_hot_reload() {
     EXPECT(still_valid.status == 200);
     auto still_json = fishao::json::parse(still_valid.body);
     EXPECT(still_json.find("price_defaults")->find("global")->as_double() == 0.95);
+    EXPECT(still_json.find("exceptions")->find("exceptions")->find("184")->find("effective_from")->as_string() == "2026-12-19");
 
     // 3. Valid edit reloads cleanly and changes ETag.
     {

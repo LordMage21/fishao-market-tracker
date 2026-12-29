@@ -207,36 +207,62 @@ Item {
             // X axis baseline.
             ctx.strokeStyle = Theme.chartAxis
             ctx.beginPath(); ctx.moveTo(L, B); ctx.lineTo(R, B); ctx.stroke()
+            // Draw an estimate band whole, or split at splitX (left: pre-exception, right: active).
+            function drawBand(after, before, splitX, color) {
+                if (!after || after.length !== 2) return
+                ctx.fillStyle = color
+                if (before && before.length === 2 && splitX > 0 && splitX < 1) {
+                    const sx = Math.max(L, Math.min(R, chart.px(splitX)))
+                    const by1 = chart.py(before[1]), by0 = chart.py(before[0])
+                    if (sx > L)
+                        ctx.fillRect(L, by1, sx - L, Math.max(2, by0 - by1))
+                    const ay1 = chart.py(after[1]), ay0 = chart.py(after[0])
+                    if (sx < R)
+                        ctx.fillRect(sx, ay1, R - sx, Math.max(2, ay0 - ay1))
+                } else {
+                    const y1 = chart.py(after[1]), y0 = chart.py(after[0])
+                    ctx.fillRect(L, y1, R - L, Math.max(2, y0 - y1))
+                }
+            }
             // Default estimate band: fill only, no outline.
-            if (f.band.length === 2) {
-                const y1 = chart.py(f.band[1]), y0 = chart.py(f.band[0])
-                ctx.fillStyle = Theme.chartBand
-                ctx.fillRect(L, y1, R - L, Math.max(2, y0 - y1))
-            }
+            drawBand(f.band, f.bandBefore, f.bandSplitX, Theme.chartBand)
             // Custom estimate band: fill only, translucent enough for overlaps.
-            if (f.customBand.length === 2) {
-                const y1 = chart.py(f.customBand[1]), y0 = chart.py(f.customBand[0])
-                ctx.fillStyle = Theme.chartBandCustom
-                ctx.fillRect(L, y1, R - L, Math.max(2, y0 - y1))
-            }
+            drawBand(f.customBand, f.customBandBefore, f.customBandSplitX, Theme.chartBandCustom)
             // min/max/median/estimate reference lines.
             for (const level of f.levels) {
                 ctx.strokeStyle = chart.levelColor(level[1]); ctx.setLineDash([5, 4])
                 ctx.beginPath(); ctx.moveTo(L, chart.py(level[0])); ctx.lineTo(R, chart.py(level[0])); ctx.stroke()
                 ctx.setLineDash([])
             }
-            // Statistics start marker; the full price history stays visible.
+            // Exception effective-date marker and global stats-start marker.
+            // Both can be visible when the global stats start is later than the exception date.
+            let exShown = NaN
+            if (f.exceptionLine && f.exceptionLine.x !== undefined) {
+                const ex = chart.px(f.exceptionLine.x)
+                if (ex >= L && ex <= R) {
+                    exShown = ex
+                    ctx.strokeStyle = Theme.chartException; ctx.lineWidth = 1.5; ctx.setLineDash([5, 4])
+                    ctx.beginPath(); ctx.moveTo(ex, T); ctx.lineTo(ex, B); ctx.stroke()
+                    ctx.setLineDash([])
+                    ctx.fillStyle = Theme.chartException
+                    ctx.font = "bold 10px sans-serif"
+                    ctx.textAlign = ex > width - 110 ? "right" : "left"
+                    ctx.textBaseline = "top"
+                    ctx.fillText(f.exceptionLine.label, ex + (ctx.textAlign === "right" ? -5 : 5), T + 2)
+                }
+            }
             if (f.statsLine && f.statsLine.x !== undefined) {
                 const sx = chart.px(f.statsLine.x)
                 if (sx >= L && sx <= R) {
-                    ctx.strokeStyle = Theme.gold; ctx.lineWidth = 1; ctx.setLineDash([4, 4])
+                    ctx.strokeStyle = Theme.gold; ctx.lineWidth = 1.5; ctx.setLineDash([5, 4])
                     ctx.beginPath(); ctx.moveTo(sx, T); ctx.lineTo(sx, B); ctx.stroke()
                     ctx.setLineDash([])
                     ctx.fillStyle = Theme.gold
-                    ctx.font = "10px sans-serif"
-                    ctx.textAlign = sx > width - 90 ? "right" : "left"
+                    ctx.font = "bold 10px sans-serif"
+                    ctx.textAlign = sx > width - 110 ? "right" : "left"
                     ctx.textBaseline = "top"
-                    ctx.fillText(f.statsLine.label, sx + (ctx.textAlign === "right" ? -4 : 4), T + 2)
+                    const labelY = !isNaN(exShown) && Math.abs(sx - exShown) < 130 ? T + 15 : T + 2
+                    ctx.fillText(f.statsLine.label, sx + (ctx.textAlign === "right" ? -5 : 5), labelY)
                 }
             }
             // Price runs; clip to the viewport so off-screen parts do not matter.
@@ -318,7 +344,7 @@ Item {
             const fx = (mouse.x + scroller.contentX) / chart.plotWidth
             chart.hover = {}
             if (!chart.history) return
-            const band = chart.history.band_hover(value, tolerance)
+            const band = chart.history.band_hover(value, tolerance, fx)
             if (band && Object.keys(band).length) {
                 band.x = fx
                 chart.hover = band

@@ -10,10 +10,10 @@ from tempfile import TemporaryDirectory
 from fishao_market.estimate import (
     BUILTIN_EXCEPTIONS, DEFAULT_CONFIG, DEFAULT_STATS_FROM, EXCEPTIONS_FORMAT, EXCEPTIONS_PATH,
     PRICE_DEFAULTS_KIND, PRICE_DEFAULTS_PATH, EstimateError, default_config, effective_exception,
-    estimate, load_bait_multipliers, load_baits, load_builtin_exceptions, load_default_config,
-    load_exception_document, load_exception_file, load_factors, load_fish_locations,
-    load_location_multipliers, load_locations, load_meta, load_sizes, load_stats_from,
-    normalize_config, normalize_exception, normalize_location_factors,
+    estimate, exception_effective_from, load_bait_multipliers, load_baits, load_builtin_exceptions,
+    load_default_config, load_exception_document, load_exception_file, load_factors,
+    load_fish_locations, load_location_multipliers, load_locations, load_meta, load_sizes,
+    load_stats_from, normalize_config, normalize_exception, normalize_location_factors,
     parse_bait_multipliers_document, parse_location_multipliers_document,
     parse_price_defaults_document, rarity_multiplier, shiny_estimate, shiny_price, validate_sizes,
 )
@@ -248,8 +248,33 @@ class EstimateTests(unittest.TestCase):
     def test_builtin_exceptions_are_json_data(self) -> None:
         self.assertEqual(load_builtin_exceptions(), BUILTIN_EXCEPTIONS)
         self.assertEqual(load_exception_file(EXCEPTIONS_PATH)[184]["location_factor"], 2.0)
+        self.assertEqual(load_exception_file(EXCEPTIONS_PATH)[184]["effective_from"], "2026-12-19")
         self.assertEqual(read_exception_export(EXCEPTIONS_PATH)[184]["location_factor"], 2.0)
         self.assertEqual(json.loads(EXCEPTIONS_PATH.read_text(encoding="utf-8"))["format"], EXCEPTIONS_FORMAT)
+
+    def test_exception_effective_from_validation_and_layers(self) -> None:
+        self.assertEqual(
+            normalize_exception({"effective_from": "2026-12-19"}),
+            {"effective_from": "2026-12-19"},
+        )
+        self.assertEqual(normalize_exception({"effective_from": None}), {"effective_from": None})
+        self.assertEqual(normalize_exception({"effective_from": ""}), {"effective_from": None})
+        for invalid in ("19.12.2026", "2026-13-01", "2026-02-30", 20261219, True):
+            with self.subTest(invalid=invalid), self.assertRaises(EstimateError):
+                normalize_exception({"effective_from": invalid})
+        # Clearing a built-in date in the user layer removes effective_from from
+        # the merged rule without dropping the built-in multiplier.
+        self.assertEqual(exception_effective_from(effective_exception(184)), "2026-12-19")
+        cleared = effective_exception(184, {184: {"effective_from": None}})
+        self.assertIsNotNone(cleared)
+        assert cleared is not None
+        self.assertEqual(cleared["location_factor"], 2.0)
+        self.assertIsNone(exception_effective_from(cleared))
+        # Overriding the date in the user layer wins over the built-in value.
+        moved = effective_exception(184, {184: {"effective_from": "2026-12-22"}})
+        self.assertEqual(exception_effective_from(moved), "2026-12-22")
+        # A user-only null date leaves no effective rule.
+        self.assertIsNone(effective_exception(17, {17: {"effective_from": None}}, {}))
 
     def test_exception_document_validation(self) -> None:
         document = {

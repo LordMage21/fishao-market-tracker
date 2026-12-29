@@ -4,6 +4,7 @@
   "exceptions": {
     "184": {
       "location_factor": 2.0,
+      "effective_from": "2026-12-19",
       "description": "Flying Fish má od 19. 12. 2026 vlastní násobek lokace 2,0× (dříve 1,0×)."
     }
   }

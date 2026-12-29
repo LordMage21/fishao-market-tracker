@@ -75,6 +75,7 @@ TEXT: dict[str, tuple[str, str]] = {
     "chart_source_manual": ("Ruční záznam", "Manual entry"),
     "chart_source_derived": ("Odvozeno z běžné ceny", "Derived from the regular price"),
     "chart_stats_start": ("Statistiky od {day}", "Statistics from {day}"),
+    "chart_exception_from": ("Výjimka od {day}", "Exception from {day}"),
     "quality": ("Do výpočtu vstupuje {days} tržních dní ze všech zdrojů.",
                 "Statistics use {days} market days across all sources."),
     "unavailable": ("Rozpětí od 2 dní. Zatím je dat málo.",

@@ -1324,9 +1324,15 @@ class UiTests(unittest.TestCase):
         self.assertEqual(info["location_factorReset"], 2.0)
         self.assertEqual(info["location_factorMode"], "builtin")
         self.assertEqual(info["location_factorResetMode"], "builtin")
+        self.assertEqual(info["effective_from"], "2026-12-19")
+        self.assertEqual(info["effective_fromDefault"], "")
+        self.assertEqual(info["effective_fromReset"], "2026-12-19")
+        self.assertEqual(info["effective_fromMode"], "builtin")
         self.assertEqual(info["state"], "builtin")
         self.assertTrue(info["builtin"])
         self.assertFalse(info["hasUser"])
+        rows_before = {row["fishId"]: row for row in self.market.estimateExceptions}
+        self.assertIn("od 19-12-2026", rows_before[184]["summary"])
         preview = self.market.exceptionPreview(184, {"location_factor": 2.5})
         self.assertEqual(preview["default"], "27–44 FB")
         self.assertEqual(preview["shinyDefault"], "81–132 FB")
@@ -1514,6 +1520,97 @@ class UiTests(unittest.TestCase):
              and bool(history.frame(800).get("runs"))
              and not history.frame(800).get("statsLine"))
         self.assertFalse(history.frame(800)["statsLine"])
+
+    def test_exception_effective_from_editor_and_chart_split(self) -> None:
+        from datetime import UTC, datetime, timedelta
+        from PySide6.QtCore import QMetaObject
+        from PySide6.QtQml import QQmlExpression
+        from fishao_market.store import FishHistory, Observation
+        from fishao_market.ui.history import History
+
+        self.start()
+        # Reject future dates on save.
+        future = (datetime.now(UTC).date() + timedelta(days=2)).isoformat()
+        self.assertFalse(self.market.saveEstimateException(17, {"effective_from": future}))
+        self.assertTrue(self.market.failed)
+        self.assertIn("budoucnosti", self.market.status)
+
+        # QML editor shows built-in date on Flying Fish and resets to empty.
+        engine = QQmlApplicationEngine()
+        engine.rootContext().setContextProperty("market", self.market)
+        qml = Path(__file__).parent.parent / "fishao_market" / "ui" / "qml" / "main.qml"
+        engine.load(QUrl.fromLocalFile(str(qml)))
+        root = engine.rootObjects()[0]
+        editor = root.findChild(QObject, "exceptionEditor")
+        effective_field = root.findChild(QObject, "exceptionEffectiveFrom")
+        self.assertIsNotNone(effective_field)
+        QQmlExpression(engine.rootContext(), editor, "loadFish(184)").evaluate()
+        APP.processEvents()
+        self.assertEqual(effective_field.property("value"), "2026-12-19")
+        self.assertEqual(effective_field.property("resetValue"), "2026-12-19")
+        self.assertEqual(effective_field.property("defaultValue"), "")
+        self.assertTrue(effective_field.property("inherited"))
+        self.assertTrue(effective_field.property("canReset"))
+        QMetaObject.invokeMethod(effective_field, "reset")
+        APP.processEvents()
+        self.assertEqual(effective_field.property("value"), "")
+        self.assertFalse(effective_field.property("inherited"))
+        self.assertFalse(effective_field.property("canReset"))
+        engine.deleteLater()
+        APP.processEvents()
+
+        # Clearing a built-in date persists as a user override and restores cleanly.
+        self.assertTrue(self.market.saveEstimateException(184, {"effective_from": ""}))
+        pump(lambda: not self.market.busy)
+        info = self.market.exceptionFor(184)
+        self.assertEqual(info["effective_from"], "")
+        self.assertEqual(info["effective_fromMode"], "fixed")
+        self.assertTrue(info["hasUser"])
+        self.assertEqual(info["state"], "builtin_fixed")
+        self.assertTrue(self.market.deleteEstimateException(184))
+        pump(lambda: not self.market.busy)
+        self.assertEqual(self.market.exceptionFor(184)["effective_from"], "2026-12-19")
+
+        # History splits bands, overrides statsLine and switches hover by x.
+        history = History()
+        history.set_stats_start("2026-12-14")
+        history.load(
+            FishHistory((
+                Observation("2026-12-17", 10, "manual"),
+                Observation("2026-12-18", 20, "manual"),
+                Observation("2026-12-19", 30, "manual"),
+                Observation("2026-12-21", 40, "manual"),
+            ), (22, 35)),
+            custom=(22, 35),
+            exception_from="2026-12-19",
+            system_exception_from="2026-12-19",
+            base_estimate=(27, 44),
+            base_custom_estimate=(27, 44),
+        )
+        self.assertEqual((history.observed, history.typical), ((30, 40), 35))
+        frame = history.frame(800)
+        self.assertFalse(frame["statsLine"])
+        self.assertIn("19-12-2026", frame["exceptionLine"]["label"])
+        self.assertEqual(frame["band"], [22, 35])
+        self.assertEqual(frame["bandBefore"], [27, 44])
+        self.assertEqual(frame["customBand"], [22, 35])
+        self.assertEqual(frame["customBandBefore"], [27, 44])
+        self.assertAlmostEqual(frame["customBandSplitX"], frame["exceptionLine"]["x"])
+        self.assertGreaterEqual(frame["high"], 44)
+        # Left of the split reports the pre-exception band; right reports the active band.
+        left = history.band_hover(44, 0.5, 0.1)
+        self.assertEqual((left["price"], left["edge"]), (44, "top"))
+        right = history.band_hover(35, 0.5, 0.8)
+        self.assertEqual((right["price"], right["edge"]), (35, "top"))
+        # When global stats_start is later than effective_from, statistics use the
+        # later date and both lines appear while the exception band stays active.
+        history.set_stats_start("2026-12-21")
+        self.assertEqual((history.observed, history.typical), (None, 40))
+        later_frame = history.frame(800)
+        self.assertIn("19-12-2026", later_frame["exceptionLine"]["label"])
+        self.assertIn("21-12-2026", later_frame["statsLine"]["label"])
+        self.assertEqual(later_frame["customBand"], [22, 35])
+        self.assertEqual(later_frame["customBandBefore"], [27, 44])
 
     def test_chart_scale_covers_the_whole_history_with_stats_start(self) -> None:
         from fishao_market.store import FishHistory, Observation
