@@ -2,55 +2,40 @@ FISHAO Market — NOTICE
 
 Copyright (c) 2026 LordMage21 and contributors.
 
-This repository contains original project work only. It does not bundle FISHAO
-game artwork, fish thumbnails, or HUD icon descriptors. The MIT License in
-LICENSE does not apply to third-party game content that a user may supply
-separately.
-
-1. Project license (MIT)
+1. License scope (MIT)
 
 The MIT License in LICENSE applies to the original source code and original
 assets created for FISHAO Market, such as the QML interface, the application
 icon (fishao_market/ui/assets/app-icon.png and app-icon.ico), the neutral fish
-placeholder (fishao_market/ui/assets/fish-placeholder.png), the documentation
-text, and the build and maintenance scripts, unless a file says otherwise.
+placeholder (fishao_market/ui/assets/fish-placeholder.png), documentation text,
+and build/maintenance scripts, unless a file says otherwise.
 
-2. FISHAO game content and trademarks
+2. FISHAO trademark and fan project
 
-FISHAO is a registered trademark of GamoVation B.V. Fish artwork, bait images,
-fish names, game data, and other FISHAO game assets are the intellectual
-property of GamoVation B.V. or their respective owners.
+FISHAO is a registered trademark of GamoVation B.V. FISHAO Market is an
+unofficial, non-commercial fan project and is not affiliated with, sponsored,
+endorsed, or approved by GamoVation B.V. The MIT License grants no trademark
+rights.
 
-FISHAO Market is an unofficial, non-commercial fan project. It is not
-affiliated with, sponsored, endorsed, or approved by GamoVation B.V. No
-permission or license from GamoVation B.V. is granted or implied by this
-repository or by the MIT License.
+3. Game data
 
-3. Optional external asset pack (not part of this repository)
+This repository does not bundle FISHAO artwork, fish thumbnails, or HUD
+descriptors. The bundled JSON metadata (fish IDs, real-world fish names,
+rarities, locations, baits, sizes, game rules and market data) is included so
+the offline catalog and price calculator work. Real-world fish names are
+factual and are not claimed as original work; rights to FISHAO-specific game
+data, localizations and trademarks remain with GamoVation B.V. or their
+respective owners. No ownership of that material is asserted. Rights holders
+may request removal through the repository's issue tracker; such requests will
+be honoured.
 
-The app can read an optional user-supplied asset pack from a folder selected in
-Settings or from a local unpacked directory such as
-local_data/fish_assets/. The expected layout is:
+4. Optional external asset pack
 
-  fish/<fish_id>.webp
-  fish_icon_descriptors.bin
-  manifest.json (optional)
-
-The public repository intentionally does not include these files. Any fish
-artwork, thumbnails, or descriptors placed in an external asset pack remain
-the property of their respective rights holders and are not covered by the MIT
-License. Users are responsible for ensuring that they have the right to use
-such a pack. Without a pack, the app uses its original neutral placeholder and
-HUD fish recognition is disabled.
-
-4. Bundled FISHAO metadata
-
-The bundled JSON files (fish names, statistics, prices and game rules) are
-included so the offline catalog and price calculation work. Rights to FISHAO
-names, game content and trademarks remain with GamoVation B.V. or their
-respective owners and are not licensed under the MIT License. Rights holders
-may request removal of such content through the repository's issue tracker;
-such requests will be honoured.
+The app can read an optional user-supplied pack (fish/<fish_id>.webp and
+fish_icon_descriptors.bin) from a folder selected in Settings or a local
+directory such as local_data/fish_assets/. Such a pack is not part of this
+repository and is not covered by the MIT License; users are responsible for
+ensuring they have the right to use it.
 
 5. Third-party software
 
