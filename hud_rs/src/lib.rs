@@ -16,7 +16,8 @@ pub use overlay::{
     OverlayRow,
 };
 pub use shop::{
-    analyze_frame_to_event, detect_shop_geometry, run_hud_stream, segment_shop_rows, DetectedRow,
-    FishDescriptor, FishHudDb, FishHudMetric, FrameEvent, FrameMeta, IconMatch, IconMatcher,
-    RgbImage, RgbaImage, ShopGeometry, StreamConfig, StreamRow,
+    analyze_frame_to_event, analyze_frame_with_recognizer, detect_shop_geometry, run_hud_stream,
+    segment_shop_rows, DetectedRow, FishDescriptor, FishHudDb, FishHudMetric, FishMatch,
+    FishRecognizer, FrameEvent, FrameMeta, IconMatch, IconMatcher, NameMatch, NameMatcher,
+    RecognitionMode, RgbImage, RgbaImage, ShopGeometry, StreamConfig, StreamRow,
 };

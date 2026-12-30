@@ -70,6 +70,8 @@ THEMES: tuple[str, ...] = ("deep_ocean", "dark_wood", "alpine_lake")
 DEFAULT_THEME: str = "alpine_lake"
 HUD_STYLES: tuple[str, ...] = ("inline_pills", "corner_gauge", "floating_tabs", "side_panel")
 DEFAULT_HUD_STYLE: str = "side_panel"
+HUD_RECOGNITION_MODES: tuple[str, ...] = ("names", "icons")
+HUD_RECOGNITION_KEY: str = "hud_recognition"
 DEFAULT_HUD_OPACITY: int = 100
 MIN_HUD_OPACITY: int = 30
 MAX_HUD_OPACITY: int = 100
@@ -475,6 +477,8 @@ def validate_backup(data: BackupData) -> None:
         raise StoreError("Invalid settings.")
     if settings.get("hud_style") and settings["hud_style"] not in HUD_STYLES:
         raise StoreError("Invalid settings.")
+    if settings.get(HUD_RECOGNITION_KEY) and settings[HUD_RECOGNITION_KEY] not in HUD_RECOGNITION_MODES:
+        raise StoreError("Invalid settings.")
     if "hud_opacity" in settings:
         try:
             opacity = int(settings["hud_opacity"])
@@ -823,6 +827,19 @@ class Store:
         with self.connection:
             self._set("hud_style", style)
         return style
+
+    def hud_recognition(self) -> str:
+        """Stored HUD recognition preference ('names', 'icons', or '' for automatic)."""
+        raw = self.setting(HUD_RECOGNITION_KEY, "")
+        return raw if raw in HUD_RECOGNITION_MODES else ""
+
+    def set_hud_recognition(self, mode: str) -> str:
+        """Persist explicit HUD recognition mode ('names' or 'icons')."""
+        if mode not in HUD_RECOGNITION_MODES:
+            raise StoreError(f"Unsupported HUD recognition mode: {mode}.")
+        with self.connection:
+            self._set(HUD_RECOGNITION_KEY, mode)
+        return mode
 
     def hud_opacity(self) -> int:
         raw = self.setting("hud_opacity", "")

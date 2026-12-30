@@ -37,9 +37,15 @@ directory such as local_data/fish_assets/. Such a pack is not part of this
 repository and is not covered by the MIT License; users are responsible for
 ensuring they have the right to use it.
 
-5. Third-party software
+5. Third-party software and open fonts
 
 Python, Qt/PySide6, Rust crates, and other dependencies remain under their own
 licenses. Their license terms are not changed by the MIT License in LICENSE.
 See requirements.txt, requirements-dev.txt, hud_rs/Cargo.lock, and the
 respective upstream projects for details.
+
+The native Rust HUD embeds the unmodified Google Crosextra Carlito Bold font
+(hud_rs/assets/Carlito-Bold.ttf, Copyright 2013 The Carlito Project Authors,
+Reserved Font Name "Carlito"), licensed under the SIL Open Font License,
+Version 1.1 (see hud_rs/assets/OFL-Carlito.txt), used solely for deterministic
+offline fish-name matching.

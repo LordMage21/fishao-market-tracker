@@ -56,6 +56,16 @@ Dialog {
         if (ctrl && typeof ctrl.setHudStyle === "function")
             ctrl.setHudStyle(id)
     }
+    function currentRecognitionId() {
+        if (ctrl && ctrl.hudRecognition) return ctrl.hudRecognition
+        return "names"
+    }
+    function applyRecognition(id) {
+        if (id === "icons" && !(ctrl && ctrl.assetPackHasDescriptors))
+            return
+        if (ctrl && typeof ctrl.setHudRecognition === "function")
+            ctrl.setHudRecognition(id)
+    }
     function assetPackStatus() {
         if (!ctrl) return ""
         if (!ctrl.assetPackRoot) return w("settings_assets_none", "No usable asset pack found.")
@@ -308,6 +318,83 @@ Dialog {
         }
     }
 
+    component RecognitionCard: Rectangle {
+        id: recognitionCard
+        required property string optionId
+        required property string fallbackName
+        required property string fallbackDesc
+        property bool optionEnabled: true
+        property string disabledDesc: ""
+        readonly property bool selected: optionId === settingsDialogRoot.currentRecognitionId()
+        Layout.fillWidth: true
+        implicitHeight: Math.max(64, recCardContent.implicitHeight + 20)
+        radius: 10
+        opacity: recognitionCard.optionEnabled ? 1.0 : 0.55
+        color: recognitionCard.selected ? Theme.surface : Theme.paper
+        border.width: (recognitionCard.selected || recognitionCard.activeFocus) ? 2 : 1
+        border.color: recognitionCard.activeFocus ? Theme.teal
+                      : recognitionCard.selected ? Theme.accent : Theme.line
+        activeFocusOnTab: recognitionCard.optionEnabled
+        Accessible.role: Accessible.RadioButton
+        Accessible.checked: recognitionCard.selected
+        Accessible.name: settingsDialogRoot.w("recognition_" + optionId + "_name", fallbackName)
+        Keys.onDownPressed: (event) => { settingsDialogRoot.moveCardFocus(recognitionCard, 1); event.accepted = true }
+        Keys.onUpPressed: (event) => { settingsDialogRoot.moveCardFocus(recognitionCard, -1); event.accepted = true }
+        Keys.onSpacePressed: (event) => {
+            if (recognitionCard.optionEnabled) settingsDialogRoot.applyRecognition(recognitionCard.optionId)
+            event.accepted = true
+        }
+        Keys.onReturnPressed: (event) => {
+            if (recognitionCard.optionEnabled) settingsDialogRoot.applyRecognition(recognitionCard.optionId)
+            event.accepted = true
+        }
+        Keys.onEnterPressed: (event) => {
+            if (recognitionCard.optionEnabled) settingsDialogRoot.applyRecognition(recognitionCard.optionId)
+            event.accepted = true
+        }
+        MouseArea {
+            anchors.fill: parent
+            enabled: recognitionCard.optionEnabled
+            cursorShape: recognitionCard.optionEnabled ? Qt.PointingHandCursor : Qt.ForbiddenCursor
+            onClicked: settingsDialogRoot.applyRecognition(recognitionCard.optionId)
+        }
+        RowLayout {
+            id: recCardContent
+            anchors.fill: parent
+            anchors.margins: 10
+            spacing: 12
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 3
+                Label {
+                    text: settingsDialogRoot.w("recognition_" + recognitionCard.optionId + "_name", recognitionCard.fallbackName)
+                    color: Theme.ink
+                    font.pixelSize: 14
+                    font.weight: Font.DemiBold
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: recognitionCard.optionEnabled
+                          ? settingsDialogRoot.w("recognition_" + recognitionCard.optionId + "_desc", recognitionCard.fallbackDesc)
+                          : (recognitionCard.disabledDesc.length > 0
+                             ? recognitionCard.disabledDesc
+                             : settingsDialogRoot.w("recognition_" + recognitionCard.optionId + "_desc", recognitionCard.fallbackDesc))
+                    color: Theme.muted
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
+                }
+            }
+            Label {
+                visible: recognitionCard.selected
+                text: "✓"
+                color: Theme.accent
+                font.pixelSize: 17
+                font.bold: true
+                Layout.alignment: Qt.AlignTop
+            }
+        }
+    }
+
     title: w("settings_title", "Settings")
     modal: true
     width: Math.min(640, parent ? parent.width - 32 : 600)
@@ -457,6 +544,35 @@ Dialog {
                 color: Theme.ink
                 font.pixelSize: 16
                 font.weight: Font.DemiBold
+            }
+            Label {
+                Layout.fillWidth: true
+                text: settingsDialogRoot.w("settings_hud_recognition_label", "HUD fish recognition")
+                color: Theme.ink
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
+            }
+            Label {
+                Layout.fillWidth: true
+                text: settingsDialogRoot.w("settings_hud_recognition_desc", "Choose a single fish recognition method for the in-game shop. Icon recognition requires a valid external asset pack with descriptors.")
+                color: Theme.muted
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+            RecognitionCard {
+                objectName: "recognitionOption_names"
+                optionId: "names"
+                optionEnabled: true
+                fallbackName: "By fish name"
+                fallbackDesc: "Reads Czech and English fish names directly from shop rows (works without external images)."
+            }
+            RecognitionCard {
+                objectName: "recognitionOption_icons"
+                optionId: "icons"
+                optionEnabled: settingsDialogRoot.ctrl ? settingsDialogRoot.ctrl.assetPackHasDescriptors : false
+                fallbackName: "By fish icons (descriptors)"
+                fallbackDesc: "Matches fish icons against an external fish_icon_descriptors.bin file."
+                disabledDesc: settingsDialogRoot.w("recognition_icons_unavailable", "Requires an external asset pack with fish_icon_descriptors.bin (configure below).")
             }
             RowLayout {
                 Layout.fillWidth: true

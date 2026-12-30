@@ -3157,6 +3157,42 @@ class UiTests(unittest.TestCase):
             self.market.setAssetPackDir("")
             pump(lambda: self.market.assetPackError == "")
             self.assertFalse(bool(clear.property("enabled")))
+
+            # HUD recognition mode selector: icons requires descriptors, names is always enabled.
+            rec_names = root.findChild(QObject, "recognitionOption_names")
+            rec_icons = root.findChild(QObject, "recognitionOption_icons")
+            self.assertIsNotNone(rec_names)
+            self.assertIsNotNone(rec_icons)
+            assert rec_names is not None and rec_icons is not None
+            self.assertEqual(self.market.hudRecognition, "names")
+            self.assertTrue(bool(rec_names.property("optionEnabled")))
+            self.assertFalse(bool(rec_icons.property("optionEnabled")))
+            self.market.setHudRecognition("icons")
+            APP.processEvents()
+            self.assertEqual(self.market.hudRecognition, "names")
+
+            # Adding descriptors enables icon recognition and defaults to icons.
+            desc_pack = self.base / "desc-pack"
+            desc_pack.mkdir()
+            (desc_pack / "fish_icon_descriptors.bin").write_bytes(b"FMD3")
+            self.market.setAssetPackDir(str(desc_pack))
+            pump(lambda: self.market.assetPackHasDescriptors)
+            self.assertTrue(bool(rec_icons.property("optionEnabled")))
+            self.assertEqual(self.market.hudRecognition, "icons")
+
+            # User can explicitly switch to name recognition even when descriptors exist.
+            self.market.setHudRecognition("names")
+            APP.processEvents()
+            self.assertEqual(self.market.hudRecognition, "names")
+
+            # Switching back to icons works while descriptors are present, then clearing falls back.
+            self.market.setHudRecognition("icons")
+            APP.processEvents()
+            self.assertEqual(self.market.hudRecognition, "icons")
+            self.market.setAssetPackDir("")
+            pump(lambda: not self.market.assetPackHasDescriptors)
+            self.assertEqual(self.market.hudRecognition, "names")
+            self.assertFalse(bool(rec_icons.property("optionEnabled")))
         finally:
             del engine
             pump(lambda: True)

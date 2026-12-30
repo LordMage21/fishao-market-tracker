@@ -1,8 +1,10 @@
+use std::fs;
 use std::path::PathBuf;
 
+use fishao_hud::capture::Rect;
 use fishao_hud::shop::{
     decode_fmd3, detect_shop_geometry, encode_fmd3, srgb_to_lab, FishDescriptor, IconMatcher,
-    RgbImage, RgbaImage, FMD3_HEADER_LEN, FMD3_RECORD_LEN,
+    NameMatcher, RgbImage, RgbaImage, FMD3_HEADER_LEN, FMD3_RECORD_LEN,
 };
 
 fn repo_root() -> PathBuf {
@@ -33,13 +35,16 @@ fn segment_fixture_shop_new_7rows() {
         geom.rows.len()
     );
     let first_icon = geom.rows[0].icon_rect;
+    let first_name = geom.rows[0].name_rect;
     for (i, r) in geom.rows.iter().enumerate() {
         assert_eq!(r.index, i);
         assert!(r.icon_rect.width > 40 && r.icon_rect.height > 25);
         assert!(r.name_rect.width > 80 && r.name_rect.height > 15);
-        // Icon frame is anchored to the fixed row pitch, not detected slice height.
+        // Both frames are anchored to the fixed row pitch, not detected slice height.
         assert_eq!(r.icon_rect.width, first_icon.width);
         assert_eq!(r.icon_rect.height, first_icon.height);
+        assert_eq!(r.name_rect.width, first_name.width);
+        assert_eq!(r.name_rect.height, first_name.height);
     }
 }
 
@@ -193,4 +198,177 @@ fn fmd3_roundtrip_and_fixed_frame_matching() {
         .next()
         .expect("match slot");
     assert_eq!(best.fish_id, 102);
+}
+
+fn load_seed_catalog() -> Vec<(u16, String, String)> {
+    let seed = repo_root().join("fishao_market/seed.json");
+    let parsed: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&seed).expect("read seed.json"))
+            .expect("parse seed.json");
+    parsed["catalog"]
+        .as_array()
+        .expect("catalog array")
+        .iter()
+        .map(|row| {
+            (
+                row[0].as_u64().unwrap() as u16,
+                row[1].as_str().unwrap().to_owned(),
+                row[2].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+fn draw_synthetic_name_row(text: &str, px_size: f32) -> RgbImage {
+    let font_bytes = include_bytes!("../assets/Carlito-Bold.ttf");
+    let font = fontdue::Font::from_bytes(font_bytes as &[u8], fontdue::FontSettings::default())
+        .expect("load Carlito-Bold");
+    let w = 240u32;
+    let h = 32u32;
+    let mut img = RgbImage::filled(w, h, [248, 241, 224]);
+    let baseline = 21i32;
+    let mut pen_x = 4.0f32;
+    let mut prev: Option<char> = None;
+    for ch in text.chars() {
+        if let Some(p) = prev {
+            if let Some(k) = font.horizontal_kern(p, ch, px_size) {
+                pen_x += k;
+            }
+        }
+        let (m, bmp) = font.rasterize(ch, px_size);
+        let gx0 = pen_x.round() as i32 + m.xmin;
+        let gy0 = baseline - m.ymin - m.height as i32;
+        for ry in 0..m.height {
+            let dy = gy0 + ry as i32;
+            if dy < 0 || dy >= h as i32 {
+                continue;
+            }
+            for rx in 0..m.width {
+                let dx = gx0 + rx as i32;
+                if dx < 0 || dx >= w as i32 {
+                    continue;
+                }
+                let cov = bmp[ry * m.width + rx];
+                if cov >= 96 {
+                    img.set_pixel(dx as u32, dy as u32, [245, 200, 18]);
+                } else if cov >= 36 {
+                    img.set_pixel(dx as u32, dy as u32, [50, 32, 12]);
+                }
+            }
+        }
+        pen_x += m.advance_width;
+        prev = Some(ch);
+    }
+    img
+}
+
+#[test]
+fn name_matcher_recognizes_all_7_rows_in_shop_fixture() {
+    let fixture = repo_root().join("tests/fixtures/shop-new-7rows.png");
+    let img = RgbImage::load_png(&fixture).expect("load fixture");
+    let geom = detect_shop_geometry(&img).expect("detect shop");
+    assert_eq!(geom.rows.len(), 7);
+
+    let catalog = load_seed_catalog();
+    let matcher = NameMatcher::from_catalog(&catalog, 1).expect("build NameMatcher");
+    assert_eq!(matcher.len(), 615);
+
+    let expected_ids: [u16; 7] = [85, 90, 16, 64, 58, 1116, 73];
+    for (row, &expected_id) in geom.rows.iter().zip(expected_ids.iter()) {
+        let matched = matcher
+            .match_name_rect(&img, row.name_rect, None)
+            .unwrap_or_else(|| panic!("row {} should match fish #{expected_id}", row.index));
+        assert_eq!(
+            matched.fish_id, expected_id,
+            "row {} mismatched: got #{} (score={:.3}, conf={:.2}), expected #{expected_id}",
+            row.index, matched.fish_id, matched.score, matched.confidence
+        );
+        assert!(matched.confidence >= 0.50);
+    }
+}
+
+#[test]
+fn name_matcher_survives_inline_pills_occlusion() {
+    let fixture = repo_root().join("tests/fixtures/shop-new-7rows.png");
+    let mut img = RgbImage::load_png(&fixture).expect("load fixture");
+    let geom = detect_shop_geometry(&img).expect("detect shop");
+    assert_eq!(geom.rows.len(), 7);
+
+    // Paint synthetic InlinePills pastel rectangles over x >= 0.501 * rw on every row,
+    // covering the right tail of long names such as "Hlaváčovec černoploutvý".
+    for row in &geom.rows {
+        let rw = row.rect.width as f32;
+        let px0 = row.rect.x + (rw * 0.501).round() as i32;
+        let px1 = row.rect.x + (rw * 0.592).round() as i32;
+        fill_rect(
+            &mut img,
+            px0,
+            row.rect.y,
+            px1,
+            row.rect.bottom() as i32,
+            [0xdf, 0xf6, 0xea],
+        );
+    }
+
+    let catalog = load_seed_catalog();
+    let matcher = NameMatcher::from_catalog(&catalog, 2).expect("build NameMatcher");
+    let expected_ids: [u16; 7] = [85, 90, 16, 64, 58, 1116, 73];
+    for (row, &expected_id) in geom.rows.iter().zip(expected_ids.iter()) {
+        let occ_x = row.rect.x + (row.rect.width as f32 * 0.501).round() as i32;
+        let matched = matcher
+            .match_name_rect(&img, row.name_rect, Some(occ_x))
+            .unwrap_or_else(|| {
+                panic!(
+                    "occluded row {} should still match fish #{expected_id}",
+                    row.index
+                )
+            });
+        assert_eq!(
+            matched.fish_id, expected_id,
+            "occluded row {} mismatched: got #{}, expected #{expected_id}",
+            row.index, matched.fish_id
+        );
+    }
+}
+
+#[test]
+fn name_matcher_handles_english_long_seadragon_and_rejects_empty() {
+    let catalog = load_seed_catalog();
+    let matcher = NameMatcher::from_catalog(&catalog, 3).expect("build NameMatcher");
+
+    let cases: [(&str, u16, f32, Option<i32>); 6] = [
+        ("Řasovník rozedraný", 271, 17.0, None),
+        ("Řasovník rozedraný", 271, 17.0, Some(126)),
+        ("Řasovník protáhlý", 726, 17.0, Some(126)),
+        ("Leafy Seadragon", 271, 18.0, None),
+        ("Rainbow Trout", 58, 18.0, None),
+        ("Brown Trout", 128, 18.0, None),
+    ];
+    for (text, expected_id, px, occ) in cases {
+        let img = draw_synthetic_name_row(text, px);
+        let rect = Rect {
+            x: 0,
+            y: 0,
+            width: img.width as i32,
+            height: img.height as i32,
+        };
+        let matched = matcher
+            .match_name_rect(&img, rect, occ)
+            .unwrap_or_else(|| panic!("expected match for '{text}' (occ={occ:?})"));
+        assert_eq!(
+            matched.fish_id, expected_id,
+            "for '{text}' (occ={occ:?}): got #{}, expected #{expected_id}",
+            matched.fish_id
+        );
+    }
+
+    // Empty cream row and non-yellow noise must return None.
+    let empty = RgbImage::filled(180, 26, [248, 241, 224]);
+    let full = Rect {
+        x: 0,
+        y: 0,
+        width: 180,
+        height: 26,
+    };
+    assert!(matcher.match_name_rect(&empty, full, None).is_none());
 }

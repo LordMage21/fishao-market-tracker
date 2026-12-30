@@ -34,6 +34,7 @@ class Result:
     language: Language | Literal[""] = ""
     theme: str = ""
     hud_style: str = ""
+    hud_recognition: str = ""
     hud_opacity: int = DEFAULT_HUD_OPACITY
     hud_auto_arm: bool = DEFAULT_HUD_AUTO_ARM
     wiki: str = ""
@@ -131,6 +132,7 @@ def refresh(store: Store, result: Result, *, language: bool = False) -> Result:
         result.theme = theme_val if theme_val in THEMES else DEFAULT_THEME
         style_val = store.setting("hud_style", DEFAULT_HUD_STYLE)
         result.hud_style = style_val if style_val in HUD_STYLES else DEFAULT_HUD_STYLE
+    result.hud_recognition = store.hud_recognition()
     result.hud_opacity = store.hud_opacity()
     result.hud_auto_arm = store.hud_auto_arm()
     result.server_sync_revision = store.server_sync_revision()
@@ -265,6 +267,9 @@ def run_job(path: Path, action: str, args: tuple[object, ...]) -> Result:
             return result
         if action == "hud_style":
             store.set_hud_style(cast(str, args[0]))
+            return result
+        if action == "hud_recognition":
+            store.set_hud_recognition(cast(str, args[0]))
             return result
         if action == "hud_opacity":
             store.set_hud_opacity(cast(int, args[0]))
