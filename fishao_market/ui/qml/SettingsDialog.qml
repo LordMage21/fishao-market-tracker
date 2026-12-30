@@ -12,10 +12,16 @@ Dialog {
     readonly property var words: ctrl && ctrl.words ? ctrl.words : ({})
     property string themeChoice: ""
     property string overlayChoice: ""
+    readonly property int currentTab: settingsTabBar.currentIndex
+    readonly property int tabRailWidth: 136
 
     function w(key, fallback) {
         var value = words ? words[key] : undefined
         return (value !== undefined && value !== null && String(value).length > 0) ? value : fallback
+    }
+    function openTab(index) {
+        var clamped = Math.max(0, Math.min(2, index))
+        settingsTabBar.currentIndex = clamped
     }
     function currentThemeId() {
         if (themeChoice.length > 0) return themeChoice
@@ -43,9 +49,9 @@ Dialog {
             collectCards(child, out)
         }
     }
-    function moveCardFocus(current, delta) {
+    function moveCardFocus(container, current, delta) {
         var cards = []
-        collectCards(contentCol, cards)
+        collectCards(container, cards)
         var idx = cards.indexOf(current)
         if (idx < 0) return
         var nextIdx = Math.max(0, Math.min(cards.length - 1, idx + delta))
@@ -77,8 +83,96 @@ Dialog {
             .replace("{desc}", desc)
     }
 
+    // Protruding left-edge bookmark tab (rounded left corners, flush right edge
+    // attaching seamlessly to the main settings card).
+    component SideBookmarkTab: AbstractButton {
+        id: sideTab
+        required property int tabIndex
+        readonly property bool selected: settingsTabBar.currentIndex === sideTab.tabIndex
+        readonly property int insetX: sideTab.selected ? 0 : 8
+        checked: sideTab.selected
+        width: settingsDialogRoot.tabRailWidth + (sideTab.selected ? 1 : 0)
+        implicitHeight: Math.max(52, tabLabel.implicitHeight + 22)
+        height: implicitHeight
+        hoverEnabled: true
+        focusPolicy: Qt.StrongFocus
+        Accessible.role: Accessible.PageTab
+        Accessible.name: sideTab.text
+        Accessible.checked: sideTab.selected
+
+        onClicked: settingsDialogRoot.openTab(sideTab.tabIndex)
+        Keys.onUpPressed: (event) => {
+            settingsDialogRoot.openTab(sideTab.tabIndex - 1)
+            event.accepted = true
+        }
+        Keys.onDownPressed: (event) => {
+            settingsDialogRoot.openTab(sideTab.tabIndex + 1)
+            event.accepted = true
+        }
+
+        // Clipped container cleanly trims the right-hand rounded corners so the
+        // tab sits flush against the dialog border (and bridges the 1px seam when active).
+        background: Item {
+            anchors.fill: parent
+            anchors.leftMargin: sideTab.insetX
+            clip: true
+
+            Rectangle {
+                x: 0
+                y: 0
+                width: parent.width + 14
+                height: parent.height
+                radius: 12
+                color: sideTab.selected ? Theme.paper
+                     : sideTab.hovered ? Theme.buttonHover : Theme.surface
+                border.width: (sideTab.selected || sideTab.visualFocus) ? 2 : 1
+                border.color: sideTab.visualFocus ? Theme.teal
+                            : sideTab.selected ? Theme.accent : Theme.line
+            }
+            // Right-edge seam cover for the active tab so it merges into the card body.
+            Rectangle {
+                visible: sideTab.selected
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.topMargin: 2
+                anchors.bottomMargin: 2
+                width: 4
+                color: Theme.paper
+            }
+        }
+
+        contentItem: Item {
+            anchors.fill: parent
+            anchors.leftMargin: sideTab.insetX + 12
+            anchors.rightMargin: 10
+            Text {
+                id: tabLabel
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.left: parent.left
+                anchors.right: parent.right
+                text: sideTab.text
+                font.pixelSize: 13
+                font.weight: sideTab.selected ? Font.DemiBold : Font.Medium
+                color: sideTab.selected ? Theme.ink
+                     : sideTab.hovered ? Theme.ink : Theme.muted
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+                wrapMode: Text.WordWrap
+                lineHeight: 1.15
+            }
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.NoButton
+            cursorShape: Qt.PointingHandCursor
+        }
+    }
+
     component ThemeCard: Rectangle {
         id: themeCard
+        required property Item focusContainer
         required property string optionId
         required property bool darkTag
         required property string fallbackName
@@ -98,8 +192,8 @@ Dialog {
         Accessible.role: Accessible.RadioButton
         Accessible.checked: themeCard.selected
         Accessible.name: settingsDialogRoot.w("theme_" + optionId + "_name", fallbackName)
-        Keys.onDownPressed: (event) => { settingsDialogRoot.moveCardFocus(themeCard, 1); event.accepted = true }
-        Keys.onUpPressed: (event) => { settingsDialogRoot.moveCardFocus(themeCard, -1); event.accepted = true }
+        Keys.onDownPressed: (event) => { settingsDialogRoot.moveCardFocus(themeCard.focusContainer, themeCard, 1); event.accepted = true }
+        Keys.onUpPressed: (event) => { settingsDialogRoot.moveCardFocus(themeCard.focusContainer, themeCard, -1); event.accepted = true }
         Keys.onSpacePressed: (event) => { settingsDialogRoot.applyTheme(themeCard.optionId); event.accepted = true }
         Keys.onReturnPressed: (event) => { settingsDialogRoot.applyTheme(themeCard.optionId); event.accepted = true }
         Keys.onEnterPressed: (event) => { settingsDialogRoot.applyTheme(themeCard.optionId); event.accepted = true }
@@ -172,6 +266,7 @@ Dialog {
 
     component OverlayCard: Rectangle {
         id: overlayCard
+        required property Item focusContainer
         required property string optionId
         required property string fallbackName
         required property string fallbackDesc
@@ -187,8 +282,8 @@ Dialog {
         Accessible.role: Accessible.RadioButton
         Accessible.checked: overlayCard.selected
         Accessible.name: settingsDialogRoot.w("overlay_" + optionId + "_name", fallbackName)
-        Keys.onDownPressed: (event) => { settingsDialogRoot.moveCardFocus(overlayCard, 1); event.accepted = true }
-        Keys.onUpPressed: (event) => { settingsDialogRoot.moveCardFocus(overlayCard, -1); event.accepted = true }
+        Keys.onDownPressed: (event) => { settingsDialogRoot.moveCardFocus(overlayCard.focusContainer, overlayCard, 1); event.accepted = true }
+        Keys.onUpPressed: (event) => { settingsDialogRoot.moveCardFocus(overlayCard.focusContainer, overlayCard, -1); event.accepted = true }
         Keys.onSpacePressed: (event) => { settingsDialogRoot.applyOverlay(overlayCard.optionId); event.accepted = true }
         Keys.onReturnPressed: (event) => { settingsDialogRoot.applyOverlay(overlayCard.optionId); event.accepted = true }
         Keys.onEnterPressed: (event) => { settingsDialogRoot.applyOverlay(overlayCard.optionId); event.accepted = true }
@@ -320,6 +415,7 @@ Dialog {
 
     component RecognitionCard: Rectangle {
         id: recognitionCard
+        required property Item focusContainer
         required property string optionId
         required property string fallbackName
         required property string fallbackDesc
@@ -338,8 +434,8 @@ Dialog {
         Accessible.role: Accessible.RadioButton
         Accessible.checked: recognitionCard.selected
         Accessible.name: settingsDialogRoot.w("recognition_" + optionId + "_name", fallbackName)
-        Keys.onDownPressed: (event) => { settingsDialogRoot.moveCardFocus(recognitionCard, 1); event.accepted = true }
-        Keys.onUpPressed: (event) => { settingsDialogRoot.moveCardFocus(recognitionCard, -1); event.accepted = true }
+        Keys.onDownPressed: (event) => { settingsDialogRoot.moveCardFocus(recognitionCard.focusContainer, recognitionCard, 1); event.accepted = true }
+        Keys.onUpPressed: (event) => { settingsDialogRoot.moveCardFocus(recognitionCard.focusContainer, recognitionCard, -1); event.accepted = true }
         Keys.onSpacePressed: (event) => {
             if (recognitionCard.optionEnabled) settingsDialogRoot.applyRecognition(recognitionCard.optionId)
             event.accepted = true
@@ -397,382 +493,538 @@ Dialog {
 
     title: w("settings_title", "Settings")
     modal: true
-    width: Math.min(640, parent ? parent.width - 32 : 600)
-    height: Math.min(640, parent && parent.height > 0 ? Math.max(320, parent.height - 32) : 600)
+    width: Math.min(780, parent ? parent.width - 32 : 760)
+    height: Math.min(660, parent && parent.height > 0 ? Math.max(360, parent.height - 32) : 640)
     anchors.centerIn: Overlay.overlay
+    padding: 0
+
+    // Custom header/footer occupy only the main right-hand card so the left
+    // tab rail remains transparent between protruding bookmark tabs.
+    header: Item {
+        implicitHeight: 46
+        Item {
+            x: settingsDialogRoot.tabRailWidth
+            width: Math.max(0, parent.width - settingsDialogRoot.tabRailWidth)
+            height: parent.height
+            Label {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: 18
+                anchors.rightMargin: 18
+                text: settingsDialogRoot.title
+                color: Theme.ink
+                font.pixelSize: 15
+                font.weight: Font.DemiBold
+                elide: Text.ElideRight
+            }
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.leftMargin: 1
+                anchors.rightMargin: 1
+                height: 1
+                color: Theme.line
+            }
+        }
+    }
 
     footer: Item {
         implicitHeight: settingsFooterRow.implicitHeight + 24
-        Rectangle {
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            height: 1
-            color: Theme.line
-        }
-        RowLayout {
-            id: settingsFooterRow
-            anchors.fill: parent
-            anchors.leftMargin: 16
-            anchors.rightMargin: 16
-            anchors.topMargin: 12
-            anchors.bottomMargin: 12
-            Item { Layout.fillWidth: true }
-            ActionButton {
-                objectName: "settingsCloseButton"
-                text: (settingsDialogRoot.ctrl && settingsDialogRoot.ctrl.words && settingsDialogRoot.ctrl.words.settings_close) || "Close"
-                onClicked: settingsDialogRoot.close()
-            }
-        }
-    }
-
-    background: Rectangle {
-        color: Theme.paper
-        border.color: Theme.line
-        radius: 10
-    }
-
-    Flickable {
-        id: flick
-        anchors.fill: parent
-        anchors.margins: 4
-        clip: true
-        contentHeight: contentCol.implicitHeight + 32
-        boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-
-        ColumnLayout {
-            id: contentCol
-            x: 16
-            y: 16
-            width: flick.width - 32
-            spacing: 10
-
-            Label {
-                Layout.fillWidth: true
-                text: settingsDialogRoot.w("settings_theme_section", "App theme")
-                color: Theme.ink
-                font.pixelSize: 16
-                font.weight: Font.DemiBold
-            }
-            Label {
-                Layout.fillWidth: true
-                text: settingsDialogRoot.w("settings_theme_note", "Choose a light or dark app theme. Changes apply immediately.")
-                color: Theme.muted
-                font.pixelSize: 12
-                wrapMode: Text.Wrap
-            }
-
-            ThemeCard {
-                objectName: "themeOption_deep_ocean"
-                optionId: "deep_ocean"; darkTag: true
-                fallbackName: "Deep Ocean Glass"
-                fallbackDesc: "Midnight ocean slate with glass cards and bioluminescent teal accents."
-                sw1: "#0D1821"; sw2: "#14B8A6"; sw3: "#EAF4F6"
-            }
-            ThemeCard {
-                objectName: "themeOption_dark_wood"
-                optionId: "dark_wood"; darkTag: true
-                fallbackName: "Warm Dark Wood / Tavern"
-                fallbackDesc: "Dark walnut panels, brass trim, and warm cream text matching the shop."
-                sw1: "#1F150E"; sw2: "#E5A23C"; sw3: "#F6EAD7"
-            }
-            ThemeCard {
-                objectName: "themeOption_alpine_lake"
-                optionId: "alpine_lake"; darkTag: false
-                fallbackName: "Crisp Alpine Lake"
-                fallbackDesc: "Clean modern daylight light theme with a soft frost-teal header."
-                sw1: "#F4F7FA"; sw2: "#0B7A75"; sw3: "#13202B"
-            }
-
-            Item { Layout.fillWidth: true; Layout.preferredHeight: 10 }
-
-            Label {
-                Layout.fillWidth: true
-                text: settingsDialogRoot.w("settings_overlay_section", "In-game shop overlay (FISHAO)")
-                color: Theme.ink
-                font.pixelSize: 16
-                font.weight: Font.DemiBold
-            }
-            Label {
-                Layout.fillWidth: true
-                text: settingsDialogRoot.w("settings_overlay_note", "Choose how sale value and price ranges are shown while the shop is open.")
-                color: Theme.muted
-                font.pixelSize: 12
-                wrapMode: Text.Wrap
-            }
-
-            OverlayCard {
-                objectName: "overlayOption_inline_pills"
-                optionId: "inline_pills"
-                fallbackName: "Clean inline pills inside rows"
-                fallbackDesc: "Compact % value pill and min–max range inside each row's open pocket."
-            }
-            OverlayCard {
-                objectName: "overlayOption_corner_gauge"
-                optionId: "corner_gauge"
-                fallbackName: "Corner badge on fish icon + bottom price gauge"
-                fallbackDesc: "Corner % badge on the fish icon, range near price, and slim bottom gauge bar."
-            }
-            OverlayCard {
-                objectName: "overlayOption_floating_tabs"
-                optionId: "floating_tabs"
-                fallbackName: "Frameless floating row tabs"
-                fallbackDesc: "Individual slim bookmark tabs docked to the right of each row with no outer box."
-            }
-            OverlayCard {
-                objectName: "overlayOption_side_panel"
-                optionId: "side_panel"
-                fallbackName: "Classic side panel"
-                fallbackDesc: "Full wooden side panel with all columns attached flush on the right."
-            }
-            Label {
-                objectName: "overlayLegend"
-                Layout.fillWidth: true
-                text: settingsDialogRoot.w("settings_overlay_legend", "~ = estimated price · ★ = shiny fish · green from 90%")
-                Accessible.name: text
-                color: Theme.muted
-                font.pixelSize: 12
-                wrapMode: Text.Wrap
-            }
-
-            Item { Layout.fillWidth: true; Layout.preferredHeight: 10 }
-
-            Label {
-                Layout.fillWidth: true
-                text: settingsDialogRoot.w("settings_hud_section", "HUD behavior and opacity")
-                color: Theme.ink
-                font.pixelSize: 16
-                font.weight: Font.DemiBold
-            }
-            Label {
-                Layout.fillWidth: true
-                text: settingsDialogRoot.w("settings_hud_recognition_label", "HUD fish recognition")
-                color: Theme.ink
-                font.pixelSize: 13
-                font.weight: Font.DemiBold
-            }
-            Label {
-                Layout.fillWidth: true
-                text: settingsDialogRoot.w("settings_hud_recognition_desc", "Choose a single fish recognition method for the in-game shop. Icon recognition requires a valid external asset pack with descriptors.")
-                color: Theme.muted
-                font.pixelSize: 12
-                wrapMode: Text.Wrap
-            }
-            RecognitionCard {
-                objectName: "recognitionOption_names"
-                optionId: "names"
-                optionEnabled: true
-                fallbackName: "By fish name"
-                fallbackDesc: "Reads Czech and English fish names directly from shop rows (works without external images)."
-            }
-            RecognitionCard {
-                objectName: "recognitionOption_icons"
-                optionId: "icons"
-                optionEnabled: settingsDialogRoot.ctrl ? settingsDialogRoot.ctrl.assetPackHasDescriptors : false
-                fallbackName: "By fish icons (descriptors)"
-                fallbackDesc: "Matches fish icons against an external fish_icon_descriptors.bin file."
-                disabledDesc: settingsDialogRoot.w("recognition_icons_unavailable", "Requires an external asset pack with fish_icon_descriptors.bin (configure below).")
+        Item {
+            x: settingsDialogRoot.tabRailWidth
+            width: Math.max(0, parent.width - settingsDialogRoot.tabRailWidth)
+            height: parent.height
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.leftMargin: 1
+                anchors.rightMargin: 1
+                height: 1
+                color: Theme.line
             }
             RowLayout {
-                Layout.fillWidth: true
-                spacing: 12
-                Label {
-                    text: settingsDialogRoot.w("settings_hud_opacity", "HUD opacity")
-                    color: Theme.ink
-                    font.pixelSize: 13
-                }
-                Slider {
-                    id: hudOpacitySlider
-                    objectName: "hudOpacitySlider"
-                    Layout.fillWidth: true
-                    from: 30
-                    to: 100
-                    stepSize: 5
-                    value: settingsDialogRoot.ctrl ? settingsDialogRoot.ctrl.hudOpacity : 100
-                    Accessible.name: settingsDialogRoot.w("settings_hud_opacity", "HUD opacity")
-                    onMoved: { if (settingsDialogRoot.ctrl) settingsDialogRoot.ctrl.previewHudOpacity(Math.round(value)) }
-                    onPressedChanged: { if (!pressed && settingsDialogRoot.ctrl) settingsDialogRoot.ctrl.setHudOpacity(Math.round(value)) }
-                    onActiveFocusChanged: { if (!activeFocus && settingsDialogRoot.ctrl) settingsDialogRoot.ctrl.setHudOpacity(Math.round(value)) }
-                }
-                Label {
-                    objectName: "hudOpacityValue"
-                    text: Math.round(hudOpacitySlider.value) + " %"
-                    color: Theme.ink
-                    font.pixelSize: 13
-                    font.weight: Font.DemiBold
-                    Layout.preferredWidth: 44
-                }
-            }
-            Label {
-                Layout.fillWidth: true
-                text: settingsDialogRoot.w("settings_hud_opacity_desc", "30% is more transparent, 100% is fully opaque. Changes apply immediately.")
-                color: Theme.muted
-                font.pixelSize: 12
-                wrapMode: Text.Wrap
-            }
-            CheckBox {
-                id: hudAutoArmBox
-                objectName: "hudAutoArmBox"
-                Layout.fillWidth: true
-                text: settingsDialogRoot.w("settings_hud_auto_arm", "Arm the HUD automatically at startup")
-                Accessible.name: settingsDialogRoot.w("settings_hud_auto_arm", "Arm the HUD automatically at startup")
-                checked: settingsDialogRoot.ctrl ? settingsDialogRoot.ctrl.hudAutoArm : false
-                onToggled: { if (settingsDialogRoot.ctrl) settingsDialogRoot.ctrl.setHudAutoArm(checked) }
-            }
-            Label {
-                Layout.fillWidth: true
-                text: settingsDialogRoot.w("settings_hud_auto_arm_desc", "After startup the HUD is only armed (its shortcut is registered). Capture never starts by itself; start it with the keyboard shortcut.")
-                color: Theme.muted
-                font.pixelSize: 12
-                wrapMode: Text.Wrap
-            }
-            ColumnLayout {
-                Layout.fillWidth: true
-                visible: settingsDialogRoot.ctrl ? settingsDialogRoot.ctrl.captureResetAvailable : false
-                spacing: 4
+                id: settingsFooterRow
+                anchors.fill: parent
+                anchors.leftMargin: 16
+                anchors.rightMargin: 16
+                anchors.topMargin: 12
+                anchors.bottomMargin: 12
+                Item { Layout.fillWidth: true }
                 ActionButton {
-                    id: resetCaptureButton
-                    objectName: "resetCaptureButton"
-                    Layout.alignment: Qt.AlignLeft
-                    text: settingsDialogRoot.w("settings_reset_capture", "Reset screen selection")
-                    hint: settingsDialogRoot.w("settings_reset_capture", "Reset screen selection")
-                    onClicked: {
-                        if (settingsDialogRoot.ctrl && settingsDialogRoot.ctrl.resetCaptureSelection())
-                            resetCaptureDone.visible = true
+                    objectName: "settingsCloseButton"
+                    text: (settingsDialogRoot.ctrl && settingsDialogRoot.ctrl.words && settingsDialogRoot.ctrl.words.settings_close) || "Close"
+                    onClicked: settingsDialogRoot.close()
+                }
+            }
+        }
+    }
+
+    // Transparent outer wrapper with the main Settings card on the right;
+    // exposes `color` matching Theme.paper for theme-consistency checks.
+    background: Item {
+        readonly property color color: settingsCardBg.color
+        Rectangle {
+            id: settingsCardBg
+            x: settingsDialogRoot.tabRailWidth
+            y: 0
+            width: Math.max(0, parent.width - settingsDialogRoot.tabRailWidth)
+            height: parent.height
+            color: Theme.paper
+            border.color: Theme.line
+            border.width: 1
+            radius: 10
+        }
+    }
+
+    contentItem: Item {
+        // Protruding left-edge bookmark tabs (z above the card border so the
+        // active tab fuses cleanly into Theme.paper).
+        Item {
+            id: settingsTabBar
+            objectName: "settingsTabBar"
+            property int currentIndex: 0
+            x: 0
+            y: 12
+            width: settingsDialogRoot.tabRailWidth + 1
+            height: Math.max(0, parent.height - 12)
+            z: 2
+
+            Column {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                spacing: 12
+
+                SideBookmarkTab {
+                    objectName: "settingsTab_appearance"
+                    tabIndex: 0
+                    text: settingsDialogRoot.w("settings_tab_appearance", "Appearance")
+                }
+                SideBookmarkTab {
+                    objectName: "settingsTab_hud"
+                    tabIndex: 1
+                    text: settingsDialogRoot.w("settings_tab_hud", "HUD")
+                }
+                SideBookmarkTab {
+                    objectName: "settingsTab_sync"
+                    tabIndex: 2
+                    text: settingsDialogRoot.w("settings_tab_sync", "Sync & data")
+                }
+            }
+        }
+
+        StackLayout {
+            id: settingsTabStack
+            objectName: "settingsTabStack"
+            x: settingsDialogRoot.tabRailWidth + 1
+            y: 0
+            width: Math.max(0, parent.width - settingsDialogRoot.tabRailWidth - 2)
+            height: parent.height
+            currentIndex: settingsTabBar.currentIndex
+
+            // Tab 0: Appearance
+            Flickable {
+                id: appearanceTabFlick
+                objectName: "appearanceTabFlick"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                contentHeight: appearanceCol.implicitHeight + 32
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                ColumnLayout {
+                    id: appearanceCol
+                    x: 18
+                    y: 16
+                    width: appearanceTabFlick.width - 36
+                    spacing: 10
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: settingsDialogRoot.w("settings_theme_section", "App appearance")
+                        color: Theme.ink
+                        font.pixelSize: 16
+                        font.weight: Font.DemiBold
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: settingsDialogRoot.w("settings_theme_note", "Choose a light or dark app theme. Changes apply immediately.")
+                        color: Theme.muted
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
+
+                    ThemeCard {
+                        focusContainer: appearanceCol
+                        objectName: "themeOption_deep_ocean"
+                        optionId: "deep_ocean"; darkTag: true
+                        fallbackName: "Deep Ocean Glass"
+                        fallbackDesc: "Midnight ocean slate with glass cards and bioluminescent teal accents."
+                        sw1: "#0D1821"; sw2: "#14B8A6"; sw3: "#EAF4F6"
+                    }
+                    ThemeCard {
+                        focusContainer: appearanceCol
+                        objectName: "themeOption_dark_wood"
+                        optionId: "dark_wood"; darkTag: true
+                        fallbackName: "Warm Dark Wood / Tavern"
+                        fallbackDesc: "Dark walnut panels, brass trim, and warm cream text matching the shop."
+                        sw1: "#1F150E"; sw2: "#E5A23C"; sw3: "#F6EAD7"
+                    }
+                    ThemeCard {
+                        focusContainer: appearanceCol
+                        objectName: "themeOption_alpine_lake"
+                        optionId: "alpine_lake"; darkTag: false
+                        fallbackName: "Crisp Alpine Lake"
+                        fallbackDesc: "Clean modern daylight light theme with a soft frost-teal header."
+                        sw1: "#F4F7FA"; sw2: "#0B7A75"; sw3: "#13202B"
                     }
                 }
-                Label {
-                    Layout.fillWidth: true
-                    text: settingsDialogRoot.w("settings_reset_capture_desc", "Stops active capture and clears the saved window or screen selection for the HUD.")
-                    color: Theme.muted
-                    font.pixelSize: 12
-                    wrapMode: Text.Wrap
-                }
-                Label {
-                    id: resetCaptureDone
-                    objectName: "resetCaptureDone"
-                    visible: false
-                    text: settingsDialogRoot.w("settings_reset_capture_done", "Screen selection was reset.")
-                    color: Theme.teal
-                    font.pixelSize: 12
-                    font.weight: Font.DemiBold
+            }
+
+            // Tab 1: HUD
+            Flickable {
+                id: hudTabFlick
+                objectName: "hudTabFlick"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                contentHeight: hudCol.implicitHeight + 32
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                ColumnLayout {
+                    id: hudCol
+                    x: 18
+                    y: 16
+                    width: hudTabFlick.width - 36
+                    spacing: 10
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: settingsDialogRoot.w("settings_overlay_section", "In-game shop overlay (FISHAO)")
+                        color: Theme.ink
+                        font.pixelSize: 16
+                        font.weight: Font.DemiBold
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: settingsDialogRoot.w("settings_overlay_note", "Choose how sale value and price ranges are shown while the shop is open.")
+                        color: Theme.muted
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
+
+                    OverlayCard {
+                        focusContainer: hudCol
+                        objectName: "overlayOption_inline_pills"
+                        optionId: "inline_pills"
+                        fallbackName: "Clean inline pills inside rows"
+                        fallbackDesc: "Compact % value pill and min–max range inside each row's open pocket."
+                    }
+                    OverlayCard {
+                        focusContainer: hudCol
+                        objectName: "overlayOption_corner_gauge"
+                        optionId: "corner_gauge"
+                        fallbackName: "Corner badge on fish icon + bottom price gauge"
+                        fallbackDesc: "Corner % badge on the fish icon, range near price, and slim bottom gauge bar."
+                    }
+                    OverlayCard {
+                        focusContainer: hudCol
+                        objectName: "overlayOption_floating_tabs"
+                        optionId: "floating_tabs"
+                        fallbackName: "Frameless floating row tabs"
+                        fallbackDesc: "Individual slim bookmark tabs docked to the right of each row with no outer box."
+                    }
+                    OverlayCard {
+                        focusContainer: hudCol
+                        objectName: "overlayOption_side_panel"
+                        optionId: "side_panel"
+                        fallbackName: "Classic side panel"
+                        fallbackDesc: "Full wooden side panel with all columns attached flush on the right."
+                    }
+                    Label {
+                        objectName: "overlayLegend"
+                        Layout.fillWidth: true
+                        text: settingsDialogRoot.w("settings_overlay_legend", "~ = estimated price · ★ = shiny fish · green from 90%")
+                        Accessible.name: text
+                        color: Theme.muted
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
+
+                    Item { Layout.fillWidth: true; Layout.preferredHeight: 8 }
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: settingsDialogRoot.w("settings_hud_recognition_label", "HUD fish recognition")
+                        color: Theme.ink
+                        font.pixelSize: 16
+                        font.weight: Font.DemiBold
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: settingsDialogRoot.w("settings_hud_recognition_desc", "Choose a single fish recognition method for the in-game shop. Icon recognition requires a valid external asset pack with descriptors.")
+                        color: Theme.muted
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
+                    RecognitionCard {
+                        focusContainer: hudCol
+                        objectName: "recognitionOption_names"
+                        optionId: "names"
+                        optionEnabled: true
+                        fallbackName: "By fish name"
+                        fallbackDesc: "Reads Czech and English fish names directly from shop rows (works without external images)."
+                    }
+                    RecognitionCard {
+                        focusContainer: hudCol
+                        objectName: "recognitionOption_icons"
+                        optionId: "icons"
+                        optionEnabled: settingsDialogRoot.ctrl ? settingsDialogRoot.ctrl.assetPackHasDescriptors : false
+                        fallbackName: "By fish icons (descriptors)"
+                        fallbackDesc: "Matches fish icons against an external fish_icon_descriptors.bin file."
+                        disabledDesc: settingsDialogRoot.w("recognition_icons_unavailable", "Requires an external asset pack with fish_icon_descriptors.bin (configure in the Sync & data tab).")
+                    }
+                    ActionButton {
+                        objectName: "openAssetsTabButton"
+                        visible: !(settingsDialogRoot.ctrl && settingsDialogRoot.ctrl.assetPackHasDescriptors)
+                        Layout.alignment: Qt.AlignLeft
+                        text: settingsDialogRoot.w("settings_open_assets_tab", "Configure asset pack →")
+                        hint: settingsDialogRoot.w("settings_open_assets_tab", "Configure asset pack →")
+                        onClicked: settingsDialogRoot.openTab(2)
+                    }
+
+                    Item { Layout.fillWidth: true; Layout.preferredHeight: 8 }
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: settingsDialogRoot.w("settings_hud_section", "HUD behavior and opacity")
+                        color: Theme.ink
+                        font.pixelSize: 16
+                        font.weight: Font.DemiBold
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 12
+                        Label {
+                            text: settingsDialogRoot.w("settings_hud_opacity", "HUD opacity")
+                            color: Theme.ink
+                            font.pixelSize: 13
+                        }
+                        Slider {
+                            id: hudOpacitySlider
+                            objectName: "hudOpacitySlider"
+                            Layout.fillWidth: true
+                            from: 30
+                            to: 100
+                            stepSize: 5
+                            value: settingsDialogRoot.ctrl ? settingsDialogRoot.ctrl.hudOpacity : 100
+                            Accessible.name: settingsDialogRoot.w("settings_hud_opacity", "HUD opacity")
+                            onMoved: { if (settingsDialogRoot.ctrl) settingsDialogRoot.ctrl.previewHudOpacity(Math.round(value)) }
+                            onPressedChanged: { if (!pressed && settingsDialogRoot.ctrl) settingsDialogRoot.ctrl.setHudOpacity(Math.round(value)) }
+                            onActiveFocusChanged: { if (!activeFocus && settingsDialogRoot.ctrl) settingsDialogRoot.ctrl.setHudOpacity(Math.round(value)) }
+                        }
+                        Label {
+                            objectName: "hudOpacityValue"
+                            text: Math.round(hudOpacitySlider.value) + " %"
+                            color: Theme.ink
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                            Layout.preferredWidth: 44
+                        }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: settingsDialogRoot.w("settings_hud_opacity_desc", "30% is more transparent, 100% is fully opaque. Changes apply immediately.")
+                        color: Theme.muted
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
+                    CheckBox {
+                        id: hudAutoArmBox
+                        objectName: "hudAutoArmBox"
+                        Layout.fillWidth: true
+                        text: settingsDialogRoot.w("settings_hud_auto_arm", "Arm the HUD automatically at startup")
+                        Accessible.name: settingsDialogRoot.w("settings_hud_auto_arm", "Arm the HUD automatically at startup")
+                        checked: settingsDialogRoot.ctrl ? settingsDialogRoot.ctrl.hudAutoArm : false
+                        onToggled: { if (settingsDialogRoot.ctrl) settingsDialogRoot.ctrl.setHudAutoArm(checked) }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: settingsDialogRoot.w("settings_hud_auto_arm_desc", "After startup the HUD is only armed (its shortcut is registered). Capture never starts by itself; start it with the keyboard shortcut.")
+                        color: Theme.muted
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        visible: settingsDialogRoot.ctrl ? settingsDialogRoot.ctrl.captureResetAvailable : false
+                        spacing: 4
+                        ActionButton {
+                            id: resetCaptureButton
+                            objectName: "resetCaptureButton"
+                            Layout.alignment: Qt.AlignLeft
+                            text: settingsDialogRoot.w("settings_reset_capture", "Reset screen selection")
+                            hint: settingsDialogRoot.w("settings_reset_capture", "Reset screen selection")
+                            onClicked: {
+                                if (settingsDialogRoot.ctrl && settingsDialogRoot.ctrl.resetCaptureSelection())
+                                    resetCaptureDone.visible = true
+                            }
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: settingsDialogRoot.w("settings_reset_capture_desc", "Stops active capture and clears the saved window or screen selection for the HUD.")
+                            color: Theme.muted
+                            font.pixelSize: 12
+                            wrapMode: Text.Wrap
+                        }
+                        Label {
+                            id: resetCaptureDone
+                            objectName: "resetCaptureDone"
+                            visible: false
+                            text: settingsDialogRoot.w("settings_reset_capture_done", "Screen selection was reset.")
+                            color: Theme.teal
+                            font.pixelSize: 12
+                            font.weight: Font.DemiBold
+                        }
+                    }
                 }
             }
 
-            Item { Layout.fillWidth: true; Layout.preferredHeight: 10 }
+            // Tab 2: Sync & data
+            Flickable {
+                id: syncTabFlick
+                objectName: "syncTabFlick"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                contentHeight: syncCol.implicitHeight + 32
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
-            Label {
-                Layout.fillWidth: true
-                text: settingsDialogRoot.w("settings_sync_section", "Price synchronization")
-                color: Theme.ink
-                font.pixelSize: 16
-                font.weight: Font.DemiBold
-            }
-            CheckBox {
-                id: serverSyncAuto
-                objectName: "serverSyncAuto"
-                Layout.fillWidth: true
-                text: settingsDialogRoot.w("settings_server_sync_auto", "Automatically sync prices from the server at startup")
-                Accessible.name: settingsDialogRoot.w("settings_server_sync_auto", "Automatically sync prices from the server at startup")
-                checked: settingsDialogRoot.ctrl ? settingsDialogRoot.ctrl.serverSyncAuto : true
-                onToggled: { if (settingsDialogRoot.ctrl) settingsDialogRoot.ctrl.setServerSyncAuto(checked) }
-            }
-            Label {
-                Layout.fillWidth: true
-                text: settingsDialogRoot.w("settings_server_sync_auto_desc", "Fetches new prices in the background from the central HTTPS server at startup. When turned off, the app never contacts the server automatically; manual updates remain available.")
-                color: Theme.muted
-                font.pixelSize: 12
-                wrapMode: Text.Wrap
-            }
-            CheckBox {
-                id: pricingAutoSync
-                objectName: "pricingAutoSync"
-                Layout.fillWidth: true
-                text: settingsDialogRoot.w("settings_pricing_auto_sync", "Automatically sync pricing defaults from the server at startup")
-                Accessible.name: settingsDialogRoot.w("settings_pricing_auto_sync", "Automatically sync pricing defaults from the server at startup")
-                checked: settingsDialogRoot.ctrl ? settingsDialogRoot.ctrl.pricingAutoSync : true
-                onToggled: { if (settingsDialogRoot.ctrl) settingsDialogRoot.ctrl.setPricingAutoSync(checked) }
-            }
-            Label {
-                Layout.fillWidth: true
-                text: settingsDialogRoot.w("settings_pricing_auto_sync_desc", "Fetches default formula values, multipliers and system exceptions from the central HTTPS server at startup. Your own saved price calculation and user exceptions always take precedence.")
-                color: Theme.muted
-                font.pixelSize: 12
-                wrapMode: Text.Wrap
-            }
+                ColumnLayout {
+                    id: syncCol
+                    x: 18
+                    y: 16
+                    width: syncTabFlick.width - 36
+                    spacing: 10
 
-            Item { Layout.fillWidth: true; Layout.preferredHeight: 10 }
+                    Label {
+                        Layout.fillWidth: true
+                        text: settingsDialogRoot.w("settings_sync_section", "Price synchronization")
+                        color: Theme.ink
+                        font.pixelSize: 16
+                        font.weight: Font.DemiBold
+                    }
+                    CheckBox {
+                        id: serverSyncAuto
+                        objectName: "serverSyncAuto"
+                        Layout.fillWidth: true
+                        text: settingsDialogRoot.w("settings_server_sync_auto", "Automatically sync prices from the server at startup")
+                        Accessible.name: settingsDialogRoot.w("settings_server_sync_auto", "Automatically sync prices from the server at startup")
+                        checked: settingsDialogRoot.ctrl ? settingsDialogRoot.ctrl.serverSyncAuto : true
+                        onToggled: { if (settingsDialogRoot.ctrl) settingsDialogRoot.ctrl.setServerSyncAuto(checked) }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: settingsDialogRoot.w("settings_server_sync_auto_desc", "Fetches new prices in the background from the central HTTPS server at startup. When turned off, the app never contacts the server automatically; manual updates remain available.")
+                        color: Theme.muted
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
+                    CheckBox {
+                        id: pricingAutoSync
+                        objectName: "pricingAutoSync"
+                        Layout.fillWidth: true
+                        text: settingsDialogRoot.w("settings_pricing_auto_sync", "Automatically sync pricing defaults from the server at startup")
+                        Accessible.name: settingsDialogRoot.w("settings_pricing_auto_sync", "Automatically sync pricing defaults from the server at startup")
+                        checked: settingsDialogRoot.ctrl ? settingsDialogRoot.ctrl.pricingAutoSync : true
+                        onToggled: { if (settingsDialogRoot.ctrl) settingsDialogRoot.ctrl.setPricingAutoSync(checked) }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: settingsDialogRoot.w("settings_pricing_auto_sync_desc", "Fetches default formula values, multipliers and system exceptions from the central HTTPS server at startup. Your own saved price calculation and user exceptions always take precedence.")
+                        color: Theme.muted
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
 
-            Label {
-                Layout.fillWidth: true
-                text: settingsDialogRoot.w("settings_assets_section", "External fish assets")
-                color: Theme.ink
-                font.pixelSize: 16
-                font.weight: Font.DemiBold
-            }
-            Label {
-                Layout.fillWidth: true
-                text: settingsDialogRoot.w("settings_assets_desc", "This repository does not bundle FISHAO artwork. Choose a folder with your own compatible asset pack (fish/*.webp and fish_icon_descriptors.bin).")
-                color: Theme.muted
-                font.pixelSize: 12
-                wrapMode: Text.Wrap
-            }
-            Label {
-                objectName: "assetPackPathLabel"
-                Layout.fillWidth: true
-                text: settingsDialogRoot.ctrl && String(settingsDialogRoot.ctrl.assetPackDir).length > 0
-                      ? settingsDialogRoot.w("settings_assets_selected", "Selected path:") + " "
-                            + settingsDialogRoot.ctrl.assetPackDir
-                      : settingsDialogRoot.ctrl && settingsDialogRoot.ctrl.assetPackRoot
-                        ? settingsDialogRoot.w("settings_assets_auto_found", "Auto-detected:") + " "
-                              + settingsDialogRoot.ctrl.assetPackRoot
-                        : settingsDialogRoot.w("settings_assets_auto", "Auto-detect (none found)")
-                color: Theme.ink
-                font.pixelSize: 12
-                elide: Text.ElideMiddle
-            }
-            Label {
-                objectName: "assetPackStatusLabel"
-                Layout.fillWidth: true
-                text: settingsDialogRoot.assetPackStatus()
-                color: Theme.muted
-                font.pixelSize: 12
-                wrapMode: Text.Wrap
-            }
-            Label {
-                objectName: "assetPackErrorLabel"
-                Layout.fillWidth: true
-                visible: settingsDialogRoot.ctrl && String(settingsDialogRoot.ctrl.assetPackError).length > 0
-                text: settingsDialogRoot.w("settings_assets_invalid", "Selected folder is not a usable fish asset pack.")
-                color: Theme.down
-                font.pixelSize: 12
-                wrapMode: Text.Wrap
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 8
-                ActionButton {
-                    objectName: "assetPackChooseButton"
-                    text: settingsDialogRoot.w("settings_assets_choose", "Choose folder…")
-                    onClicked: assetPackFolderDialog.open()
+                    Item { Layout.fillWidth: true; Layout.preferredHeight: 10 }
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: settingsDialogRoot.w("settings_assets_section", "External fish assets")
+                        color: Theme.ink
+                        font.pixelSize: 16
+                        font.weight: Font.DemiBold
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: settingsDialogRoot.w("settings_assets_desc", "This repository does not bundle FISHAO artwork. Choose a folder with your own compatible asset pack (fish/*.webp and fish_icon_descriptors.bin).")
+                        color: Theme.muted
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
+                    Label {
+                        objectName: "assetPackPathLabel"
+                        Layout.fillWidth: true
+                        text: settingsDialogRoot.ctrl && String(settingsDialogRoot.ctrl.assetPackDir).length > 0
+                              ? settingsDialogRoot.w("settings_assets_selected", "Selected path:") + " "
+                                    + settingsDialogRoot.ctrl.assetPackDir
+                              : settingsDialogRoot.ctrl && settingsDialogRoot.ctrl.assetPackRoot
+                                ? settingsDialogRoot.w("settings_assets_auto_found", "Auto-detected:") + " "
+                                      + settingsDialogRoot.ctrl.assetPackRoot
+                                : settingsDialogRoot.w("settings_assets_auto", "Auto-detect (none found)")
+                        color: Theme.ink
+                        font.pixelSize: 12
+                        elide: Text.ElideMiddle
+                    }
+                    Label {
+                        objectName: "assetPackStatusLabel"
+                        Layout.fillWidth: true
+                        text: settingsDialogRoot.assetPackStatus()
+                        color: Theme.muted
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
+                    Label {
+                        objectName: "assetPackErrorLabel"
+                        Layout.fillWidth: true
+                        visible: settingsDialogRoot.ctrl && String(settingsDialogRoot.ctrl.assetPackError).length > 0
+                        text: settingsDialogRoot.w("settings_assets_invalid", "Selected folder is not a usable fish asset pack.")
+                        color: Theme.down
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        ActionButton {
+                            objectName: "assetPackChooseButton"
+                            text: settingsDialogRoot.w("settings_assets_choose", "Choose folder…")
+                            onClicked: assetPackFolderDialog.open()
+                        }
+                        ActionButton {
+                            objectName: "assetPackClearButton"
+                            text: settingsDialogRoot.w("settings_assets_clear", "Clear path")
+                            enabled: settingsDialogRoot.ctrl
+                                     ? (String(settingsDialogRoot.ctrl.assetPackDir).length > 0
+                                        || String(settingsDialogRoot.ctrl.assetPackError).length > 0)
+                                     : false
+                            onClicked: if (settingsDialogRoot.ctrl) settingsDialogRoot.ctrl.setAssetPackDir("")
+                        }
+                    }
+                    FolderDialog {
+                        id: assetPackFolderDialog
+                        objectName: "assetPackFolderDialog"
+                        title: settingsDialogRoot.w("settings_assets_choose", "Choose folder…")
+                        onAccepted: if (settingsDialogRoot.ctrl)
+                            settingsDialogRoot.ctrl.setAssetPackFolder(selectedFolder)
+                    }
                 }
-                ActionButton {
-                    objectName: "assetPackClearButton"
-                    text: settingsDialogRoot.w("settings_assets_clear", "Clear path")
-                    enabled: settingsDialogRoot.ctrl
-                             ? (String(settingsDialogRoot.ctrl.assetPackDir).length > 0
-                                || String(settingsDialogRoot.ctrl.assetPackError).length > 0)
-                             : false
-                    onClicked: if (settingsDialogRoot.ctrl) settingsDialogRoot.ctrl.setAssetPackDir("")
-                }
-            }
-            FolderDialog {
-                id: assetPackFolderDialog
-                objectName: "assetPackFolderDialog"
-                title: settingsDialogRoot.w("settings_assets_choose", "Choose folder…")
-                onAccepted: if (settingsDialogRoot.ctrl)
-                    settingsDialogRoot.ctrl.setAssetPackFolder(selectedFolder)
             }
         }
     }
