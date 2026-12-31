@@ -2118,15 +2118,42 @@ class UiTests(unittest.TestCase):
             root = engine.rootObjects()[0]
             expected_names = (
                 "settingsButton", "settingsDialog",
+                "settingsTabBar", "settingsTabStack",
+                "settingsTab_appearance", "settingsTab_hud", "settingsTab_sync",
+                "appearanceTabFlick", "hudTabFlick", "syncTabFlick",
                 "themeOption_deep_ocean", "themeOption_dark_wood", "themeOption_alpine_lake",
                 "overlayOption_inline_pills", "overlayOption_corner_gauge",
                 "overlayOption_floating_tabs", "overlayOption_side_panel",
+                "openAssetsTabButton",
             )
             for name in expected_names:
                 self.assertIsNotNone(root.findChild(QObject, name), name)
             dialog = root.findChild(QObject, "settingsDialog")
+            tab_bar = root.findChild(QObject, "settingsTabBar")
+            tab_stack = root.findChild(QObject, "settingsTabStack")
+            open_assets_btn = root.findChild(QObject, "openAssetsTabButton")
+            assert dialog is not None and tab_bar is not None and tab_stack is not None
+            assert open_assets_btn is not None
             QMetaObject.invokeMethod(dialog, "open")
             APP.processEvents()
+            self.assertEqual(int(tab_bar.property("currentIndex")), 0)
+            self.assertEqual(int(tab_stack.property("currentIndex")), 0)
+
+            QQmlExpression(engine.rootContext(), dialog, "openTab(1)").evaluate()
+            APP.processEvents()
+            self.assertEqual(int(tab_bar.property("currentIndex")), 1)
+            self.assertEqual(int(tab_stack.property("currentIndex")), 1)
+
+            # Without descriptors, shortcut button in HUD tab switches to Sync & data tab.
+            self.assertTrue(bool(open_assets_btn.property("visible")))
+            QMetaObject.invokeMethod(open_assets_btn, "clicked")
+            APP.processEvents()
+            self.assertEqual(int(tab_bar.property("currentIndex")), 2)
+            self.assertEqual(int(tab_stack.property("currentIndex")), 2)
+
+            QQmlExpression(engine.rootContext(), dialog, "openTab(0)").evaluate()
+            APP.processEvents()
+            self.assertEqual(int(tab_stack.property("currentIndex")), 0)
 
             ground = {"deep_ocean": "#0D1821", "dark_wood": "#1F150E", "alpine_lake": "#F4F7FA"}
             paper = {"deep_ocean": "#13222E", "dark_wood": "#2A1C13", "alpine_lake": "#FFFFFF"}
@@ -3100,6 +3127,7 @@ class UiTests(unittest.TestCase):
 
     def test_settings_dialog_external_asset_pack_controls(self) -> None:
         from PySide6.QtCore import QMetaObject
+        from PySide6.QtQml import QQmlExpression
 
         self.start()
         pack = self.base / "external-pack"
@@ -3128,6 +3156,7 @@ class UiTests(unittest.TestCase):
             assert dialog is not None and clear is not None
             assert path_label is not None and status_label is not None
             QMetaObject.invokeMethod(dialog, "open")
+            QQmlExpression(engine.rootContext(), dialog, "openTab(2)").evaluate()
             APP.processEvents()
             self.assertFalse(bool(clear.property("enabled")))
             self.market.setAssetPackDir(str(pack))
@@ -3158,6 +3187,10 @@ class UiTests(unittest.TestCase):
             pump(lambda: self.market.assetPackError == "")
             self.assertFalse(bool(clear.property("enabled")))
 
+            # Switch to HUD tab to verify recognition mode selector and asset-tab shortcut.
+            QQmlExpression(engine.rootContext(), dialog, "openTab(1)").evaluate()
+            APP.processEvents()
+
             # HUD recognition mode selector: icons requires descriptors, names is always enabled.
             rec_names = root.findChild(QObject, "recognitionOption_names")
             rec_icons = root.findChild(QObject, "recognitionOption_icons")
@@ -3171,13 +3204,18 @@ class UiTests(unittest.TestCase):
             APP.processEvents()
             self.assertEqual(self.market.hudRecognition, "names")
 
-            # Adding descriptors enables icon recognition and defaults to icons.
+            # Adding descriptors enables icon recognition, hides shortcut button, and defaults to icons.
+            open_assets_btn = root.findChild(QObject, "openAssetsTabButton")
+            self.assertIsNotNone(open_assets_btn)
+            assert open_assets_btn is not None
+            self.assertTrue(bool(open_assets_btn.property("visible")))
             desc_pack = self.base / "desc-pack"
             desc_pack.mkdir()
             (desc_pack / "fish_icon_descriptors.bin").write_bytes(b"FMD3")
             self.market.setAssetPackDir(str(desc_pack))
             pump(lambda: self.market.assetPackHasDescriptors)
             self.assertTrue(bool(rec_icons.property("optionEnabled")))
+            self.assertFalse(bool(open_assets_btn.property("visible")))
             self.assertEqual(self.market.hudRecognition, "icons")
 
             # User can explicitly switch to name recognition even when descriptors exist.
