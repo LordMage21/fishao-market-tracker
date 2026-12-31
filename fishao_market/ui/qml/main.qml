@@ -1049,6 +1049,7 @@ ApplicationWindow {
             if (!exRangeLowField.inherited) d.range_low = exRangeLowField.number()
             if (!exRangeField.inherited) d.range_high = exRangeField.number()
             if (!exShinyField.inherited) d.shiny = exShinyField.number()
+            if (!exEffectiveFromField.inherited) d.effective_from = exEffectiveFromField.value
             return d
         }
         function changed() {
@@ -1151,6 +1152,9 @@ ApplicationWindow {
                 fmt(info.range_highReset), fmt(info.range_highDefault))
             exShinyField.setState(
                 info.shinyMode !== "fixed", fmt(info.shiny), fmt(info.shinyReset), fmt(info.shinyDefault))
+            exEffectiveFromField.setState(
+                info.effective_fromMode !== "fixed", info.effective_from || "",
+                info.effective_fromReset || "", info.effective_fromDefault || "")
             exDescriptionField.text = info.description
             exBuiltinNote.text = info.builtinDescription
             exBuiltinNote.visible = info.builtinDescription.length > 0
@@ -1180,6 +1184,7 @@ ApplicationWindow {
         onClosed: {
             if (baitPicker.visible) baitPicker.close()
             if (locationPicker.visible) locationPicker.close()
+            exEffectiveFromField.closePicker()
         }
         ColumnLayout {
             anchors.fill: parent
@@ -1571,18 +1576,42 @@ ApplicationWindow {
                         }
                     }
                 }
-                ColumnLayout {
+                RowLayout {
                     Layout.fillWidth: true
-                    spacing: 4
-                    Label { text: window.w.exception_description; color: Theme.muted; font.pixelSize: 13 }
-                    TextArea {
-                        id: exDescriptionField
+                    spacing: 14
+                    ColumnLayout {
+                        Layout.fillWidth: false
+                        Layout.minimumWidth: 293
+                        Layout.maximumWidth: 293
+                        Layout.preferredWidth: 293
+                        Layout.alignment: Qt.AlignTop
+                        spacing: 4
+                        Label {
+                            text: window.w.exception_effective_from
+                            color: Theme.muted
+                            font.pixelSize: 13
+                        }
+                        ExceptionDayField {
+                            id: exEffectiveFromField
+                            Layout.fillWidth: true
+                            objectName: "exceptionEffectiveFrom"
+                            words: window.w
+                            onChanged: exceptionEditor.changed()
+                        }
+                    }
+                    ColumnLayout {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 54
-                        placeholderText: window.w.exception_description_hint
-                        wrapMode: TextArea.Wrap
-                        font.pixelSize: 13
-                        onTextChanged: exceptionEditor.changed()
+                        spacing: 4
+                        Label { text: window.w.exception_description; color: Theme.muted; font.pixelSize: 13 }
+                        TextArea {
+                            id: exDescriptionField
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 54
+                            placeholderText: window.w.exception_description_hint
+                            wrapMode: TextArea.Wrap
+                            font.pixelSize: 13
+                            onTextChanged: exceptionEditor.changed()
+                        }
                     }
                 }
                 RowLayout {

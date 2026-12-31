@@ -366,12 +366,21 @@ zobrazuje původní placeholder a HUD rozpoznávání je vypnuté.
 
 **Spravovat výjimky…** na hlavní stránce vedle **Výpočet cen** umožňuje pro
 jednu rybu změnit jen vybrané složky výpočtu: hvězdičky a základ, vzácnost
-v kategorii, návnady, lokace, násobek lokace, spodní a horní násobek a násobek
-zářivé ceny.
+v kategorii, návnady, lokace, násobek lokace, spodní a horní násobek, násobek
+zářivé ceny a datum platnosti výjimky (`effective_from`).
 U velikosti jde zvlášť přepsat nejmenší, průměrnou a největší délku; průměr se
 nikdy nedopočítává. U každé položky lze ponechat zděděnou hodnotu, nebo zadat
 pevnou hodnotu.
 Hodnota, která se rovná zděděné, se nepovažuje za změnu a neukládá se.
+
+Datum `effective_from` určuje den (`YYYY-MM-DD`, nejvýše dnešní UTC den), od
+kterého výjimka platí. Pro statistiky ryby (v tabulce, detailu, grafu,
+ziskovosti i `fish_hud_metrics`) se bere **pozdější z obou dat**
+`max(stats_start, effective_from)` (při prázdném `stats_start` platí
+`effective_from`); samotná výjimka odhadu zůstává platná i při novějším
+`stats_start`. V uživatelské vrstvě může `effective_from: null` explicitně
+zrušit systémové datum; celkové tlačítko **Obnovit** uživatelskou vrstvu
+odstraní a vrátí systémové datum.
 
 Platí tři vrstvy:
 

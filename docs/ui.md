@@ -18,6 +18,7 @@ Pythonem je v [rozhodnutích](decisions.md); soubory a symboly v [mapě kódu](c
 | [qml/BaitFactorsDialog.qml](../fishao_market/ui/qml/BaitFactorsDialog.qml) | Modální nastavení násobků všech návnad pro **Výpočet cen**. |
 | [qml/EstimateFormulaDialog.qml](../fishao_market/ui/qml/EstimateFormulaDialog.qml) | Modální nastavení konstant vlastního odhadu. |
 | [qml/DayField.qml](../fishao_market/ui/qml/DayField.qml) | Sdílené pole dne s kalendářem; používá se pro výběr dne, od kterého se počítají statistiky (instance `statsStartField`), pro rozsah exportu a v dialogu ruční ceny (`manualDayField`, `allowClear: false`, `forbidSundays: true`). |
+| [qml/ExceptionDayField.qml](../fishao_market/ui/qml/ExceptionDayField.qml) | Pole data platnosti výjimky nad `DayField` bez křížku a bez tlačítka „Výchozí den“ v kalendáři; reset nastaví „Bez omezení“, zakazuje budoucí dny a zvýrazňuje zděděné systémové datum. |
 | [qml/StateBadge.qml](../fishao_market/ui/qml/StateBadge.qml) | Jednotný štítek celkového stavu výjimky (`Systémová`, `Vlastní`, `Systémová · Vlastní`) s tooltipem. |
 | [qml/ActionButton.qml](../fishao_market/ui/qml/ActionButton.qml) | Společný styl tlačítek (primární/sekundární, hint, tmavá hlavička). |
 | [qml/VariantSwitch.qml](../fishao_market/ui/qml/VariantSwitch.qml) | Přepínač Běžné/Zářivé. |
@@ -162,15 +163,22 @@ vlastní stavové popisky.
 Editor výjimky má nahoře řádek **Velikost** se třemi poli (nejmenší, průměrná
 a největší délka), pod nímž následuje **Vzácnost**, **Základ ceny** a **Vzácnost
 v kategorii**. Další řádek tvoří **Vlastní násobek lokace**, **Lokace**
-a **Návnady**, poslední **Spodní násobek**, **Horní násobek** a **Násobek
-zářivé ceny**. Průměrná délka se zadává samostatně a nikdy se nedopočítává
-z mezí.
+a **Návnady**, poslední **Spodní násobek**, **Horní násobek** a **Násobek zářivé ceny**.
+Pod nimi je vlevo kalendář **Platí od** (`ExceptionDayField`, bez budoucích
+dnů) vedle pole **Popis**. Průměrná délka se zadává samostatně a nikdy se
+nedopočítává z mezí.
 
 Uživatel může u pole změnit hodnotu nebo ji vrátit tlačítkem pro reset na
 skutečnou výchozí hodnotu ryby. Hodnota, která se rovná zděděné, zůstane šedá
 a nepovažuje se za změnu. Po resetu se tlačítko vypne; nedochází k přepínání
-mezi systémovou a výchozí hodnotou. Celkové tlačítko **Obnovit** u výjimky
-odstraní uživatelskou úpravu a vrátí systémovou hodnotu. Náhled ukazuje odhad
+mezi systémovou a výchozí hodnotou. U pole **Platí od** reset nastaví „Bez
+omezení“ (u systémové výjimky s datem ho uloží jako `null` a tím systémové
+datum přebije). Celkové tlačítko **Obnovit** u výjimky odstraní uživatelskou úpravu a vrátí
+systémovou hodnotu. Má-li ryba aktivní `effective_from`, v grafu se na levé
+hraně dne kreslí svislá čára **Výjimka od …** (stejně jako **Statistiky od …**)
+a pásy odhadu se v tomto dni rozdělí na předchozí (bez výjimky) a nový
+(s výjimkou); čára globálních statistik se zobrazí jen tehdy, pokud je novější
+než datum výjimky. Náhled ukazuje odhad
 bez výjimky, aktuální stav a stav po úpravě. Konkrétní hodnoty dodává
 [ui/controller.py](../fishao_market/ui/controller.py) (`exceptionFor`,
 `exceptionPreview`), ukládání [store.py](../fishao_market/store.py)

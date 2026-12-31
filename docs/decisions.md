@@ -1101,3 +1101,58 @@ na původní kód a assety. Uživatelé s vlastním packem získají plnou funk�
 [scripts/build_asset_pack.py](../scripts/build_asset_pack.py),
 [scripts/FishaoMarket.spec](../scripts/FishaoMarket.spec),
 [tests/test_assets.py](../tests/test_assets.py).
+
+## 33. Datum platnosti výjimky (`effective_from`) omezuje statistiky a dělí pás v grafu
+
+**Kontext:** Herní změna ceny se může týkat jen jedné ryby a nastat později než
+globální datum `stats_start`. Bez vlastního data platnosti výjimky míchalo
+pozorované rozpětí, typická cena i graf staré a nové ceny a zobrazovaly jen
+nový pás odhadu přes celou historii. Naopak při budoucím globálním rebalancu
+(novější `stats_start`) musí novější globální datum dál chránit statistiky,
+aniž by rušilo samotnou výjimku ryby.
+
+**Rozhodnutí:**
+- `ExceptionRule` obsahuje nepovinné pole `effective_from` (`"YYYY-MM-DD"`,
+  nebo `null` v uživatelské vrstvě pro explicitní zrušení systémového data).
+  Formát výjimek i zálohy zůstává `format: 2`.
+- Kalendář (`ExceptionDayField` nad `DayField`) nepovoluje budoucí datum a
+  `Market.saveEstimateException()` ho odmítá i vůči aktuálnímu UTC dni;
+  samotná `normalize_exception()` validuje jen přísný ISO formát bez závislosti
+  na systémovém čase.
+- Pro statistiky ryby se použije **pozdější z obou dat**:
+  `max(globální stats_start, effective_from)` (pokud je jedno z nich prázdné,
+  použije se druhé). Samotná výjimka (změna odhadu) zůstává platná i tehdy,
+  když je globální `stats_start` novější než `effective_from`. Pravidlo platí
+  jednotně pro `Store.summaries()`, tabulku katalogu, detail, graf, ziskovost
+  i materializované `fish_hud_metrics`.
+- V grafu (`History` + `HistoryChart.qml`) datum platnosti výjimky kreslí
+  kontrastní svislou čáru `exceptionLine` na levé hraně dne (stejně jako
+  `statsLine`) a **rozděluje pásy odhadu** na levou část (bez výjimky) a pravou
+  část od tohoto dne včetně (s výjimkou), včetně Y škály a hoveru nad okraji
+  obou úseků. Globální `statsLine` se zobrazí jen tehdy, když je `stats_start`
+  přísně novější než `effective_from` (nebo výjimka nemá datum).
+- Systémová výjimka `#184 Flying Fish` nese `effective_from: "2026-12-19"` a
+  C++20 sync server (`server/src/pricing_config.cpp`) klíč `effective_from`
+  přijímá a validuje jako ISO datum.
+
+**Důsledky:** Staré ceny před datem výjimky už nezkreslují statistiky ryby a
+graf přehledně ukazuje okamžik změny odhadu. Reset pole u systémové výjimky
+s datem uloží uživatelské `effective_from: null`, zatímco celkové tlačítko
+**Obnovit** smaže uživatelskou vrstvu a vrátí systémové datum (v souladu s
+rozhodnutím č. 7). Před nasazením aktualizovaného `fish_exceptions.json` na
+produkční sync server by měli být klienti aktualizováni, protože starší verze
+neznámý klíč v `normalize_exception()` odmítají.
+
+**Kód:** [fishao_market/types.py](../fishao_market/types.py),
+[fishao_market/estimate.py](../fishao_market/estimate.py)
+(`normalize_exception`, `effective_exception`, `exception_effective_from`),
+[fishao_market/fish_exceptions.json](../fishao_market/fish_exceptions.json),
+[fishao_market/store.py](../fishao_market/store.py)
+(`Store.exception_stats_starts`, `Store.summaries`, `Store._write_hud_metrics`),
+[fishao_market/ui/jobs.py](../fishao_market/ui/jobs.py),
+[fishao_market/ui/history.py](../fishao_market/ui/history.py),
+[fishao_market/ui/controller.py](../fishao_market/ui/controller.py),
+[fishao_market/ui/qml/ExceptionDayField.qml](../fishao_market/ui/qml/ExceptionDayField.qml),
+[fishao_market/ui/qml/HistoryChart.qml](../fishao_market/ui/qml/HistoryChart.qml),
+[fishao_market/ui/qml/main.qml](../fishao_market/ui/qml/main.qml),
+[server/src/pricing_config.cpp](../server/src/pricing_config.cpp).

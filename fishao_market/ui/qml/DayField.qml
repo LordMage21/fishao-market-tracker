@@ -28,6 +28,8 @@ Item {
     // Label used in Accessible.name; falls back to the statistics wording.
     property string fieldLabel: ""
     property string placeholder: words.stats_all_days || "Všechny dny"
+    // True renders a selected value in muted ink (e.g. an inherited exception date).
+    property bool mutedValue: false
     signal picked(string day)
     signal cleared()
 
@@ -54,6 +56,11 @@ Item {
         shownYear = selected.getFullYear()
         shownMonth = selected.getMonth()
         calendarDialog.open()
+    }
+
+    function closePicker() {
+        if (calendarDialog.visible)
+            calendarDialog.close()
     }
 
     function shiftMonth(delta) {
@@ -94,7 +101,9 @@ Item {
                     Layout.leftMargin: 12
                     Layout.rightMargin: 4
                     text: root.displayText
-                    color: root.value.length > 0 ? Theme.ink : Theme.muted
+                    color: root.value.length > 0
+                           ? (root.mutedValue ? Theme.muted : Theme.ink)
+                           : Theme.muted
                     font.pixelSize: 14
                     elide: Text.ElideRight
                     verticalAlignment: Text.AlignVCenter

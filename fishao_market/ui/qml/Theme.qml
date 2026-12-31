@@ -73,4 +73,5 @@ QtObject {
     readonly property color chartPopupBg: isDeepOcean ? "#182B3A" : isDarkWood ? "#342318" : "#FFFFFF"
     readonly property color chartPopupBorder: isDeepOcean ? "#2A4A5E" : isDarkWood ? "#5A391B" : "#A4B5C1"
     readonly property color chartDashed: isDeepOcean ? "#6E93A5" : isDarkWood ? "#A98A68" : "#778E9A"
+    readonly property color chartException: isDeepOcean ? "#F472B6" : isDarkWood ? "#F472B6" : "#A21CAF"
 }

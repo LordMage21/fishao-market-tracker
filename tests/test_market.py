@@ -577,6 +577,67 @@ class StoreTests(unittest.TestCase):
         one_day = self.store.summaries(0, today="2026-01-03", stats_start="2026-01-03")
         self.assertEqual((one_day[0].observed, one_day[0].typical), (None, 30))
 
+    def test_exception_effective_from_uses_later_of_global_and_exception_date(self) -> None:
+        for day, price in (("2026-12-10", 10), ("2026-12-15", 20), ("2026-12-21", 30)):
+            self.assertTrue(self.store.add_manual(14, day, 0, price))
+        self.store.set_stats_start("2026-12-15")
+        # Earlier exception date keeps the later global stats_start while the exception stays active.
+        self.store.set_estimate_exception(14, {"location_factor": 2.0, "effective_from": "2026-12-10"})
+        starts = self.store.exception_stats_starts()
+        self.assertEqual(starts[14], "2026-12-10")
+        rows = {
+            row.id: row for row in self.store.summaries(
+                0, today="2026-12-21", stats_start=self.store.stats_start(),
+                fish_stats_starts=starts,
+            )
+        }
+        self.assertEqual((rows[14].observed, rows[14].typical), ((20, 30), 25))
+        # Later exception date takes precedence over an earlier or unbounded global stats_start.
+        self.store.set_stats_start("2026-12-15")
+        self.store.set_estimate_exception(14, {"location_factor": 2.0, "effective_from": "2026-12-21"})
+        starts = self.store.exception_stats_starts()
+        rows = {
+            row.id: row for row in self.store.summaries(
+                0, today="2026-12-21", stats_start=self.store.stats_start(),
+                fish_stats_starts=starts,
+            )
+        }
+        self.assertEqual((rows[14].observed, rows[14].typical), (None, 30))
+        # Unbounded global stats_start still respects the exception's effective_from.
+        self.store.set_stats_start("")
+        rows = {
+            row.id: row for row in self.store.summaries(
+                0, today="2026-12-21", stats_start=self.store.stats_start(),
+                fish_stats_starts=starts,
+            )
+        }
+        self.assertEqual((rows[14].observed, rows[14].typical), (None, 30))
+        # Materialized HUD metrics follow the exact same rule and keep the exception active.
+        self.store.set_stats_start("2026-12-15")
+        self.store.set_estimate_exception(14, {"location_factor": 2.0, "effective_from": "2026-12-10"})
+        self.store.refresh_hud_metrics("2026-12-21")
+        metric = self.store.hud_metrics(0)[14]
+        self.assertEqual((metric.observed_low, metric.observed_high, metric.typical_price),
+                         (20, 30, 25.0))
+        # Custom estimate still uses the exception's location_factor=2.0.
+        self.assertEqual((metric.custom_low, metric.custom_high), (173, 281))
+        # Clearing a built-in effective_from with None persists through exports.
+        self.store.delete_estimate_exception(14)
+        self.store.apply_server_pricing(ServerPricingPayload(
+            exceptions={14: {"location_factor": 2.0, "effective_from": "2026-12-19"}},
+            etag='"test-exc-from"',
+        ))
+        self.assertEqual(self.store.exception_stats_starts()[14], "2026-12-19")
+        self.store.set_estimate_exception(14, {"effective_from": None})
+        self.assertNotIn(14, self.store.exception_stats_starts())
+        exported = self.folder / "exceptions-effective-from.json"
+        self.store.export_exceptions(exported)
+        self.store.delete_estimate_exception(14)
+        self.assertEqual(self.store.exception_stats_starts()[14], "2026-12-19")
+        imported = self.store.import_exceptions(exported, overwrite_conflicts=True)
+        self.assertEqual(imported.added, 1)
+        self.assertNotIn(14, self.store.exception_stats_starts())
+
     def test_stats_settings_persist_and_survive_restore(self) -> None:
         self.assertFalse(self.store.show_default_estimate())
         # Unset falls back to the bundled default day; an explicit clear stores

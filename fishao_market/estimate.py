@@ -200,19 +200,24 @@ def _defaults_document(path: str | Path, kind: str, label: str) -> dict[str, obj
     return _validate_defaults_envelope(data, kind, label)
 
 
-def _parse_stats_from(raw: object) -> str | None:
-    """Validate the optional default statistics start day."""
+def _parse_iso_day(raw: object, label: str) -> str | None:
+    """Validate an optional strict ``YYYY-MM-DD`` date."""
     if raw is None:
         return None
     if not isinstance(raw, str):
-        raise EstimateError("Invalid default statistics start.")
+        raise EstimateError(f"Invalid {label}.")
     try:
         parsed = date.fromisoformat(raw)
     except ValueError as exc:
-        raise EstimateError("Invalid default statistics start.") from exc
+        raise EstimateError(f"Invalid {label}.") from exc
     if parsed.isoformat() != raw:
-        raise EstimateError("Invalid default statistics start.")
+        raise EstimateError(f"Invalid {label}.")
     return raw
+
+
+def _parse_stats_from(raw: object) -> str | None:
+    """Validate the optional default statistics start day."""
+    return _parse_iso_day(raw, "default statistics start")
 
 
 def parse_price_defaults_document(data: object) -> PriceDefaults:
@@ -367,7 +372,7 @@ def normalize_exception(value: object) -> ExceptionRule:
     allowed = {
         "rating", "base", "factor", "locations", "location_factor", "baits",
         "range_low", "range_high", "shiny", "size_min", "size_avg", "size_max",
-        "description",
+        "effective_from", "description",
     }
     unknown = sorted(set(raw) - allowed)
     if unknown:
@@ -441,6 +446,16 @@ def normalize_exception(value: object) -> ExceptionRule:
         ):
             raise EstimateError("Invalid exception baits.")
         result["baits"] = cast(tuple[str, ...], tuple(baits))
+    if "effective_from" in raw:
+        effective_from = raw["effective_from"]
+        if effective_from is None:
+            # Explicit None lets a user exception clear a built-in start date.
+            result["effective_from"] = None
+        elif isinstance(effective_from, str) and not effective_from.strip():
+            result["effective_from"] = None
+        else:
+            result["effective_from"] = _parse_iso_day(
+                effective_from, "exception effective date")
     if "description" in raw:
         description = raw["description"]
         if not isinstance(description, str) or len(description) > 300:
@@ -499,6 +514,14 @@ def load_builtin_exceptions(path: str | Path = EXCEPTIONS_PATH) -> ExceptionMap:
     return load_exception_file(path)
 
 
+def exception_effective_from(rule: ExceptionRule | None) -> str | None:
+    """Return the ISO start day of an exception rule, or None when unbounded."""
+    if not rule:
+        return None
+    value = rule.get("effective_from")
+    return value if isinstance(value, str) and value else None
+
+
 def effective_exception(
     fish_id: int,
     user_exceptions: ExceptionMap | None = None,
@@ -507,13 +530,15 @@ def effective_exception(
     """Merge system (bundled or server-overridden) and user rules for a fish.
 
     ``system_exceptions`` is the effective built-in layer; ``None`` means the
-    bundled ``BUILTIN_EXCEPTIONS``. User values always win over system rules.
+    bundled ``BUILTIN_EXCEPTIONS``. User values always win over system rules;
+    a user ``effective_from: None`` clears a system start date.
     """
     system = BUILTIN_EXCEPTIONS if system_exceptions is None else system_exceptions
     merged = system.get(fish_id, {}).copy()
-    if user_exceptions is None:
-        return merged or None
-    merged.update(user_exceptions.get(fish_id, {}))
+    if user_exceptions is not None:
+        merged.update(user_exceptions.get(fish_id, {}))
+    if "effective_from" in merged and merged["effective_from"] is None:
+        merged.pop("effective_from")
     return merged or None
 
 

@@ -89,7 +89,7 @@ THEME_PALETTES: dict[str, dict[str, str | bool]] = {
         chartGridMinor="#162938", chartBand="#2A2340",
         chartBandCustom="#1F60A5FA", chartMin="#C89B6A", chartMax="#F28B71",
         chartPopupBg="#182B3A", chartPopupBorder="#2A4A5E",
-        chartDashed="#6E93A5",
+        chartDashed="#6E93A5", chartException="#F472B6",
     ),
     "dark_wood": _palette(
         True,
@@ -113,7 +113,7 @@ THEME_PALETTES: dict[str, dict[str, str | bool]] = {
         chartGridMinor="#2E2015", chartBand="#3A2C1C",
         chartBandCustom="#1F7EB2EA", chartMin="#C89B6A", chartMax="#F28B71",
         chartPopupBg="#342318", chartPopupBorder="#5A391B",
-        chartDashed="#A98A68",
+        chartDashed="#A98A68", chartException="#F472B6",
     ),
     "alpine_lake": _palette(
         False,
@@ -137,7 +137,7 @@ THEME_PALETTES: dict[str, dict[str, str | bool]] = {
         chartGridMinor="#EDF3F6", chartBand="#EFE9F6",
         chartBandCustom="#12365F91", chartMin="#80603D", chartMax="#A04B35",
         chartPopupBg="#FFFFFF", chartPopupBorder="#A4B5C1",
-        chartDashed="#778E9A",
+        chartDashed="#778E9A", chartException="#A21CAF",
     ),
 }
 

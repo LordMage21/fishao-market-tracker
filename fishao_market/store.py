@@ -20,8 +20,8 @@ from .assets import inspect_asset_pack
 from .estimate import (
     BAIT_MULTIPLIERS_KIND, BUILTIN_EXCEPTIONS, DEFAULT_STATS_FROM, DEFAULTS_FORMAT,
     EXCEPTIONS_FORMAT, EXCEPTIONS_KIND, PRICE_DEFAULTS_KIND, EstimateError, default_config,
-    effective_exception, estimate, load_baits, load_exception_document, load_exception_file,
-    load_factors, load_fish_locations, load_locations, load_meta, load_sizes,
+    effective_exception, estimate, exception_effective_from, load_baits, load_exception_document,
+    load_exception_file, load_factors, load_fish_locations, load_locations, load_meta, load_sizes,
     normalize_config, normalize_exception, normalize_location_factors,
     parse_bait_multipliers_document, parse_price_defaults_document, scale_price,
     shiny_estimate, shiny_price,
@@ -1986,13 +1986,38 @@ class Store:
                 self._write_hud_metrics()
             return changed
 
+    def exception_stats_starts(
+        self,
+        user_exceptions: ExceptionMap | None = None,
+        system_exceptions: ExceptionMap | None = None,
+    ) -> dict[int, str]:
+        """Per-fish statistics start days supplied by effective exceptions.
+
+        Combined with the global ``stats_start`` via ``max(...)`` so whichever
+        date is later limits statistics, while the exception itself stays active.
+        """
+        exceptions = self.estimate_exceptions() if user_exceptions is None else user_exceptions
+        system = self.system_exceptions() if system_exceptions is None else system_exceptions
+        starts: dict[int, str] = {}
+        for fish_id in set(exceptions) | set(system):
+            start = exception_effective_from(effective_exception(fish_id, exceptions, system))
+            if start is not None:
+                starts[fish_id] = start
+        return starts
+
     def summaries(
-        self, shiny: int, today: str | None = None, stats_start: str | None = None,
+        self,
+        shiny: int,
+        today: str | None = None,
+        stats_start: str | None = None,
+        fish_stats_starts: Mapping[int, str] | None = None,
     ) -> list[Fish]:
         """Catalog rows with per-day prices, ranges and today's change.
 
         ``stats_start`` only limits observed/typical statistics; the stored
-        observation count and the full graph history remain unchanged.
+        observation count and the full graph history remain unchanged. When an
+        entry exists in ``fish_stats_starts``, the later of the two dates is
+        used for that fish.
         """
         today = today or market_day().isoformat()
         normal: defaultdict[int, dict[str, int]] = defaultdict(dict)
@@ -2025,8 +2050,13 @@ class Store:
                 estimate = (low, high) if low is not None else None
 
             prices = [price for _, price in obs]
+            exc_start = fish_stats_starts.get(fish_id) if fish_stats_starts is not None else None
+            if stats_start and exc_start:
+                fish_start: str | None = max(stats_start, exc_start)
+            else:
+                fish_start = exc_start or stats_start
             stats_prices = [
-                price for day, price in obs if not stats_start or day >= stats_start
+                price for day, price in obs if not fish_start or day >= fish_start
             ]
             observed, typical = price_stats(stats_prices)
             current = next((price for day, price in obs if day == today), None)
@@ -2057,13 +2087,17 @@ class Store:
             fish_id: effective_exception(fish_id, exceptions, system_exceptions)
             for fish_id in set(exceptions) | set(system_exceptions)
         }
+        fish_stats_starts = self.exception_stats_starts(exceptions, system_exceptions)
         stamp = utc_stamp(datetime.now(UTC))
         records: list[tuple[
             int, int, int | None, int | None, int | None, float | None,
             int | None, int | None, float | None, float | None, str, str,
         ]] = []
         for shiny in (0, 1):
-            for fish in self.summaries(shiny, today=today_day, stats_start=stats_start):
+            for fish in self.summaries(
+                shiny, today=today_day, stats_start=stats_start,
+                fish_stats_starts=fish_stats_starts,
+            ):
                 fish_meta = meta.get(fish.id)
                 custom_range: PriceRange | None
                 if fish_meta is not None:
