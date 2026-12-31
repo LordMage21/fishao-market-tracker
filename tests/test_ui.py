@@ -2357,7 +2357,91 @@ class UiTests(unittest.TestCase):
             self.assertEqual(bool(reset_button.property("visible")),
                              bool(self.market.captureResetAvailable))
             self.assertIn("★", legend.property("text"))
+            self.assertIn("90", legend.property("text"))
             self.assertEqual(problems, [])
+
+            # Sale high threshold slider (60-100%) updates legend and catalog tone live.
+            threshold_slider = root.findChild(QObject, "saleHighThresholdSlider")
+            threshold_reset = root.findChild(QObject, "saleHighThresholdResetButton")
+            hotkey_value = root.findChild(QObject, "hudHotkeyValue")
+            hotkey_reset = root.findChild(QObject, "hudHotkeyResetButton")
+            self.assertIsNotNone(threshold_slider)
+            self.assertIsNotNone(threshold_reset)
+            self.assertIsNotNone(hotkey_value)
+            self.assertIsNotNone(hotkey_reset)
+            assert threshold_slider is not None and threshold_reset is not None
+            assert hotkey_value is not None and hotkey_reset is not None
+            self.assertEqual(threshold_slider.property("from"), 60)
+            self.assertEqual(threshold_slider.property("to"), 100)
+            self.assertEqual(threshold_slider.property("stepSize"), 1)
+            self.assertFalse(bool(threshold_reset.property("enabled")))
+            self.assertEqual(hotkey_value.property("text"), "Ctrl+Alt+H")
+            self.assertFalse(bool(hotkey_reset.property("enabled")))
+
+            # Verify catalog saleTone reacts to threshold changes including 60% (< SALE_MID_THRESHOLD).
+            orig_rows = list(self.market.catalog.rows.values())
+            fish_row = Fish(9999, "Test", "Test", (10, 110), (10, 110), 60, 2, "2026-01-04", today=70)
+            self.market.catalog.replace([fish_row], "cs", 0)
+            self.market.setSaleHighThreshold(60)
+            pump(lambda: self.market.saleHighThreshold == 60 and not self.market.busy)
+            self.assertIn("60", legend.property("text"))
+            self.assertTrue(bool(threshold_reset.property("enabled")))
+            tone_role = next(r for r, n in self.market.catalog.roleNames().items() if bytes(n) == b"saleTone")
+            self.assertEqual(self.market.catalog.data(self.market.catalog.index(0), tone_role), "up")
+            self.market.setSaleHighThreshold(75)
+            pump(lambda: self.market.saleHighThreshold == 75 and not self.market.busy)
+            self.assertEqual(self.market.catalog.data(self.market.catalog.index(0), tone_role), "")
+            self.market.resetSaleHighThreshold()
+            pump(lambda: self.market.saleHighThreshold == 90 and not self.market.busy)
+            self.assertFalse(bool(threshold_reset.property("enabled")))
+            self.market.catalog.replace(orig_rows, "cs", 0)
+
+            # Changing and resetting the global HUD shortcut updates Settings UI.
+            self.assertTrue(self.market.setHudHotkey("Ctrl+Shift+F9"))
+            pump(lambda: self.market.hudHotkey == "Ctrl+Shift+F9" and not self.market.busy)
+            self.assertEqual(hotkey_value.property("text"), "Ctrl+Shift+F9")
+            self.assertTrue(bool(hotkey_reset.property("enabled")))
+            self.assertFalse(self.market.setHudHotkey("A"))
+            self.assertEqual(hotkey_value.property("text"), "Ctrl+Shift+F9")
+            self.assertTrue(self.market.resetHudHotkey())
+            pump(lambda: self.market.hudHotkey == "Ctrl+Alt+H" and not self.market.busy)
+            self.assertFalse(bool(hotkey_reset.property("enabled")))
+
+            # Cancelling hotkey capture via Cancel button (real mouse click) and Esc key.
+            from PySide6.QtQuick import QQuickItem
+
+            hotkey_field = root.findChild(QObject, "hudHotkeyField")
+            capture_btn = root.findChild(QQuickItem, "hudHotkeyCaptureButton")
+            hud_tab_btn = root.findChild(QObject, "settingsTab_hud")
+            hud_flick = root.findChild(QObject, "hudTabFlick")
+            assert hotkey_field is not None and capture_btn is not None
+            assert hud_tab_btn is not None and hud_flick is not None
+            hud_tab_btn.clicked.emit()
+            APP.processEvents()
+            hud_flick.setProperty(
+                "contentY",
+                max(0, float(hud_flick.property("contentHeight")) - float(hud_flick.property("height"))),
+            )
+            APP.processEvents()
+            # Click "Change shortcut" to start, then click "Cancel" with a real mouse press+release.
+            center = capture_btn.mapToItem(None, capture_btn.width() / 2, capture_btn.height() / 2)
+            QTest.mouseClick(root, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, center.toPoint())
+            APP.processEvents()
+            self.assertTrue(bool(hotkey_field.property("capturing")))
+            center = capture_btn.mapToItem(None, capture_btn.width() / 2, capture_btn.height() / 2)
+            QTest.mouseClick(root, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, center.toPoint())
+            APP.processEvents()
+            self.assertFalse(bool(hotkey_field.property("capturing")))
+            self.assertTrue(bool(dialog.property("visible")))
+            # Start capture again, then press Esc — must cancel capture without closing Settings.
+            QMetaObject.invokeMethod(hotkey_field, "startCapture")
+            APP.processEvents()
+            self.assertTrue(bool(hotkey_field.property("capturing")))
+            QTest.keyClick(root, Qt.Key_Escape)
+            APP.processEvents()
+            self.assertFalse(bool(hotkey_field.property("capturing")))
+            self.assertTrue(bool(dialog.property("visible")))
+            self.assertEqual(self.market.hudHotkey, "Ctrl+Alt+H")
 
             # Live preview moves both the controller and the slider binding.
             self.market.previewHudOpacity(55)

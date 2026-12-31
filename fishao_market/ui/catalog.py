@@ -12,7 +12,7 @@ from PySide6.QtCore import (
 from ..estimate import (
     BUILTIN_EXCEPTIONS, default_config, effective_exception, estimate, shiny_estimate,
 )
-from ..store import Fish, normalize
+from ..store import DEFAULT_SALE_HIGH_THRESHOLD, Fish, normalize
 from ..types import (
     EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishFactors, FishLocations,
     FishMeta, Language, LocationCatalog, PriceRange,
@@ -59,6 +59,7 @@ class Catalog(QAbstractListModel):
         self.key: str = "name"
         self.desc: bool = False
         self.variant: int = 0
+        self.sale_high_threshold: int = DEFAULT_SALE_HIGH_THRESHOLD
 
     def roleNames(self) -> dict[int, QByteArray]:
         """Expose the stable role names that the QML delegates reference."""
@@ -112,7 +113,9 @@ class Catalog(QAbstractListModel):
                 custom=price(custom[1] if custom else None, self.lang),
             )
         if name == "saleTone":
-            return sale_score_tone(row, row.today, estimate=custom)
+            return sale_score_tone(
+                row, row.today, threshold=float(self.sale_high_threshold), estimate=custom,
+            )
         if name == "todayTone":
             return self._tone(row.today, row.previous)
         if name == "changeTone":
@@ -225,6 +228,14 @@ class Catalog(QAbstractListModel):
         """Replace the effective system (bundled or server-synced) exceptions."""
         self.system_exceptions = exceptions
         self._compute_custom()
+        if self.visible:
+            self.dataChanged.emit(self.index(0), self.index(len(self.visible) - 1), [])
+
+    def set_sale_high_threshold(self, threshold: int) -> None:
+        """Update the green sale-value highlight threshold without reordering rows."""
+        if threshold == self.sale_high_threshold:
+            return
+        self.sale_high_threshold = threshold
         if self.visible:
             self.dataChanged.emit(self.index(0), self.index(len(self.visible) - 1), [])
 

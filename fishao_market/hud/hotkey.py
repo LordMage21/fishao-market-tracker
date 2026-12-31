@@ -12,6 +12,7 @@ bound shortcut).  No keyboard hook is used on any platform.
 from __future__ import annotations
 
 import ctypes
+from dataclasses import dataclass
 import os
 import sys
 import threading
@@ -26,6 +27,156 @@ if TYPE_CHECKING:
 
 DEFAULT_HOTKEY: str = "Ctrl+Alt+H"
 PORTAL_APP_ID: str = "net.fishao.Market"
+
+# Canonical modifier order used across validation, storage, UI display and OS backends.
+_MODIFIER_ORDER: tuple[str, ...] = ("Ctrl", "Alt", "Shift")
+_MODIFIER_ALIASES: dict[str, str] = {
+    "ctrl": "Ctrl",
+    "control": "Ctrl",
+    "alt": "Alt",
+    "shift": "Shift",
+}
+_SPECIAL_KEYS: dict[str, str] = {
+    "insert": "Insert",
+    "ins": "Insert",
+    "pause": "Pause",
+    "home": "Home",
+    "end": "End",
+    "pageup": "PageUp",
+    "pgup": "PageUp",
+    "prior": "PageUp",
+    "pagedown": "PageDown",
+    "pgdn": "PageDown",
+    "next": "PageDown",
+}
+_WIN32_SPECIAL_VK: dict[str, int] = {
+    "Insert": 0x2D,
+    "Pause": 0x13,
+    "Home": 0x24,
+    "End": 0x23,
+    "PageUp": 0x21,
+    "PageDown": 0x22,
+}
+_X11_SPECIAL_KEYSYM: dict[str, str] = {
+    "Insert": "Insert",
+    "Pause": "Pause",
+    "Home": "Home",
+    "End": "End",
+    "PageUp": "Page_Up",
+    "PageDown": "Page_Down",
+}
+_PORTAL_SPECIAL_KEYSYM: dict[str, str] = {
+    "Insert": "Insert",
+    "Pause": "Pause",
+    "Home": "Home",
+    "End": "End",
+    "PageUp": "Prior",
+    "PageDown": "Next",
+}
+_FORBIDDEN_HOTKEYS: frozenset[str] = frozenset({"Alt+F4"})
+
+
+@dataclass(frozen=True)
+class HotkeySpec:
+    """Validated, platform-independent representation of a global HUD shortcut."""
+
+    modifiers: tuple[str, ...]
+    key: str
+
+    @property
+    def canonical(self) -> str:
+        """Human-readable canonical form (e.g. ``Ctrl+Alt+H`` or ``F8``)."""
+        return "+".join((*self.modifiers, self.key))
+
+    @property
+    def portal_trigger(self) -> str:
+        """XDG GlobalShortcuts ``preferred_trigger`` form (e.g. ``CTRL+ALT+h``)."""
+        parts: list[str] = [mod.upper() for mod in self.modifiers]
+        if len(self.key) == 1 and self.key.isalpha():
+            parts.append(self.key.lower())
+        elif self.key in _PORTAL_SPECIAL_KEYSYM:
+            parts.append(_PORTAL_SPECIAL_KEYSYM[self.key])
+        else:
+            parts.append(self.key)
+        return "+".join(parts)
+
+    def win32_vk(self) -> int:
+        """Return the Windows Virtual-Key code for ``self.key``."""
+        if len(self.key) == 1 and (self.key.isalpha() or self.key.isdigit()):
+            return ord(self.key)
+        if self.key.startswith("F") and self.key[1:].isdigit():
+            return 0x6F + int(self.key[1:])
+        return _WIN32_SPECIAL_VK[self.key]
+
+    def x11_keysym_name(self) -> str:
+        """Return the X11 ``XK.string_to_keysym`` name for ``self.key``."""
+        if len(self.key) == 1 and self.key.isalpha():
+            return self.key.lower()
+        if self.key in _X11_SPECIAL_KEYSYM:
+            return _X11_SPECIAL_KEYSYM[self.key]
+        return self.key
+
+
+def parse_hotkey(raw: str) -> HotkeySpec:
+    """Validate and parse a shortcut string such as ``Ctrl+Alt+H`` or ``F9``.
+
+    Letter and digit keys require ``Ctrl`` or ``Alt`` so global grabs cannot
+    steal ordinary typing (including ``Shift+A``).  Function and navigation
+    keys (``F1``–``F12``, ``Insert``, ``Pause``, ``Home``, ``End``, ``PageUp``,
+    ``PageDown``) may be used with or without modifiers.
+    """
+    if not isinstance(raw, str):
+        raise ValueError("Shortcut must be a string.")
+    tokens = [part.strip() for part in raw.strip().split("+")]
+    if not tokens or any(not part for part in tokens):
+        raise ValueError("Shortcut cannot be empty.")
+
+    found_mods: set[str] = set()
+    key_token: str | None = None
+    for token in tokens:
+        lowered = token.casefold()
+        if lowered in _MODIFIER_ALIASES:
+            mod = _MODIFIER_ALIASES[lowered]
+            if mod in found_mods:
+                raise ValueError(f"Duplicate modifier in shortcut: {mod}.")
+            found_mods.add(mod)
+            continue
+        if key_token is not None:
+            raise ValueError("Shortcut must contain exactly one main key.")
+        key_token = token
+
+    if key_token is None:
+        raise ValueError("Shortcut must include a main key.")
+
+    lowered_key = key_token.casefold()
+    canonical_key: str | None = None
+    requires_primary_mod = False
+    if len(key_token) == 1 and key_token.isascii() and (key_token.isalpha() or key_token.isdigit()):
+        canonical_key = key_token.upper()
+        requires_primary_mod = True
+    elif lowered_key.startswith("f") and lowered_key[1:].isdigit():
+        num = int(lowered_key[1:])
+        if 1 <= num <= 12:
+            canonical_key = f"F{num}"
+    elif lowered_key in _SPECIAL_KEYS:
+        canonical_key = _SPECIAL_KEYS[lowered_key]
+
+    if canonical_key is None:
+        raise ValueError(f"Unsupported key in shortcut: {key_token!r}.")
+
+    ordered_mods = tuple(mod for mod in _MODIFIER_ORDER if mod in found_mods)
+    if requires_primary_mod and not ({"Ctrl", "Alt"} & found_mods):
+        raise ValueError("Letter and number shortcuts must include Ctrl or Alt.")
+
+    spec = HotkeySpec(modifiers=ordered_mods, key=canonical_key)
+    if spec.canonical in _FORBIDDEN_HOTKEYS:
+        raise ValueError(f"Shortcut {spec.canonical} is reserved by the operating system.")
+    return spec
+
+
+def normalize_hotkey(raw: str) -> str:
+    """Return the canonical string for ``raw`` or raise ``ValueError``."""
+    return parse_hotkey(raw).canonical
 
 # One D-Bus method body and one ``(response_code, results)`` portal reply.
 PortalBody: TypeAlias = tuple[object, ...]
@@ -252,11 +403,17 @@ class HotkeyBackend(Protocol):
 class UnavailableHotkeyBackend:
     """Explicit no-op backend for platforms without a supported shortcut API."""
 
+    portal_managed: bool = False
+
     def __init__(self, reason: str, text: str = DEFAULT_HOTKEY) -> None:
         """Record why this platform has no supported shortcut backend."""
         self.text = text
         self.error = reason
         self.available = False
+
+    def set_shortcut(self, hotkey: str) -> None:
+        """Remember the desired shortcut text even though registration is unavailable."""
+        self.text = normalize_hotkey(hotkey)
 
     def register(
         self,
@@ -287,7 +444,9 @@ class WindowsHotkeyBackend:
     VK_H: int = 0x48
     MOD_ALT: int = 0x0001
     MOD_CONTROL: int = 0x0002
+    MOD_SHIFT: int = 0x0004
     MOD_NOREPEAT: int = 0x4000
+    portal_managed: bool = False
 
     def __init__(
         self,
@@ -296,7 +455,8 @@ class WindowsHotkeyBackend:
         text: str = DEFAULT_HOTKEY,
     ) -> None:
         """Store the injectable user32 object, application and display text."""
-        self.text = text
+        self._spec: HotkeySpec = parse_hotkey(text)
+        self.text = self._spec.canonical
         self.error = ""
         self.available = sys.platform == "win32" or user32 is not None
         self._user32 = user32
@@ -304,6 +464,21 @@ class WindowsHotkeyBackend:
         self._filter: QAbstractNativeEventFilter | None = None
         self._callback: Callable[[], None] | None = None
         self._registered = False
+
+    def set_shortcut(self, hotkey: str) -> None:
+        """Set the shortcut used by the next :meth:`register` call."""
+        self._spec = parse_hotkey(hotkey)
+        self.text = self._spec.canonical
+
+    def _win32_modifiers(self) -> int:
+        modifiers = self.MOD_NOREPEAT
+        if "Ctrl" in self._spec.modifiers:
+            modifiers |= self.MOD_CONTROL
+        if "Alt" in self._spec.modifiers:
+            modifiers |= self.MOD_ALT
+        if "Shift" in self._spec.modifiers:
+            modifiers |= self.MOD_SHIFT
+        return modifiers
 
     def _user32_api(self) -> Win32Dll | None:
         """Return user32 with RegisterHotKey signatures, loading it once."""
@@ -340,8 +515,9 @@ class WindowsHotkeyBackend:
             self.error = "RegisterHotKey is available only on Windows."
             return False
 
-        modifiers = self.MOD_CONTROL | self.MOD_ALT | self.MOD_NOREPEAT
-        if not user32.RegisterHotKey(None, self.HOTKEY_ID, modifiers, self.VK_H):
+        modifiers = self._win32_modifiers()
+        vk = self._spec.win32_vk()
+        if not user32.RegisterHotKey(None, self.HOTKEY_ID, modifiers, vk):
             code = 0
             try:
                 # get_last_error only exists on Windows; resolve it dynamically so
@@ -455,9 +631,12 @@ def _make_windows_hotkey_filter(backend: WindowsHotkeyBackend) -> QAbstractNativ
 class X11HotkeyBackend:
     """XGrabKey-based backend for X11 (only the configured key is delivered)."""
 
+    portal_managed: bool = False
+
     def __init__(self, text: str = DEFAULT_HOTKEY) -> None:
         """Store the shortcut text and initialize the idle X11 state."""
-        self.text = text
+        self._spec: HotkeySpec = parse_hotkey(text)
+        self.text = self._spec.canonical
         self.error = ""
         self.available = False
         self._display: _X11Display | None = None
@@ -466,6 +645,11 @@ class X11HotkeyBackend:
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self._callback: Callable[[], None] | None = None
+
+    def set_shortcut(self, hotkey: str) -> None:
+        """Set the shortcut used by the next :meth:`register` call."""
+        self._spec = parse_hotkey(hotkey)
+        self.text = self._spec.canonical
 
     def register(
         self,
@@ -492,12 +676,19 @@ class X11HotkeyBackend:
         try:
             d = display.Display()
             root = d.screen().root
-            keycode = d.keysym_to_keycode(XK.string_to_keysym("h"))
+            keysym = XK.string_to_keysym(self._spec.x11_keysym_name())
+            keycode = d.keysym_to_keycode(keysym) if keysym else 0
             if not keycode:
                 d.close()
-                self.error = "The H key is not available on this X11 layout."
+                self.error = f"The {self._spec.key} key is not available on this X11 layout."
                 return False
-            modifiers = X.ControlMask | X.Mod1Mask
+            modifiers = 0
+            if "Ctrl" in self._spec.modifiers:
+                modifiers |= X.ControlMask
+            if "Alt" in self._spec.modifiers:
+                modifiers |= X.Mod1Mask
+            if "Shift" in self._spec.modifiers:
+                modifiers |= X.ShiftMask
             # Grab with the usual NumLock/CapsLock combinations so the shortcut
             # also works while those modifiers are active.
             grabs = [modifiers | extra for extra in (0, X.LockMask, X.Mod2Mask, X.LockMask | X.Mod2Mask)]
@@ -577,17 +768,49 @@ class WaylandHotkeyBackend:
     for confirmation; failures are reported through ``on_error``.
     """
 
+    portal_managed: bool = True
+
     def __init__(self, text: str = DEFAULT_HOTKEY) -> None:
         """Initialize the asynchronous portal shortcut state."""
-        self.text = text
+        self._spec: HotkeySpec = parse_hotkey(text)
+        self.text = self._spec.canonical
         self.error = ""
         self.available = True
         self._callback: Callable[[], None] | None = None
         self._on_error: Callable[[str], None] | None = None
+        self._on_bound: Callable[[str], None] | None = None
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self._conn: DBusConnection | None = None
         self._session_path: str | None = None
+
+    def set_shortcut(self, hotkey: str) -> None:
+        """Set the preferred trigger used for the next portal binding."""
+        self._spec = parse_hotkey(hotkey)
+        self.text = self._spec.canonical
+
+    def set_on_bound(self, callback: Callable[[str], None] | None) -> None:
+        """Register a listener notified with the compositor's bound trigger."""
+        self._on_bound = callback
+
+    def configure_shortcuts(self) -> bool:
+        """Ask the portal (GlobalShortcuts v2) to open the compositor shortcut dialog."""
+        conn = self._conn
+        session_path = self._session_path
+        if conn is None or not session_path:
+            return False
+        try:
+            from jeepney import DBusAddress, new_method_call
+
+            portal = DBusAddress(
+                "/org/freedesktop/portal/desktop",
+                bus_name="org.freedesktop.portal.Desktop",
+                interface="org.freedesktop.portal.GlobalShortcuts",
+            )
+            conn.send(new_method_call(portal, "ConfigureShortcuts", "osa{sv}", (session_path, "", {})))
+            return True
+        except Exception:
+            return False
 
     def register(
         self,
@@ -701,7 +924,7 @@ class WaylandHotkeyBackend:
                     "toggle-hud",
                     {
                         "description": ("s", "Show or hide the Fishmarket HUD"),
-                        "preferred_trigger": ("s", "CTRL+ALT+h"),
+                        "preferred_trigger": ("s", self._spec.portal_trigger),
                     },
                 )
             ]
@@ -725,6 +948,11 @@ class WaylandHotkeyBackend:
             bound_trigger = _bound_shortcut_trigger(bind_res, "toggle-hud")
             if bound_trigger:
                 self.text = bound_trigger
+                if self._on_bound is not None:
+                    try:
+                        self._on_bound(bound_trigger)
+                    except Exception:
+                        pass
 
             rule = MatchRule(
                 type="signal",
