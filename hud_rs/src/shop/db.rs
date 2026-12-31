@@ -187,6 +187,42 @@ impl FishHudDb {
         self.normal.len()
     }
 
+    /// Snapshot of all catalog fish IDs and localized `(name_cs, name_en)` pairs.
+    ///
+    /// Sorted by `fish_id` for deterministic indexing and fingerprinting in [`crate::shop::NameMatcher`].
+    pub fn catalog_names(&self) -> Vec<(u16, String, String)> {
+        let mut out: Vec<(u16, String, String)> = self
+            .normal
+            .values()
+            .map(|m| (m.fish_id, m.name_cs.clone(), m.name_en.clone()))
+            .collect();
+        out.sort_unstable_by_key(|(id, _, _)| *id);
+        out
+    }
+
+    /// Stable FNV-1a fingerprint of the catalog names currently loaded.
+    ///
+    /// Allows `NameMatcher` to skip rebuilding word templates on price-only DB reloads.
+    pub fn catalog_names_fingerprint(&self) -> u64 {
+        const FNV_OFFSET: u64 = 0xcbf29ce484222325;
+        const FNV_PRIME: u64 = 0x100000001b3;
+        let mut h = FNV_OFFSET;
+        let mut feed = |bytes: &[u8]| {
+            for &b in bytes {
+                h ^= u64::from(b);
+                h = h.wrapping_mul(FNV_PRIME);
+            }
+        };
+        for (id, cs, en) in self.catalog_names() {
+            feed(&id.to_le_bytes());
+            feed(cs.as_bytes());
+            feed(&[0xff]);
+            feed(en.as_bytes());
+            feed(&[0xfe]);
+        }
+        h
+    }
+
     /// Path to the opened SQLite file.
     pub fn path(&self) -> &Path {
         &self.path

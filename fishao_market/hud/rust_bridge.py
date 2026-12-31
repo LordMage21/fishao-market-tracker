@@ -80,6 +80,7 @@ class HudStatus:
     db_fish: int
     descriptors: int
     overlay_backend: str = ""
+    recognition: str = ""
 
 
 @dataclass(frozen=True)
@@ -122,6 +123,7 @@ def parse_stream_line(line: str) -> HudStatus | HudFrame | str | None:
             db_fish=_opt_int(raw.get("db_fish")) or 0,
             descriptors=_opt_int(raw.get("descriptors")) or 0,
             overlay_backend=str(raw.get("overlay_backend") or ""),
+            recognition=str(raw.get("recognition") or ""),
         )
     if kind == "error":
         return str(raw.get("message") or "Unknown Rust HUD error")
@@ -153,8 +155,9 @@ class RustHudProcess:
         self,
         binary: Path,
         db_path: Path,
-        descriptors_path: Path,
+        descriptors_path: Path | None = None,
         *,
+        recognition: str = "auto",
         data_dir: Path | None = None,
         mode: str = "auto",
         fps: int = 30,
@@ -170,7 +173,8 @@ class RustHudProcess:
     ) -> None:
         self._binary: Path = binary
         self._db_path: Path = db_path
-        self._descriptors_path: Path = descriptors_path
+        self._descriptors_path: Path | None = descriptors_path
+        self._recognition: str = recognition
         self._data_dir: Path | None = data_dir
         self._mode: str = mode
         self._fps: int = max(1, min(60, int(fps)))
@@ -197,8 +201,8 @@ class RustHudProcess:
             "--hud-stream",
             "--db",
             str(self._db_path),
-            "--descriptors",
-            str(self._descriptors_path),
+            "--recognition",
+            self._recognition,
             "--mode",
             self._mode,
             "--fps",
@@ -211,6 +215,10 @@ class RustHudProcess:
             "--lang",
             self._lang,
         ]
+        # Never pass descriptors when name-only recognition is selected so the
+        # Rust daemon strictly initializes a single recognizer.
+        if self._descriptors_path is not None and self._recognition != "names":
+            cmd.extend(["--descriptors", str(self._descriptors_path)])
         if self._data_dir is not None:
             cmd.extend(["--data-dir", str(self._data_dir)])
         if self._window_title:

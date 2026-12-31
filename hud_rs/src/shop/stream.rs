@@ -27,13 +27,15 @@ use crate::overlay::{
 use crate::shop::db::FishHudDb;
 use crate::shop::icon_matcher::IconMatcher;
 use crate::shop::image::RgbImage;
+use crate::shop::recognizer::{FishMatch, FishRecognizer, RecognitionMode};
 use crate::shop::segment::{detect_shop_geometry, ShopGeometry};
 
 /// Configuration for [`run_hud_stream`].
 #[derive(Debug, Clone)]
 pub struct StreamConfig {
     pub db_path: PathBuf,
-    pub descriptors_path: PathBuf,
+    pub descriptors_path: Option<PathBuf>,
+    pub recognition_mode: RecognitionMode,
     pub replay_path: Option<PathBuf>,
     pub capture_config: CaptureConfig,
     pub fps: u32,
@@ -131,6 +133,7 @@ struct StatusEvent<'a> {
     warning: Option<&'a str>,
     db_fish: usize,
     descriptors: usize,
+    recognition: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     overlay_backend: Option<&'a str>,
 }
@@ -182,7 +185,290 @@ pub struct FrameEvent {
     pub rows: Vec<StreamRow>,
 }
 
-/// Analyze one RGB frame and return both the JSON event and detected shop geometry.
+/// Small fixed-capacity cache for recently recognized row crops.
+///
+/// Scrolling by 1 row or clicking quantity `+/-` leaves most rows untouched;
+/// caching `(crop_hash, width, height) -> Option<FishMatch>` skips redundant
+/// recognition for unchanged rows in both icon and name modes.
+#[derive(Debug, Default)]
+struct RowRecognitionCache {
+    entries: Vec<(u64, i32, i32, Option<FishMatch>)>,
+}
+
+impl RowRecognitionCache {
+    const MAX_ENTRIES: usize = 16;
+
+    fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    fn get(&self, key: (u64, i32, i32)) -> Option<Option<FishMatch>> {
+        self.entries
+            .iter()
+            .rev()
+            .find(|&&(h, w, hh, _)| h == key.0 && w == key.1 && hh == key.2)
+            .map(|&(_, _, _, m)| m)
+    }
+
+    fn insert(&mut self, key: (u64, i32, i32), value: Option<FishMatch>) {
+        if let Some(pos) = self
+            .entries
+            .iter()
+            .position(|&(h, w, hh, _)| h == key.0 && w == key.1 && hh == key.2)
+        {
+            self.entries.remove(pos);
+        } else if self.entries.len() >= Self::MAX_ENTRIES {
+            self.entries.remove(0);
+        }
+        self.entries.push((key.0, key.1, key.2, value));
+    }
+}
+
+/// Fast FNV-1a hash of a rectangular region sampled every 2 pixels.
+fn hash_rect_rgb(img: &RgbImage, rect: Rect) -> (u64, i32, i32) {
+    const FNV_OFFSET: u64 = 0xcbf29ce484222325;
+    const FNV_PRIME: u64 = 0x100000001b3;
+    let iw = img.width as i64;
+    let ih = img.height as i64;
+    let x0 = (rect.x as i64).clamp(0, iw) as u32;
+    let y0 = (rect.y as i64).clamp(0, ih) as u32;
+    let x1 = rect.right().clamp(x0 as i64, iw) as u32;
+    let y1 = rect.bottom().clamp(y0 as i64, ih) as u32;
+    let cw = (x1 - x0) as i32;
+    let ch = (y1 - y0) as i32;
+    let mut h = FNV_OFFSET;
+    let mut feed = |b: u8| {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(FNV_PRIME);
+    };
+    let mut y = y0;
+    while y < y1 {
+        let mut x = x0;
+        while x < x1 {
+            let px = img.pixel(x, y);
+            feed(px[0]);
+            feed(px[1]);
+            feed(px[2]);
+            x += 2;
+        }
+        y += 2;
+    }
+    (h, cw, ch)
+}
+
+/// Find the leftmost X where an active overlay footprint overlaps `name_rect`.
+fn occluded_from_x_for_row(name_rect: Rect, footprints: &[Rect]) -> Option<i32> {
+    let mut min_x: Option<i32> = None;
+    for f in footprints {
+        if f.is_empty() {
+            continue;
+        }
+        let v_overlap = (f.y as i64) < name_rect.bottom() && f.bottom() > (name_rect.y as i64);
+        let h_overlap = (f.x as i64) < name_rect.right() && f.right() > (name_rect.x as i64);
+        if v_overlap && h_overlap {
+            let ox = f.x.max(name_rect.x);
+            min_x = Some(min_x.map_or(ox, |cur| cur.min(ox)));
+        }
+    }
+    min_x
+}
+
+fn enrich_row(
+    row_index: usize,
+    rect: [i32; 4],
+    matched: Option<FishMatch>,
+    db: &FishHudDb,
+) -> StreamRow {
+    let fish_id = matched.map_or(0, |m| m.fish_id);
+    let shiny = matched.is_some_and(|m| m.shiny);
+    let confidence = matched.map_or(0.0, |m| m.confidence);
+
+    let metric = if fish_id != 0 {
+        db.get(fish_id, shiny)
+    } else {
+        None
+    };
+    let (
+        name_cs,
+        name_en,
+        observed_low,
+        observed_high,
+        typical_price,
+        custom_low,
+        custom_high,
+        sale_score,
+        sale_score_tone,
+    ) = match metric {
+        Some(m) => (
+            m.name_cs.clone(),
+            m.name_en.clone(),
+            m.observed_low,
+            m.observed_high,
+            m.typical_price,
+            m.custom_low,
+            m.custom_high,
+            m.sale_score,
+            m.sale_score_tone.clone(),
+        ),
+        None => (
+            String::new(),
+            String::new(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            "neutral".to_owned(),
+        ),
+    };
+
+    StreamRow {
+        row_index,
+        rect,
+        fish_id,
+        name_cs,
+        name_en,
+        shiny,
+        confidence,
+        observed_low,
+        observed_high,
+        typical_price,
+        custom_low,
+        custom_high,
+        sale_score,
+        sale_score_tone,
+    }
+}
+
+/// Re-enrich already recognized rows after a price-only DB reload without re-scanning pixels.
+fn refresh_event_metrics(event: &mut FrameEvent, db: &FishHudDb) {
+    for row in &mut event.rows {
+        if row.fish_id == 0 {
+            continue;
+        }
+        let matched = Some(FishMatch {
+            fish_id: row.fish_id,
+            shiny: row.shiny,
+            confidence: row.confidence,
+        });
+        *row = enrich_row(row.row_index, row.rect, matched, db);
+    }
+}
+
+fn analyze_frame_internal(
+    img: &RgbImage,
+    recognizer: &FishRecognizer,
+    db: &FishHudDb,
+    meta: &FrameMeta,
+    overlay_footprints: &[Rect],
+    mut cache: Option<&mut RowRecognitionCache>,
+) -> (FrameEvent, Option<ShopGeometry>) {
+    let Some(geom) = detect_shop_geometry(img) else {
+        return (
+            FrameEvent {
+                kind: "frame",
+                shop_open: false,
+                frame: None,
+                list_box: None,
+                title_box: None,
+                frame_width: meta.frame_width,
+                frame_height: meta.frame_height,
+                origin_x: meta.origin_x,
+                origin_y: meta.origin_y,
+                dpr: meta.dpr,
+                monitor_x: meta.monitor_x,
+                monitor_y: meta.monitor_y,
+                monitor_name: meta.monitor_name.clone(),
+                rows: Vec::new(),
+            },
+            None,
+        );
+    };
+
+    let mut out_rows = Vec::with_capacity(geom.rows.len());
+
+    for row in &geom.rows {
+        let rect = [row.rect.x, row.rect.y, row.rect.width, row.rect.height];
+        let occluded_from_x = match recognizer {
+            FishRecognizer::Names(_) => occluded_from_x_for_row(row.name_rect, overlay_footprints),
+            FishRecognizer::Icons(_) => None,
+        };
+        let roi = match recognizer {
+            FishRecognizer::Icons(_) => row.icon_rect,
+            FishRecognizer::Names(_) => {
+                let mut r = row.name_rect;
+                if let Some(ox) = occluded_from_x {
+                    if ox < r.right() as i32 {
+                        r.width = (ox - r.x).max(0);
+                    }
+                }
+                r
+            }
+        };
+        let matched = if let Some(ref mut c) = cache {
+            let key = hash_rect_rgb(img, roi);
+            if let Some(hit) = c.get(key) {
+                hit
+            } else {
+                let res = recognizer.recognize_row(img, row, occluded_from_x);
+                c.insert(key, res);
+                res
+            }
+        } else {
+            recognizer.recognize_row(img, row, occluded_from_x)
+        };
+
+        out_rows.push(enrich_row(row.index, rect, matched, db));
+    }
+
+    (
+        FrameEvent {
+            kind: "frame",
+            shop_open: true,
+            frame: Some([
+                geom.frame.x,
+                geom.frame.y,
+                geom.frame.width,
+                geom.frame.height,
+            ]),
+            list_box: Some([
+                geom.list_box.x,
+                geom.list_box.y,
+                geom.list_box.width,
+                geom.list_box.height,
+            ]),
+            title_box: Some([
+                geom.title_box.x,
+                geom.title_box.y,
+                geom.title_box.width,
+                geom.title_box.height,
+            ]),
+            frame_width: meta.frame_width,
+            frame_height: meta.frame_height,
+            origin_x: meta.origin_x,
+            origin_y: meta.origin_y,
+            dpr: meta.dpr,
+            monitor_x: meta.monitor_x,
+            monitor_y: meta.monitor_y,
+            monitor_name: meta.monitor_name.clone(),
+            rows: out_rows,
+        },
+        Some(geom),
+    )
+}
+
+/// Analyze one RGB frame using any active [`FishRecognizer`] (icons or names).
+pub fn analyze_frame_with_recognizer(
+    img: &RgbImage,
+    recognizer: &FishRecognizer,
+    db: &FishHudDb,
+    meta: &FrameMeta,
+) -> (FrameEvent, Option<ShopGeometry>) {
+    analyze_frame_internal(img, recognizer, db, meta, &[], None)
+}
+
+/// Analyze one RGB frame and return both the JSON event and detected shop geometry (`FMD3` icons).
 pub fn analyze_frame_with_geom(
     img: &RgbImage,
     matcher: &IconMatcher,
@@ -212,71 +498,19 @@ pub fn analyze_frame_with_geom(
     };
 
     let mut out_rows = Vec::with_capacity(geom.rows.len());
-
     for row in &geom.rows {
         let rect = [row.rect.x, row.rect.y, row.rect.width, row.rect.height];
         let slot = img.crop(row.icon_rect);
-        let best = matcher.match_shop_slot(&slot, 1).into_iter().next();
-        let fish_id = best.as_ref().map_or(0, |m| m.fish_id);
-        let confidence = best.as_ref().map_or(0.0, |m| m.confidence);
-        let shiny = false;
-
-        let metric = if fish_id != 0 {
-            db.get(fish_id, shiny)
-        } else {
-            None
-        };
-        let (
-            name_cs,
-            name_en,
-            observed_low,
-            observed_high,
-            typical_price,
-            custom_low,
-            custom_high,
-            sale_score,
-            sale_score_tone,
-        ) = match metric {
-            Some(m) => (
-                m.name_cs.clone(),
-                m.name_en.clone(),
-                m.observed_low,
-                m.observed_high,
-                m.typical_price,
-                m.custom_low,
-                m.custom_high,
-                m.sale_score,
-                m.sale_score_tone.clone(),
-            ),
-            None => (
-                String::new(),
-                String::new(),
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                "neutral".to_owned(),
-            ),
-        };
-
-        out_rows.push(StreamRow {
-            row_index: row.index,
-            rect,
-            fish_id,
-            name_cs,
-            name_en,
-            shiny,
-            confidence,
-            observed_low,
-            observed_high,
-            typical_price,
-            custom_low,
-            custom_high,
-            sale_score,
-            sale_score_tone,
-        });
+        let matched = matcher
+            .match_shop_slot(&slot, 1)
+            .into_iter()
+            .next()
+            .map(|m| FishMatch {
+                fish_id: m.fish_id,
+                shiny: false,
+                confidence: m.confidence,
+            });
+        out_rows.push(enrich_row(row.index, rect, matched, db));
     }
 
     (
@@ -521,7 +755,8 @@ pub fn run_hud_stream(cfg: StreamConfig) -> Result<ExitCode, String> {
     let mut out = stdout.lock();
 
     let mut db = FishHudDb::open(&cfg.db_path)?;
-    let matcher = IconMatcher::from_fmd3_file(&cfg.descriptors_path)?;
+    let mut recognizer =
+        FishRecognizer::build(cfg.recognition_mode, cfg.descriptors_path.as_deref(), &db)?;
     let initial_opacity = cfg.opacity.clamp(30, 100);
 
     if let Some(ref replay_path) = cfg.replay_path {
@@ -536,7 +771,8 @@ pub fn run_hud_stream(cfg: StreamConfig) -> Result<ExitCode, String> {
                 active_mode: info.active_mode.as_str(),
                 warning: info.mode_warning.as_deref(),
                 db_fish: db.fish_count(),
-                descriptors: matcher.len(),
+                descriptors: recognizer.descriptor_count(),
+                recognition: recognizer.mode_name(),
                 overlay_backend: None,
             },
         )?;
@@ -549,7 +785,7 @@ pub fn run_hud_stream(cfg: StreamConfig) -> Result<ExitCode, String> {
         backend.stop();
         let meta = FrameMeta::from_frame(&frame);
         let img = RgbImage::from_frame_view(&frame.view());
-        let (event, geom_opt) = analyze_frame_with_geom(&img, &matcher, &db, &meta);
+        let (event, geom_opt) = analyze_frame_with_recognizer(&img, &recognizer, &db, &meta);
 
         if let Some(ref preview_path) = cfg.render_preview {
             let preview_img = if let Some(ref geom) = geom_opt {
@@ -627,7 +863,8 @@ pub fn run_hud_stream(cfg: StreamConfig) -> Result<ExitCode, String> {
             active_mode: info.active_mode.as_str(),
             warning: info.mode_warning.as_deref(),
             db_fish: db.fish_count(),
-            descriptors: matcher.len(),
+            descriptors: recognizer.descriptor_count(),
+            recognition: recognizer.mode_name(),
             overlay_backend: overlay_name,
         },
     )?;
@@ -724,6 +961,8 @@ pub fn run_hud_stream(cfg: StreamConfig) -> Result<ExitCode, String> {
     let mut last_db_check = Instant::now();
     let mut last_img_meta: Option<(RgbImage, FrameMeta)> = None;
     let mut last_event_geom: Option<(FrameEvent, Option<ShopGeometry>)> = None;
+    let mut row_cache = RowRecognitionCache::default();
+    let mut active_overlay_footprints: Vec<Rect> = Vec::new();
     let mut cur_style = cfg.style;
     let mut cur_opacity = initial_opacity;
     let mut cur_lang = cfg.lang;
@@ -732,10 +971,15 @@ pub fn run_hud_stream(cfg: StreamConfig) -> Result<ExitCode, String> {
         let loop_start = Instant::now();
 
         let mut db_reloaded = false;
+        let mut catalog_changed = false;
         if last_db_check.elapsed() >= Duration::from_millis(250) {
             last_db_check = Instant::now();
             if let Ok(true) = db.reload_if_changed() {
                 db_reloaded = true;
+                if let Ok(true) = recognizer.sync_catalog_if_needed(&db) {
+                    catalog_changed = true;
+                    row_cache.clear();
+                }
             }
         }
 
@@ -830,14 +1074,14 @@ pub fn run_hud_stream(cfg: StreamConfig) -> Result<ExitCode, String> {
                 Vec::new()
             };
             let hash = hash_rgb_grid(&img, &ignore_rects);
-            if Some(hash) == last_hash && !db_reloaded {
+            if Some(hash) == last_hash && !catalog_changed {
                 None
             } else {
                 last_hash = Some(hash);
                 last_img_meta = Some((img.clone(), meta.clone()));
                 Some((img, meta))
             }
-        } else if db_reloaded {
+        } else if catalog_changed {
             last_img_meta.clone()
         } else {
             None
@@ -845,7 +1089,19 @@ pub fn run_hud_stream(cfg: StreamConfig) -> Result<ExitCode, String> {
 
         let mut analyzed_new = false;
         if let Some((img, meta)) = to_analyze {
-            let (event, geom_opt) = analyze_frame_with_geom(&img, &matcher, &db, &meta);
+            let footprints = if is_monitor_mode && overlay.is_some() {
+                active_overlay_footprints.as_slice()
+            } else {
+                &[]
+            };
+            let (event, geom_opt) = analyze_frame_internal(
+                &img,
+                &recognizer,
+                &db,
+                &meta,
+                footprints,
+                Some(&mut row_cache),
+            );
             // Re-hash under the newly detected geometry's overlay footprint so the
             // very next Monitor-mode frame (which contains our overlay) matches!
             if overlay.is_some() && cur_style.is_in_shop_overlay() && is_monitor_mode {
@@ -865,6 +1121,17 @@ pub fn run_hud_stream(cfg: StreamConfig) -> Result<ExitCode, String> {
             }
             last_event_geom = Some((event, geom_opt));
             analyzed_new = true;
+        } else if db_reloaded {
+            // Price/estimate-only DB update: refresh row metrics in place without re-scanning pixels.
+            if let Some((ref mut event, _)) = last_event_geom {
+                refresh_event_metrics(event, &db);
+                let json = serde_json::to_string(event)
+                    .map_err(|e| format!("JSON serialize failed: {e}"))?;
+                if writeln!(out, "{json}").is_err() || out.flush().is_err() {
+                    break;
+                }
+                last_emit_json = json;
+            }
         }
 
         if (analyzed_new || db_reloaded || settings_dirty) && overlay.is_some() {
@@ -888,12 +1155,24 @@ pub fn run_hud_stream(cfg: StreamConfig) -> Result<ExitCode, String> {
                             );
                             if let Err(err) = ov.present(placement, &canvas) {
                                 eprintln!("overlay present failed: {err}");
+                                active_overlay_footprints.clear();
+                            } else if is_monitor_mode && cur_style.is_in_shop_overlay() {
+                                active_overlay_footprints =
+                                    overlay_footprint_rects(cur_style, geom, meta.dpr);
+                            } else {
+                                active_overlay_footprints.clear();
                             }
-                        } else if let Err(err) = ov.hide() {
+                        } else {
+                            active_overlay_footprints.clear();
+                            if let Err(err) = ov.hide() {
+                                eprintln!("overlay hide failed: {err}");
+                            }
+                        }
+                    } else {
+                        active_overlay_footprints.clear();
+                        if let Err(err) = ov.hide() {
                             eprintln!("overlay hide failed: {err}");
                         }
-                    } else if let Err(err) = ov.hide() {
-                        eprintln!("overlay hide failed: {err}");
                     }
                 }
             }

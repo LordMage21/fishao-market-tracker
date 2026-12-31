@@ -1156,3 +1156,55 @@ neznámý klíč v `normalize_exception()` odmítají.
 [fishao_market/ui/qml/HistoryChart.qml](../fishao_market/ui/qml/HistoryChart.qml),
 [fishao_market/ui/qml/main.qml](../fishao_market/ui/qml/main.qml),
 [server/src/pricing_config.cpp](../server/src/pricing_config.cpp).
+
+## 34. Čistě rustové rozpoznávání ryb podle názvu (bez deskriptorů) a volba režimu v Nastavení
+
+**Kontext:** Po odstranění externích deskriptorů `fish_icon_descriptors.bin`
+z veřejného repozitáře (rozhodnutí č. 32) nebyl herní HUD funkční pro uživatele
+bez vlastního asset packu. Zároveň bylo potřeba zachovat rychlost nativního
+Rust enginu, offline provoz bez externích OCR nástrojů (Tesseract) či velkých
+neuronových modelů a zajistit, aby se ryby nikdy nedetekovaly dvěma způsoby
+najednou.
+
+**Rozhodnutí:**
+- **Pure-Rust `NameMatcher` (`hud_rs/src/shop/name_matcher.rs`):** čte žluté
+  názvy ryb přímo z pevného rámečku `NAME_FRAME_*` (`x = 0.244..0.588 * rw`,
+  `y = 0.040..0.530 * row_pitch` ukotvené na `std_row_h`) a páruje je proti
+  uzavřenému slovníku CZ + EN názvů z `FishHudDb`. Používá již přítomný
+  `fontdue` a přibalený neupravený open-source font **Carlito Bold**
+  (`hud_rs/assets/Carlito-Bold.ttf`, SIL OFL 1.1) rasterizovaný do
+  sloupcově bit-packovaných `u32` bitmap (`H = 20`) zarovnaných na skutečný
+  `cap_top..baseline` s deduplikovanou tabulkou slov a celořádkovým fallbackem.
+- **Odolnost vůči překryvu `InlinePills`:** v Linux Monitor módu, kde je
+  overlay součástí snímku, předává `stream.rs` aktivní `overlay_footprint_rects`
+  do `NameMatcher`; překrytý pravý konec dlouhých názvů se ořízne a poslední
+  slovo přepne na prefixové párování.
+- **Vždy jen jeden aktivní rozpoznávač (`FishRecognizer`):** `IconMatcher`
+  (`icons`) nebo `NameMatcher` (`names`), nikdy oba najednou. V Nastavení
+  (`hud_recognition`) si uživatel vybere režim; volba **Podle ikon ryb** je
+  povolena pouze tehdy, když má aplikace platné `fish_icon_descriptors.bin`
+  (jinak se automaticky použije `names`). Změna režimu i odebrání asset packu
+  se projeví za běhu bez restartu.
+- **Optimalizace streamu a příprava na zářivé ryby:** `stream.rs` drží lehkou
+  per-row cache (16 posledních výřezů) a při price-only reloadu SQLite pouze
+  aktualizuje metriky už rozpoznaných řádků bez opakovaného rozpoznávání obrazu.
+  `detect_shiny_row` v `recognizer.rs` tvoří jednotné rozšiřovací místo pro
+  budoucí detekci zářivých ryb.
+
+**Důsledky:** Veřejná instalace má plně funkční offline HUD ihned po stažení
+(CZ i EN klient hry), uživatelé s vlastním asset packem si mohou vybrat mezi
+ikonami a názvy a veřejné CI testuje celý `--hud-stream --replay` i
+`--render-preview` pipeline bez potřeby `fish_icon_descriptors.bin`.
+
+**Kód:** [hud_rs/src/shop/name_matcher.rs](../hud_rs/src/shop/name_matcher.rs),
+[hud_rs/src/shop/recognizer.rs](../hud_rs/src/shop/recognizer.rs),
+[hud_rs/src/shop/segment.rs](../hud_rs/src/shop/segment.rs),
+[hud_rs/src/shop/stream.rs](../hud_rs/src/shop/stream.rs),
+[hud_rs/src/main.rs](../hud_rs/src/main.rs),
+[hud_rs/assets/Carlito-Bold.ttf](../hud_rs/assets/Carlito-Bold.ttf),
+[fishao_market/store.py](../fishao_market/store.py),
+[fishao_market/hud/rust_bridge.py](../fishao_market/hud/rust_bridge.py),
+[fishao_market/hud/service.py](../fishao_market/hud/service.py),
+[fishao_market/ui/controller.py](../fishao_market/ui/controller.py),
+[fishao_market/ui/qml/SettingsDialog.qml](../fishao_market/ui/qml/SettingsDialog.qml),
+[NOTICE](../NOTICE).

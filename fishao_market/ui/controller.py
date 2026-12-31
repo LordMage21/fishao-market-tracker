@@ -28,8 +28,8 @@ from ..hud.service import ShopHudService
 from ..sources import ServerPricingPayload, ServerSyncPayload, resolve_sync_url
 from ..store import (
     DEFAULT_HUD_AUTO_ARM, DEFAULT_HUD_OPACITY, DEFAULT_HUD_STYLE, DEFAULT_PRICING_AUTO_SYNC,
-    DEFAULT_SERVER_SYNC_AUTO, DEFAULT_THEME, HUD_STYLES, MAX_HUD_OPACITY, MAX_PRICE,
-    MIN_HUD_OPACITY, THEMES, Fish, FishHistory, market_day, normalize,
+    DEFAULT_SERVER_SYNC_AUTO, DEFAULT_THEME, HUD_RECOGNITION_MODES, HUD_STYLES, MAX_HUD_OPACITY,
+    MAX_PRICE, MIN_HUD_OPACITY, THEMES, Fish, FishHistory, market_day, normalize,
 )
 from ..types import (
     BaitFactors, EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishFactors,
@@ -125,6 +125,7 @@ class Market(QObject):
     languageChanged = Signal()
     themeChanged = Signal()
     hudStyleChanged = Signal()
+    hudRecognitionChanged = Signal()
     hudOpacityChanged = Signal()
     hudAutoArmChanged = Signal()
     selectionChanged = Signal()
@@ -224,6 +225,7 @@ class Market(QObject):
         self._words: dict[str, str] = strings("cs")
         self._theme: str = DEFAULT_THEME
         self._hud_style: str = DEFAULT_HUD_STYLE
+        self._hud_recognition: str = ""
         self._hud_opacity: int = DEFAULT_HUD_OPACITY
         self._hud_auto_arm: bool = DEFAULT_HUD_AUTO_ARM
         self._auto_arm_applied: bool = False
@@ -267,6 +269,9 @@ class Market(QObject):
     themeName = Property(str, lambda self: self._theme, notify=themeChanged)
     appVersion = Property(str, lambda self: __version__, constant=True)
     hudStyle = Property(str, lambda self: self._hud_style, notify=hudStyleChanged)
+    hudRecognition = Property(
+        str, lambda self: self._effective_hud_recognition(), notify=hudRecognitionChanged
+    )
     hudOpacity = Property(int, lambda self: self._hud_opacity, notify=hudOpacityChanged)
     hudAutoArm = Property(bool, lambda self: self._hud_auto_arm, notify=hudAutoArmChanged)
     captureResetAvailable = Property(
@@ -1071,6 +1076,37 @@ class Market(QObject):
         self.hudStyleChanged.emit()
         self._submit(self._writer, ("setting",), jobs.run_job, self.path, "hud_style", (style,))
 
+    def _effective_hud_recognition(self) -> str:
+        """Resolve the single active HUD recognition mode ('icons' or 'names')."""
+        has_descriptors = self._asset_pack.descriptors is not None
+        if self._hud_recognition == "names":
+            return "names"
+        if has_descriptors:
+            return "icons"
+        return "names"
+
+    @Slot(str)
+    def setHudRecognition(self, mode: str) -> None:
+        """Select a single HUD recognition mode ('names' or 'icons').
+
+        Icon recognition can only be selected when valid external HUD
+        descriptors are available.
+        """
+        if mode not in HUD_RECOGNITION_MODES:
+            return
+        if mode == "icons" and self._asset_pack.descriptors is None:
+            return
+        prev_effective = self._effective_hud_recognition()
+        self._hud_recognition = mode
+        set_fn = getattr(self._shop_hud, "set_hud_recognition", None)
+        if callable(set_fn):
+            set_fn(mode)
+        if self._effective_hud_recognition() != prev_effective:
+            self.hudRecognitionChanged.emit()
+        self._submit(
+            self._writer, ("setting",), jobs.run_job, self.path, "hud_recognition", (mode,),
+        )
+
     @staticmethod
     def _clamp_hud_opacity(opacity: int) -> int:
         try:
@@ -1568,6 +1604,7 @@ class Market(QObject):
             self._asset_pack.source,
             self._asset_pack_error,
         )
+        prev_recognition = self._effective_hud_recognition()
         if job.asset_pack_dir is not None:
             self._asset_pack_dir = job.asset_pack_dir
         if job.asset_pack is not None:
@@ -1586,6 +1623,8 @@ class Market(QObject):
         if new != old:
             self._asset_revision += 1
             self.assetsChanged.emit()
+        if self._effective_hud_recognition() != prev_recognition:
+            self.hudRecognitionChanged.emit()
 
     def _apply_refreshed_data(self, job: jobs.Result) -> bool:
         """Apply refreshed catalog, pricing defaults, exceptions and HUD data from a job.
@@ -1829,6 +1868,14 @@ class Market(QObject):
             if hud_style != self._hud_style:
                 self._hud_style = hud_style
                 self.hudStyleChanged.emit()
+        prev_recognition = self._effective_hud_recognition()
+        stored_recognition = job.hud_recognition if job.hud_recognition in HUD_RECOGNITION_MODES else ""
+        self._hud_recognition = stored_recognition
+        set_rec = getattr(self._shop_hud, "set_hud_recognition", None)
+        if callable(set_rec):
+            set_rec(stored_recognition)
+        if self._effective_hud_recognition() != prev_recognition:
+            self.hudRecognitionChanged.emit()
         hud_opacity = job.hud_opacity
         value = self._clamp_hud_opacity(hud_opacity)
         if value != self._hud_opacity:

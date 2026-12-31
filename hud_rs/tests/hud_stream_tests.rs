@@ -484,3 +484,117 @@ fn hud_stream_replay_render_preview_writes_valid_png_for_inline_and_side_panel()
 
     let _ = fs::remove_file(&db_path);
 }
+
+#[test]
+fn hud_stream_replay_works_without_descriptors_using_name_recognition() {
+    let fixture = repo_root().join("tests/fixtures/shop-new-7rows.png");
+    let seed = repo_root().join("fishao_market/seed.json");
+    assert!(fixture.exists(), "shop fixture must exist");
+    assert!(seed.exists(), "seed.json must exist");
+
+    let seed_json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&seed).expect("read seed.json"))
+            .expect("parse seed.json");
+    let catalog_rows = seed_json["catalog"].as_array().expect("catalog array");
+    let owned_fish: Vec<(u16, String, String)> = catalog_rows
+        .iter()
+        .map(|row| {
+            (
+                row[0].as_u64().unwrap() as u16,
+                row[1].as_str().unwrap().to_owned(),
+                row[2].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    let borrowed: Vec<(u16, &str, &str)> = owned_fish
+        .iter()
+        .map(|(id, cs, en)| (*id, cs.as_str(), en.as_str()))
+        .collect();
+
+    let db_path = temp_db_path("replay7_names");
+    create_test_db(&db_path, &borrowed);
+    let db = FishHudDb::open(&db_path).expect("open db");
+
+    let bin = env!("CARGO_BIN_EXE_fishao-hud-rs");
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let preview_path = std::env::temp_dir().join(format!(
+        "fishao_hud_names_preview_{}_{nanos}.png",
+        std::process::id()
+    ));
+    let _ = fs::remove_file(&preview_path);
+
+    let output = Command::new(bin)
+        .args([
+            "--hud-stream",
+            "--replay",
+            fixture.to_str().unwrap(),
+            "--db",
+            db_path.to_str().unwrap(),
+            "--style",
+            "inline_pills",
+            "--lang",
+            "cs",
+            "--render-preview",
+            preview_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("spawn fishao-hud-rs without --descriptors");
+
+    assert!(
+        output.status.success(),
+        "fishao-hud-rs failed without descriptors: stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8(output.stdout).expect("utf-8 stdout");
+    let lines: Vec<&str> = stdout.lines().filter(|l| !l.trim().is_empty()).collect();
+    assert_eq!(lines.len(), 2, "expected status + frame JSON lines");
+
+    let status: serde_json::Value = serde_json::from_str(lines[0]).expect("parse status JSON");
+    assert_eq!(status["type"], "status");
+    assert_eq!(status["db_fish"], 615);
+    assert_eq!(status["descriptors"], 0);
+    assert_eq!(status["recognition"], "names");
+
+    let frame: serde_json::Value = serde_json::from_str(lines[1]).expect("parse frame JSON");
+    assert_eq!(frame["type"], "frame");
+    assert_eq!(frame["shop_open"], true);
+    let rows = frame["rows"].as_array().expect("rows array");
+    assert_eq!(rows.len(), 7);
+
+    let expected_ids: [u64; 7] = [85, 90, 16, 64, 58, 1116, 73];
+    for ((idx, row), &expected_id) in rows.iter().enumerate().zip(expected_ids.iter()) {
+        assert_eq!(row["row_index"], idx);
+        assert_eq!(row["fish_id"], expected_id);
+        let expected = db.get(expected_id as u16, false).expect("fish in DB");
+        assert_eq!(row["name_cs"].as_str(), Some(expected.name_cs.as_str()));
+        assert_eq!(row["observed_low"].as_i64(), expected.observed_low);
+        assert_eq!(row["observed_high"].as_i64(), expected.observed_high);
+    }
+
+    let orig = read_png_file(&fixture).expect("read fixture");
+    let rendered = read_png_file(&preview_path).expect("read rendered preview");
+    assert_eq!(rendered.width, orig.width);
+    assert_eq!(rendered.height, orig.height);
+    assert_ne!(rendered.pixels, orig.pixels);
+
+    // Explicitly requesting icons without --descriptors must fail cleanly.
+    let bad = Command::new(bin)
+        .args([
+            "--hud-stream",
+            "--replay",
+            fixture.to_str().unwrap(),
+            "--db",
+            db_path.to_str().unwrap(),
+            "--recognition",
+            "icons",
+        ])
+        .output()
+        .expect("spawn icons without descriptors");
+    assert!(!bad.status.success());
+
+    let _ = fs::remove_file(&preview_path);
+    let _ = fs::remove_file(&db_path);
+}

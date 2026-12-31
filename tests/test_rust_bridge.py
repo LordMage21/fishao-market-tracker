@@ -58,10 +58,16 @@ class _FakeHotkey(HotkeyBackend):
 class _FakeRustProcess:
     instances: list[_FakeRustProcess] = []
 
-    def __init__(self, binary: Path, db_path: Path, descriptors: Path, **kwargs: object) -> None:
+    def __init__(
+        self,
+        binary: Path,
+        db_path: Path,
+        descriptors: Path | None = None,
+        **kwargs: object,
+    ) -> None:
         self.binary: Path = binary
         self.db_path: Path = db_path
-        self.descriptors: Path = descriptors
+        self.descriptors: Path | None = descriptors
         self.options: dict[str, object] = dict(kwargs)
         self.started: bool = False
         self.stopped: bool = False
@@ -103,11 +109,19 @@ class RustBridgeTests(unittest.TestCase):
     def test_parse_status_frame_error_and_garbage(self) -> None:
         status = parse_stream_line(
             '{"type":"status","backend":"x11","active_mode":"monitor","warning":"w",'
-            '"db_fish":615,"descriptors":615,"overlay_backend":"x11-shm"}'
+            '"db_fish":615,"descriptors":615,"overlay_backend":"x11-shm","recognition":"icons"}'
         )
         self.assertEqual(
             status,
-            HudStatus("x11", "monitor", "w", 615, 615, "x11-shm"),
+            HudStatus("x11", "monitor", "w", 615, 615, "x11-shm", "icons"),
+        )
+        names_status = parse_stream_line(
+            '{"type":"status","backend":"wgc","active_mode":"window",'
+            '"db_fish":615,"descriptors":0,"overlay_backend":"win32","recognition":"names"}'
+        )
+        self.assertEqual(
+            names_status,
+            HudStatus("wgc", "window", "", 615, 0, "win32", "names"),
         )
         frame = parse_stream_line(
             '{"type":"frame","shop_open":true,"rows":[{"fish_id":17},{"fish_id":0}]}'
@@ -172,6 +186,7 @@ class RustBridgeTests(unittest.TestCase):
                 binary,
                 db,
                 desc,
+                recognition="icons",
                 data_dir=base,
                 hud_style="inline_pills",
                 hud_opacity=70,
@@ -182,11 +197,22 @@ class RustBridgeTests(unittest.TestCase):
             self.assertEqual(cmd[0], str(binary))
             self.assertIn("--hud-stream", cmd)
             self.assertIn("--native-overlay", cmd)
+            self.assertEqual(cmd[cmd.index("--recognition") + 1], "icons")
+            self.assertEqual(cmd[cmd.index("--descriptors") + 1], str(desc))
             self.assertEqual(cmd[cmd.index("--style") + 1], "inline_pills")
             self.assertEqual(cmd[cmd.index("--opacity") + 1], "70")
             self.assertEqual(cmd[cmd.index("--lang") + 1], "en")
             self.assertEqual(cmd[cmd.index("--window-title") + 1], "FISHAO")
             self.assertEqual(cmd[cmd.index("--data-dir") + 1], str(base))
+
+            names_proc = RustHudProcess(binary, db, desc, recognition="names", data_dir=base)
+            names_cmd = names_proc.build_command()
+            self.assertEqual(names_cmd[names_cmd.index("--recognition") + 1], "names")
+            self.assertNotIn("--descriptors", names_cmd)
+
+            no_desc_proc = RustHudProcess(binary, db, None, recognition="names")
+            no_desc_cmd = no_desc_proc.build_command()
+            self.assertNotIn("--descriptors", no_desc_cmd)
 
 
 @unittest.skipUnless(HAS_QT, "PySide6 is not available")
@@ -248,11 +274,11 @@ class HudServiceTests(unittest.TestCase):
             frame_cb = fake.options["on_frame"]
             assert callable(status_cb)
             assert callable(frame_cb)
-            status_cb(HudStatus("x11", "monitor", "", 615, 615, "x11-shm"))
+            status_cb(HudStatus("x11", "monitor", "", 615, 615, "x11-shm", "icons"))
             frame_cb(HudFrame(shop_open=True, row_count=7, recognized_count=6))
             self.app.processEvents()
             self.assertTrue(bool(service.shopOpen))
-            self.assertEqual(service.diagnosticsText, "6/7 · Rust HUD · x11-shm")
+            self.assertEqual(service.diagnosticsText, "6/7 · Rust HUD (icons) · x11-shm")
 
             service.set_hud_style("corner_gauge")
             service.set_hud_opacity(65)
@@ -288,7 +314,7 @@ class HudServiceTests(unittest.TestCase):
         self.assertFalse(bool(service.scanning))
         self.assertIn("engine missing", service.statusText)
 
-    def test_missing_descriptors_reports_asset_pack_error(self) -> None:
+    def test_missing_descriptors_falls_back_to_name_recognition(self) -> None:
         service = ShopHudService(
             data_dir=self.base,
             db_path=self.db,
@@ -297,15 +323,48 @@ class HudServiceTests(unittest.TestCase):
             hotkey_backend=_FakeHotkey(),
         )
         service.set_language("en", {
-            "hud_ready": "ready", "hud_descriptors_missing": "descriptors missing",
-            "hud_error": "error", "hud_watching": "watching", "hud_open": "open",
-            "hud_button_off": "off", "hud_button_ready": "ready",
+            "hud_ready": "ready", "hud_error": "error", "hud_watching": "watching",
+            "hud_open": "open", "hud_button_off": "off", "hud_button_ready": "ready",
             "hud_button_scanning": "scanning", "hud_off": "off",
         })
         service.setEnabled(True)
-        service.toggleScanning()
-        self.assertFalse(bool(service.scanning))
-        self.assertIn("descriptors missing", service.statusText)
+        with patch("fishao_market.hud.service.RustHudProcess", _FakeRustProcess):
+            service.toggleScanning()
+            self.app.processEvents()
+            self.assertTrue(bool(service.scanning))
+            self.assertEqual(len(_FakeRustProcess.instances), 1)
+            fake = _FakeRustProcess.instances[0]
+            self.assertIsNone(fake.descriptors)
+            self.assertEqual(fake.options["recognition"], "names")
+            status_cb = fake.options["on_status"]
+            frame_cb = fake.options["on_frame"]
+            assert callable(status_cb)
+            assert callable(frame_cb)
+            status_cb(HudStatus("wgc", "window", "", 615, 0, "win32", "names"))
+            frame_cb(HudFrame(shop_open=True, row_count=7, recognized_count=7))
+            self.app.processEvents()
+            self.assertEqual(service.diagnosticsText, "7/7 · Rust HUD (names) · win32")
+        service.shutdown()
+
+    def test_switching_recognition_mode_restarts_with_single_engine(self) -> None:
+        service = self._service()
+        service.set_language("cs", {"hud_ready": "ready", "hud_watching": "watching",
+                                   "hud_open": "open", "hud_off": "off"})
+        service.setEnabled(True)
+        with patch("fishao_market.hud.service.RustHudProcess", _FakeRustProcess):
+            service.toggleScanning()
+            self.assertEqual(len(_FakeRustProcess.instances), 1)
+            first = _FakeRustProcess.instances[0]
+            self.assertEqual(first.options["recognition"], "icons")
+            self.assertEqual(first.descriptors, self.descriptors)
+
+            service.set_hud_recognition("names")
+            self.assertTrue(first.stopped)
+            self.assertEqual(len(_FakeRustProcess.instances), 2)
+            second = _FakeRustProcess.instances[1]
+            self.assertEqual(second.options["recognition"], "names")
+            self.assertIsNone(second.descriptors)
+        service.shutdown()
 
     def test_hotkey_failure_disables_hud(self) -> None:
         service = self._service(_FakeHotkey(fail=True))

@@ -24,6 +24,18 @@ pub const ICON_FRAME_RIGHT: f32 = 0.236;
 pub const ICON_FRAME_TOP: f32 = 0.075;
 pub const ICON_FRAME_BOTTOM: f32 = 0.925;
 
+/// Fixed fish-name frame inside a shop row (fractions of row width / pitch).
+///
+/// Measured from in-game shop screenshots: yellow fish names start at
+/// `x ≈ 0.250 * rw` (dark outline at `0.248 * rw`), reach up to `~0.588 * rw`
+/// right before the quantity widget border (`0.590 * rw`), and sit cleanly
+/// above the rarity stars (`y >= 0.57 * row_pitch`) including tall Czech
+/// diacritics (`Ú` at `y ≈ 0.10 * row_pitch`) and descenders (`y ≈ 0.47`).
+pub const NAME_FRAME_LEFT: f32 = 0.244;
+pub const NAME_FRAME_RIGHT: f32 = 0.588;
+pub const NAME_FRAME_TOP: f32 = 0.040;
+pub const NAME_FRAME_BOTTOM: f32 = 0.530;
+
 /// Detected outer shop frame, inner cream fish list box, and segmented rows.
 #[derive(Debug, Clone)]
 pub struct ShopGeometry {
@@ -38,9 +50,9 @@ pub struct ShopGeometry {
 pub struct DetectedRow {
     /// Full row rectangle inside the input image.
     pub rect: Rect,
-    /// Fixed fish icon frame (`x = 0.010..0.236 * rw`, `y = 0.075..0.925 * rh`).
+    /// Fixed fish icon frame (`x = 0.010..0.236 * rw`, `y = 0.075..0.925 * row_pitch`).
     pub icon_rect: Rect,
-    /// Yellow fish-name text rectangle (`x = 0.258..0.585 * rw`, `y = 0.06..0.54 * rh`).
+    /// Yellow fish-name text rectangle (`x = 0.244..0.588 * rw`, `y = 0.040..0.530 * row_pitch`).
     pub name_rect: Rect,
     /// Row index (0-based from top).
     pub index: usize,
@@ -56,13 +68,12 @@ impl DetectedRow {
     ///
     /// Detected row slices differ by position: a single filtered row is ~60 px,
     /// interior rows ~63 px and the trailing row ~68 px. Using the constant pitch
-    /// for the icon frame makes the crop pixel-identical for any row of the same
-    /// shop size, independent of fish order or how many rows are visible.
+    /// for both frames makes crops pixel-identical for any row of the same shop
+    /// size, independent of fish order or how many rows are visible.
     pub fn from_row_rect_with_pitch(rect: Rect, index: usize, row_pitch: f32) -> Self {
         let rx = rect.x;
         let ry = rect.y;
         let rw = rect.width as f32;
-        let rh = rect.height as f32;
         let frame_h = row_pitch.max(1.0);
 
         let icon_rect = Rect {
@@ -72,10 +83,10 @@ impl DetectedRow {
             height: (frame_h * (ICON_FRAME_BOTTOM - ICON_FRAME_TOP)).round().max(4.0) as i32,
         };
         let name_rect = Rect {
-            x: rx + (rw * 0.258).round() as i32,
-            y: ry + (rh * 0.06).round() as i32,
-            width: (rw * (0.585 - 0.258)).round().max(8.0) as i32,
-            height: (rh * (0.54 - 0.06)).round().max(6.0) as i32,
+            x: rx + (rw * NAME_FRAME_LEFT).round() as i32,
+            y: ry + (frame_h * NAME_FRAME_TOP).round() as i32,
+            width: (rw * (NAME_FRAME_RIGHT - NAME_FRAME_LEFT)).round().max(8.0) as i32,
+            height: (frame_h * (NAME_FRAME_BOTTOM - NAME_FRAME_TOP)).round().max(6.0) as i32,
         };
         Self {
             rect,

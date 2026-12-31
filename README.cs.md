@@ -187,8 +187,11 @@ Přenos historie mezi Windows a Linuxem funguje přes JSON zálohu.
     X11, `GlobalShortcuts` portál na Waylandu). Aplikace **neinstaluje globální
     keyboard hook** a nedostává ostatní klávesy, jen oznámení o této zkratce.
   - Funguje 100 % pasivně ze snímku okna (nezasahuje do hry, paměti ani sítě).
-    HUD engine je přibalená nativní Rust binárka `fishao-hud-rs`: offline páruje
-    ikony ryb (`FMD3`) a minimum, maximum i výhodnost načítá read-only z místních
+    HUD engine je přibalená nativní Rust binárka `fishao-hud-rs`: offline
+    rozpoznává ryby buď podle českého/anglického názvu přímo v řádcích obchodu
+    (funguje i bez externího asset packu), nebo podle ikon (`FMD3`), pokud máš
+    připojený externí asset pack (přepínatelné v **Nastavení**, nikdy obojí
+    najednou). Minimum, maximum i výhodnost načítá read-only z místních
     metrik v SQLite databázi. Žádná čísla ze obrazovky nečte. Nepotřebuje Python
     OCR, OpenCV ani GStreamer.
   - **Windows:** automaticky najde okno `FISHAO - Reborn` a zobrazí nativní
@@ -315,9 +318,10 @@ fish_assets/
   manifest.json                  # volitelné
 ```
 
-Bez packu katalog i detail zobrazí původní neutrální placeholder a HUD v obchodě
-nedokáže ryby rozpoznat. Zbytek aplikace, historie cen, odhady, výjimky i sync
-fungují normálně. Cesta z Nastavení se projeví bez restartu. Veřejný balíček
+Bez packu katalog i detail zobrazí původní neutrální placeholder, ale **herní
+HUD funguje ihned po stažení** pomocí rozpoznávání českých i anglických názvů
+ryb v řádcích obchodu. Po připojení packu s `fish_icon_descriptors.bin` si můžeš
+v **Nastavení** zvolit mezi rozpoznáváním podle názvu a podle ikon. Cesta z Nastavení se projeví bez restartu. Veřejný balíček
 tyto soubory neobsahuje; za práva k jejich použití odpovídá uživatel.
 
 ### Vytvoření packu z vlastních PNG obrázků

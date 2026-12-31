@@ -199,9 +199,12 @@ Windows. Moving history between Windows and Linux works via JSON backups.
     notifications for this shortcut.
   - It works 100% passively from window/screen captures (never touches game
     memory, files, or network). The HUD engine is the bundled native Rust
-    binary `fishao-hud-rs`: it matches fish icons offline (`FMD3`) and reads the
-    fish's min, max and sale value from the local SQLite metrics in read-only
-    mode. It does not read any numbers from the screen. No Python OCR, OpenCV,
+    binary `fishao-hud-rs`: it recognizes fish offline either by reading Czech
+    and English fish names directly in shop rows (works out of the box without
+    any external asset pack) or by matching icons (`FMD3`) when an external
+    asset pack is configured (selectable in **Settings**, never both at once).
+    Min, max and sale value come from the local SQLite metrics in read-only
+    mode; no numbers are read from the screen. No Python OCR, OpenCV,
     or GStreamer is required.
   - **Windows:** automatically finds the `FISHAO - Reborn` window and shows a
     native transparent click-through overlay. Coordinates scale with monitor
@@ -328,9 +331,11 @@ fish_assets/
   manifest.json                  # optional
 ```
 
-Without a pack the catalog and detail show the original neutral placeholder
-and the HUD cannot recognize fish in the shop. The rest of the app, price
-history, estimates, exceptions and server sync work normally. Applying a path
+Without a pack the catalog and detail show the original neutral placeholder,
+while the **in-game HUD still works out of the box** by recognizing Czech and
+English fish names directly in shop rows. When a pack with
+`fish_icon_descriptors.bin` is configured, you can switch between name and icon
+recognition in **Settings**. Applying a path
 in Settings takes effect without restart. The public package does not include
 these files; you are responsible for making sure you have the right to use
 them.

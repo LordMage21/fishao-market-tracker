@@ -275,7 +275,7 @@ def _check() -> int:
                 if find_rust_hud_binary() is None:
                     raise RuntimeError("The native HUD binary (fishao-hud-rs) is missing.")
                 if not market.assetPackHasDescriptors:
-                    print("note: external HUD descriptors are not configured; HUD recognition is disabled.")
+                    print("note: external HUD descriptors are not configured; HUD uses fish name recognition.")
                 print("check ok:", market.catalog.rowCount(), "fish,",
                       market.history.pointCount, "points for fish #17")
                 finish()

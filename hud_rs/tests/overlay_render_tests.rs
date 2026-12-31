@@ -126,7 +126,7 @@ fn count_visible_pixels(canvas: &OverlayCanvas, y0: u32, y1: u32) -> usize {
 }
 
 fn assert_premultiplied_invariant(canvas: &OverlayCanvas) {
-    for px in canvas.data.chunks_exact(4) {
+    for px in canvas.data.as_chunks::<4>().0 {
         let (b, g, r, a) = (px[0], px[1], px[2], px[3]);
         assert!(
             b <= a && g <= a && r <= a,

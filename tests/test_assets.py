@@ -144,6 +144,27 @@ class AssetPackSettingsTests(unittest.TestCase):
                 self.assertEqual(store.set_asset_pack_dir(""), "")
                 self.assertEqual(store.asset_pack_dir(), "")
 
+                # HUD recognition mode persistence and backup validation.
+                self.assertEqual(store.hud_recognition(), "")
+                with self.assertRaises(StoreError):
+                    store.set_hud_recognition("both")
+                self.assertEqual(store.set_hud_recognition("names"), "names")
+                self.assertEqual(store.hud_recognition(), "names")
+                self.assertEqual(store.set_hud_recognition("icons"), "icons")
+                self.assertEqual(store.hud_recognition(), "icons")
+
+                rec_backup = root / "rec_backup.json"
+                store.export(rec_backup)
+                rec_data = read_backup(rec_backup)
+                rec_settings = rec_data["settings"]
+                assert isinstance(rec_settings, dict)
+                self.assertEqual(rec_settings["hud_recognition"], "icons")
+
+                bad_rec = json.loads(rec_backup.read_text(encoding="utf-8"))
+                bad_rec["settings"]["hud_recognition"] = "bogus"
+                with self.assertRaises(StoreError):
+                    validate_backup(bad_rec)
+
     def test_packaging_spec_excludes_third_party_assets(self) -> None:
         spec = (Path(__file__).resolve().parent.parent / "scripts" /
                 "FishaoMarket.spec").read_text(encoding="utf-8")

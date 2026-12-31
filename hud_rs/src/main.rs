@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 use fishao_hud::{
     capture::{monotonic_seconds, write_frame_png, write_frame_ppm},
     create_platform_capture_backend, run_hud_stream, CaptureBackend, CaptureConfig, CaptureMode,
-    FileReplayBackend, GameWindowInfo, HudLang, HudStyle, PixelFormat, StreamConfig,
+    FileReplayBackend, FishHudDb, FishRecognizer, GameWindowInfo, HudLang, HudStyle, PixelFormat,
+    RecognitionMode, StreamConfig,
 };
 
 struct CliArgs {
@@ -21,6 +22,7 @@ struct CliArgs {
     benchmark: Option<PathBuf>,
     db_path: Option<PathBuf>,
     descriptors_path: Option<PathBuf>,
+    recognition_mode: RecognitionMode,
     fps_override: Option<u32>,
     duration_sec: u64,
     save_ppm: Option<PathBuf>,
@@ -39,9 +41,10 @@ fn print_usage(prog: &str) {
         "Usage: {prog} [options]\n\
          \x20 --info                  Print backend info and current FISHAO game state.\n\
          \x20 --live                  Run live screen capture benchmark.\n\
-         \x20 --hud-stream            Run live JSON-lines HUD daemon (reads SQLite + FMD3).\n\
+         \x20 --hud-stream            Run live JSON-lines HUD daemon (SQLite + icons or names).\n\
          \x20 --db <sqlite-path>      Path to fishao.sqlite3 (required for --hud-stream).\n\
-         \x20 --descriptors <fmd3>    Path to fish_icon_descriptors.bin (required for --hud-stream).\n\
+         \x20 --descriptors <fmd3>    Optional path to fish_icon_descriptors.bin (icon recognition).\n\
+         \x20 --recognition <mode>    Recognition mode: auto|icons|names (default: auto).\n\
          \x20 --native-overlay        Render native click-through HUD overlay in --hud-stream.\n\
          \x20 --style <name>          HUD style: inline_pills|corner_gauge|floating_tabs|side_panel.\n\
          \x20 --opacity <30..100>     Overlay opacity percentage (default: 100).\n\
@@ -75,6 +78,7 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
         benchmark: None,
         db_path: None,
         descriptors_path: None,
+        recognition_mode: RecognitionMode::Auto,
         fps_override: None,
         duration_sec: 5,
         save_ppm: None,
@@ -159,6 +163,12 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
             }
             "--db" => out.db_path = Some(PathBuf::from(next(arg, &mut i)?)),
             "--descriptors" => out.descriptors_path = Some(PathBuf::from(next(arg, &mut i)?)),
+            "--recognition" => {
+                let raw = next(arg, &mut i)?;
+                out.recognition_mode = RecognitionMode::parse(&raw).ok_or_else(|| {
+                    format!("unknown --recognition value '{raw}' (use auto, icons, or names)")
+                })?;
+            }
             "--save-ppm" => out.save_ppm = Some(PathBuf::from(next(arg, &mut i)?)),
             "--save-png" => out.save_png = Some(PathBuf::from(next(arg, &mut i)?)),
             "--data-dir" => out.config.data_dir = Some(PathBuf::from(next(arg, &mut i)?)),
@@ -235,7 +245,12 @@ struct PushStats {
     prev_push_sec: f64,
 }
 
-fn run_benchmark(png_path: &std::path::Path) -> Result<ExitCode, String> {
+fn run_benchmark(
+    png_path: &std::path::Path,
+    db_path: Option<&std::path::Path>,
+    descriptors_path: Option<&std::path::Path>,
+    recognition_mode: RecognitionMode,
+) -> Result<ExitCode, String> {
     let img = fishao_hud::RgbImage::load_png(png_path)?;
     let t0 = Instant::now();
     let geom = fishao_hud::detect_shop_geometry(&img);
@@ -261,9 +276,41 @@ fn run_benchmark(png_path: &std::path::Path) -> Result<ExitCode, String> {
                 g.list_box.height,
                 g.rows.len()
             );
-            for r in &g.rows {
+            let recognizer_and_db = if let Some(db_p) = db_path {
+                let db = FishHudDb::open(db_p)?;
+                let t_init = Instant::now();
+                let rec = FishRecognizer::build(recognition_mode, descriptors_path, &db)?;
+                let init_ms = t_init.elapsed().as_secs_f64() * 1000.0;
                 println!(
-                    "  row {}: rect=({},{},{}x{}) icon=({},{},{}x{}) name=({},{},{}x{})",
+                    "Recognizer: {} (init {:.2} ms, db_fish={}, descriptors={})",
+                    rec.mode_name(),
+                    init_ms,
+                    db.fish_count(),
+                    rec.descriptor_count()
+                );
+                Some((rec, db))
+            } else {
+                None
+            };
+            let t_rec = Instant::now();
+            for r in &g.rows {
+                let mut suffix = String::new();
+                if let Some((ref rec, ref db)) = recognizer_and_db {
+                    match rec.recognize_row(&img, r, None) {
+                        Some(m) => {
+                            let label = db
+                                .get(m.fish_id, m.shiny)
+                                .map_or("?", |metric| metric.name_cs.as_str());
+                            suffix = format!(
+                                " => #{} '{}' (conf={:.2})",
+                                m.fish_id, label, m.confidence
+                            );
+                        }
+                        None => suffix = " => <unrecognized>".to_owned(),
+                    }
+                }
+                println!(
+                    "  row {}: rect=({},{},{}x{}) icon=({},{},{}x{}) name=({},{},{}x{}){}",
                     r.index,
                     r.rect.x,
                     r.rect.y,
@@ -276,7 +323,15 @@ fn run_benchmark(png_path: &std::path::Path) -> Result<ExitCode, String> {
                     r.name_rect.x,
                     r.name_rect.y,
                     r.name_rect.width,
-                    r.name_rect.height
+                    r.name_rect.height,
+                    suffix
+                );
+            }
+            if recognizer_and_db.is_some() {
+                println!(
+                    "Recognized {} rows in {:.2} ms.",
+                    g.rows.len(),
+                    t_rec.elapsed().as_secs_f64() * 1000.0
                 );
             }
             Ok(ExitCode::SUCCESS)
@@ -294,21 +349,24 @@ fn run() -> Result<ExitCode, String> {
     };
 
     if let Some(ref png_path) = args.benchmark {
-        return run_benchmark(png_path);
+        return run_benchmark(
+            png_path,
+            args.db_path.as_deref(),
+            args.descriptors_path.as_deref(),
+            args.recognition_mode,
+        );
     }
 
     if args.mode_stream {
         let db_path = args
             .db_path
             .ok_or_else(|| "--hud-stream requires --db <sqlite-path>".to_owned())?;
-        let descriptors_path = args
-            .descriptors_path
-            .ok_or_else(|| "--hud-stream requires --descriptors <fmd3-path>".to_owned())?;
         let default_fps = if args.native_overlay { 30 } else { 10 };
         let fps = args.fps_override.unwrap_or(default_fps).clamp(1, 60);
         return run_hud_stream(StreamConfig {
             db_path,
-            descriptors_path,
+            descriptors_path: args.descriptors_path,
+            recognition_mode: args.recognition_mode,
             replay_path: args.replay,
             capture_config: args.config,
             fps,

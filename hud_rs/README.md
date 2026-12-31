@@ -19,12 +19,16 @@ adaptérem v `fishao_market/hud/hotkey.py`.
   - offline `FileReplayBackend` pro PPM/PNG (testy a `--replay`).
 - **Segmentace obchodu (`src/shop/segment.rs`):** kotví obchod na červeno-bílé
   markýze, zvládá 1–7 řádků i prázdný/dřevěný prostor pod filtrovaným seznamem.
-- **Rozpoznávání ryb (`src/shop/icon_matcher.rs`):** čistě Rustový `FMD3`
-  matcher nad `fishao_market/fish_icon_descriptors.bin` (615 ryb, offline).
-  Reference i herní dotaz se měří v pevném 32×12 rámečku (bez tight-cropu
-  a bez roztažení, takže délka/tloušťka ryby zůstane porovnatelná): silueta,
-  vážený Lab a sdružený a*×b* histogram z erodovaného „jádra“ pixelů ryby
-  (bez okrajů karty, stínu a odlesků).
+- **Rozpoznávání ryb (`src/shop/recognizer.rs`, `icon_matcher.rs`,
+  `name_matcher.rs`):** v každé relaci běží výhradně **jeden** režim:
+  - `names` (výchozí bez deskriptorů): čistě Rustový `NameMatcher` čte žluté
+    názvy ryb z pevného rámečku `NAME_FRAME_*` a páruje je proti CZ + EN
+    katalogu v `fishao.sqlite3` přes přibalený SIL OFL font `Carlito-Bold.ttf`
+    (bit-packované `u32` bitmapy, prefixová odolnost proti překryvu
+    `InlinePills` v Monitor módu),
+  - `icons` (s externím `fish_icon_descriptors.bin`): čistě Rustový `FMD3`
+    matcher nad pevným 32×12 rámečkem (silueta, vážený Lab, sdružený a*×b*
+    histogram).
 - **SQLite metriky (`src/shop/db.rs`):** read-only čtečka `fishao.sqlite3`
   (`fish_hud_metrics`) s hot-reloadem přes `PRAGMA data_version`. HUD bere
   min, max a výhodnost přímo z těchto předpočítaných metrik; čísla ze obrazovky
@@ -70,16 +74,15 @@ cargo build --release
 # Offline segmentace PNG:
 ./target/release/fishao-hud-rs --benchmark ../tests/fixtures/shop-new-7rows.png
 
-# Offline replay stream (status + frame JSON řádky):
+# Offline replay stream (bez deskriptorů -> rozpoznávání podle názvu):
 ./target/release/fishao-hud-rs --hud-stream \
   --db ~/.local/share/FishaoMarket/fishao.sqlite3 \
-  --descriptors ../fishao_market/fish_icon_descriptors.bin \
   --replay ../tests/fixtures/shop-new-7rows.png
 
-# Živý stream s nativním overlayem:
+# Živý stream s nativním overlayem (volitelně --descriptors a --recognition auto|icons|names):
 ./target/release/fishao-hud-rs --hud-stream --native-overlay \
   --db ~/.local/share/FishaoMarket/fishao.sqlite3 \
-  --descriptors ../fishao_market/fish_icon_descriptors.bin \
+  --recognition auto \
   --data-dir ~/.local/share/FishaoMarket \
   --style side_panel --opacity 100 --lang cs --mode auto --fps 30
 ```
@@ -93,5 +96,6 @@ cargo build --release
   X11); macOS není podporovaný.
 - Wayland neumí portabilně zjistit aktivní okno hry; snímání tam zastaví až
   zkratka nebo ukončení hry.
-- Bez `fishao-hud-rs` nebo `fish_icon_descriptors.bin` se HUD nespustí a
-  aplikace zobrazí chybu (žádný Python fallback neexistuje).
+- Bez binárky `fishao-hud-rs` se HUD nespustí a aplikace zobrazí chybu (žádný
+  Python fallback neexistuje). Bez `fish_icon_descriptors.bin` HUD automaticky
+  používá rozpoznávání podle názvu ryby (CZ i EN).

@@ -15,7 +15,7 @@ from typing import cast
 
 from PySide6.QtCore import QObject, Property, Qt, Signal, Slot
 
-from ..store import HUD_STYLES
+from ..store import HUD_RECOGNITION_MODES, HUD_STYLES
 from ..types import Language
 from .hotkey import DEFAULT_HOTKEY, HotkeyBackend, create_hotkey_backend
 from .rust_bridge import (
@@ -67,6 +67,8 @@ class ShopHudService(QObject):
         self._error: str = ""
         self._status_key: str = "hud_off"
         self._hud_style: str = "side_panel"
+        self._hud_recognition: str = ""
+        self._active_recognition: str = ""
         self._hud_opacity: int = 100
         self._proc: RustHudProcess | None = None
         self._status: HudStatus | None = None
@@ -113,7 +115,18 @@ class ShopHudService(QObject):
 
     def _backend_label(self) -> str:
         overlay = self._status.overlay_backend if self._status is not None else ""
-        return f"Rust HUD · {overlay}" if overlay else "Rust HUD"
+        rec = (
+            self._status.recognition
+            if self._status is not None and self._status.recognition
+            else self._active_recognition
+        )
+        mode_tag = ""
+        if rec == "names":
+            mode_tag = "names" if self._lang == "en" else "názvy"
+        elif rec == "icons":
+            mode_tag = "icons" if self._lang == "en" else "ikony"
+        base = f"Rust HUD ({mode_tag})" if mode_tag else "Rust HUD"
+        return f"{base} · {overlay}" if overlay else base
 
     def _diagnostics_text(self) -> str:
         if not self._enabled and not self._scanning:
@@ -244,9 +257,43 @@ class ShopHudService(QObject):
     def set_asset_pack_dir(self, path: str) -> None:
         """Update the configured external asset pack path for future HUD starts."""
         value = str(path or "").strip()
-        if value != self._asset_pack_dir:
-            self._asset_pack_dir = value
-            self.stateChanged.emit()
+        if value == self._asset_pack_dir:
+            return
+        prev_mode = self.effective_recognition()
+        self._asset_pack_dir = value
+        new_mode = self.effective_recognition()
+        if self._scanning and new_mode != prev_mode:
+            self._stop_scanning()
+            self._start_scanning()
+            return
+        self.stateChanged.emit()
+
+    def set_hud_recognition(self, mode: str) -> None:
+        """Update recognition mode ('names', 'icons', or '' for automatic)."""
+        value = str(mode or "").strip()
+        if value and value not in HUD_RECOGNITION_MODES:
+            raise ValueError(f"Unknown HUD recognition mode: {mode!r}")
+        prev_effective = self.effective_recognition()
+        self._hud_recognition = value
+        new_effective = self.effective_recognition()
+        if self._scanning and new_effective != prev_effective:
+            self._stop_scanning()
+            self._start_scanning()
+            return
+        self.stateChanged.emit()
+
+    def effective_recognition(self) -> str:
+        """Resolve the single active recognition mode ('icons' or 'names').
+
+        Icon recognition is only used when valid FMD3 descriptors are available;
+        otherwise the HUD runs pure-Rust name recognition.
+        """
+        has_descriptors = self._resolved_descriptors() is not None
+        if self._hud_recognition == "names":
+            return "names"
+        if has_descriptors:
+            return "icons"
+        return "names"
 
     def _resolved_descriptors(self) -> Path | None:
         if self._rust_descriptors is not None:
@@ -260,31 +307,29 @@ class ShopHudService(QObject):
         if self._proc is not None or self._closed:
             return
         binary = self._resolved_binary()
-        descriptors = self._resolved_descriptors()
         if binary is None or self._db_path is None:
             self._error = self._words.get(
                 "hud_engine_missing", "The native HUD engine (fishao-hud-rs) is missing."
             )
             self.stateChanged.emit()
             return
-        if descriptors is None:
-            self._error = self._words.get(
-                "hud_descriptors_missing",
-                "The external fish asset pack is missing HUD descriptors; configure it in Settings.",
-            )
-            self.stateChanged.emit()
-            return
+        mode = self.effective_recognition()
+        descriptors = self._resolved_descriptors() if mode == "icons" else None
+        if mode == "icons" and descriptors is None:
+            mode = "names"
         self._error = ""
         self._shop_open = False
         self._recognized = 0
         self._rows = 0
         self._status = None
+        self._active_recognition = mode
         self._epoch += 1
         epoch = self._epoch
         proc = RustHudProcess(
             binary,
             self._db_path,
             descriptors,
+            recognition=mode,
             data_dir=self._data_dir,
             hud_style=self._hud_style,
             hud_opacity=self._hud_opacity,
@@ -320,6 +365,7 @@ class ShopHudService(QObject):
         self._recognized = 0
         self._rows = 0
         self._status = None
+        self._active_recognition = ""
         if changed:
             self.stateChanged.emit()
 
@@ -379,7 +425,7 @@ class ShopHudService(QObject):
         proc = RustHudProcess(
             binary,
             self._db_path or Path("fishao.sqlite3"),
-            self._resolved_descriptors() or Path("fishao.sqlite3"),
+            None,
             data_dir=self._data_dir,
         )
         result = proc.reset_selection()
