@@ -28,6 +28,7 @@ class Catalog(QAbstractListModel):
 
     countsChanged = Signal()
     sortChanged = Signal()
+    filtersChanged = Signal()
     # Preserve the top fish and its pixel offset when a refresh reorders a sorted list.
     reordering = Signal()
     reordered = Signal()
@@ -56,6 +57,8 @@ class Catalog(QAbstractListModel):
         self.custom_config: EstimateConfig = default_config()
         self.lang: Language = "cs"
         self.query: str = ""
+        self.location_filters: tuple[int, ...] = ()
+        self.bait_filters: tuple[str, ...] = ()
         self.key: str = "name"
         self.desc: bool = False
         self.variant: int = 0
@@ -132,6 +135,20 @@ class Catalog(QAbstractListModel):
     total = Property(int, lambda self: len(self.rows), notify=countsChanged)
     sortKey = Property(str, lambda self: self.key, notify=sortChanged)
     descending = Property(bool, lambda self: self.desc, notify=sortChanged)
+    locationFilters = Property(
+        "QVariantList",  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
+        lambda self: [str(location_id) for location_id in self.location_filters],
+        notify=filtersChanged,
+    )
+    baitFilters = Property(
+        "QVariantList",  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
+        lambda self: list(self.bait_filters),
+        notify=filtersChanged,
+    )
+    activeFilterCount = Property(
+        int, lambda self: len(self.location_filters) + len(self.bait_filters),
+        notify=filtersChanged,
+    )
 
     @Slot(int, result=int)
     def idAt(self, index: int) -> int:
@@ -150,6 +167,121 @@ class Catalog(QAbstractListModel):
         if query != self.query:
             self.query = query
             self._update(set(), preserve=False)
+
+    @Slot("QVariantList")
+    def setLocationFilters(self, keys: list[str]) -> None:
+        """Filter rows to fish occurring in at least one selected catalog location."""
+        parsed: list[int] = []
+        seen: set[int] = set()
+        for raw in keys:
+            try:
+                location_id = int(str(raw).strip())
+            except ValueError:
+                continue
+            if location_id not in seen:
+                seen.add(location_id)
+                parsed.append(location_id)
+        updated = tuple(parsed)
+        if updated != self.location_filters:
+            self.location_filters = updated
+            self._update(set(), preserve=False)
+            self.filtersChanged.emit()
+
+    @Slot("QVariantList")
+    def setBaitFilters(self, keys: list[str]) -> None:
+        """Filter rows to fish catching at least one selected catalog bait."""
+        parsed: list[str] = []
+        seen: set[str] = set()
+        for raw in keys:
+            key = str(raw).strip()
+            if key and key not in seen:
+                seen.add(key)
+                parsed.append(key)
+        updated = tuple(parsed)
+        if updated != self.bait_filters:
+            self.bait_filters = updated
+            self._update(set(), preserve=False)
+            self.filtersChanged.emit()
+
+    @Slot(str)
+    def toggleLocationFilter(self, key: str) -> None:
+        """Toggle a single location ID in the active catalog filter."""
+        try:
+            target = int(str(key).strip())
+        except ValueError:
+            return
+        if target in self.location_filters:
+            updated = tuple(loc for loc in self.location_filters if loc != target)
+        else:
+            updated = (*self.location_filters, target)
+        self.location_filters = updated
+        self._update(set(), preserve=False)
+        self.filtersChanged.emit()
+
+    @Slot(str)
+    def toggleBaitFilter(self, key: str) -> None:
+        """Toggle a single bait key in the active catalog filter."""
+        target = str(key).strip()
+        if not target:
+            return
+        if target in self.bait_filters:
+            updated = tuple(bait for bait in self.bait_filters if bait != target)
+        else:
+            updated = (*self.bait_filters, target)
+        self.bait_filters = updated
+        self._update(set(), preserve=False)
+        self.filtersChanged.emit()
+
+    @Slot()
+    def clearLocationFilters(self) -> None:
+        """Clear all active location filters."""
+        if not self.location_filters:
+            return
+        self.location_filters = ()
+        self._update(set(), preserve=False)
+        self.filtersChanged.emit()
+
+    @Slot()
+    def clearBaitFilters(self) -> None:
+        """Clear all active bait filters."""
+        if not self.bait_filters:
+            return
+        self.bait_filters = ()
+        self._update(set(), preserve=False)
+        self.filtersChanged.emit()
+
+    @Slot(str)
+    def removeLocationFilter(self, key: str) -> None:
+        """Remove a single location ID from the active catalog filter."""
+        try:
+            target = int(str(key).strip())
+        except ValueError:
+            return
+        updated = tuple(loc for loc in self.location_filters if loc != target)
+        if updated != self.location_filters:
+            self.location_filters = updated
+            self._update(set(), preserve=False)
+            self.filtersChanged.emit()
+
+    @Slot(str)
+    def removeBaitFilter(self, key: str) -> None:
+        """Remove a single bait key from the active catalog filter."""
+        target = str(key).strip()
+        updated = tuple(bait for bait in self.bait_filters if bait != target)
+        if updated != self.bait_filters:
+            self.bait_filters = updated
+            self._update(set(), preserve=False)
+            self.filtersChanged.emit()
+
+    @Slot()
+    def clearFilters(self) -> None:
+        """Clear all location and bait filters while keeping the search text."""
+        if not self.location_filters and not self.bait_filters:
+            return
+        self.location_filters = ()
+        self.bait_filters = ()
+        self._update(set(), preserve=False)
+        self.filtersChanged.emit()
 
     @Slot(str)
     def sortBy(self, key: str) -> None:
@@ -203,7 +335,12 @@ class Catalog(QAbstractListModel):
         """Replace the baits known per fish."""
         self.baits = dict(baits)
         self._compute_custom()
-        if self.visible:
+        if self.bait_filters:
+            before = list(self.visible)
+            self._update(set(), preserve=True)
+            if self.visible == before and self.visible:
+                self.dataChanged.emit(self.index(0), self.index(len(self.visible) - 1), [])
+        elif self.visible:
             self.dataChanged.emit(self.index(0), self.index(len(self.visible) - 1), [])
 
     def set_locations(self, locations: FishLocations, catalog: LocationCatalog) -> None:
@@ -211,7 +348,12 @@ class Catalog(QAbstractListModel):
         self.fish_locations = dict(locations)
         self.location_catalog = dict(catalog)
         self._compute_custom()
-        if self.visible:
+        if self.location_filters:
+            before = list(self.visible)
+            self._update(set(), preserve=True)
+            if self.visible == before and self.visible:
+                self.dataChanged.emit(self.index(0), self.index(len(self.visible) - 1), [])
+        elif self.visible:
             self.dataChanged.emit(self.index(0), self.index(len(self.visible) - 1), [])
 
     def set_exceptions(self, exceptions: ExceptionMap | None) -> None:
@@ -296,7 +438,18 @@ class Catalog(QAbstractListModel):
     def _update(self, changed: set[int], *, preserve: bool) -> None:
         """Rebuild the visible order and notify delegates about changed rows."""
         q = self.query
-        ids = [k for k, (cs, en, number) in self.keys.items() if q in cs or q in en or q == number]
+        loc_filter = set(self.location_filters)
+        bait_filter = set(self.bait_filters)
+        ids: list[int] = []
+        for k, (cs, en, number) in self.keys.items():
+            if not (q in cs or q in en or q == number):
+                continue
+            # Filter strictly by real catalog data (never estimate exceptions).
+            if loc_filter and not loc_filter.intersection(self.fish_locations.get(k, ())):
+                continue
+            if bait_filter and not bait_filter.intersection(self.baits.get(k, ())):
+                continue
+            ids.append(k)
         ids.sort(key=lambda k: (self.keys[k][self.lang == "en"], k), reverse=self.desc and self.key == "name")
         if self.key != "name":
             present: list[int] = []

@@ -1208,3 +1208,38 @@ ikonami a názvy a veřejné CI testuje celý `--hud-stream --replay` i
 [fishao_market/ui/controller.py](../fishao_market/ui/controller.py),
 [fishao_market/ui/qml/SettingsDialog.qml](../fishao_market/ui/qml/SettingsDialog.qml),
 [NOTICE](../NOTICE).
+
+## 36. Filtrování katalogu podle lokací a návnad
+
+**Kontext:** V katalogu ryb bylo možné jen textově hledat a řadit sloupce.
+Hráč při plánování lovu potřebuje rychle zúžit tabulku na ryby z jedné nebo
+více lokací a na konkrétní návnady, aniž by modální dialog přerušoval pohled
+na tabulku nebo řada štítků nafukovala lištu.
+
+**Rozhodnutí:**
+- Filtry lokací (`locationFilters`) a návnad (`baitFilters`) jsou session-only
+  stav přímo na modelu `Catalog` (stejně jako textové vyhledávání a řazení);
+  neukládají se do SQLite ani JSON zálohy.
+- Platí **OR uvnitř jedné dimenze** (ryba se vyskytuje alespoň v jedné vybrané
+  lokaci / bere alespoň na jednu vybranou návnadu) a **AND mezi dimenzemi**
+  (`textové hledání AND lokace AND návnady`).
+- V souladu s rozhodnutím č. 7 se filtruje výhradně podle **skutečných
+  katalogových dat** (`fish_locations`, `baits`), nikdy podle výjimek odhadu.
+- Výběr realizuje znovupoužitelná komponenta `FilterDropdown.qml`: nemodální
+  `Popup` bez ztmavení pozadí, pevně přikotvený pod tlačítkem (nikdy se
+  nepřesouvá podle místa kliknutí), s mřížkou (3 sloupce pro 24 lokací, 2
+  sloupce pro 16 návnad) a živým multi-select přepínáním bez zavírání při
+  vyjetí myší (zavírá se klikem mimo, opakovaným klikem na tlačítko nebo `Esc`).
+- Lišta neobsahuje řadu štítků: vybraný stav shrnuje samotné tlačítko ve tvaru
+  `Všechny lokace`, `Laketown` nebo `Laketown +2` (s tooltipem plného výčtu a
+  inline tlačítkem `×` pro okamžité vymazání).
+
+**Důsledky:** Uživatel vidí změnu tabulky okamžitě při klikání v přikotveném
+seznamu, lišta si drží pevnou výšku bez ohledu na počet filtrů a formát zálohy
+zůstává nedotčen.
+
+**Kód:** [fishao_market/ui/catalog.py](../fishao_market/ui/catalog.py),
+[fishao_market/ui/qml/FilterDropdown.qml](../fishao_market/ui/qml/FilterDropdown.qml),
+[fishao_market/ui/qml/CatalogPane.qml](../fishao_market/ui/qml/CatalogPane.qml),
+[fishao_market/ui/qml/main.qml](../fishao_market/ui/qml/main.qml),
+[fishao_market/ui/strings.py](../fishao_market/ui/strings.py).

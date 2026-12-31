@@ -9,6 +9,7 @@ Rectangle {
     required property Market market
     signal customEstimateRequested()
     signal exceptionsRequested()
+    readonly property bool anyFilterPopupOpen: locationFilterDropdown.popupOpen || baitFilterDropdown.popupOpen
     // Qt boundary: QVariantMap of localized strings (Market.words), cached for teardown.
     property var cachedWords: ({})
     // Qt boundary: QVariantMap of localized strings (Market.words).
@@ -48,8 +49,13 @@ Rectangle {
     }
     function openFish(id) {
         if (id < 0 || !market) return
+        closeFilterPopups()
         if (market.detailId < 0) returnAnchor = anchor()
         market.openFish(id)
+    }
+    function closeFilterPopups() {
+        locationFilterDropdown.closePopup()
+        baitFilterDropdown.closePopup()
     }
     function clearSearch() {
         search.clear()
@@ -244,6 +250,78 @@ Rectangle {
                     Layout.maximumWidth: 220
                 }
             }
+            RowLayout {
+                id: filterRow
+                objectName: "catalogFilterRow"
+                Layout.fillWidth: true
+                spacing: 8
+
+                FilterDropdown {
+                    id: locationFilterDropdown
+                    objectName: "catalogLocationFilter"
+                    controlPrefix: "catalogLocationFilter"
+                    optionPrefix: "catalogLocationOption"
+                    Layout.preferredWidth: 215
+                    columns: 3
+                    popupWidth: 600
+                    options: pane.market ? pane.market.locationOptions : []
+                    selectedKeys: pane.cat ? pane.cat.locationFilters : []
+                    allLabel: pane.w.filter_all_locations || "All locations"
+                    clearLabel: pane.w.filter_clear_locations || "Clear location filter"
+                    selectedCountTemplate: pane.w.filter_selected_count || "Selected: {count}"
+                    accessibleLabel: pane.w.filter_locations || "Locations"
+                    controlEnabled: pane.market ? pane.market.ready : false
+                    onPopupOpenChanged: if (popupOpen) baitFilterDropdown.closePopup()
+                    onToggled: key => {
+                        if (pane.cat) pane.cat.toggleLocationFilter(key)
+                        list.positionViewAtBeginning()
+                    }
+                    onCleared: {
+                        if (pane.cat) pane.cat.clearLocationFilters()
+                        list.positionViewAtBeginning()
+                    }
+                }
+
+                FilterDropdown {
+                    id: baitFilterDropdown
+                    objectName: "catalogBaitFilter"
+                    controlPrefix: "catalogBaitFilter"
+                    optionPrefix: "catalogBaitOption"
+                    Layout.preferredWidth: 205
+                    columns: 2
+                    popupWidth: 420
+                    options: pane.market ? pane.market.baitOptions : []
+                    selectedKeys: pane.cat ? pane.cat.baitFilters : []
+                    allLabel: pane.w.filter_all_baits || "All baits"
+                    clearLabel: pane.w.filter_clear_baits || "Clear bait filter"
+                    selectedCountTemplate: pane.w.filter_selected_count || "Selected: {count}"
+                    accessibleLabel: pane.w.filter_baits || "Baits"
+                    controlEnabled: pane.market ? pane.market.ready : false
+                    onPopupOpenChanged: if (popupOpen) locationFilterDropdown.closePopup()
+                    onToggled: key => {
+                        if (pane.cat) pane.cat.toggleBaitFilter(key)
+                        list.positionViewAtBeginning()
+                    }
+                    onCleared: {
+                        if (pane.cat) pane.cat.clearBaitFilters()
+                        list.positionViewAtBeginning()
+                    }
+                }
+
+                ActionButton {
+                    objectName: "catalogClearFiltersButton"
+                    visible: pane.cat ? (pane.cat.locationFilters.length > 0 && pane.cat.baitFilters.length > 0) : false
+                    text: pane.w.filter_clear_all || "Clear filters"
+                    font.pixelSize: 12
+                    implicitHeight: 34
+                    onClicked: {
+                        if (pane.cat) pane.cat.clearFilters()
+                        list.positionViewAtBeginning()
+                    }
+                }
+
+                Item { Layout.fillWidth: true }
+            }
         }
         Rectangle {
             Layout.fillWidth: true; implicitHeight: 34; color: Theme.tableHeaderBg
@@ -398,11 +476,23 @@ Rectangle {
                     }
                 }
             }
-            Label {
+            ColumnLayout {
                 anchors.centerIn: parent
                 visible: list.count === 0
-                text: pane.market && pane.market.ready ? (pane.w.no_results || "") : (pane.w.startup || "")
-                color: Theme.muted
+                spacing: 8
+                Label {
+                    Layout.alignment: Qt.AlignHCenter
+                    text: pane.market && pane.market.ready ? (pane.w.no_results || "") : (pane.w.startup || "")
+                    color: Theme.muted
+                }
+                ActionButton {
+                    objectName: "catalogEmptyClearFiltersButton"
+                    Layout.alignment: Qt.AlignHCenter
+                    visible: pane.market && pane.market.ready && pane.cat ? pane.cat.activeFilterCount > 0 : false
+                    text: pane.w.filter_clear_all || "Clear filters"
+                    font.pixelSize: 12
+                    onClicked: if (pane.cat) pane.cat.clearFilters()
+                }
             }
         }
         Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.line }

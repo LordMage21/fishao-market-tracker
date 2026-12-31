@@ -116,11 +116,16 @@ ApplicationWindow {
     function anyModalDialogOpen() {
         return settingsDialog.visible || manualDialog.visible || customDialog.visible
             || exceptionsDialog.visible || exceptionEditor.visible || baitPicker.visible
+            || locationPicker.visible
             || syncDialog.visible || trackerDialog.visible || confirmRestore.visible
     }
     function handleEscape() {
         if (window.anyModalDialogOpen())
             return
+        if (catalog.anyFilterPopupOpen) {
+            catalog.closeFilterPopups()
+            return
+        }
         if (window.marketDetailId >= 0) {
             if (window.ctrl) window.ctrl.closeDetail()
         } else if (catalog.searchText && catalog.searchText.length > 0) {

@@ -3528,5 +3528,171 @@ class UiTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_catalog_location_and_bait_filters(self) -> None:
+        self.start()
+        cat = self.market.catalog
+        fish_rows = [
+            Fish(1, "Alfa", "Alpha", None, None, None, 0, None),
+            Fish(2, "Beta", "Beta", None, None, None, 0, None),
+            Fish(3, "Gama", "Gamma", None, None, None, 0, None),
+            Fish(4, "Delta", "Delta", None, None, None, 0, None),
+        ]
+        cat.replace(fish_rows, "cs", 0)
+        cat.set_locations(
+            {1: (1,), 2: (2,), 3: (1, 2), 4: (3,)},
+            {1: ("Laketown", 0), 2: ("Rio", 0), 3: ("Sea", 0)},
+        )
+        cat.set_baits({1: ("dough",), 2: ("fish",), 3: ("dough", "monster"), 4: ("fish",)})
+        # Estimate exceptions must NOT affect catalog location/bait filtering.
+        cat.set_exceptions({4: {"locations": (1,), "baits": ("dough",)}})
+
+        # OR within locations.
+        cat.setLocationFilters(["1", "1"])
+        self.assertEqual(list(cat.visible), [1, 3])
+        cat.setLocationFilters(["1", "2"])
+        self.assertEqual(list(cat.visible), [1, 2, 3])
+
+        # AND across location and bait dimensions, OR within baits.
+        cat.setBaitFilters(["dough", "monster"])
+        self.assertEqual(list(cat.visible), [1, 3])
+        self.assertEqual(cat.activeFilterCount, 4)
+
+        # Combine with text query.
+        cat.filter("gam")
+        self.assertEqual(list(cat.visible), [3])
+        cat.filter("")
+        self.assertEqual(list(cat.visible), [1, 3])
+
+        # Removing one filter updates immediately, and toggling works live.
+        cat.removeLocationFilter("1")
+        self.assertEqual(list(cat.visible), [3])
+        cat.removeBaitFilter("monster")
+        self.assertEqual(list(cat.visible), [3])
+        cat.toggleLocationFilter("1")
+        self.assertEqual(list(cat.visible), [1, 3])
+        cat.toggleLocationFilter("1")
+        self.assertEqual(list(cat.visible), [3])
+        cat.toggleBaitFilter("fish")
+        self.assertEqual(list(cat.visible), [2, 3])
+        cat.clearBaitFilters()
+        self.assertEqual(cat.baitFilters, [])
+        cat.clearLocationFilters()
+        self.assertEqual(cat.locationFilters, [])
+
+        # Updating metadata re-evaluates active filters.
+        cat.setLocationFilters(["2"])
+        cat.set_locations(
+            {1: (1,), 2: (2,), 3: (9,), 4: (3,)},
+            {1: ("Laketown", 0), 2: ("Rio", 0), 3: ("Sea", 0), 9: ("New", 0)},
+        )
+        self.assertEqual(list(cat.visible), [2])
+
+        cat.clearFilters()
+        self.assertEqual(cat.activeFilterCount, 0)
+        self.assertEqual(len(cat.visible), 4)
+
+    def test_catalog_filter_bar_and_pickers_qml_offscreen(self) -> None:
+        self.start()
+        engine = QQmlApplicationEngine()
+        problems: list[str] = []
+        engine.warnings.connect(lambda warnings: problems.extend(w.toString() for w in warnings))
+        engine.rootContext().setContextProperty("market", self.market)
+        qml = Path(__file__).parent.parent / "fishao_market" / "ui" / "qml" / "main.qml"
+        engine.load(QUrl.fromLocalFile(str(qml)))
+        try:
+            self.assertTrue(engine.rootObjects(), problems)
+            root = engine.rootObjects()[0]
+            loc_dropdown = root.findChild(QObject, "catalogLocationFilter")
+            bait_dropdown = root.findChild(QObject, "catalogBaitFilter")
+            loc_btn = root.findChild(QObject, "catalogLocationFilterButton")
+            loc_label = root.findChild(QObject, "catalogLocationFilterLabel")
+            loc_clear = root.findChild(QObject, "catalogLocationFilterClear")
+            loc_popup = root.findChild(QObject, "catalogLocationFilterPopup")
+            bait_btn = root.findChild(QObject, "catalogBaitFilterButton")
+            bait_label = root.findChild(QObject, "catalogBaitFilterLabel")
+            bait_popup = root.findChild(QObject, "catalogBaitFilterPopup")
+            clear_all_btn = root.findChild(QObject, "catalogClearFiltersButton")
+            for obj, name in (
+                (loc_dropdown, "catalogLocationFilter"),
+                (bait_dropdown, "catalogBaitFilter"),
+                (loc_btn, "catalogLocationFilterButton"),
+                (loc_label, "catalogLocationFilterLabel"),
+                (loc_clear, "catalogLocationFilterClear"),
+                (loc_popup, "catalogLocationFilterPopup"),
+                (bait_btn, "catalogBaitFilterButton"),
+                (bait_label, "catalogBaitFilterLabel"),
+                (bait_popup, "catalogBaitFilterPopup"),
+                (clear_all_btn, "catalogClearFiltersButton"),
+            ):
+                self.assertIsNotNone(obj, name)
+            assert loc_dropdown is not None and bait_dropdown is not None
+            assert loc_btn is not None and loc_label is not None and loc_clear is not None
+            assert loc_popup is not None and bait_btn is not None and bait_label is not None
+            assert bait_popup is not None and clear_all_btn is not None
+
+            # Verify anchored non-modal multi-column popup configuration.
+            self.assertEqual(loc_dropdown.property("columns"), 3)
+            self.assertEqual(bait_dropdown.property("columns"), 2)
+            self.assertFalse(bool(loc_popup.property("modal")))
+            self.assertFalse(bool(loc_popup.property("dim")))
+            self.assertFalse(bool(loc_clear.property("visible")))
+            self.assertFalse(bool(clear_all_btn.property("visible")))
+
+            # Opening location popup stays anchored and clicking again toggles it closed.
+            loc_btn.clicked.emit()
+            APP.processEvents()
+            self.assertTrue(bool(loc_popup.property("visible")))
+            self.assertEqual(loc_popup.property("x"), 0)
+
+            # Selecting 1, then 2, then 3 locations live keeps popup open and formats "First +N".
+            total = self.market.catalog.total
+            loc0 = self.market.locationOptions[0]
+            loc1 = self.market.locationOptions[1]
+            loc2 = self.market.locationOptions[2]
+            self.market.catalog.toggleLocationFilter(str(loc0["key"]))
+            APP.processEvents()
+            self.assertTrue(bool(loc_popup.property("visible")))
+            self.assertEqual(str(loc_label.property("text")), str(loc0["label"]))
+            self.assertTrue(bool(loc_clear.property("visible")))
+            self.assertLessEqual(self.market.catalog.count, total)
+
+            self.market.catalog.toggleLocationFilter(str(loc1["key"]))
+            self.market.catalog.toggleLocationFilter(str(loc2["key"]))
+            APP.processEvents()
+            self.assertEqual(str(loc_label.property("text")), f"{loc0['label']} +2")
+            self.assertIn(str(loc1["label"]), str(loc_dropdown.property("tooltipText")))
+
+            # Opening bait dropdown closes location dropdown; clear-all appears when both active.
+            bait_btn.clicked.emit()
+            APP.processEvents()
+            self.assertFalse(bool(loc_popup.property("visible")))
+            self.assertTrue(bool(bait_popup.property("visible")))
+            bait0 = self.market.baitOptions[0]
+            self.market.catalog.toggleBaitFilter(str(bait0["key"]))
+            APP.processEvents()
+            self.assertEqual(str(bait_label.property("text")), str(bait0["label"]))
+            self.assertTrue(bool(clear_all_btn.property("visible")))
+
+            # Inline clear button clears only locations without opening the popup.
+            loc_clear.clicked.emit()
+            APP.processEvents()
+            self.assertEqual(self.market.catalog.locationFilters, [])
+            self.assertEqual(self.market.catalog.baitFilters, [str(bait0["key"])])
+            self.assertFalse(bool(loc_popup.property("visible")))
+            self.assertFalse(bool(clear_all_btn.property("visible")))
+
+            # Clicking bait trigger toggles its popup closed.
+            bait_btn.clicked.emit()
+            APP.processEvents()
+            self.assertFalse(bool(bait_popup.property("visible")))
+            self.market.catalog.clearFilters()
+            APP.processEvents()
+            self.assertEqual(self.market.catalog.count, total)
+            self.assertEqual(problems, [])
+        finally:
+            del engine
+            pump(lambda: True)
+
+
 if __name__ == "__main__":
     unittest.main()

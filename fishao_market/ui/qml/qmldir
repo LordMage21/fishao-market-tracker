@@ -16,3 +16,4 @@ LocationFactorsDialog 1.0 LocationFactorsDialog.qml
 EstimateFormulaDialog 1.0 EstimateFormulaDialog.qml
 DayField 1.0 DayField.qml
 ExceptionDayField 1.0 ExceptionDayField.qml
+FilterDropdown 1.0 FilterDropdown.qml
