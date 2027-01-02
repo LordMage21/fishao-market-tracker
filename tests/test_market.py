@@ -16,17 +16,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
+from fishao_market.estimate import estimate, load_fish_spots, load_location_spots
 from fishao_market.sources import (
     CatalogAssetCache, CatalogChanged, Estimates, MarketClosed, MarketSnapshot, ServerCatalogRow,
     ServerPricingPayload, ServerSyncPayload, SourceError, SourceHttpError, TrackerHistory,
-    _check_market_date, _get, fetch_catalog_details, fetch_estimates, fetch_market,
-    fetch_server_pricing, fetch_server_sync, fetch_tracker_history, parse_estimates, parse_market,
-    parse_server_pricing, parse_server_sync, parse_tracker_month, read_tracker_csv,
-    resolve_sync_url,
+    _check_market_date, _get, fetch_catalog_details, fetch_estimates,
+    fetch_market, fetch_server_pricing, fetch_server_sync, fetch_tracker_history, parse_estimates,
+    parse_market, parse_server_pricing, parse_server_sync, parse_tracker_month,
+    parse_wiki_string_list, read_tracker_csv, resolve_sync_url,
 )
 from fishao_market.store import (
-    SCHEMA, SEED_PATH, Fish, FishHudMetric, Store, StoreError, atomic_json, data_dir,
-    hud_score_tone, market_day, normalize, read_backup, read_exception_export, validate_backup,
+    FISH_SPOT_EXTRA_KEY, SCHEMA, SEED_PATH, Fish, FishHudMetric, Store,
+    StoreError, atomic_json, data_dir, hud_score_tone, market_day, normalize, read_backup,
+    read_exception_export, validate_backup,
 )
 from fishao_market.types import JsonObject
 
@@ -342,6 +344,15 @@ class SourceTests(unittest.TestCase):
             path.write_text("date,fish_id,price\n2026-01-11,14,25\n", encoding="utf-8")
             with self.assertRaisesRegex(SourceError, "CSV line 2"):
                 read_tracker_csv(path, {14})
+
+    def test_wiki_string_list_helper(self) -> None:
+        segment = "locs:[3,8],places:[`EFPT_SEAGULL_HARBOR_BOAT`,`EFPT_PANHEIRA_BEACH_JETTY`]"
+        self.assertEqual(
+            parse_wiki_string_list(segment, "places"),
+            ("EFPT_SEAGULL_HARBOR_BOAT", "EFPT_PANHEIRA_BEACH_JETTY"),
+        )
+        self.assertEqual(parse_wiki_string_list("locs:[1],places:[]", "places"), ())
+        self.assertEqual(parse_wiki_string_list("locs:[1]", "places"), ())
 
     def test_data_path_supports_absolute_xdg_and_keeps_windows_path(self) -> None:
         absolute = Path.home() / "test-fishao-config"
@@ -1505,6 +1516,59 @@ class StoreTests(unittest.TestCase):
             restored = other.hud_metrics(0)[14]
             self.assertEqual(restored.today_price, 200)
             self.assertEqual(restored.custom_high, m_custom.custom_high)
+
+    def test_store_spots_load_on_fresh_store(self) -> None:
+        self.assertEqual(self.store.location_spots(), load_location_spots())
+        self.assertEqual(self.store.fish_spots(), load_fish_spots())
+        self.assertIn(1082, self.store.location_spots())
+
+    def test_backup_validation_for_spot_extras(self) -> None:
+        backup_path = self.folder / "extras.json"
+        self.store.export(backup_path)
+        valid_doc = read_backup(backup_path)
+        valid_settings = valid_doc["settings"]
+        assert isinstance(valid_settings, dict)
+        valid_settings[FISH_SPOT_EXTRA_KEY] = json.dumps({"14": [1082, 1111]})
+        validate_backup(valid_doc)
+
+        invalid_spot_values: tuple[str, ...] = (
+            json.dumps({"999": [1082]}),   # unknown fish ID
+            json.dumps({"14": 1082}),      # non-list
+            json.dumps({"14": [0]}),       # zero spot ID
+            json.dumps({"14": [-5]}),      # negative spot ID
+        )
+        for bad_value in invalid_spot_values:
+            with self.subTest(bad_spot=bad_value):
+                bad_doc = json.loads(backup_path.read_text(encoding="utf-8"))
+                bad_doc["settings"][FISH_SPOT_EXTRA_KEY] = bad_value
+                with self.assertRaises(StoreError):
+                    validate_backup(bad_doc)
+
+    def test_refresh_hud_metrics_supports_spot_id_exception_and_override(self) -> None:
+        self.store.set_estimate_exception(14, {"locations": (1082,)})
+        self.assertGreater(self.store.refresh_hud_metrics(), 0)
+        cfg = self.store.custom_estimate_config()
+        meta = self.store.fish_meta()[14]
+        factors = self.store.fish_factors()
+        baits = self.store.fish_baits()
+        parent_expected = estimate(
+            meta[0], meta[1], cfg, factors.get(14, 1.0), baits.get(14, ()),
+            exception={"location_factor": cfg["location_factors"]["8"]},
+        )
+        metric = self.store.hud_metrics(0)[14]
+        self.assertEqual((metric.custom_low, metric.custom_high), parent_expected)
+
+        # Direct override on the sub-location spot ID replaces parent in fish_hud_metrics.
+        cfg["location_factors"]["1082"] = 5.0
+        self.store.set_custom_estimate(cfg)
+        self.store.refresh_hud_metrics()
+        spot_expected = estimate(
+            meta[0], meta[1], cfg, factors.get(14, 1.0), baits.get(14, ()),
+            exception={"location_factor": 5.0},
+        )
+        metric_after = self.store.hud_metrics(0)[14]
+        self.assertEqual((metric_after.custom_low, metric_after.custom_high), spot_expected)
+        self.assertNotEqual((metric_after.custom_low, metric_after.custom_high), parent_expected)
 
 
 if __name__ == "__main__":

@@ -18,11 +18,13 @@ from PySide6.QtCore import (
 )
 
 from .. import __version__
-from ..assets import AssetPackInfo, thumbnail_path
+from ..assets import AssetPackInfo, map_image_path, thumbnail_path
 from ..estimate import (
     BUILTIN_EXCEPTIONS, DEFAULT_STATS_FROM, default_config, effective_exception, estimate,
-    exception_effective_from, load_baits, load_factors, load_fish_locations, load_locations,
-    load_meta, load_sizes, normalize_config, normalize_exception, shiny_estimate, validate_sizes,
+    exception_effective_from, fish_collection_map, load_baits, load_collections, load_factors,
+    load_fish_locations, load_fish_spots, load_location_spots, load_locations, load_meta,
+    load_sizes, normalize_config, normalize_exception, shiny_estimate, spot_parent_map,
+    validate_sizes,
 )
 from ..hud.hotkey import DEFAULT_HOTKEY, normalize_hotkey
 from ..hud.service import ShopHudService
@@ -34,9 +36,10 @@ from ..store import (
     MIN_SALE_HIGH_THRESHOLD, THEMES, Fish, FishHistory, market_day, normalize,
 )
 from ..types import (
-    BaitFactors, EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishFactors,
-    FishLocations, FishMeta, FishSizes, Language, LocationCatalog, LocationFactors, Message,
-    PriceRange, QmlList, QmlMap,
+    BaitFactors, CollectionCatalog, EstimateConfig, ExceptionMap, ExceptionRule, FishBaits,
+    FishCollections, FishFactors, FishLocations, FishMeta, FishSizes, FishSpots, Language,
+    LocationCatalog, LocationFactors, LocationSpot, Message, PriceRange, QmlList, QmlMap,
+    SpotCatalog,
 )
 from . import jobs, kde_dialog
 from .catalog import Catalog
@@ -140,6 +143,7 @@ class Market(QObject):
     displayChanged = Signal()
     exceptionsChanged = Signal()
     baitOptionsChanged = Signal()
+    locationOptionsChanged = Signal()
     exceptionImportReady = Signal(int)
     fileDialogFallbackRequested = Signal(str)
     restoreChosen = Signal(str)
@@ -205,10 +209,25 @@ class Market(QObject):
             self._fish_locations: FishLocations = load_fish_locations()
         except Exception:
             self._fish_locations = {}
+        try:
+            self._location_spots: SpotCatalog = load_location_spots()
+        except Exception:
+            self._location_spots = {}
+        try:
+            self._fish_spots: FishSpots = load_fish_spots()
+        except Exception:
+            self._fish_spots = {}
+        try:
+            self._collections: CollectionCatalog = load_collections()
+        except Exception:
+            self._collections = {}
+        self._fish_collections: FishCollections = fish_collection_map(self._collections)
         self._list.set_meta(self._meta)
         self._list.set_factors(self._factors)
         self._list.set_baits(self._baits)
         self._list.set_locations(self._fish_locations, self._locations)
+        self._list.set_spots(self._location_spots, self._fish_spots)
+        self._list.set_collections(self._fish_collections)
         self._exceptions: ExceptionMap = {}
         self._system_exceptions: ExceptionMap = BUILTIN_EXCEPTIONS
         self._list.set_exceptions(self._exceptions)
@@ -227,6 +246,7 @@ class Market(QObject):
         self._rows: tuple[list[Fish], list[Fish]] = ([], [])
         self._lang: Language = "cs"
         self._words: dict[str, str] = strings("cs")
+        self._sync_exception_hints()
         self._theme: str = DEFAULT_THEME
         self._hud_style: str = DEFAULT_HUD_STYLE
         self._hud_recognition: str = ""
@@ -310,6 +330,19 @@ class Market(QObject):
     detailBaits = Property(str, lambda self: self._detail_baits(), notify=detailChanged)
     detailSize = Property(str, lambda self: self._detail_size(), notify=detailChanged)
     detailLocations = Property(str, lambda self: self._detail_locations(), notify=detailChanged)
+    detailCollections = Property(str, lambda self: self._detail_collections(), notify=detailChanged)
+    detailSpotIds = Property(
+        "QVariantList",  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
+        lambda self: self._detail_spot_ids(),
+        notify=detailChanged,
+    )
+    detailHasZones = Property(bool, lambda self: self._detail_has_zones(), notify=detailChanged)
+    detailExceptionState = Property(
+        str, lambda self: self._detail_exception_state(), notify=detailChanged,
+    )
+    detailExceptionSummary = Property(
+        str, lambda self: self._detail_exception_summary(), notify=detailChanged,
+    )
     detailStats = Property("QVariantMap", lambda self: self._detail_stats(), notify=detailChanged)  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
     customConfig = Property("QVariantMap", lambda self: self._custom, notify=customChanged)  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
     customDefaults = Property("QVariantMap", lambda self: self._defaults, notify=customChanged)  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
@@ -330,7 +363,19 @@ class Market(QObject):
     baitOptions = Property("QVariantList", lambda self: self._bait_options(),  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
                            notify=baitOptionsChanged)
     locationOptions = Property("QVariantList", lambda self: self._location_options(),  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
-                               notify=stateChanged)
+                               notify=locationOptionsChanged)
+    rarityOptions = Property(
+        "QVariantList",  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
+        lambda self: [{"key": str(rating), "label": f"{rating}★"} for rating in range(1, 6)],
+        notify=languageChanged,
+    )
+    collectionOptions = Property(
+        "QVariantList",  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
+        lambda self: self._collection_options(),
+        notify=languageChanged,
+    )
+    zoneGuideSpots = Property("QVariantList", lambda self: self._zone_guide_spots(),  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
+                              notify=locationOptionsChanged)
     locationFactorRows = Property("QVariantList", lambda self: self._location_factor_rows(),  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
                                   notify=customChanged)
     wikiCooldown = Property(int, lambda self: self._remaining("wiki"), notify=cooldownChanged)
@@ -348,6 +393,9 @@ class Market(QObject):
     assetPackSource = Property(str, lambda self: self._asset_pack.source, notify=assetsChanged)
     assetPackFishCount = Property(
         int, lambda self: self._asset_pack.fish_count, notify=assetsChanged,
+    )
+    assetPackMapCount = Property(
+        int, lambda self: self._asset_pack.map_count, notify=assetsChanged,
     )
     assetPackHasDescriptors = Property(
         bool, lambda self: self._asset_pack.descriptors is not None, notify=assetsChanged,
@@ -390,13 +438,123 @@ class Market(QObject):
         minimum, average, maximum = sizes
         return self._words["size_value"].format(min=minimum, avg=average, max=maximum)
 
+    def _spots_by_parent(self) -> dict[int, list[LocationSpot]]:
+        """Group known sub-locations under their parent location ID in stable ID order."""
+        grouped: dict[int, list[LocationSpot]] = {}
+        for spot in sorted(self._location_spots.values(), key=lambda item: item["id"]):
+            grouped.setdefault(spot["parent_id"], []).append(spot)
+        return grouped
+
+    def _format_locations_with_spots(
+        self, locations: tuple[int, ...], spots: tuple[int, ...] = (),
+    ) -> str:
+        """Render locations with child spots grouped under their parent location."""
+        en = self._lang == "en"
+        all_by_parent = self._spots_by_parent()
+        ordered_loc_ids: list[int] = []
+        present_spot_ids: list[int] = []
+        seen_spots: set[int] = set()
+        for loc_id in locations:
+            if loc_id in self._location_spots:
+                if loc_id not in seen_spots:
+                    seen_spots.add(loc_id)
+                    present_spot_ids.append(loc_id)
+            else:
+                ordered_loc_ids.append(loc_id)
+        for spot_id in spots:
+            if spot_id in self._location_spots and spot_id not in seen_spots:
+                seen_spots.add(spot_id)
+                present_spot_ids.append(spot_id)
+        spots_for_parent: dict[int, list[LocationSpot]] = {}
+        for spot_id in sorted(present_spot_ids):
+            spot = self._location_spots[spot_id]
+            spots_for_parent.setdefault(spot["parent_id"], []).append(spot)
+
+        def format_parent(parent_id: int) -> str:
+            parent_name = self._locations.get(parent_id, (f"#{parent_id}", 0))[0]
+            child_spots = spots_for_parent.get(parent_id)
+            if not child_spots:
+                return parent_name
+            total_for_parent = len(all_by_parent.get(parent_id, ()))
+            # When every sub-location of a multi-zone area is covered, show just the parent.
+            if total_for_parent > 1 and len(child_spots) == total_for_parent:
+                return parent_name
+            labels = [
+                spot["code"]
+                if spot.get("map_group") == "palm_island"
+                else spot["name_en"] if en else spot["name_cs"]
+                for spot in child_spots
+            ]
+            return f"{parent_name} ({', '.join(labels)})"
+
+        parts: list[str] = []
+        emitted: set[int] = set()
+        for loc_id in ordered_loc_ids:
+            if loc_id in emitted:
+                continue
+            emitted.add(loc_id)
+            parts.append(format_parent(loc_id))
+        for parent_id in spots_for_parent:
+            if parent_id in emitted:
+                continue
+            emitted.add(parent_id)
+            parts.append(format_parent(parent_id))
+        return ", ".join(parts)
+
     def _detail_locations(self) -> str:
         locations = self._fish_locations.get(self._detail, ())
-        if not locations:
+        spots = self._fish_spots.get(self._detail, ())
+        if not locations and not spots:
             return "—"
-        return ", ".join(
-            self._locations.get(location, (f"#{location}", 0))[0] for location in locations
+        return self._format_locations_with_spots(locations, spots)
+
+    def _detail_collections(self) -> str:
+        cids = self._fish_collections.get(self._detail, ())
+        if not cids:
+            return ""
+        en = self._lang == "en"
+        labels: list[str] = []
+        for cid in cids:
+            entry = self._collections.get(cid)
+            if entry is not None:
+                labels.append(entry["name_en"] if en else entry["name_cs"])
+        return ", ".join(labels)
+
+    def _collection_options(self) -> QmlList:
+        """All non-location species collections in bundled JSON order."""
+        en = self._lang == "en"
+        return [
+            {
+                "key": cid,
+                "label": entry["name_en"] if en else entry["name_cs"],
+            }
+            for cid, entry in self._collections.items()
+        ]
+
+    def _detail_spot_ids(self) -> list[str]:
+        return [str(spot_id) for spot_id in self._fish_spots.get(self._detail, ())]
+
+    def _detail_has_zones(self) -> bool:
+        return any(
+            self._location_spots.get(spot_id, {}).get("map_group") == "palm_island"
+            for spot_id in self._fish_spots.get(self._detail, ())
         )
+
+    def _detail_exception_state(self) -> str:
+        if self._detail < 0:
+            return ""
+        return self._exception_state(
+            self._detail in self._system_exceptions,
+            self._detail in self._exceptions,
+        )
+
+    def _detail_exception_summary(self) -> str:
+        if self._detail < 0:
+            return ""
+        merged = effective_exception(self._detail, self._exceptions, self._system_exceptions)
+        if not merged:
+            return ""
+        return self._exception_summary(merged)
 
     def _bait_options(self) -> QmlList:
         """All known bait types in a stable, localized order."""
@@ -419,33 +577,113 @@ class Market(QObject):
             return 2
         return 4
 
-    def _location_options(self) -> QmlList:
-        """Every known location in map order, for pickers and dialogs."""
-        return [
-            {"key": str(location_id), "label": name, "level": level}
-            for location_id, (name, level) in sorted(
-                self._locations.items(),
-                key=lambda item: (self._location_rank(item[0]), item[0]))
-        ]
+    def _location_category(self, location_id: int) -> tuple[str, str, int]:
+        """Return ``(category_key, localized_heading, sort_rank)`` for a location ID."""
+        if location_id < 100:
+            return ("world", self._words["loc_cat_world"], 0)
+        if location_id == 112 or location_id >= 300:
+            return ("personal", self._words["loc_cat_personal"], 3)
+        if location_id < 200:
+            return ("special", self._words["loc_cat_special"], 1)
+        return ("tournament", self._words["loc_cat_tournament"], 2)
 
-    def _location_factor_rows(self) -> QmlList:
-        """Current, fallback and effective multiplier for every location."""
-        config = self._custom
-        rows: QmlList = []
-        known = set(self._locations)
-        extras = sorted(set(int(key) for key in config["location_factors"]) - known)
-        entries = [(location_id, *self._locations[location_id])
-                   for location_id in sorted(
-                       known, key=lambda lid: (self._location_rank(lid), lid))
-                   ] + [(location_id, f"#{location_id}", 0) for location_id in extras]
-        for location_id, name, level in entries:
-            fallback = 1 + (0 if level == 100 else level) / config["level_step"]
-            value = config["location_factors"].get(str(location_id), fallback)
-            rows.append({
+    def _location_options(self) -> QmlList:
+        """Every known location in map order with category metadata and child spots."""
+        en = self._lang == "en"
+        grouped = self._spots_by_parent()
+        options: QmlList = []
+        for location_id, (name, level) in sorted(
+            self._locations.items(),
+            key=lambda item: (
+                self._location_category(item[0])[2],
+                self._location_rank(item[0]),
+                item[0],
+            ),
+        ):
+            cat_key, cat_label, _rank = self._location_category(location_id)
+            options.append({
                 "key": str(location_id),
                 "label": name,
+                "level": level,
+                "category": cat_key,
+                "categoryLabel": cat_label,
+                "spots": [
+                    {
+                        "key": str(spot["id"]),
+                        "code": spot["code"],
+                        "label": spot["name_en"] if en else spot["name_cs"],
+                        "hint": spot["hint_en"] if en else spot["hint_cs"],
+                        "mapGroup": spot.get("map_group", ""),
+                    }
+                    for spot in grouped.get(location_id, ())
+                ],
+            })
+        return options
+
+    def _zone_guide_spots(self) -> QmlList:
+        """All sub-locations sorted by ID for the zone guide modal."""
+        en = self._lang == "en"
+        spots: QmlList = []
+        for spot_id, spot in sorted(self._location_spots.items()):
+            parent_id = spot["parent_id"]
+            spots.append({
+                "id": str(spot_id),
+                "parentId": str(parent_id),
+                "parentName": self._locations.get(parent_id, (f"#{parent_id}", 0))[0],
+                "code": spot["code"],
+                "label": spot["name_en"] if en else spot["name_cs"],
+                "hint": spot["hint_en"] if en else spot["hint_cs"],
+                "mapGroup": spot.get("map_group", ""),
+            })
+        return spots
+
+    def _location_factor_rows(self) -> QmlList:
+        """Current, fallback and effective multiplier for every location and its spots."""
+        config = self._custom
+        en = self._lang == "en"
+        grouped = self._spots_by_parent()
+        rows: QmlList = []
+        known = set(self._locations)
+        known_spots = set(self._location_spots)
+        extras = sorted(
+            {int(key) for key in config["location_factors"]} - known - known_spots
+        )
+        entries = [(location_id, *self._locations[location_id])
+                   for location_id in sorted(
+                       known,
+                       key=lambda lid: (
+                           self._location_category(lid)[2],
+                           self._location_rank(lid),
+                           lid,
+                       ))
+                   ] + [(location_id, f"#{location_id}", 0) for location_id in extras]
+        for location_id, name, level in entries:
+            cat_key, cat_label, _rank = self._location_category(location_id)
+            fallback = 1 + (0 if level == 100 else level) / config["level_step"]
+            value = config["location_factors"].get(str(location_id), fallback)
+            spot_rows: QmlList = []
+            for spot in grouped.get(location_id, ()):
+                spot_key = str(spot["id"])
+                direct = config["location_factors"].get(spot_key)
+                spot_rows.append({
+                    "key": spot_key,
+                    "parentKey": str(location_id),
+                    "label": spot["name_en"] if en else spot["name_cs"],
+                    "code": spot["code"],
+                    "value": value if direct is None else direct,
+                    "fallback": value,
+                    "inherited": direct is None,
+                })
+            rows.append({
+                "key": str(location_id),
+                "parentKey": "",
+                "code": "",
+                "label": name,
+                "category": cat_key,
+                "categoryLabel": cat_label,
                 "value": value,
                 "fallback": fallback,
+                "spots": spot_rows,
             })
         return rows
 
@@ -454,10 +692,9 @@ class Market(QObject):
         return labels or self._words["exception_none"]
 
     def _location_text(self, locations: tuple[int, ...]) -> str:
-        labels = ", ".join(
-            self._locations.get(location, (f"#{location}", 0))[0] for location in locations
-        )
-        return labels or self._words["exception_none"]
+        if not locations:
+            return self._words["exception_none"]
+        return self._format_locations_with_spots(locations) or self._words["exception_none"]
 
     def _fish_name(self, fish_id: int) -> str:
         row = self._list.rows.get(fish_id)
@@ -875,14 +1112,25 @@ class Market(QObject):
                 self._delivered.emit(packet)
         return executor.submit(work)
 
+    def _sync_exception_hints(self) -> None:
+        """Publish localized exception summaries onto the catalog model for badge tooltips."""
+        hints: dict[int, str] = {}
+        for fish_id in set(self._system_exceptions) | set(self._exceptions):
+            merged = effective_exception(fish_id, self._exceptions, self._system_exceptions)
+            if merged:
+                hints[fish_id] = self._exception_summary(merged)
+        self._list.set_exception_hints(hints)
+
     def _set_language(self, lang: str) -> None:
         # The database and the QML combo box are the only sources; both use "cs"/"en".
         self._lang = cast(Language, lang)
         self._words = strings(self._lang)
         self._history.language(self._lang)
         self._shop_hud.set_language(self._lang, self._words)
+        self._sync_exception_hints()
         self.languageChanged.emit()
         self.baitOptionsChanged.emit()
+        self.locationOptionsChanged.emit()
         self.exceptionsChanged.emit()
         self.syncChanged.emit()
 
@@ -905,15 +1153,22 @@ class Market(QObject):
             return None
         factor = self._factors.get(fish_id, 1.0)
         baits = self._baits.get(fish_id, ())
+        spot_parents = spot_parent_map(self._location_spots)
         location_ids = self._fish_locations.get(fish_id, ())
         if exception is not None and "locations" in exception:
             location_ids = exception["locations"]
-        locations = {
-            location: self._locations[location][1]
-            for location in location_ids if location in self._locations
-        }
+        locations: dict[int, int] = {}
+        for location in location_ids:
+            if location in self._locations:
+                locations[location] = self._locations[location][1]
+            else:
+                parent_id = spot_parents.get(location)
+                if parent_id is not None and parent_id in self._locations:
+                    locations[location] = self._locations[parent_id][1]
         calculator = shiny_estimate if variant else estimate
-        return calculator(meta[0], meta[1], config, factor, baits, exception, locations)
+        return calculator(
+            meta[0], meta[1], config, factor, baits, exception, locations, spot_parents,
+        )
 
     def _default_for(self, fish_id: int, variant: int) -> PriceRange | None:
         return self._estimate_for(
@@ -1012,13 +1267,26 @@ class Market(QObject):
 
     @Slot("QVariantMap", result=bool)
     def saveLocationFactors(self, factors: Mapping[str, object]) -> bool:
-        """Save per-location multipliers, keeping values that differ from the defaults."""
+        """Save per-location and optional per-spot multipliers.
+
+        Values equal to the default (for main locations) or inherited parent
+        effective value (for sub-locations) are dropped instead of stored.
+        """
         config = normalize_config(self._custom)
         defaults = self._defaults["location_factors"]
         location_factors: LocationFactors = {}
+        spot_entries: list[tuple[int, object]] = []
         for raw_id, value in factors.items():
             try:
                 location_id = int(raw_id)
+            except (TypeError, ValueError):
+                return False
+            if location_id in self._location_spots:
+                spot_entries.append((location_id, value))
+                continue
+            if value is None or (isinstance(value, str) and not value.strip()):
+                continue
+            try:
                 multiplier = float(cast("int | float | str", value))
             except (TypeError, ValueError):
                 return False
@@ -1027,6 +1295,24 @@ class Market(QObject):
             if multiplier == defaults.get(str(location_id)):
                 continue
             location_factors[str(location_id)] = multiplier
+        for spot_id, value in spot_entries:
+            if value is None or (isinstance(value, str) and not value.strip()):
+                continue
+            try:
+                multiplier = float(cast("int | float | str", value))
+            except (TypeError, ValueError):
+                return False
+            if multiplier <= 0:
+                return False
+            parent_id = self._location_spots[spot_id]["parent_id"]
+            parent_level = self._locations.get(parent_id, ("", 0))[1]
+            parent_fallback = 1 + (0 if parent_level == 100 else parent_level) / config["level_step"]
+            parent_effective = location_factors.get(
+                str(parent_id), defaults.get(str(parent_id), parent_fallback),
+            )
+            if multiplier == parent_effective:
+                continue
+            location_factors[str(spot_id)] = multiplier
         config["location_factors"] = location_factors
         return self._save_custom_config(config)
 
@@ -1302,6 +1588,16 @@ class Market(QObject):
         path = thumbnail_path(self._asset_pack, int(fish_id))
         if path is None:
             path = Path(__file__).resolve().parent / "assets" / "fish-placeholder.png"
+        return QUrl.fromLocalFile(str(path)).toString()
+
+    @Slot(str, result=str)
+    @Slot(str, int, result=str)
+    def mapImageSource(self, map_name: str, revision: int = 0) -> str:
+        """Local URL of an optional zone map image from the external pack, or empty."""
+        del revision
+        path = map_image_path(self._asset_pack, str(map_name))
+        if path is None:
+            return ""
         return QUrl.fromLocalFile(str(path)).toString()
 
     @Slot(result=bool)
@@ -1706,6 +2002,7 @@ class Market(QObject):
             self._asset_pack_dir,
             self._asset_pack.root,
             self._asset_pack.fish_count,
+            self._asset_pack.map_count,
             self._asset_pack.descriptors,
             self._asset_pack.source,
             self._asset_pack_error,
@@ -1722,6 +2019,7 @@ class Market(QObject):
             self._asset_pack_dir,
             self._asset_pack.root,
             self._asset_pack.fish_count,
+            self._asset_pack.map_count,
             self._asset_pack.descriptors,
             self._asset_pack.source,
             self._asset_pack_error,
@@ -1753,18 +2051,36 @@ class Market(QObject):
         if job.factors is not None:
             self._factors = job.factors
             self._list.set_factors(self._factors)
+        hints_dirty = False
         if job.baits is not None:
             self._baits = job.baits
             self._list.set_baits(self._baits)
             self.baitOptionsChanged.emit()
+            hints_dirty = True
         if job.sizes is not None:
             self._sizes = job.sizes
+        location_options_dirty = False
         if job.locations is not None:
             self._locations = job.locations
             self._list.set_locations(self._fish_locations, self._locations)
+            location_options_dirty = True
+            hints_dirty = True
         if job.fish_locations is not None:
             self._fish_locations = job.fish_locations
             self._list.set_locations(self._fish_locations, self._locations)
+        spots_dirty = False
+        if job.location_spots is not None:
+            self._location_spots = job.location_spots
+            spots_dirty = True
+            location_options_dirty = True
+            hints_dirty = True
+        if job.fish_spots is not None:
+            self._fish_spots = job.fish_spots
+            spots_dirty = True
+        if spots_dirty:
+            self._list.set_spots(self._location_spots, self._fish_spots)
+        if location_options_dirty:
+            self.locationOptionsChanged.emit()
         previous_defaults = self._defaults
         if job.custom_defaults is not None:
             self._defaults = job.custom_defaults
@@ -1775,6 +2091,7 @@ class Market(QObject):
         if job.system_exceptions is not None:
             self._system_exceptions = job.system_exceptions
             self._list.set_system_exceptions(self._system_exceptions)
+            hints_dirty = True
         if job.pricing_etag is not None:
             self._pricing_etag = job.pricing_etag
         if job.custom_config is not None:
@@ -1788,7 +2105,10 @@ class Market(QObject):
         if job.exceptions is not None:
             self._exceptions = self._clean_exceptions(job.exceptions)
             self._list.set_exceptions(self._exceptions)
+            hints_dirty = True
             self.exceptionsChanged.emit()
+        if hints_dirty:
+            self._sync_exception_hints()
         if job.rows is not None:
             self._sync_revision = job.server_sync_revision
             self._sync_at = job.server_sync_at

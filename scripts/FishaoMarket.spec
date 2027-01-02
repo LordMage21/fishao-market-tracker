@@ -10,6 +10,7 @@ datas: list[tuple[str, str]] = []
 binaries: list[tuple[str, str]] = []
 for filename in ("seed.json", "fish_meta.json", "fish_factors.json", "fish_baits.json",
                  "fish_sizes.json", "locations.json", "fish_locations.json",
+                 "location_spots.json", "fish_spots.json", "collections.json",
                  "fish_exceptions.json"):
     datas.append((str(package / filename), "fishao_market"))
 for filename in ("price_defaults.json", "bait_multipliers.json",

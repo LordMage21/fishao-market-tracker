@@ -26,6 +26,36 @@ LocationCatalog: TypeAlias = dict[LocationId, LocationInfo]
 FishLocations: TypeAlias = dict[int, tuple[LocationId, ...]]
 # Keyed by the string form of a location ID because the map is stored in JSON.
 LocationFactors: TypeAlias = dict[str, float]
+SpotId: TypeAlias = int
+LocationSpot = TypedDict(
+    "LocationSpot",
+    {
+        "id": SpotId,
+        "parent_id": LocationId,
+        "code": str,
+        "wiki_key": str,
+        "name_cs": str,
+        "name_en": str,
+        "hint_cs": str,
+        "hint_en": str,
+        "map_group": str,
+    },
+    total=False,
+)
+SpotCatalog: TypeAlias = dict[SpotId, LocationSpot]
+FishSpots: TypeAlias = dict[int, tuple[SpotId, ...]]
+CollectionId: TypeAlias = str
+CollectionEntry = TypedDict(
+    "CollectionEntry",
+    {
+        "id": CollectionId,
+        "name_cs": str,
+        "name_en": str,
+        "fish": tuple[int, ...],
+    },
+)
+CollectionCatalog: TypeAlias = dict[CollectionId, CollectionEntry]
+FishCollections: TypeAlias = dict[int, tuple[CollectionId, ...]]
 JsonObject: TypeAlias = dict[str, object]
 QmlMap: TypeAlias = dict[str, object]
 QmlList: TypeAlias = list[QmlMap]

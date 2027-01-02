@@ -1069,12 +1069,17 @@ pro HUD potřebuje pro pohodlné používání, ale jen pro osobní potřebu.
 - Veřejný repozitář a veřejné buildy neobsahují `fishao_market/ui/assets/fish/`,
   `fish_icon_descriptors.bin` ani screenshoty v `docs/images/` s herním obsahem.
   UI používá původní neutrální `fish-placeholder.png`.
-- Volitelný externí asset pack má strukturu `fish/<id>.webp`,
-  `fish_icon_descriptors.bin` a volitelný `manifest.json`. Klient ho hledá v
-  pořadí: cesta v Nastavení (`asset_pack_dir`), `FISHAO_ASSET_PACK`,
-  `local_data/fish_assets/` při běhu ze zdrojů, `fish_assets/` v datovém
-  adresáři a vedle spustitelného souboru. Hodnota `off` v `FISHAO_ASSET_PACK`
-  automatické hledání vypne.
+- Aplikace zároveň aktivně podporuje a využívá assety, které si uživatel sám
+  dodá přes externí asset pack v preferované složce `assets/` (`fish_assets/<id>.webp`,
+  `fish_assets/fish_icon_descriptors.bin`, volitelné `map_assets/<name>.webp|png`
+  např. pro mapu zón Palm Islandu a volitelný `manifest.json`). Klient pack hledá
+  v pořadí: cesta v Nastavení (`asset_pack_dir`), `FISHAO_ASSET_PACK`,
+  `assets/` v kořeni repozitáře, zpětně kompatibilní `local_data/fish_assets/`,
+  `assets/` (příp. `fish_assets/`) v datovém adresáři a vedle spustitelného souboru.
+  Hodnota `off` v `FISHAO_ASSET_PACK` automatické hledání vypne.
+- Pro uživatele bez asset packu má aplikace vždy plnohodnotný právně čistý
+  fallback (placeholder pro obrázky, rozpoznávání názvů v HUDu a původní
+  interaktivní vektorová mapa zón Palm Island A–H v `ZoneGuideDialog.qml`).
 - V Nastavení je volba složky (`FolderDialog`) a stav počtu miniatur a HUD
   deskriptorů; změna se projeví bez restartu. Chybějící pack nebo deskriptory
   nespadnou: UI zobrazí placeholder, HUD ohlásí `hud_descriptors_missing` a
@@ -1258,3 +1263,105 @@ výpočtu v Rustu.
 [fishao_market/ui/qml/HotkeyCaptureField.qml](../fishao_market/ui/qml/HotkeyCaptureField.qml),
 [fishao_market/ui/qml/SettingsDialog.qml](../fishao_market/ui/qml/SettingsDialog.qml),
 [fishao_market/ui/strings.py](../fishao_market/ui/strings.py).
+
+## 36. Filtrování katalogu podle lokací a návnad
+
+**Kontext:** V katalogu ryb bylo možné jen textově hledat a řadit sloupce.
+Hráč při plánování lovu potřebuje rychle zúžit tabulku na ryby z jedné nebo
+více lokací a na konkrétní návnady, aniž by modální dialog přerušoval pohled
+na tabulku nebo řada štítků nafukovala lištu.
+
+**Rozhodnutí:**
+- Filtry lokací (`locationFilters`) a návnad (`baitFilters`) jsou session-only
+  stav přímo na modelu `Catalog` (stejně jako textové vyhledávání a řazení);
+  neukládají se do SQLite ani JSON zálohy.
+- Platí **OR uvnitř jedné dimenze** (ryba se vyskytuje alespoň v jedné vybrané
+  lokaci / bere alespoň na jednu vybranou návnadu) a **AND mezi dimenzemi**
+  (`textové hledání AND lokace AND návnady`).
+- V souladu s rozhodnutím č. 7 se filtruje výhradně podle **skutečných
+  katalogových dat** (`fish_locations`, `baits`), nikdy podle výjimek odhadu.
+- Výběr realizuje znovupoužitelná komponenta `FilterDropdown.qml`: nemodální
+  `Popup` bez ztmavení pozadí, pevně přikotvený pod tlačítkem (nikdy se
+  nepřesouvá podle místa kliknutí), s mřížkou (3 sloupce pro 24 lokací, 2
+  sloupce pro 16 návnad) a živým multi-select přepínáním bez zavírání při
+  vyjetí myší (zavírá se klikem mimo, opakovaným klikem na tlačítko nebo `Esc`).
+- Lišta neobsahuje řadu štítků: vybraný stav shrnuje samotné tlačítko ve tvaru
+  `Všechny lokace`, `Laketown` nebo `Laketown +2` (s tooltipem plného výčtu a
+  inline tlačítkem `×` pro okamžité vymazání).
+
+**Důsledky:** Uživatel vidí změnu tabulky okamžitě při klikání v přikotveném
+seznamu, lišta si drží pevnou výšku bez ohledu na počet filtrů a formát zálohy
+zůstává nedotčen.
+
+**Kód:** [fishao_market/ui/catalog.py](../fishao_market/ui/catalog.py),
+[fishao_market/ui/qml/FilterDropdown.qml](../fishao_market/ui/qml/FilterDropdown.qml),
+[fishao_market/ui/qml/CatalogPane.qml](../fishao_market/ui/qml/CatalogPane.qml),
+[fishao_market/ui/qml/main.qml](../fishao_market/ui/qml/main.qml),
+[fishao_market/ui/strings.py](../fishao_market/ui/strings.py).
+
+## 37. Hierarchické sub-lokace, kategorie lokací a modulární mapa zón Palm Islandu
+
+**Kontext:** Některé lokace ve hře (Club area, Palm Island, Lost Valley,
+Pinheira Beach, Cool Mountain, Seagull Harbor, Thombani Town) mají více distinct
+míst/zón s odlišnou nabídkou ryb. Zároveň se nemá zahltit výchozí přehled 24
+lokací, měnit `format: 2` zálohy ani porušit oddělení herního artworku od
+veřejného repozitáře.
+
+**Rozhodnutí:**
+- **Stabilní `int` ID sub-lokací (`location_spots.json`, `fish_spots.json`):**
+  každá sub-lokace má deterministické ID >= 1031 (`1000 + parent_id * 10 + i`),
+  vazbu `parent_id`, kód, CZ/EN název a krátký orientační popis. Výjimky
+  (`ExceptionRule.locations`), validace zálohy i sync server tak fungují beze
+  změny `format: 2`.
+- **Cenový model „přepis s děděním + `min`“:** přímý násobek sub-lokace
+  (`location_factors[str(spot_id)]`) nahrazuje rodiče (nenásobí ho). Bez
+  přímého přepisu sub-lokace dědí násobek rodičovské lokace (a případně její
+  level fallback). U více lokací/sub-lokací platí nejnižší násobek (`min`).
+  Ryby z turnaje (např. murény v `Moray tournament`, `locs: [204]`) si drží
+  svůj turnajový `locs` pro cenu, zatímco `fish_spots` ukládá jejich zóny na
+  Palm Islandu pro filtrování a zobrazení.
+- **Kategorizace a inline rozbalování pod řádkem rodiče:** ve všech výběrech
+  lokací (`FilterDropdown`, `BaitPickerDialog`, `LocationFactorsDialog`) se
+  lokace dělí do 4 sekcí s malými nadpisy (*Běžné lokace*, *Speciální lokace*,
+  *Turnaje*, *Klub a za domem*). Ve výchozím stavu je vidět jen 24 hlavních
+  lokací; sub-lokace se rozbalují kompaktním podpanelem přímo pod řádkem dané
+  lokace šipkou `▸`.
+- **Modulární mapa zón Palm Island (`ZoneGuideDialog.qml`):** slouží čistě pro
+  zóny `A–H` na Palm Islandu a funguje jednotně z filtru katalogu (přepínání
+  filtru), z výběru lokací v editoru výjimek (přepínání výběru) i z detailu
+  ryby (read-only zvýraznění). Bez asset packu kreslí původní vektorovou `13×13`
+  schematickou mapu; s vlastním obrázkem v `<assets>/map_assets/palm_island.webp`
+  vykreslí interaktivní klikací mřížku poloprůhledně přímo přes reálnou mapu
+  (s přepínačem zpět na schematický pohled).
+- **Druhové sbírky (`collections.json`):** sbírky napříč lokacemi leží v
+  samostatném, ručně snadno upravitelném JSON (`format: 1`, záznamy `{id,
+  name_cs, name_en, fish}`), takže novou sbírku lze doplnit bez úpravy kódu.
+  V katalogu přibyl přikotvený multi-select filtr **Sbírky** (sémantika OR uvnitř
+  filtru, AND vůči lokacím, návnadám, vzácnosti a hledání); v detailu ryby se
+  příslušnost ke sbírce zobrazí až po rozkliknutí (jen u ryb, které do nějaké
+  sbírky patří).
+- **Další QoL úpravy:** vektorová lupa `SearchIcon.qml` + hint `Ctrl+F` ve
+  vyhledávání (odlišující ho od filtrů bez zbytečného zaoblování rohů), filtr
+  vzácnosti (`1★–5★`), odznak aktivní výjimky v tabulce a detailu + tlačítko
+  **Upravit výjimku** dole vlevo pod grafem, tlačítko návratu `↺` u kalendáře
+  `stats_start` (`clearResetsToDefault: true` v `DayField.qml`) a oprava
+  0-indexovaného měsíce pro šedivé neděle v `MonthGrid`.
+
+**Důsledky:** Uživatel má přehledný hierarchický filtr, druhové sbírky a
+interaktivního průvodce zónami Palm Islandu zcela offline a bez jediného HTTP
+požadavku navíc. Připravený helper `sources.parse_wiki_string_list()` usnadní
+přidání `times`, `dates` a `fruitCombos` v dalším milníku (2.2.0).
+
+**Kód:** [fishao_market/location_spots.json](../fishao_market/location_spots.json),
+[fishao_market/fish_spots.json](../fishao_market/fish_spots.json),
+[fishao_market/collections.json](../fishao_market/collections.json),
+[fishao_market/estimate.py](../fishao_market/estimate.py),
+[fishao_market/store.py](../fishao_market/store.py),
+[fishao_market/assets.py](../fishao_market/assets.py),
+[fishao_market/ui/catalog.py](../fishao_market/ui/catalog.py),
+[fishao_market/ui/controller.py](../fishao_market/ui/controller.py),
+[fishao_market/ui/qml/SearchIcon.qml](../fishao_market/ui/qml/SearchIcon.qml),
+[fishao_market/ui/qml/ZoneGuideDialog.qml](../fishao_market/ui/qml/ZoneGuideDialog.qml),
+[fishao_market/ui/qml/FilterDropdown.qml](../fishao_market/ui/qml/FilterDropdown.qml),
+[fishao_market/ui/qml/DayField.qml](../fishao_market/ui/qml/DayField.qml),
+[fishao_market/ui/qml/DetailPane.qml](../fishao_market/ui/qml/DetailPane.qml).

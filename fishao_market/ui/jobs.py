@@ -21,7 +21,7 @@ from ..store import (
 )
 from ..types import (
     EstimateConfig, ExceptionMap, FishBaits, FishFactors, FishLocations, FishMeta, FishSizes,
-    Language, LocationCatalog, Message,
+    FishSpots, Language, LocationCatalog, Message, SpotCatalog,
 )
 
 
@@ -57,6 +57,8 @@ class Result:
     sizes: FishSizes | None = None
     locations: LocationCatalog | None = None
     fish_locations: FishLocations | None = None
+    location_spots: SpotCatalog | None = None
+    fish_spots: FishSpots | None = None
     exceptions: ExceptionMap | None = None
     exception_conflicts: tuple[int, ...] | None = None
     server_sync_revision: int = 0
@@ -128,6 +130,8 @@ def refresh(store: Store, result: Result, *, language: bool = False) -> Result:
     result.sizes = store.fish_sizes()
     result.locations = store.locations()
     result.fish_locations = store.fish_locations()
+    result.location_spots = store.location_spots()
+    result.fish_spots = store.fish_spots()
     if language:
         # Stored settings are written through the validated UI slots.
         result.language = cast(Language, store.setting("language", "cs"))
