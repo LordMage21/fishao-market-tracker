@@ -78,8 +78,9 @@ Dialog {
         var desc = ctrl.assetPackHasDescriptors
             ? w("settings_assets_yes", "yes")
             : w("settings_assets_no", "no")
-        return w("settings_assets_found", "Found: {count} thumbnails, HUD descriptors: {desc}")
+        return w("settings_assets_found", "Found: {count} thumbnails, {maps} maps, HUD descriptors: {desc}")
             .replace("{count}", String(ctrl.assetPackFishCount))
+            .replace("{maps}", String(ctrl.assetPackMapCount))
             .replace("{desc}", desc)
     }
 

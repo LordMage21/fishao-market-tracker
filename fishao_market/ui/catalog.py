@@ -11,11 +11,12 @@ from PySide6.QtCore import (
 
 from ..estimate import (
     BUILTIN_EXCEPTIONS, default_config, effective_exception, estimate, shiny_estimate,
+    spot_parent_map,
 )
 from ..store import Fish, normalize
 from ..types import (
-    EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishFactors, FishLocations,
-    FishMeta, Language, LocationCatalog, PriceRange,
+    EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishCollections, FishFactors,
+    FishLocations, FishMeta, FishSpots, Language, LocationCatalog, PriceRange, SpotCatalog,
 )
 from .strings import EXTRA, percent, price, sale_score_text, sale_score_tone
 
@@ -36,7 +37,7 @@ class Catalog(QAbstractListModel):
         int(Qt.ItemDataRole.UserRole) + i: name for i, name in enumerate(
             ("fishId", "fishName", "otherName", "observedText", "typicalText", "estimateText",
              "customText", "days", "latest", "todayText", "changeText", "todayTone", "changeTone",
-             "rarity", "saleText", "saleHint", "saleTone"), 1
+             "rarity", "saleText", "saleHint", "saleTone", "exceptionState", "exceptionHint"), 1
         )
     }
 
@@ -51,14 +52,21 @@ class Catalog(QAbstractListModel):
         self.baits: FishBaits = {}
         self.fish_locations: FishLocations = {}
         self.location_catalog: LocationCatalog = {}
+        self.location_spots: SpotCatalog = {}
+        self.spot_parents: dict[int, int] = {}
+        self.fish_spots: FishSpots = {}
+        self.fish_collections: FishCollections = {}
         self.custom_values: dict[int, PriceRange] = {}
         self.exceptions: ExceptionMap = {}
         self.system_exceptions: ExceptionMap = BUILTIN_EXCEPTIONS
+        self.exception_hints: dict[int, str] = {}
         self.custom_config: EstimateConfig = default_config()
         self.lang: Language = "cs"
         self.query: str = ""
         self.location_filters: tuple[int, ...] = ()
         self.bait_filters: tuple[str, ...] = ()
+        self.rarity_filters: tuple[int, ...] = ()
+        self.collection_filters: tuple[str, ...] = ()
         self.key: str = "name"
         self.desc: bool = False
         self.variant: int = 0
@@ -120,6 +128,16 @@ class Catalog(QAbstractListModel):
             return self._tone(row.today, row.previous)
         if name == "changeTone":
             return self._tone(round(row.change, 1) if row.change is not None else None, 0)
+        if name == "exceptionState":
+            builtin = row.id in self.system_exceptions
+            user = row.id in self.exceptions
+            if builtin and user:
+                return "builtin_fixed"
+            if user:
+                return "fixed"
+            return "builtin" if builtin else ""
+        if name == "exceptionHint":
+            return self.exception_hints.get(row.id, "")
         if name in ("observedText", "typicalText", "estimateText"):
             return price(getattr(row, name.removesuffix("Text")), self.lang)
         return None
@@ -145,8 +163,37 @@ class Catalog(QAbstractListModel):
         lambda self: list(self.bait_filters),
         notify=filtersChanged,
     )
+    rarityFilters = Property(
+        "QVariantList",  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
+        lambda self: [str(rating) for rating in self.rarity_filters],
+        notify=filtersChanged,
+    )
+    collectionFilters = Property(
+        "QVariantList",  # type: ignore[arg-type]  # PySide6 stubs only accept type objects; QML needs the string.
+        lambda self: list(self.collection_filters),
+        notify=filtersChanged,
+    )
     activeFilterCount = Property(
-        int, lambda self: len(self.location_filters) + len(self.bait_filters),
+        int,
+        lambda self: (
+            len(self.location_filters)
+            + len(self.bait_filters)
+            + len(self.rarity_filters)
+            + len(self.collection_filters)
+        ),
+        notify=filtersChanged,
+    )
+    activeFilterGroupCount = Property(
+        int,
+        lambda self: sum(
+            bool(group)
+            for group in (
+                self.location_filters,
+                self.bait_filters,
+                self.rarity_filters,
+                self.collection_filters,
+            )
+        ),
         notify=filtersChanged,
     )
 
@@ -273,13 +320,85 @@ class Catalog(QAbstractListModel):
             self._update(set(), preserve=False)
             self.filtersChanged.emit()
 
+    @Slot(str)
+    def toggleRarityFilter(self, key: str) -> None:
+        """Toggle a single rarity star tier (1-5) in the active catalog filter."""
+        try:
+            target = int(str(key).strip())
+        except ValueError:
+            return
+        if not 1 <= target <= 5:
+            return
+        if target in self.rarity_filters:
+            updated = tuple(rating for rating in self.rarity_filters if rating != target)
+        else:
+            updated = (*self.rarity_filters, target)
+        self.rarity_filters = updated
+        self._update(set(), preserve=False)
+        self.filtersChanged.emit()
+
+    @Slot()
+    def clearRarityFilters(self) -> None:
+        """Clear all active rarity filters."""
+        if not self.rarity_filters:
+            return
+        self.rarity_filters = ()
+        self._update(set(), preserve=False)
+        self.filtersChanged.emit()
+
+    @Slot("QVariantList")
+    def setCollectionFilters(self, keys: list[str]) -> None:
+        """Filter rows to fish belonging to at least one selected collection."""
+        parsed: list[str] = []
+        seen: set[str] = set()
+        for raw in keys:
+            key = str(raw).strip()
+            if key and key not in seen:
+                seen.add(key)
+                parsed.append(key)
+        updated = tuple(parsed)
+        if updated != self.collection_filters:
+            self.collection_filters = updated
+            self._update(set(), preserve=False)
+            self.filtersChanged.emit()
+
+    @Slot(str)
+    def toggleCollectionFilter(self, key: str) -> None:
+        """Toggle a single collection ID in the active catalog filter."""
+        target = str(key).strip()
+        if not target:
+            return
+        if target in self.collection_filters:
+            updated = tuple(cid for cid in self.collection_filters if cid != target)
+        else:
+            updated = (*self.collection_filters, target)
+        self.collection_filters = updated
+        self._update(set(), preserve=False)
+        self.filtersChanged.emit()
+
+    @Slot()
+    def clearCollectionFilters(self) -> None:
+        """Clear all active collection filters."""
+        if not self.collection_filters:
+            return
+        self.collection_filters = ()
+        self._update(set(), preserve=False)
+        self.filtersChanged.emit()
+
     @Slot()
     def clearFilters(self) -> None:
-        """Clear all location and bait filters while keeping the search text."""
-        if not self.location_filters and not self.bait_filters:
+        """Clear all catalog filters while keeping the search text."""
+        if (
+            not self.location_filters
+            and not self.bait_filters
+            and not self.rarity_filters
+            and not self.collection_filters
+        ):
             return
         self.location_filters = ()
         self.bait_filters = ()
+        self.rarity_filters = ()
+        self.collection_filters = ()
         self._update(set(), preserve=False)
         self.filtersChanged.emit()
 
@@ -356,6 +475,32 @@ class Catalog(QAbstractListModel):
         elif self.visible:
             self.dataChanged.emit(self.index(0), self.index(len(self.visible) - 1), [])
 
+    def set_spots(self, spots: SpotCatalog, fish_spots: FishSpots) -> None:
+        """Replace sub-location definitions and per-fish spot memberships."""
+        self.location_spots = dict(spots)
+        self.spot_parents = spot_parent_map(self.location_spots)
+        self.fish_spots = dict(fish_spots)
+        self._compute_custom()
+        if self.location_filters:
+            before = list(self.visible)
+            self._update(set(), preserve=True)
+            if self.visible == before and self.visible:
+                self.dataChanged.emit(self.index(0), self.index(len(self.visible) - 1), [])
+        elif self.visible:
+            self.dataChanged.emit(self.index(0), self.index(len(self.visible) - 1), [])
+
+    def set_collections(self, fish_collections: FishCollections) -> None:
+        """Replace per-fish species collection memberships."""
+        self.fish_collections = dict(fish_collections)
+        if self.collection_filters:
+            self._update(set(), preserve=True)
+
+    def set_exception_hints(self, hints: dict[int, str]) -> None:
+        """Replace localized tooltip summaries shown on exception badges."""
+        self.exception_hints = dict(hints)
+        if self.visible:
+            self.dataChanged.emit(self.index(0), self.index(len(self.visible) - 1), [])
+
     def set_exceptions(self, exceptions: ExceptionMap | None) -> None:
         """Replace the user estimate exceptions that override the custom estimate."""
         self.exceptions = dict(exceptions) if exceptions is not None else {}
@@ -382,10 +527,10 @@ class Catalog(QAbstractListModel):
             locations = self._location_levels(fish_id)
             values[fish_id] = (
                 shiny_estimate(meta[0], meta[1], self.custom_config, factor, baits,
-                               locations=locations)
+                               locations=locations, spot_parents=self.spot_parents)
                 if self.variant
                 else estimate(meta[0], meta[1], self.custom_config, factor, baits,
-                              locations=locations)
+                              locations=locations, spot_parents=self.spot_parents)
             )
         # Exceptions are rare: apply them after the normal table is built.
         for fish_id in set(self.exceptions) | set(self.system_exceptions):
@@ -399,10 +544,10 @@ class Catalog(QAbstractListModel):
             locations = self._location_levels(fish_id, exception)
             values[fish_id] = (
                 shiny_estimate(meta[0], meta[1], self.custom_config, factor, baits, exception,
-                               locations)
+                               locations, self.spot_parents)
                 if self.variant
                 else estimate(meta[0], meta[1], self.custom_config, factor, baits, exception,
-                              locations)
+                              locations, self.spot_parents)
             )
         self.custom_values = values
 
@@ -412,10 +557,15 @@ class Catalog(QAbstractListModel):
         ids = self.fish_locations.get(fish_id, ())
         if exception is not None and "locations" in exception:
             ids = exception["locations"]
-        return {
-            location: self.location_catalog[location][1]
-            for location in ids if location in self.location_catalog
-        }
+        levels: dict[int, int] = {}
+        for location in ids:
+            if location in self.location_catalog:
+                levels[location] = self.location_catalog[location][1]
+            else:
+                parent_id = self.spot_parents.get(location)
+                if parent_id is not None and parent_id in self.location_catalog:
+                    levels[location] = self.location_catalog[parent_id][1]
+        return levels
 
     def replace(self, rows: list[Fish], lang: Language, variant: int | None = None) -> None:
         """Replace all rows, keeping the current sort and filter applied."""
@@ -440,14 +590,32 @@ class Catalog(QAbstractListModel):
         q = self.query
         loc_filter = set(self.location_filters)
         bait_filter = set(self.bait_filters)
+        rarity_filter = set(self.rarity_filters)
+        collection_filter = set(self.collection_filters)
         ids: list[int] = []
         for k, (cs, en, number) in self.keys.items():
             if not (q in cs or q in en or q == number):
                 continue
             # Filter strictly by real catalog data (never estimate exceptions).
-            if loc_filter and not loc_filter.intersection(self.fish_locations.get(k, ())):
-                continue
+            if loc_filter:
+                parent_ids = set(self.fish_locations.get(k, ()))
+                spot_ids = set(self.fish_spots.get(k, ()))
+                # A parent location ID also matches fish assigned only via its
+                # sub-locations (e.g. tournament fish caught in Palm Island zones).
+                spot_parent_ids = {
+                    self.spot_parents[sid] for sid in spot_ids if sid in self.spot_parents
+                }
+                if not loc_filter.intersection(parent_ids | spot_ids | spot_parent_ids):
+                    continue
             if bait_filter and not bait_filter.intersection(self.baits.get(k, ())):
+                continue
+            if rarity_filter:
+                meta = self.meta.get(k)
+                if (meta[0] if meta else 0) not in rarity_filter:
+                    continue
+            if collection_filter and not collection_filter.intersection(
+                self.fish_collections.get(k, ())
+            ):
                 continue
             ids.append(k)
         ids.sort(key=lambda k: (self.keys[k][self.lang == "en"], k), reverse=self.desc and self.key == "name")

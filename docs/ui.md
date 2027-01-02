@@ -17,7 +17,10 @@ Pythonem je v [rozhodnutích](decisions.md); soubory a symboly v [mapě kódu](c
 | [qml/BaitPickerDialog.qml](../fishao_market/ui/qml/BaitPickerDialog.qml) | Modální výběr návnad ve dvou sloupcích; potvrzuje se tlačítkem **Použít**. |
 | [qml/BaitFactorsDialog.qml](../fishao_market/ui/qml/BaitFactorsDialog.qml) | Modální nastavení násobků všech návnad pro **Výpočet cen**. |
 | [qml/EstimateFormulaDialog.qml](../fishao_market/ui/qml/EstimateFormulaDialog.qml) | Modální nastavení konstant vlastního odhadu. |
-| [qml/DayField.qml](../fishao_market/ui/qml/DayField.qml) | Sdílené pole dne s kalendářem; používá se pro výběr dne, od kterého se počítají statistiky (instance `statsStartField`), pro rozsah exportu a v dialogu ruční ceny (`manualDayField`, `allowClear: false`, `forbidSundays: true`). |
+| [qml/DayField.qml](../fishao_market/ui/qml/DayField.qml) | Sdílené pole dne s kalendářem; používá se pro výběr dne, od kterého se počítají statistiky (instance `statsStartField`, `clearResetsToDefault: true` s tlačítkem návratu `↺`), pro rozsah exportu a v dialogu ruční ceny (`manualDayField`, `allowClear: false`, `forbidSundays: true`). |
+| [qml/SearchIcon.qml](../fishao_market/ui/qml/SearchIcon.qml) | Vektorová ikonka lupy kreslená přes `Canvas` pro vyhledávací pole katalogu i editoru výjimek. |
+| [qml/ZoneGuideDialog.qml](../fishao_market/ui/qml/ZoneGuideDialog.qml) | Modulární mapa zón Palm Islandu (`A–H`) s původní vektorovou `13×13` mřížkou a poloprůhledným překryvem přes volitelný obrázek `map_assets/palm_island.webp` z externího asset packu; funguje z filtru katalogu, výběru lokací ve výjimkách i detailu ryby. |
+| [qml/FilterDropdown.qml](../fishao_market/ui/qml/FilterDropdown.qml) | Přikotvený nemodální multi-select filtr (lokace se 4 sekcemi kategorií a inline rozbalitelnými sub-lokacemi pod řádkem lokace, návnady, vzácnost, sbírky). |
 | [qml/ExceptionDayField.qml](../fishao_market/ui/qml/ExceptionDayField.qml) | Pole data platnosti výjimky nad `DayField` bez křížku a bez tlačítka „Výchozí den“ v kalendáři; reset nastaví „Bez omezení“, zakazuje budoucí dny a zvýrazňuje zděděné systémové datum. |
 | [qml/StateBadge.qml](../fishao_market/ui/qml/StateBadge.qml) | Jednotný štítek celkového stavu výjimky (`Systémová`, `Vlastní`, `Systémová · Vlastní`) s tooltipem. |
 | [qml/ActionButton.qml](../fishao_market/ui/qml/ActionButton.qml) | Společný styl tlačítek (primární/sekundární, hint, tmavá hlavička). |
@@ -53,6 +56,8 @@ pro QML. Drží stav, fronty úloh a cooldowny; samotnou práci předává do
 | `detailRarityNote` | Lokalizovaný text do políčka „V kategorii“, např. `100× vzácnější`. |
 | `detailBaits` | Lokalizovaný seznam návnad otevřené ryby, např. `Ryby, Hmyz`; bez dat `—`. |
 | `detailSize` | Velikost otevřené ryby ve tvaru `24–58 cm (Ø 40)`; bez dat `—`. |
+| `detailCollections` | Lokalizovaný seznam druhových sbírek otevřené ryby; prázdný řetězec, pokud ryba do žádné sbírky nepatří (štítek je pak skrytý). |
+| `collectionOptions` | Lokalizovaný seznam druhových sbírek z `collections.json` (`key`, `label`) pro filtr katalogu. |
 | `customConfig`, `customDefaults`, `customModified` | Stav výpočtu cen, včetně mapy `bait_factors`. |
 | `statsStart` | Den, od kterého se počítají Pozorované rozpětí a Typická cena; prázdný = celá historie. |
 | `showDefaultEstimate` | Zda se má výchozí odhad zobrazovat v tabulce a grafu. |
@@ -109,8 +114,8 @@ ověř minimum 900 px a výchozích 1180 px; testy hledají prvky přes `objectN
 - Detail je stránka v hlavním okně, ne samostatné okno.
 - Jedno kliknutí na řádek otevře detail; `×` nebo `Esc` zavře a ponechá výběr.
 - V řádku nad grafem je přepínač varianty, vzácnost v pěti hvězdách, políčko
-  **V kategorii** (např. `100× vzácnější`), políčka **Návnady**, **Lokace**
-  a období.
+  **V kategorii** (např. `100× vzácnější`), políčka **Návnady**, **Lokace**,
+  volitelně **Sbírky** (jen u ryb patřících do sbírky) a období.
 - Pod tímto řádkem jsou čtyři karty: Dnešní cena, Proti typické, Typická cena a
   Počet záznamů.
 - Graf zobrazuje celou historii s pevným krokem na den; delší historii posouváš

@@ -20,6 +20,8 @@ Item {
     property string defaultButtonObjectName: "dayDefaultButton"
     // ISO day offered as the statistics default; empty hides the button and marking.
     property string defaultDay: ""
+    // True turns the inline clear button into a reset-to-default action.
+    property bool clearResetsToDefault: false
     // False hides the clear button and the calendar's "no bound" button:
     // a manual price always needs a concrete day, unlike a stats/export bound.
     property bool allowClear: true
@@ -149,14 +151,24 @@ Item {
 
         ToolButton {
             id: clearButton
-            visible: root.allowClear && root.value.length > 0
+            objectName: root.objectName.length ? root.objectName + "ClearButton" : "dayFieldClearButton"
+            visible: root.allowClear && (root.clearResetsToDefault && root.defaultDay.length > 0
+                     ? root.value !== root.defaultDay : root.value.length > 0)
             implicitWidth: 32
             implicitHeight: 32
-            text: "\u00d7"
+            text: (root.clearResetsToDefault && root.defaultDay.length > 0) ? "\u21BA" : "\u00d7"
             font.pixelSize: 16
             ToolTip.visible: hovered
-            ToolTip.text: root.placeholder
-            onClicked: root.cleared()
+            ToolTip.text: (root.clearResetsToDefault && root.defaultDay.length > 0)
+                          ? (root.words.stats_reset_default || "Výchozí den ({day})").replace("{day}", root.formatDay(root.defaultDay))
+                          : root.placeholder
+            Accessible.name: ToolTip.text
+            onClicked: {
+                if (root.clearResetsToDefault && root.defaultDay.length > 0)
+                    root.picked(root.defaultDay)
+                else
+                    root.cleared()
+            }
             background: Rectangle {
                 radius: width / 2
                 color: clearButton.hovered ? Theme.mint : Theme.paper
@@ -234,7 +246,7 @@ Item {
                         && month === root.dateValue(root.defaultDay).getMonth()
                         && year === root.dateValue(root.defaultDay).getFullYear()
                     readonly property bool inMonth: month === root.shownMonth
-                    readonly property bool isSunday: new Date(year, month - 1, day).getDay() === 0
+                    readonly property bool isSunday: new Date(year, month, day).getDay() === 0
                     Rectangle {
                         anchors.centerIn: parent
                         width: 32; height: 32; radius: 16
