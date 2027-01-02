@@ -4,6 +4,67 @@ All notable changes to FISHAO Market are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.1.0] - 2027-01-02
+
+### English
+
+- Pure-Rust fish name recognition in the in-game HUD works out of the box
+  without external icon descriptors (both Czech and English clients); Settings
+  lets you switch between name and icon recognition when an asset pack is
+  available.
+- Settings dialog reorganized into three side-bookmark tabs (**Appearance**,
+  **HUD**, **Sync & data**), with a configurable global HUD hotkey (default
+  `Ctrl+Alt+H`) and a unified green sale-highlight threshold (`60–100 %`,
+  default `90 %`) shared by both the catalog table and HUD.
+- Anchored multi-select catalog filters for **Locations**, **Baits**,
+  **Rarity** (`1★–5★`) and cross-location species **Collections** (editable
+  `collections.json`, also shown in fish details when applicable).
+- Hierarchical sub-locations (Club area fresh/salt ponds, Palm Island zones
+  `A–H`, Thombani Town lake, Cool Mountain raft, Seagull Harbor boat, Pinheira
+  Beach pier, Lost Valley ponds 1 & 2) with four location category headings,
+  inline expansion under the parent location and parent-inheriting price
+  multipliers.
+- Modular **Palm Island zone map (`A–H`)** usable from catalog filters,
+  exception location pickers and fish details, with a built-in schematic grid
+  and optional clickable overlay over a user-supplied map image in
+  `assets/map_assets/`.
+- Fish estimate exceptions now support an optional **Effective from** date
+  with split estimate bands on the chart, compact exception badges in the
+  catalog table and a quick **Add / Edit exception** button below the detail
+  chart.
+- Quality-of-life polish: search icon with `Ctrl+F` hint, default-day return
+  button (`↺`) on the statistics start calendar, unified `assets/` pack layout
+  (`fish_assets/` and `map_assets/`) with backward compatibility for
+  `local_data/fish_assets/`, and fixed Sunday shading in the calendar grid.
+
+### Czech
+
+- Čistě Rust rozpoznávání názvů ryb v herním HUDu funguje ihned po instalaci
+  bez externích deskriptorů ikon (český i anglický klient); v Nastavení lze
+  přepínat mezi rozpoznáváním podle názvů a ikon, pokud je dostupný asset pack.
+- Dialog **Nastavení** rozdělen do tří bočních záložek (**Vzhled**, **HUD**,
+  **Synchronizace a data**) a doplněn o nastavitelnou globální zkratku HUDu
+  (výchozí `Ctrl+Alt+H`) a jednotný práh zeleného zvýraznění výhodnosti
+  (`60–100 %`, výchozí `90 %`) společný pro katalog i HUD.
+- Přikotvené multi-select filtry katalogu pro **Lokace**, **Návnady**,
+  **Vzácnost** (`1★–5★`) a druhové **Sbírky** napříč lokacemi (snadno
+  upravitelný `collections.json`, zobrazení příslušnosti v detailu ryby).
+- Hierarchické podlokace (sladký a slaný rybník v Club area, zóny `A–H` na
+  Palm Islandu, jezero v Thombani Town, vor v Cool Mountain, loď v Seagull
+  Harbor, molo v Pinheira Beach, Rybník 1 a 2 v Lost Valley) se 4 kategoriemi
+  lokací, inline rozbalením přímo pod lokací a děděním násobků cen.
+- Modulární **mapa zón Palm Island (`A–H`)** dostupná z filtru lokací, výběru
+  lokací ve výjimkách i detailu ryby, se schematickou mřížkou a volitelným
+  klikacím překryvem přes vlastní mapu v `assets/map_assets/`.
+- Výjimky odhadu nově podporují datum **Platí od** s rozdělením pásma odhadu
+  v grafu, přibyl odznak aktivní výjimky v tabulce a tlačítko **Přidat /
+  Upravit výjimku** vlevo dole pod grafem detailu.
+- Další vylepšení: lupa a hint `Ctrl+F` ve vyhledávání, tlačítko návratu
+  (`↺`) na výchozí den u kalendáře statistik, sjednocená struktura externího
+  asset packu `assets/` (`fish_assets/` a `map_assets/`) se zpětnou
+  kompatibilitou pro `local_data/fish_assets/` a oprava zašedlých nedělí
+  v kalendáři.
+
 ## [2.0.0] - 2026-12-29
 
 ### English

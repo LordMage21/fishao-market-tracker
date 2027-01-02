@@ -48,6 +48,10 @@ Dialog {
         "GGGAAAAAAAGGG"
     ]
     readonly property int gridSize: 13
+    // Official Palm Island zone map uses a 12.5x12.5 viewBox over the 13x13
+    // cell grid so the rightmost column (col=12) and bottom row (row=12) are
+    // half-width/half-height edge cells aligned to the 1000x1000 island image.
+    readonly property real gridViewSize: 12.5
     readonly property bool hasPackImage: mapImageUrl.length > 0
     readonly property bool showingPackImage: hasPackImage && showPackImage
     readonly property bool anyPalmHighlighted: hasHighlightedPalmSpot()
@@ -303,6 +307,7 @@ Dialog {
                     id: schematicCanvas
                     objectName: "palmIslandSchematicCanvas"
                     anchors.fill: parent
+                    clip: true
                     onWidthChanged: requestPaint()
                     onHeightChanged: requestPaint()
                     Component.onCompleted: requestPaint()
@@ -311,13 +316,16 @@ Dialog {
                         const ctx = getContext("2d")
                         ctx.clearRect(0, 0, width, height)
                         const n = root.gridSize
-                        const cellW = width / n
-                        const cellH = height / n
+                        const viewN = root.gridViewSize
+                        const cellW = width / viewN
+                        const cellH = height / viewN
                         const anyHi = root.anyPalmHighlighted
                         const onImage = root.showingPackImage
 
                         // Pass 1: flat zone tiles (semi-transparent over pack image, opaque in schematic mode).
                         for (let row = 0; row < n; row++) {
+                            const y0 = row * cellH
+                            const y1 = Math.min(height, (row + 1) * cellH)
                             for (let col = 0; col < n; col++) {
                                 const code = root.gridCodeAt(col, row)
                                 const isZone = code !== "."
@@ -326,28 +334,35 @@ Dialog {
                                 const dim = isZone && anyHi && !hi && !hov
                                 const fill = root.zoneFillColor(code, hi, hov, dim, onImage)
                                 if (fill !== "transparent") {
+                                    const x0 = col * cellW
+                                    const x1 = Math.min(width, (col + 1) * cellW)
                                     ctx.fillStyle = fill
-                                    ctx.fillRect(col * cellW, row * cellH, Math.ceil(cellW), Math.ceil(cellH))
+                                    ctx.fillRect(x0, y0, Math.ceil(x1 - x0), Math.ceil(y1 - y0))
                                 }
                             }
                         }
 
-                        // Pass 2: subtle grid lines.
+                        // Pass 2: subtle grid lines aligned to the 12.5x12.5 viewBox.
                         const gridColor = Qt.color(onImage ? "#FFFFFF" : Theme.line)
                         ctx.strokeStyle = Qt.rgba(gridColor.r, gridColor.g, gridColor.b, onImage ? 0.25 : 0.65)
                         ctx.lineWidth = 1
-                        for (let i = 0; i <= n; i++) {
+                        for (let i = 0; i < n; i++) {
                             const gx = Math.round(i * cellW) + 0.5
                             const gy = Math.round(i * cellH) + 0.5
-                            ctx.beginPath()
-                            ctx.moveTo(gx, 0)
-                            ctx.lineTo(gx, height)
-                            ctx.stroke()
-                            ctx.beginPath()
-                            ctx.moveTo(0, gy)
-                            ctx.lineTo(width, gy)
-                            ctx.stroke()
+                            if (gx < width) {
+                                ctx.beginPath()
+                                ctx.moveTo(gx, 0)
+                                ctx.lineTo(gx, height)
+                                ctx.stroke()
+                            }
+                            if (gy < height) {
+                                ctx.beginPath()
+                                ctx.moveTo(0, gy)
+                                ctx.lineTo(width, gy)
+                                ctx.stroke()
+                            }
                         }
+                        ctx.strokeRect(0.5, 0.5, width - 1, height - 1)
 
                         // Pass 3: crisp outer contour around highlighted or hovered zones.
                         function drawZoneOutline(targetCode, color, lineWidth) {
@@ -357,22 +372,24 @@ Dialog {
                             ctx.lineCap = "square"
                             ctx.beginPath()
                             for (let row = 0; row < n; row++) {
+                                const y = row * cellH
+                                const y2 = Math.min(height, (row + 1) * cellH)
                                 for (let col = 0; col < n; col++) {
                                     if (root.gridCodeAt(col, row) !== targetCode)
                                         continue
                                     const x = col * cellW
-                                    const y = row * cellH
+                                    const x2 = Math.min(width, (col + 1) * cellW)
                                     if (root.gridCodeAt(col, row - 1) !== targetCode) {
-                                        ctx.moveTo(x, y); ctx.lineTo(x + cellW, y)
+                                        ctx.moveTo(x, y); ctx.lineTo(x2, y)
                                     }
                                     if (root.gridCodeAt(col, row + 1) !== targetCode) {
-                                        ctx.moveTo(x, y + cellH); ctx.lineTo(x + cellW, y + cellH)
+                                        ctx.moveTo(x, y2); ctx.lineTo(x2, y2)
                                     }
                                     if (root.gridCodeAt(col - 1, row) !== targetCode) {
-                                        ctx.moveTo(x, y); ctx.lineTo(x, y + cellH)
+                                        ctx.moveTo(x, y); ctx.lineTo(x, y2)
                                     }
                                     if (root.gridCodeAt(col + 1, row) !== targetCode) {
-                                        ctx.moveTo(x + cellW, y); ctx.lineTo(x + cellW, y + cellH)
+                                        ctx.moveTo(x2, y); ctx.lineTo(x2, y2)
                                     }
                                 }
                             }
@@ -389,17 +406,15 @@ Dialog {
                         if (root.hoveredCode.length > 0 && root.hoveredCode !== ".")
                             drawZoneOutline(root.hoveredCode, Theme.gold, 2.8)
 
-                        // Pass 4: bold zone labels (with subtle halo on pack image for legibility).
+                        // Pass 4: bold zone labels positioned on the canonical wiki cells.
                         const anchors = [
-                            { code: "A", col: 5.5, row: 1.0 },
-                            { code: "A", col: 6.5, row: 11.5 },
-                            { code: "B", col: 1.33, row: 1.17 },
-                            { code: "C", col: 11.3, row: 0.7 },
-                            { code: "D", col: 9.3, row: 1.9 },
-                            { code: "E", col: 6.5, row: 6.0 },
-                            { code: "F", col: 10.0, row: 6.0 },
-                            { code: "G", col: 1.17, row: 11.83 },
-                            { code: "G", col: 11.83, row: 11.83 },
+                            { code: "A", col: 0.5, row: 6.5 },
+                            { code: "B", col: 1.5, row: 1.5 },
+                            { code: "C", col: 11.5, row: 0.5 },
+                            { code: "D", col: 9.5, row: 1.5 },
+                            { code: "E", col: 6.5, row: 5.5 },
+                            { code: "F", col: 9.5, row: 5.5 },
+                            { code: "G", col: 1.5, row: 11.5 },
                             { code: "H", col: 7.5, row: 9.5 }
                         ]
                         const fontSize = Math.max(10, Math.round(Math.min(cellW, cellH) * 0.56))
@@ -431,8 +446,8 @@ Dialog {
                         cursorShape: root.interactiveToggle && root.hoveredCode.length > 0
                                      ? Qt.PointingHandCursor : Qt.ArrowCursor
                         onPositionChanged: mouse => {
-                            const col = Math.floor(mouse.x / (width / root.gridSize))
-                            const row = Math.floor(mouse.y / (height / root.gridSize))
+                            const col = Math.min(root.gridSize - 1, Math.floor(mouse.x / (width / root.gridViewSize)))
+                            const row = Math.min(root.gridSize - 1, Math.floor(mouse.y / (height / root.gridViewSize)))
                             const code = root.gridCodeAt(col, row)
                             root.hoveredCode = (code && code !== ".") ? code : ""
                         }
@@ -440,8 +455,8 @@ Dialog {
                         onClicked: mouse => {
                             if (!root.interactiveToggle)
                                 return
-                            const col = Math.floor(mouse.x / (width / root.gridSize))
-                            const row = Math.floor(mouse.y / (height / root.gridSize))
+                            const col = Math.min(root.gridSize - 1, Math.floor(mouse.x / (width / root.gridViewSize)))
+                            const row = Math.min(root.gridSize - 1, Math.floor(mouse.y / (height / root.gridViewSize)))
                             const code = root.gridCodeAt(col, row)
                             if (code && code !== ".") {
                                 const key = root.spotKeyForCode(code)
