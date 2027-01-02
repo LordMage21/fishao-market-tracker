@@ -3930,6 +3930,7 @@ class UiTests(unittest.TestCase):
             zone_dialog.openGuide(["1114"], True, "exception_picker")
             APP.processEvents()
             self.assertTrue(bool(zone_dialog.property("visible")))
+            self.assertEqual(float(zone_dialog.property("gridViewSize")), 12.5)
             self.assertIsNotNone(root.findChild(QObject, "palmIslandSchematicCanvas"))
             zone_dialog.zoneToggled.emit("1113", "exception_picker")
             APP.processEvents()
