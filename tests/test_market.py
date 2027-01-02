@@ -1410,6 +1410,12 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(hud_score_tone(89.9), "mid")
         self.assertEqual(hud_score_tone(65.0), "mid")
         self.assertEqual(hud_score_tone(64.9), "low")
+        # Threshold below SALE_MID_THRESHOLD (65) classifies >= threshold directly as good.
+        self.assertEqual(hud_score_tone(60.0, high_threshold=60.0), "good")
+        self.assertEqual(hud_score_tone(59.9, high_threshold=60.0), "low")
+        self.assertEqual(hud_score_tone(64.0, high_threshold=60.0), "good")
+        self.assertEqual(hud_score_tone(80.0, high_threshold=85.0), "mid")
+        self.assertEqual(hud_score_tone(85.0, high_threshold=85.0), "good")
 
         # Initial store populates both normal and shiny materialized rows.
         normal: dict[int, FishHudMetric] = self.store.hud_metrics(0)
@@ -1443,6 +1449,43 @@ class StoreTests(unittest.TestCase):
         self.assertIsNone(m_filtered.observed_low)
         self.assertIsNone(m_filtered.observed_high)
         self.assertEqual(m_filtered.typical_price, 200.0)
+
+        # Custom green threshold (60-100%) and hotkey persist and validate cleanly.
+        self.assertEqual(self.store.sale_high_threshold(), 90)
+        self.assertEqual(self.store.hud_hotkey(), "Ctrl+Alt+H")
+        self.store.set_hud_hotkey("ctrl+shift+f9")
+        self.assertEqual(self.store.hud_hotkey(), "Ctrl+Shift+F9")
+        with self.assertRaises(StoreError):
+            self.store.set_hud_hotkey("A")
+        with self.assertRaises(StoreError):
+            self.store.set_sale_high_threshold(59)
+        with self.assertRaises(StoreError):
+            self.store.set_sale_high_threshold(101)
+        # Re-seed price score around 70% to verify rematerialization across threshold change.
+        self.store.set_stats_start(None)
+        m_before = self.store.hud_metrics(0)[14]
+        score = m_before.sale_score or 0.0
+        target_high = max(60, min(99, int(score) + 5)) if score < 95 else 95
+        target_low = max(60, int(score))
+        self.store.set_sale_high_threshold(target_low)
+        self.assertEqual(self.store.hud_metrics(0)[14].sale_score_tone, "good")
+        self.store.set_sale_high_threshold(target_high)
+        if score < target_high:
+            self.assertNotEqual(self.store.hud_metrics(0)[14].sale_score_tone, "good")
+        backup_path = self.folder / "hud-settings-backup.json"
+        self.store.export(backup_path)
+        backup = read_backup(backup_path)
+        self.assertEqual(backup["settings"]["hud_hotkey"], "Ctrl+Shift+F9")
+        self.assertEqual(backup["settings"]["sale_high_threshold"], str(target_high))
+        validate_backup(backup)
+        bad_backup = json.loads(json.dumps(backup))
+        bad_backup["settings"]["sale_high_threshold"] = "59"
+        with self.assertRaises(StoreError):
+            validate_backup(bad_backup)
+        bad_hk = json.loads(json.dumps(backup))
+        bad_hk["settings"]["hud_hotkey"] = "Alt+F4"
+        with self.assertRaises(StoreError):
+            validate_backup(bad_hk)
 
         # Estimate exception change recomputes custom range and sale_score.
         self.store.set_estimate_exception(14, {"base": 1000, "range_low": 1.0, "range_high": 1.0})

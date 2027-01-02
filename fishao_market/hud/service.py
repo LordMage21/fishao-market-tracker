@@ -17,7 +17,7 @@ from PySide6.QtCore import QObject, Property, Qt, Signal, Slot
 
 from ..store import HUD_RECOGNITION_MODES, HUD_STYLES
 from ..types import Language
-from .hotkey import DEFAULT_HOTKEY, HotkeyBackend, create_hotkey_backend
+from .hotkey import DEFAULT_HOTKEY, HotkeyBackend, create_hotkey_backend, normalize_hotkey
 from .rust_bridge import (
     HudFrame,
     HudStatus,
@@ -38,6 +38,7 @@ class ShopHudService(QObject):
     _frameArrived = Signal(int, object)
     _errorArrived = Signal(int, str)
     _exitArrived = Signal(int, int)
+    _hotkeyBoundArrived = Signal(str)
 
     def __init__(
         self,
@@ -59,6 +60,10 @@ class ShopHudService(QObject):
             hotkey_backend if hotkey_backend is not None else create_hotkey_backend()
         )
         self._hotkey_text: str = getattr(self._hotkey, "text", DEFAULT_HOTKEY)
+        self._hotkey_error: str = ""
+        self._portal_managed: bool = bool(getattr(self._hotkey, "portal_managed", False))
+        self._hotkey_capture_active: bool = False
+        self._rearm_after_capture: bool = False
         self._lang: Language = "cs"
         self._words: dict[str, str] = {}
         self._enabled: bool = False
@@ -81,6 +86,10 @@ class ShopHudService(QObject):
         self._frameArrived.connect(self._on_frame, Qt.ConnectionType.QueuedConnection)
         self._errorArrived.connect(self._on_error, Qt.ConnectionType.QueuedConnection)
         self._exitArrived.connect(self._on_exit, Qt.ConnectionType.QueuedConnection)
+        self._hotkeyBoundArrived.connect(self._on_hotkey_bound, Qt.ConnectionType.QueuedConnection)
+        set_on_bound = getattr(self._hotkey, "set_on_bound", None)
+        if callable(set_on_bound):
+            set_on_bound(lambda trigger: self._hotkeyBoundArrived.emit(trigger))
         self.stateChanged.connect(self.diagnosticsChanged.emit)
 
     enabled = Property(bool, lambda self: self._enabled, notify=stateChanged)
@@ -88,6 +97,8 @@ class ShopHudService(QObject):
     shopOpen = Property(bool, lambda self: self._shop_open, notify=stateChanged)
     statusText = Property(str, lambda self: self._status_text(), notify=stateChanged)
     hotkeyText = Property(str, lambda self: self._hotkey_text, notify=stateChanged)
+    hotkeyError = Property(str, lambda self: self._hotkey_error, notify=stateChanged)
+    hotkeyPortalManaged = Property(bool, lambda self: self._portal_managed, notify=stateChanged)
     buttonText = Property(str, lambda self: self._button_text(), notify=stateChanged)
     hudStyle = Property(
         str,
@@ -199,6 +210,107 @@ class ShopHudService(QObject):
     def setHudOpacity(self, opacity: int) -> None:
         self.set_hud_opacity(opacity)
 
+    def _apply_backend_shortcut(self, hotkey: str) -> None:
+        set_fn = getattr(self._hotkey, "set_shortcut", None)
+        if callable(set_fn):
+            set_fn(hotkey)
+        else:
+            self._hotkey.text = hotkey
+
+    def _register_hotkey(self) -> bool:
+        return self._hotkey.register(
+            lambda: self.toggleScanning(),
+            on_error=lambda reason: self._on_hotkey_error(reason),
+        )
+
+    @Slot(str)
+    def _on_hotkey_bound(self, trigger: str) -> None:
+        text = str(trigger or "").strip()
+        if text and text != self._hotkey_text:
+            self._hotkey_text = text
+            self.stateChanged.emit()
+
+    def set_hud_hotkey(self, hotkey: str) -> tuple[bool, str]:
+        """Validate and apply a new global shortcut, rolling back on OS conflict."""
+        try:
+            normalized = normalize_hotkey(hotkey)
+        except ValueError as exc:
+            err = str(exc) or self._words.get(
+                "hud_hotkey_invalid", "Invalid keyboard shortcut."
+            )
+            self._hotkey_error = err
+            self.stateChanged.emit()
+            return False, err
+
+        previous = self._hotkey_text
+        if normalized == previous and not self._hotkey_error:
+            return True, ""
+
+        # While the user is recording a new shortcut or the HUD is disarmed,
+        # update the pending shortcut without grabbing it yet.
+        if not self._enabled or self._portal_managed or self._hotkey_capture_active:
+            self._apply_backend_shortcut(normalized)
+            self._hotkey_text = normalized
+            self._hotkey_error = ""
+            self.stateChanged.emit()
+            return True, ""
+
+        self._hotkey.unregister()
+        self._apply_backend_shortcut(normalized)
+        if self._register_hotkey():
+            self._hotkey_text = normalized
+            self._hotkey_error = ""
+            self.stateChanged.emit()
+            return True, ""
+
+        failure = getattr(self._hotkey, "error", "") or self._words.get(
+            "hud_hotkey_unavailable", "Global HUD shortcut could not be registered."
+        )
+        # Roll back to the previously working binding so the HUD stays usable.
+        self._hotkey.unregister()
+        self._apply_backend_shortcut(previous)
+        if not self._register_hotkey():
+            self._enabled = False
+            self._stop_scanning()
+        self._hotkey_text = previous
+        self._hotkey_error = failure
+        self.stateChanged.emit()
+        return False, failure
+
+    def set_hotkey_capture_active(self, active: bool) -> None:
+        """Temporarily release the global grab while the user records a new shortcut."""
+        flag = bool(active)
+        if flag == self._hotkey_capture_active:
+            return
+        self._hotkey_capture_active = flag
+        if self._portal_managed or self._closed:
+            return
+        if flag:
+            if self._enabled:
+                self._rearm_after_capture = True
+                self._hotkey.unregister()
+        elif self._rearm_after_capture:
+            self._rearm_after_capture = False
+            if self._enabled:
+                self._apply_backend_shortcut(self._hotkey_text)
+                if not self._register_hotkey():
+                    self._enabled = False
+                    self._error = getattr(self._hotkey, "error", "") or self._words.get(
+                        "hud_hotkey_unavailable", "Global HUD shortcut could not be registered."
+                    )
+                    self._stop_scanning()
+                self.stateChanged.emit()
+
+    def configure_portal_shortcuts(self) -> bool:
+        """Open the compositor's shortcut configuration dialog on Wayland if supported."""
+        fn = getattr(self._hotkey, "configure_shortcuts", None)
+        if not callable(fn):
+            return False
+        try:
+            return bool(fn())
+        except Exception:
+            return False
+
     @Slot()
     def toggle(self) -> None:
         self.setEnabled(not self._enabled)
@@ -209,16 +321,14 @@ class ShopHudService(QObject):
             return
         self._error = ""
         if not active:
+            self._rearm_after_capture = False
             self._stop_scanning()
             self._hotkey.unregister()
             self._enabled = False
             self._status_key = "hud_off"
             self.stateChanged.emit()
             return
-        if not self._hotkey.register(
-            lambda: self.toggleScanning(),
-            on_error=lambda reason: self._on_hotkey_error(reason),
-        ):
+        if not self._register_hotkey():
             self._enabled = False
             self._error = getattr(self._hotkey, "error", "") or self._words.get(
                 "hud_hotkey_unavailable", "Global HUD shortcut could not be registered."

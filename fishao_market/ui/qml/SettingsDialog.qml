@@ -14,6 +14,11 @@ Dialog {
     property string overlayChoice: ""
     readonly property int currentTab: settingsTabBar.currentIndex
     readonly property int tabRailWidth: 136
+    readonly property bool capturingHotkey: hudHotkeyField.capturing
+
+    function cancelHotkeyCapture() {
+        hudHotkeyField.cancelCapture()
+    }
 
     function w(key, fallback) {
         var value = words ? words[key] : undefined
@@ -21,6 +26,8 @@ Dialog {
     }
     function openTab(index) {
         var clamped = Math.max(0, Math.min(2, index))
+        if (clamped !== 1)
+            hudHotkeyField.stopCapture()
         settingsTabBar.currentIndex = clamped
     }
     function currentThemeId() {
@@ -498,6 +505,7 @@ Dialog {
     height: Math.min(660, parent && parent.height > 0 ? Math.max(360, parent.height - 32) : 640)
     anchors.centerIn: Overlay.overlay
     padding: 0
+    onClosed: hudHotkeyField.stopCapture()
 
     // Custom header/footer occupy only the main right-hand card so the left
     // tab rail remains transparent between protruding bookmark tabs.
@@ -749,7 +757,8 @@ Dialog {
                     Label {
                         objectName: "overlayLegend"
                         Layout.fillWidth: true
-                        text: settingsDialogRoot.w("settings_overlay_legend", "~ = estimated price · ★ = shiny fish · green from 90%")
+                        text: settingsDialogRoot.w("settings_overlay_legend", "~ = estimated price · ★ = shiny fish · green from {threshold}%")
+                            .replace("{threshold}", String(settingsDialogRoot.ctrl ? settingsDialogRoot.ctrl.saleHighThreshold : 90))
                         Accessible.name: text
                         color: Theme.muted
                         font.pixelSize: 12
@@ -806,6 +815,69 @@ Dialog {
                         color: Theme.ink
                         font.pixelSize: 16
                         font.weight: Font.DemiBold
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: settingsDialogRoot.w("settings_hud_hotkey", "HUD keyboard shortcut")
+                        color: Theme.ink
+                        font.pixelSize: 13
+                        font.weight: Font.DemiBold
+                    }
+                    HotkeyCaptureField {
+                        id: hudHotkeyField
+                        objectName: "hudHotkeyField"
+                        Layout.fillWidth: true
+                        ctrl: settingsDialogRoot.ctrl
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: settingsDialogRoot.w("settings_hud_hotkey_desc", "Global shortcut to start and stop shop capture. Default is Ctrl+Alt+H.")
+                        color: Theme.muted
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 12
+                        Label {
+                            text: settingsDialogRoot.w("settings_sale_threshold", "Green highlight threshold")
+                            color: Theme.ink
+                            font.pixelSize: 13
+                        }
+                        Slider {
+                            id: saleHighThresholdSlider
+                            objectName: "saleHighThresholdSlider"
+                            Layout.fillWidth: true
+                            from: 60
+                            to: 100
+                            stepSize: 1
+                            value: settingsDialogRoot.ctrl ? settingsDialogRoot.ctrl.saleHighThreshold : 90
+                            Accessible.name: settingsDialogRoot.w("settings_sale_threshold", "Green highlight threshold")
+                            onMoved: { if (settingsDialogRoot.ctrl) settingsDialogRoot.ctrl.previewSaleHighThreshold(Math.round(value)) }
+                            onPressedChanged: { if (!pressed && settingsDialogRoot.ctrl) settingsDialogRoot.ctrl.setSaleHighThreshold(Math.round(value)) }
+                            onActiveFocusChanged: { if (!activeFocus && settingsDialogRoot.ctrl) settingsDialogRoot.ctrl.setSaleHighThreshold(Math.round(value)) }
+                        }
+                        Label {
+                            objectName: "saleHighThresholdValue"
+                            text: Math.round(saleHighThresholdSlider.value) + " %"
+                            color: Theme.ink
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                            Layout.preferredWidth: 44
+                        }
+                        ActionButton {
+                            objectName: "saleHighThresholdResetButton"
+                            text: settingsDialogRoot.w("exception_reset", "Reset")
+                            enabled: settingsDialogRoot.ctrl ? settingsDialogRoot.ctrl.saleHighThreshold !== 90 : false
+                            onClicked: if (settingsDialogRoot.ctrl) settingsDialogRoot.ctrl.resetSaleHighThreshold()
+                        }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: settingsDialogRoot.w("settings_sale_threshold_desc", "Applies uniformly to both the in-game HUD and the catalog table. Default is 90% (range 60–100%).")
+                        color: Theme.muted
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
                     }
                     RowLayout {
                         Layout.fillWidth: true

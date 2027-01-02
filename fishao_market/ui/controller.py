@@ -26,12 +26,14 @@ from ..estimate import (
     load_sizes, normalize_config, normalize_exception, shiny_estimate, spot_parent_map,
     validate_sizes,
 )
+from ..hud.hotkey import DEFAULT_HOTKEY, normalize_hotkey
 from ..hud.service import ShopHudService
 from ..sources import ServerPricingPayload, ServerSyncPayload, resolve_sync_url
 from ..store import (
     DEFAULT_HUD_AUTO_ARM, DEFAULT_HUD_OPACITY, DEFAULT_HUD_STYLE, DEFAULT_PRICING_AUTO_SYNC,
-    DEFAULT_SERVER_SYNC_AUTO, DEFAULT_THEME, HUD_RECOGNITION_MODES, HUD_STYLES, MAX_HUD_OPACITY,
-    MAX_PRICE, MIN_HUD_OPACITY, THEMES, Fish, FishHistory, market_day, normalize,
+    DEFAULT_SALE_HIGH_THRESHOLD, DEFAULT_SERVER_SYNC_AUTO, DEFAULT_THEME, HUD_RECOGNITION_MODES,
+    HUD_STYLES, MAX_HUD_OPACITY, MAX_PRICE, MAX_SALE_HIGH_THRESHOLD, MIN_HUD_OPACITY,
+    MIN_SALE_HIGH_THRESHOLD, THEMES, Fish, FishHistory, market_day, normalize,
 )
 from ..types import (
     BaitFactors, CollectionCatalog, EstimateConfig, ExceptionMap, ExceptionRule, FishBaits,
@@ -129,8 +131,10 @@ class Market(QObject):
     themeChanged = Signal()
     hudStyleChanged = Signal()
     hudRecognitionChanged = Signal()
+    hudHotkeyChanged = Signal()
     hudOpacityChanged = Signal()
     hudAutoArmChanged = Signal()
+    saleHighThresholdChanged = Signal()
     selectionChanged = Signal()
     detailChanged = Signal()
     detailClosed = Signal()
@@ -246,8 +250,11 @@ class Market(QObject):
         self._theme: str = DEFAULT_THEME
         self._hud_style: str = DEFAULT_HUD_STYLE
         self._hud_recognition: str = ""
+        self._hud_hotkey: str = DEFAULT_HOTKEY
+        self._hud_hotkey_error: str = ""
         self._hud_opacity: int = DEFAULT_HUD_OPACITY
         self._hud_auto_arm: bool = DEFAULT_HUD_AUTO_ARM
+        self._sale_high_threshold: int = DEFAULT_SALE_HIGH_THRESHOLD
         self._auto_arm_applied: bool = False
         self._busy: str = "startup"
         self._ready: bool = False
@@ -292,8 +299,17 @@ class Market(QObject):
     hudRecognition = Property(
         str, lambda self: self._effective_hud_recognition(), notify=hudRecognitionChanged
     )
+    hudHotkey = Property(str, lambda self: self._effective_hud_hotkey(), notify=hudHotkeyChanged)
+    hudHotkeyError = Property(str, lambda self: self._hud_hotkey_error, notify=hudHotkeyChanged)
+    hudHotkeyPortalManaged = Property(
+        bool, lambda self: bool(getattr(self._shop_hud, "hotkeyPortalManaged", False)),
+        notify=stateChanged,
+    )
     hudOpacity = Property(int, lambda self: self._hud_opacity, notify=hudOpacityChanged)
     hudAutoArm = Property(bool, lambda self: self._hud_auto_arm, notify=hudAutoArmChanged)
+    saleHighThreshold = Property(
+        int, lambda self: self._sale_high_threshold, notify=saleHighThresholdChanged,
+    )
     captureResetAvailable = Property(
         bool, lambda self: bool(getattr(self._shop_hud, "captureResetAvailable", False)),
         notify=stateChanged,
@@ -1429,6 +1445,96 @@ class Market(QObject):
             self.hudOpacityChanged.emit()
         self._submit(self._writer, ("setting",), jobs.run_job, self.path, "hud_opacity", (value,))
 
+    def _effective_hud_hotkey(self) -> str:
+        live = getattr(self._shop_hud, "hotkeyText", "")
+        if isinstance(live, str) and live.strip():
+            return live
+        return self._hud_hotkey
+
+    @Slot(str, result=bool)
+    def setHudHotkey(self, hotkey: str) -> bool:
+        """Validate, apply and persist a new global HUD keyboard shortcut."""
+        try:
+            normalized = normalize_hotkey(hotkey)
+        except ValueError:
+            self._hud_hotkey_error = self._words.get(
+                "hud_hotkey_invalid", "Invalid keyboard shortcut."
+            )
+            self.hudHotkeyChanged.emit()
+            return False
+
+        set_fn = getattr(self._shop_hud, "set_hud_hotkey", None)
+        if callable(set_fn):
+            ok, reason = set_fn(normalized)
+            if not ok:
+                self._hud_hotkey_error = reason or self._words.get(
+                    "hud_hotkey_unavailable", "Global HUD shortcut could not be registered."
+                )
+                self.hudHotkeyChanged.emit()
+                return False
+
+        self._hud_hotkey = normalized
+        self._hud_hotkey_error = ""
+        self.hudHotkeyChanged.emit()
+        self.stateChanged.emit()
+        self._submit(self._writer, ("setting",), jobs.run_job, self.path, "hud_hotkey", (normalized,))
+        return True
+
+    @Slot(result=bool)
+    def resetHudHotkey(self) -> bool:
+        """Restore the default global HUD shortcut (Ctrl+Alt+H)."""
+        return self.setHudHotkey(DEFAULT_HOTKEY)
+
+    @Slot(bool)
+    def setHotkeyCaptureActive(self, active: bool) -> None:
+        """Pause the OS shortcut grab while the Settings dialog captures a new key."""
+        fn = getattr(self._shop_hud, "set_hotkey_capture_active", None)
+        if callable(fn):
+            fn(bool(active))
+
+    @Slot(result=bool)
+    def configureWaylandHotkey(self) -> bool:
+        """Open the Wayland compositor shortcut dialog when supported."""
+        fn = getattr(self._shop_hud, "configure_portal_shortcuts", None)
+        if not callable(fn):
+            return False
+        return bool(fn())
+
+    @staticmethod
+    def _clamp_sale_high_threshold(threshold: int) -> int:
+        try:
+            value = int(threshold)
+        except (TypeError, ValueError):
+            return DEFAULT_SALE_HIGH_THRESHOLD
+        return max(MIN_SALE_HIGH_THRESHOLD, min(MAX_SALE_HIGH_THRESHOLD, value))
+
+    @Slot(int)
+    def previewSaleHighThreshold(self, threshold: int) -> None:
+        """Preview the green highlight threshold in the UI and catalog table."""
+        value = self._clamp_sale_high_threshold(threshold)
+        if value != self._sale_high_threshold:
+            self._sale_high_threshold = value
+            self._list.set_sale_high_threshold(value)
+            self.saleHighThresholdChanged.emit()
+
+    @Slot(int)
+    def setSaleHighThreshold(self, threshold: int) -> None:
+        """Apply, persist and rematerialize HUD metrics for the green threshold."""
+        value = self._clamp_sale_high_threshold(threshold)
+        changed = value != self._sale_high_threshold
+        self._sale_high_threshold = value
+        self._list.set_sale_high_threshold(value)
+        if changed:
+            self.saleHighThresholdChanged.emit()
+        self._submit(
+            self._writer, ("setting",), jobs.run_job, self.path, "sale_high_threshold", (value,),
+        )
+
+    @Slot()
+    def resetSaleHighThreshold(self) -> None:
+        """Restore the default 90% green highlight threshold."""
+        self.setSaleHighThreshold(DEFAULT_SALE_HIGH_THRESHOLD)
+
     @Slot(bool)
     def setHudAutoArm(self, enabled: bool) -> None:
         """Persist whether the HUD is armed after startup."""
@@ -2205,6 +2311,25 @@ class Market(QObject):
         if job.hud_auto_arm != self._hud_auto_arm:
             self._hud_auto_arm = job.hud_auto_arm
             self.hudAutoArmChanged.emit()
+        threshold = self._clamp_sale_high_threshold(job.sale_high_threshold)
+        if threshold != self._sale_high_threshold:
+            self._sale_high_threshold = threshold
+            self._list.set_sale_high_threshold(threshold)
+            self.saleHighThresholdChanged.emit()
+        stored_hotkey = job.hud_hotkey or DEFAULT_HOTKEY
+        if stored_hotkey != self._hud_hotkey:
+            set_hk = getattr(self._shop_hud, "set_hud_hotkey", None)
+            if callable(set_hk):
+                ok, reason = set_hk(stored_hotkey)
+                if ok:
+                    self._hud_hotkey = stored_hotkey
+                    self._hud_hotkey_error = ""
+                else:
+                    self._hud_hotkey_error = reason
+            else:
+                self._hud_hotkey = stored_hotkey
+                self._hud_hotkey_error = ""
+            self.hudHotkeyChanged.emit()
         if not self._auto_arm_applied and self._hud_auto_arm:
             self._auto_arm_applied = True
             set_enabled = getattr(self._shop_hud, "setEnabled", None)

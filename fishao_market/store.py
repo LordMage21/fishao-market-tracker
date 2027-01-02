@@ -17,6 +17,7 @@ from tempfile import NamedTemporaryFile
 from typing import TypeAlias, cast
 
 from .assets import inspect_asset_pack
+from .hud.hotkey import DEFAULT_HOTKEY, normalize_hotkey
 from .estimate import (
     BAIT_MULTIPLIERS_KIND, BUILTIN_EXCEPTIONS, DEFAULT_STATS_FROM, DEFAULTS_FORMAT,
     EXCEPTIONS_FORMAT, EXCEPTIONS_KIND, PRICE_DEFAULTS_KIND, EstimateError, default_config,
@@ -75,11 +76,17 @@ HUD_STYLES: tuple[str, ...] = ("inline_pills", "corner_gauge", "floating_tabs", 
 DEFAULT_HUD_STYLE: str = "side_panel"
 HUD_RECOGNITION_MODES: tuple[str, ...] = ("names", "icons")
 HUD_RECOGNITION_KEY: str = "hud_recognition"
+HUD_HOTKEY_KEY: str = "hud_hotkey"
+DEFAULT_HUD_HOTKEY: str = DEFAULT_HOTKEY
 DEFAULT_HUD_OPACITY: int = 100
 MIN_HUD_OPACITY: int = 30
 MAX_HUD_OPACITY: int = 100
 DEFAULT_HUD_AUTO_ARM: bool = False
-SALE_HIGH_THRESHOLD: float = 90.0
+SALE_HIGH_THRESHOLD_KEY: str = "sale_high_threshold"
+DEFAULT_SALE_HIGH_THRESHOLD: int = 90
+MIN_SALE_HIGH_THRESHOLD: int = 60
+MAX_SALE_HIGH_THRESHOLD: int = 100
+SALE_HIGH_THRESHOLD: float = float(DEFAULT_SALE_HIGH_THRESHOLD)
 SALE_MID_THRESHOLD: float = 65.0
 
 TABLES: dict[str, tuple[str, ...]] = {
@@ -272,11 +279,16 @@ class FishHudMetric:
     updated_at: str
 
 
-def hud_score_tone(score: float | None) -> str:
-    """Classify a 0..100 sale score matching ``ui/strings.py``."""
+def hud_score_tone(score: float | None, *, high_threshold: float = SALE_HIGH_THRESHOLD) -> str:
+    """Classify a 0..100 sale score matching ``ui/strings.py``.
+
+    Checking ``high_threshold`` first ensures that when the user lowers the green
+    threshold below ``SALE_MID_THRESHOLD`` (e.g. 60%), scores at or above the
+    green threshold are always classified as ``good`` instead of ``mid``.
+    """
     if score is None:
         return "neutral"
-    if score >= SALE_HIGH_THRESHOLD:
+    if score >= high_threshold:
         return "good"
     if score >= SALE_MID_THRESHOLD:
         return "mid"
@@ -482,6 +494,21 @@ def validate_backup(data: BackupData) -> None:
         raise StoreError("Invalid settings.")
     if settings.get(HUD_RECOGNITION_KEY) and settings[HUD_RECOGNITION_KEY] not in HUD_RECOGNITION_MODES:
         raise StoreError("Invalid settings.")
+    if settings.get(HUD_HOTKEY_KEY):
+        try:
+            normalize_hotkey(settings[HUD_HOTKEY_KEY])
+        except ValueError as exc:
+            raise StoreError("Invalid settings.") from exc
+    if SALE_HIGH_THRESHOLD_KEY in settings:
+        try:
+            threshold = int(settings[SALE_HIGH_THRESHOLD_KEY])
+        except ValueError as exc:
+            raise StoreError("Invalid settings.") from exc
+        if (
+            str(threshold) != settings[SALE_HIGH_THRESHOLD_KEY]
+            or not MIN_SALE_HIGH_THRESHOLD <= threshold <= MAX_SALE_HIGH_THRESHOLD
+        ):
+            raise StoreError("Invalid settings.")
     if "hud_opacity" in settings:
         try:
             opacity = int(settings["hud_opacity"])
@@ -884,6 +911,52 @@ class Store:
         with self.connection:
             self._set("hud_auto_arm", "1" if enabled else "0")
         return enabled
+
+    def hud_hotkey(self) -> str:
+        """Return the configured global HUD shortcut or the default."""
+        raw = self.setting(HUD_HOTKEY_KEY, "")
+        if not raw:
+            return DEFAULT_HUD_HOTKEY
+        try:
+            return normalize_hotkey(raw)
+        except ValueError:
+            return DEFAULT_HUD_HOTKEY
+
+    def set_hud_hotkey(self, hotkey: str) -> str:
+        """Validate and persist the canonical global HUD shortcut."""
+        try:
+            normalized = normalize_hotkey(hotkey)
+        except ValueError as exc:
+            raise StoreError(f"Invalid HUD shortcut: {exc}") from exc
+        with self.connection:
+            self._set(HUD_HOTKEY_KEY, normalized)
+        return normalized
+
+    def sale_high_threshold(self) -> int:
+        """Return the green profitability threshold (60–100 %, default 90 %)."""
+        raw = self.setting(SALE_HIGH_THRESHOLD_KEY, "")
+        try:
+            value = int(raw)
+        except (TypeError, ValueError):
+            return DEFAULT_SALE_HIGH_THRESHOLD
+        if (
+            str(value) != raw
+            or not MIN_SALE_HIGH_THRESHOLD <= value <= MAX_SALE_HIGH_THRESHOLD
+        ):
+            return DEFAULT_SALE_HIGH_THRESHOLD
+        return value
+
+    def set_sale_high_threshold(self, threshold: int) -> int:
+        """Validate, persist and rematerialize HUD tones for the green threshold."""
+        if (
+            type(threshold) is not int
+            or not MIN_SALE_HIGH_THRESHOLD <= threshold <= MAX_SALE_HIGH_THRESHOLD
+        ):
+            raise StoreError(f"Unsupported sale high threshold: {threshold!r}.")
+        with self.connection:
+            self._set(SALE_HIGH_THRESHOLD_KEY, str(threshold))
+            self._write_hud_metrics()
+        return threshold
 
     def stats_start(self) -> str | None:
         """First statistics day, or None for the whole history.
@@ -2145,6 +2218,7 @@ class Store:
             for fish_id in set(exceptions) | set(system_exceptions)
         }
         fish_stats_starts = self.exception_stats_starts(exceptions, system_exceptions)
+        high_threshold = float(self.sale_high_threshold())
         stamp = utc_stamp(datetime.now(UTC))
         records: list[tuple[
             int, int, int | None, int | None, int | None, float | None,
@@ -2203,7 +2277,7 @@ class Store:
                     custom_high,
                     sale_target,
                     sale_score,
-                    hud_score_tone(sale_score),
+                    hud_score_tone(sale_score, high_threshold=high_threshold),
                     stamp,
                 ))
         self.connection.execute("DELETE FROM fish_hud_metrics")

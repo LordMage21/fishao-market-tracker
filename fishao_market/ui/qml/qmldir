@@ -19,3 +19,4 @@ ExceptionDayField 1.0 ExceptionDayField.qml
 FilterDropdown 1.0 FilterDropdown.qml
 SearchIcon 1.0 SearchIcon.qml
 ZoneGuideDialog 1.0 ZoneGuideDialog.qml
+HotkeyCaptureField 1.0 HotkeyCaptureField.qml
