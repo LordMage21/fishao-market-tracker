@@ -13,10 +13,11 @@ from typing import Literal, cast
 
 from .. import sources
 from ..assets import AssetPackInfo, resolve_asset_pack
+from ..hud.hotkey import DEFAULT_HOTKEY
 from ..store import (
     DEFAULT_HUD_AUTO_ARM, DEFAULT_HUD_OPACITY, DEFAULT_HUD_STYLE, DEFAULT_PRICING_AUTO_SYNC,
-    DEFAULT_SERVER_SYNC_AUTO, DEFAULT_THEME, HUD_STYLES, THEMES, Fish, FishHistory, Store,
-    StoreError, market_day,
+    DEFAULT_SALE_HIGH_THRESHOLD, DEFAULT_SERVER_SYNC_AUTO, DEFAULT_THEME, HUD_STYLES, THEMES,
+    Fish, FishHistory, Store, StoreError, market_day,
 )
 from ..types import (
     EstimateConfig, ExceptionMap, FishBaits, FishFactors, FishLocations, FishMeta, FishSizes,
@@ -35,8 +36,10 @@ class Result:
     theme: str = ""
     hud_style: str = ""
     hud_recognition: str = ""
+    hud_hotkey: str = DEFAULT_HOTKEY
     hud_opacity: int = DEFAULT_HUD_OPACITY
     hud_auto_arm: bool = DEFAULT_HUD_AUTO_ARM
+    sale_high_threshold: int = DEFAULT_SALE_HIGH_THRESHOLD
     wiki: str = ""
     tracker: str = ""
     stats_start: str | None = None
@@ -133,8 +136,10 @@ def refresh(store: Store, result: Result, *, language: bool = False) -> Result:
         style_val = store.setting("hud_style", DEFAULT_HUD_STYLE)
         result.hud_style = style_val if style_val in HUD_STYLES else DEFAULT_HUD_STYLE
     result.hud_recognition = store.hud_recognition()
+    result.hud_hotkey = store.hud_hotkey()
     result.hud_opacity = store.hud_opacity()
     result.hud_auto_arm = store.hud_auto_arm()
+    result.sale_high_threshold = store.sale_high_threshold()
     result.server_sync_revision = store.server_sync_revision()
     result.server_sync_at = store.server_sync_at()
     result.server_sync_auto = store.server_sync_auto()
@@ -271,11 +276,17 @@ def run_job(path: Path, action: str, args: tuple[object, ...]) -> Result:
         if action == "hud_recognition":
             store.set_hud_recognition(cast(str, args[0]))
             return result
+        if action == "hud_hotkey":
+            result.hud_hotkey = store.set_hud_hotkey(cast(str, args[0]))
+            return result
         if action == "hud_opacity":
             store.set_hud_opacity(cast(int, args[0]))
             return result
         if action == "hud_auto_arm":
             store.set_hud_auto_arm(cast(bool, args[0]))
+            return result
+        if action == "sale_high_threshold":
+            result.sale_high_threshold = store.set_sale_high_threshold(cast(int, args[0]))
             return result
         if action == "server_sync_auto":
             result.server_sync_auto = store.set_server_sync_auto(cast(bool, args[0]))

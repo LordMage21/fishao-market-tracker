@@ -1208,3 +1208,53 @@ ikonami a názvy a veřejné CI testuje celý `--hud-stream --replay` i
 [fishao_market/ui/controller.py](../fishao_market/ui/controller.py),
 [fishao_market/ui/qml/SettingsDialog.qml](../fishao_market/ui/qml/SettingsDialog.qml),
 [NOTICE](../NOTICE).
+
+## 35. Nastavitelná globální zkratka HUDu a jednotný práh zeleného zvýraznění
+
+**Kontext:** Pevně zakódovaná zkratka `Ctrl+Alt+H` může kolidovat s jinými
+nástroji a pevný 90% práh zelené zóny nevyhovuje hráčům, kteří chtějí prodávat
+agresivněji nebo přísněji. Zároveň nesmí být porušen bezpečnostní invariant
+z rozhodnutí č. 11 (žádný globální keyboard hook) ani jednota barev mezi
+katalogem a herním HUDem (rozhodnutí č. 20 a 23).
+
+**Rozhodnutí:**
+- **Nastavitelná zkratka (`hud_hotkey`, výchozí `Ctrl+Alt+H`):**
+  - `parse_hotkey()` a `normalize_hotkey()` v `hud/hotkey.py` validují
+    platformně nezávislou reprezentaci `HotkeySpec` (modifikátory `Ctrl`,
+    `Alt`, `Shift`; klávesy `A–Z`, `0–9`, `F1–F12`, `Insert`, `Pause`, `Home`,
+    `End`, `PageUp`, `PageDown`). Písmena a číslice vyžadují `Ctrl` nebo `Alt`,
+    zakázané kolize jako `Alt+F4` se odmítají.
+  - Platformní backendy (`WindowsHotkeyBackend`, `X11HotkeyBackend`,
+    `WaylandHotkeyBackend`) nadále registrují výhradně jedinou zvolenou
+    kombinaci. Během zachytávání nové zkratky v `HotkeyCaptureField.qml` se
+    globální grab na Windows/X11 dočasně uvolní. Při konfliktu (např. Win32
+    chyba `1409` nebo X11 `BadAccess`) provede `ShopHudService.set_hud_hotkey()`
+    automatický rollback na původní funkční zkratku a DB zůstane beze změny.
+  - Na Waylandu vlastní finální zkratku kompozitor: uložená kombinace se
+    posílá jako `preferred_trigger` pro novou relaci a `ConfigureShortcuts`
+    (GlobalShortcuts v2) otevírá systémový dialog.
+- **Jednotný práh zeleného zvýraznění (`sale_high_threshold`, výchozí `90 %`):**
+  - Rozsah je `60–100 %` s krokem po `1 %`. Práh platí současně pro tabulku
+    katalogu (`Catalog.set_sale_high_threshold`) i herní HUD
+    (`Store.set_sale_high_threshold` přepočítá `fish_hud_metrics.sale_score_tone`
+    v jedné transakci a běžící Rust HUD si změnu načte přes hot-reload bez
+    zásahu do `hud_rs`).
+  - `hud_score_tone()` vyhodnocuje `high_threshold` před `SALE_MID_THRESHOLD`
+    (`65 %`), takže i při prahu `60–64 %` má pásmo `>= práh` vždy zelený tón
+    `good` a pod ním `low`.
+- Oba klíče jsou validovány v `validate_backup()` při zachování formátu zálohy
+  `format: 2` (plná zpětná kompatibilita se staršími zálohami).
+
+**Důsledky:** Uživatel si přizpůsobí zkratku i práh prodeje přímo v záložce
+**HUD** v Nastavení bez rizika ztráty funkční zkratky a bez duplicitního
+výpočtu v Rustu.
+
+**Kód:** [fishao_market/hud/hotkey.py](../fishao_market/hud/hotkey.py),
+[fishao_market/hud/service.py](../fishao_market/hud/service.py),
+[fishao_market/store.py](../fishao_market/store.py),
+[fishao_market/ui/jobs.py](../fishao_market/ui/jobs.py),
+[fishao_market/ui/catalog.py](../fishao_market/ui/catalog.py),
+[fishao_market/ui/controller.py](../fishao_market/ui/controller.py),
+[fishao_market/ui/qml/HotkeyCaptureField.qml](../fishao_market/ui/qml/HotkeyCaptureField.qml),
+[fishao_market/ui/qml/SettingsDialog.qml](../fishao_market/ui/qml/SettingsDialog.qml),
+[fishao_market/ui/strings.py](../fishao_market/ui/strings.py).

@@ -119,6 +119,10 @@ ApplicationWindow {
             || syncDialog.visible || trackerDialog.visible || confirmRestore.visible
     }
     function handleEscape() {
+        if (settingsDialog.visible && settingsDialog.capturingHotkey) {
+            settingsDialog.cancelHotkeyCapture()
+            return
+        }
         if (window.anyModalDialogOpen())
             return
         if (window.marketDetailId >= 0) {
@@ -141,8 +145,8 @@ ApplicationWindow {
     }
 
     Shortcut { objectName: "escapeShortcut"; sequence: "Esc"; context: Qt.ApplicationShortcut; onActivated: window.handleEscape() }
-    Shortcut { objectName: "searchShortcut"; sequence: "Ctrl+F"; onActivated: window.handleSearchShortcut() }
-    Shortcut { objectName: "settingsShortcut"; sequence: "Ctrl+,"; onActivated: window.handleSettingsShortcut() }
+    Shortcut { objectName: "searchShortcut"; sequence: "Ctrl+F"; enabled: !settingsDialog.capturingHotkey; onActivated: window.handleSearchShortcut() }
+    Shortcut { objectName: "settingsShortcut"; sequence: "Ctrl+,"; enabled: !settingsDialog.capturingHotkey; onActivated: window.handleSettingsShortcut() }
 
     Connections {
         target: window.ctrl

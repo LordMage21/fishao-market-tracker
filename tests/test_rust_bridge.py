@@ -8,7 +8,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from fishao_market.hud.hotkey import HotkeyBackend
+from fishao_market.hud.hotkey import (
+    DEFAULT_HOTKEY, HotkeyBackend, WindowsHotkeyBackend, normalize_hotkey, parse_hotkey,
+)
 from fishao_market.hud.rust_bridge import (
     HudFrame,
     HudStatus,
@@ -382,6 +384,97 @@ class HudServiceTests(unittest.TestCase):
             self.assertTrue(service.resetCaptureSelection())
             self.assertEqual(service.statusText, "reset done")
             self.assertEqual(len(_FakeRustProcess.instances), 1)
+
+    def test_hotkey_parsing_and_win32_mapping(self) -> None:
+        self.assertEqual(normalize_hotkey("alt+ctrl+h"), DEFAULT_HOTKEY)
+        self.assertEqual(normalize_hotkey("shift+alt+ctrl+h"), "Ctrl+Alt+Shift+H")
+        spec = parse_hotkey("ctrl + shift + f9")
+        self.assertEqual(spec.canonical, "Ctrl+Shift+F9")
+        self.assertEqual(spec.portal_trigger, "CTRL+SHIFT+F9")
+        self.assertEqual(spec.win32_vk(), 0x78)
+        self.assertEqual(spec.x11_keysym_name(), "F9")
+        self.assertEqual(parse_hotkey("pageup").portal_trigger, "Prior")
+        self.assertEqual(parse_hotkey("f8").canonical, "F8")
+        self.assertEqual(parse_hotkey("alt+h").portal_trigger, "ALT+h")
+
+        for invalid in ("", "H", "Shift+A", "Alt+F4", "Escape", "Ctrl+Alt", "Ctrl+A+B", "Ctrl+Ctrl+H"):
+            with self.assertRaises(ValueError, msg=invalid):
+                parse_hotkey(invalid)
+
+        registered: list[tuple[int, int]] = []
+
+        class _FakeUser32:
+            def RegisterHotKey(self, hwnd: object, hotkey_id: int, modifiers: int, vk: int) -> bool:
+                del hwnd, hotkey_id
+                registered.append((modifiers, vk))
+                return True
+
+            def UnregisterHotKey(self, hwnd: object, hotkey_id: int) -> bool:
+                del hwnd, hotkey_id
+                return True
+
+        backend = WindowsHotkeyBackend(user32=_FakeUser32(), app=self.app, text="Ctrl+Shift+K")
+        self.assertTrue(backend.register(lambda: None))
+        expected_mods = (
+            WindowsHotkeyBackend.MOD_CONTROL
+            | WindowsHotkeyBackend.MOD_SHIFT
+            | WindowsHotkeyBackend.MOD_NOREPEAT
+        )
+        self.assertEqual(registered, [(expected_mods, ord("K"))])
+        backend.unregister()
+
+    def test_hotkey_change_rolls_back_on_conflict_and_pauses_during_capture(self) -> None:
+        class _SelectiveHotkey(HotkeyBackend):
+            def __init__(self) -> None:
+                self.text: str = DEFAULT_HOTKEY
+                self.error: str = ""
+                self.available: bool = True
+                self.fail_keys: set[str] = {"Ctrl+Alt+J"}
+                self.registered: bool = False
+                self.history: list[str] = []
+
+            def set_shortcut(self, hotkey: str) -> None:
+                self.text = normalize_hotkey(hotkey)
+
+            def register(self, callback: object, on_error: object | None = None) -> bool:
+                del callback, on_error
+                if self.text in self.fail_keys:
+                    self.error = "already registered"
+                    return False
+                self.registered = True
+                self.history.append(self.text)
+                return True
+
+            def unregister(self) -> None:
+                self.registered = False
+
+        hk = _SelectiveHotkey()
+        service = self._service(hk)
+        service.setEnabled(True)
+        self.assertTrue(hk.registered)
+        self.assertEqual(service.hotkeyText, DEFAULT_HOTKEY)
+
+        # Conflict must roll back to the previously working shortcut.
+        ok, err = service.set_hud_hotkey("Ctrl+Alt+J")
+        self.assertFalse(ok)
+        self.assertIn("already registered", err)
+        self.assertTrue(hk.registered)
+        self.assertEqual(service.hotkeyText, DEFAULT_HOTKEY)
+        self.assertEqual(hk.text, DEFAULT_HOTKEY)
+
+        # Valid free shortcut switches cleanly.
+        ok, err = service.set_hud_hotkey("F9")
+        self.assertTrue(ok)
+        self.assertEqual(err, "")
+        self.assertTrue(hk.registered)
+        self.assertEqual(service.hotkeyText, "F9")
+
+        # Recording pauses the OS grab and restores it when done.
+        service.set_hotkey_capture_active(True)
+        self.assertFalse(hk.registered)
+        service.set_hotkey_capture_active(False)
+        self.assertTrue(hk.registered)
+        service.shutdown()
 
 
 if __name__ == "__main__":
