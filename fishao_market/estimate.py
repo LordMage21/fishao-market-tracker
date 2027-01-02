@@ -10,8 +10,9 @@ from pathlib import Path
 from typing import cast
 
 from .types import (
-    BaitFactors, EstimateConfig, ExceptionMap, ExceptionRule, FishBaits, FishFactors,
-    FishLocations, FishMeta, FishSizes, LocationCatalog, LocationFactors, PriceDefaults,
+    BaitFactors, CollectionCatalog, CollectionEntry, CollectionId, EstimateConfig, ExceptionMap,
+    ExceptionRule, FishBaits, FishCollections, FishFactors, FishLocations, FishMeta, FishSizes,
+    FishSpots, LocationCatalog, LocationFactors, LocationSpot, PriceDefaults, SpotCatalog,
 )
 
 META_PATH: Path = Path(__file__).with_name("fish_meta.json")
@@ -20,6 +21,9 @@ BAITS_PATH: Path = Path(__file__).with_name("fish_baits.json")
 SIZES_PATH: Path = Path(__file__).with_name("fish_sizes.json")
 LOCATIONS_PATH: Path = Path(__file__).with_name("locations.json")
 FISH_LOCATIONS_PATH: Path = Path(__file__).with_name("fish_locations.json")
+LOCATION_SPOTS_PATH: Path = Path(__file__).with_name("location_spots.json")
+FISH_SPOTS_PATH: Path = Path(__file__).with_name("fish_spots.json")
+COLLECTIONS_PATH: Path = Path(__file__).with_name("collections.json")
 # Hand-edited balance defaults live apart from the generated wiki metadata.
 DEFAULTS_DIR: Path = Path(__file__).parent / "defaults"
 PRICE_DEFAULTS_PATH: Path = DEFAULTS_DIR / "price_defaults.json"
@@ -546,15 +550,33 @@ def location_multiplier(
     level: int,
     config: EstimateConfig,
     locations: Mapping[int, int] | None = None,
+    spot_parents: Mapping[int, int] | None = None,
 ) -> float:
-    """Price multiplier of the cheapest location, or the level fallback."""
+    """Price multiplier of the cheapest location/spot, or the level fallback.
+
+    For a sub-location (spot), an explicit ``location_factors[str(spot_id)]``
+    overrides its parent location directly (never multiplied); otherwise it
+    inherits ``location_factors[str(parent_id)]`` and finally the parent's
+    unlock-level formula.
+    """
     if locations:
-        # Lucky Raft (level 100) behaves as a base location in Tracker estimates.
+        factors = config["location_factors"]
+        parents = spot_parents or {}
+
+        def resolve(loc_id: int, loc_level: int) -> float:
+            direct = factors.get(str(loc_id))
+            if direct is not None:
+                return direct
+            parent_id = parents.get(loc_id)
+            if parent_id is not None:
+                parent_factor = factors.get(str(parent_id))
+                if parent_factor is not None:
+                    return parent_factor
+            # Lucky Raft (level 100) behaves as a base location in Tracker estimates.
+            return 1 + (0 if loc_level == 100 else loc_level) / config["level_step"]
+
         return min(
-            config["location_factors"].get(
-                str(location),
-                1 + (0 if location_level == 100 else location_level) / config["level_step"],
-            )
+            resolve(location, location_level)
             for location, location_level in locations.items()
         )
     return 1 + level / config["level_step"]
@@ -568,10 +590,11 @@ def estimate(
     baits: Collection[str] = (),
     exception: object = None,
     locations: Mapping[int, int] | None = None,
+    spot_parents: Mapping[int, int] | None = None,
 ) -> tuple[int, int]:
     """Default or custom price range for one fish.
 
-    ``locations`` maps the fish's location IDs to their unlock levels; the
+    ``locations`` maps the fish's location/spot IDs to their unlock levels; the
     cheapest location sets the price. Without locations the level formula is
     used, which also keeps fish missing from the wiki asset working.
     """
@@ -604,7 +627,7 @@ def estimate(
     if location_factor is not None and location_factor != 1.0:
         multiplier = location_factor
     else:
-        multiplier = location_multiplier(level, settings, locations)
+        multiplier = location_multiplier(level, settings, locations, spot_parents)
     raw = settings["global"] * base * multiplier
     low = scale_price(floor(raw * lower + 0.5), factor)
     high = scale_price(floor(raw * upper + 0.5), factor)
@@ -629,10 +652,13 @@ def shiny_estimate(
     baits: Collection[str] = (),
     exception: object = None,
     locations: Mapping[int, int] | None = None,
+    spot_parents: Mapping[int, int] | None = None,
 ) -> tuple[int, int]:
     """Custom estimate for the shiny variant, using the configured multiplier."""
     settings: EstimateConfig = DEFAULT_CONFIG if config is None else normalize_config(config)
-    low, high = estimate(rating, level, settings, factor, baits, exception, locations)
+    low, high = estimate(
+        rating, level, settings, factor, baits, exception, locations, spot_parents,
+    )
     shiny_factor = settings["shiny_factor"]
     if exception:
         shiny_factor = normalize_exception(exception).get("shiny", shiny_factor)
@@ -756,6 +782,127 @@ def load_fish_locations(path: str | Path = FISH_LOCATIONS_PATH) -> FishLocations
             raise EstimateError("Invalid fish location.")
         result[int(raw_id)] = tuple(value)
     return result
+
+
+def load_location_spots(path: str | Path = LOCATION_SPOTS_PATH) -> SpotCatalog:
+    """Load the bundled sub-location (zone/pond/pier/boat/raft/lake) definitions."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeError) as exc:
+        raise EstimateError("The location spots could not be read.") from exc
+    if not isinstance(data, dict) or data.get("format") != 1 or not isinstance(data.get("spots"), list):
+        raise EstimateError("Unsupported location spots.")
+    result: SpotCatalog = {}
+    for entry in cast(list[object], data["spots"]):
+        if not isinstance(entry, dict):
+            raise EstimateError("Invalid location spot.")
+        raw = cast(dict[str, object], entry)
+        spot_id = raw.get("id")
+        parent_id = raw.get("parent_id")
+        if type(spot_id) is not int or spot_id <= 0 or spot_id in result:
+            raise EstimateError("Invalid or duplicate location spot ID.")
+        if type(parent_id) is not int or parent_id <= 0:
+            raise EstimateError("Invalid location spot parent ID.")
+        code = raw.get("code")
+        name_cs = raw.get("name_cs")
+        name_en = raw.get("name_en")
+        if not all(isinstance(v, str) and v.strip() for v in (code, name_cs, name_en)):
+            raise EstimateError("Invalid location spot label.")
+        spot: LocationSpot = {
+            "id": spot_id,
+            "parent_id": parent_id,
+            "code": cast(str, code).strip(),
+            "wiki_key": cast(str, raw.get("wiki_key", "")).strip()
+            if isinstance(raw.get("wiki_key", ""), str) else "",
+            "name_cs": cast(str, name_cs).strip(),
+            "name_en": cast(str, name_en).strip(),
+            "hint_cs": cast(str, raw.get("hint_cs", "")).strip()
+            if isinstance(raw.get("hint_cs", ""), str) else "",
+            "hint_en": cast(str, raw.get("hint_en", "")).strip()
+            if isinstance(raw.get("hint_en", ""), str) else "",
+        }
+        map_group = raw.get("map_group")
+        if isinstance(map_group, str) and map_group.strip():
+            spot["map_group"] = map_group.strip()
+        result[spot_id] = spot
+    return result
+
+
+def load_fish_spots(path: str | Path = FISH_SPOTS_PATH) -> FishSpots:
+    """Load which sub-locations each fish can be caught in."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeError) as exc:
+        raise EstimateError("The fish spots could not be read.") from exc
+    if not isinstance(data, dict) or data.get("format") != 1 or not isinstance(data.get("fish"), dict):
+        raise EstimateError("Unsupported fish spots.")
+    result: FishSpots = {}
+    for raw_id, value in data["fish"].items():
+        if not isinstance(raw_id, str) or not raw_id.isdecimal():
+            raise EstimateError("Invalid fish spot.")
+        if not isinstance(value, list) or any(type(item) is not int or item <= 0 for item in value):
+            raise EstimateError("Invalid fish spot.")
+        result[int(raw_id)] = tuple(value)
+    return result
+
+
+def spot_parent_map(spots: Mapping[int, LocationSpot]) -> dict[int, int]:
+    """Return ``{spot_id: parent_location_id}`` for multiplier inheritance."""
+    return {spot_id: spot["parent_id"] for spot_id, spot in spots.items()}
+
+
+def load_collections(path: str | Path = COLLECTIONS_PATH) -> CollectionCatalog:
+    """Load non-location species collections from ``collections.json``.
+
+    Collections are stored in a standalone, human-editable JSON file so new
+    in-game species groups can be added without modifying Python or QML code.
+    """
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeError) as exc:
+        raise EstimateError("The fish collections could not be read.") from exc
+    if not isinstance(data, dict) or data.get("format") != 1 or not isinstance(data.get("collections"), list):
+        raise EstimateError("Unsupported fish collections.")
+    result: CollectionCatalog = {}
+    for entry in cast(list[object], data["collections"]):
+        if not isinstance(entry, dict):
+            raise EstimateError("Invalid fish collection entry.")
+        raw = cast(dict[str, object], entry)
+        cid = raw.get("id")
+        name_cs = raw.get("name_cs")
+        name_en = raw.get("name_en")
+        raw_fish = raw.get("fish")
+        if not isinstance(cid, str) or not cid.strip() or len(cid.strip()) > 60 or cid.strip() in result:
+            raise EstimateError("Invalid or duplicate collection ID.")
+        if not all(isinstance(v, str) and v.strip() and len(v.strip()) <= 80 for v in (name_cs, name_en)):
+            raise EstimateError("Invalid collection label.")
+        if not isinstance(raw_fish, list):
+            raise EstimateError("Invalid collection fish list.")
+        fish_ids: list[int] = []
+        seen_fish: set[int] = set()
+        for item in cast(list[object], raw_fish):
+            if type(item) is not int or item <= 0:
+                raise EstimateError("Invalid fish ID in collection.")
+            if item not in seen_fish:
+                seen_fish.add(item)
+                fish_ids.append(item)
+        key = cid.strip()
+        result[key] = {
+            "id": key,
+            "name_cs": cast(str, name_cs).strip(),
+            "name_en": cast(str, name_en).strip(),
+            "fish": tuple(fish_ids),
+        }
+    return result
+
+
+def fish_collection_map(collections: Mapping[CollectionId, CollectionEntry]) -> FishCollections:
+    """Invert a collection catalog into ``{fish_id: (collection_id, ...)}``."""
+    grouped: dict[int, list[CollectionId]] = {}
+    for cid, entry in collections.items():
+        for fish_id in entry["fish"]:
+            grouped.setdefault(fish_id, []).append(cid)
+    return {fish_id: tuple(cids) for fish_id, cids in grouped.items()}
 
 
 # Bundled game rules are data, not code: edit fish_exceptions.json instead.

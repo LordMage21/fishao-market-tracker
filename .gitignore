@@ -33,6 +33,7 @@ dist/
 backups/
 captures/
 screenshots/
+assets/
 local_data/
 
 # IDE & OS

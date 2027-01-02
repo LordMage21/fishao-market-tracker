@@ -630,6 +630,18 @@ def fetch_catalog_details(cache: CatalogAssetCache | None = None) -> CatalogDeta
         raise SourceError("The wiki catalog format has changed.") from exc
 
 
+def parse_wiki_string_list(segment: str, field_name: str) -> tuple[str, ...]:
+    """Extract a backtick-quoted string array (e.g. ``places``, ``times``) from one fish block.
+
+    Kept as a shared helper so v2.2.0 fields (``times``, ``dates``, ``fruitCombos``)
+    can reuse the same parser without changing ``CatalogDetails``.
+    """
+    match = re.search(rf"\b{re.escape(field_name)}:\[([^\]]*)\]", segment)
+    if match is None:
+        return ()
+    return tuple(re.findall(r"`([^`]+)`", match[1]))
+
+
 def fetch_catalog() -> FishNames:
     """Capture Czech/English names from the wiki's public catalog assets."""
     return fetch_catalog_details()[0]

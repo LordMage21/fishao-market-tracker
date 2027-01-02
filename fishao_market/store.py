@@ -20,20 +20,22 @@ from .assets import inspect_asset_pack
 from .estimate import (
     BAIT_MULTIPLIERS_KIND, BUILTIN_EXCEPTIONS, DEFAULT_STATS_FROM, DEFAULTS_FORMAT,
     EXCEPTIONS_FORMAT, EXCEPTIONS_KIND, PRICE_DEFAULTS_KIND, EstimateError, default_config,
-    effective_exception, estimate, exception_effective_from, load_baits, load_exception_document,
-    load_exception_file, load_factors, load_fish_locations, load_locations, load_meta, load_sizes,
-    normalize_config, normalize_exception, normalize_location_factors,
+    effective_exception, estimate, exception_effective_from, load_baits,
+    load_exception_document, load_exception_file, load_factors,
+    load_fish_locations, load_fish_spots, load_location_spots, load_locations, load_meta,
+    load_sizes, normalize_config, normalize_exception, normalize_location_factors,
     parse_bait_multipliers_document, parse_price_defaults_document, scale_price,
-    shiny_estimate, shiny_price,
+    shiny_estimate, shiny_price, spot_parent_map,
 )
 from .sources import (
     Estimates, FishNames, MarketSnapshot, ServerPricingPayload, ServerSyncPayload, TrackerHistory,
     utc_stamp,
 )
 from .types import (
-    BackupData, BaitFactors, CatalogRow, EstimateConfig, ExceptionMap, ExceptionRule, FishBaits,
-    FishFactors, FishLocations, FishMeta, FishSizes, LocationCatalog, LocationFactors,
-    ObservationRow, PriceDefaults, PriceRange, SourceName,
+    BackupData, BaitFactors, CatalogRow, EstimateConfig, ExceptionMap,
+    ExceptionRule, FishBaits, FishFactors, FishLocations, FishMeta, FishSizes,
+    FishSpots, LocationCatalog, LocationFactors, ObservationRow, PriceDefaults, PriceRange,
+    SourceName, SpotCatalog,
 )
 
 SEED_PATH: Path = Path(__file__).with_name("seed.json")
@@ -52,6 +54,7 @@ FISH_BAIT_EXTRA_KEY: str = "fish_bait_extra"
 FISH_SIZE_EXTRA_KEY: str = "fish_size_extra"
 FISH_LOCATION_EXTRA_KEY: str = "fish_location_extra"
 LOCATION_EXTRA_KEY: str = "location_extra"
+FISH_SPOT_EXTRA_KEY: str = "fish_spot_extra"
 ESTIMATE_EXCEPTIONS_KEY: str = "estimate_exceptions"
 SERVER_SYNC_REVISION_KEY: str = "server_sync_revision"
 SERVER_SYNC_AT_KEY: str = "server_sync_at"
@@ -668,6 +671,20 @@ def validate_backup(data: BackupData) -> None:
         except (ValueError, TypeError, json.JSONDecodeError) as exc:
             raise StoreError("Invalid custom locations.") from exc
 
+    if settings.get(FISH_SPOT_EXTRA_KEY):
+        try:
+            raw_spots = json.loads(settings[FISH_SPOT_EXTRA_KEY])
+            if not isinstance(raw_spots, dict):
+                raise ValueError
+            for raw_id, value in raw_spots.items():
+                fish_id = int(raw_id)
+                if fish_id not in ids or not isinstance(value, list):
+                    raise ValueError
+                if any(type(item) is not int or item <= 0 for item in value):
+                    raise ValueError
+        except (ValueError, TypeError, json.JSONDecodeError) as exc:
+            raise StoreError("Invalid custom fish spots.") from exc
+
     if settings.get(ESTIMATE_EXCEPTIONS_KEY):
         try:
             raw_exceptions = json.loads(settings[ESTIMATE_EXCEPTIONS_KEY])
@@ -1182,6 +1199,27 @@ class Store:
             except (ValueError, TypeError):
                 pass
         return locations
+
+    def location_spots(self) -> SpotCatalog:
+        """Bundled sub-location definitions (zones, ponds, pier, boat, raft, lake)."""
+        return load_location_spots()
+
+    def fish_spots(self) -> FishSpots:
+        """Sub-locations per fish, from the bundle with optional overrides."""
+        spots = load_fish_spots()
+        raw = self.setting(FISH_SPOT_EXTRA_KEY)
+        if raw:
+            try:
+                extra = json.loads(raw)
+                if isinstance(extra, dict):
+                    for raw_id, value in extra.items():
+                        if isinstance(value, list) and all(
+                            type(item) is int and item > 0 for item in value
+                        ):
+                            spots[int(raw_id)] = tuple(value)
+            except (ValueError, TypeError):
+                pass
+        return spots
 
     def _merge_overrides(
         self,
@@ -2098,6 +2136,8 @@ class Store:
         baits = self.fish_baits()
         locations = self.locations()
         fish_locations = self.fish_locations()
+        spots = self.location_spots()
+        parents = spot_parent_map(spots)
         exceptions = self.estimate_exceptions()
         system_exceptions = self.system_exceptions()
         effective_exceptions: dict[int, ExceptionRule | None] = {
@@ -2124,17 +2164,21 @@ class Store:
                     location_ids = fish_locations.get(fish.id, ())
                     if exc is not None and "locations" in exc:
                         location_ids = exc["locations"]
-                    levels = {
-                        location: locations[location][1]
-                        for location in location_ids if location in locations
-                    }
+                    levels: dict[int, int] = {}
+                    for loc in location_ids:
+                        if loc in locations:
+                            levels[loc] = locations[loc][1]
+                        elif loc in parents and parents[loc] in locations:
+                            levels[loc] = locations[parents[loc]][1]
                     custom_range = (
                         shiny_estimate(
                             fish_meta[0], fish_meta[1], config, factor, fish_baits, exc, levels,
+                            parents,
                         )
                         if shiny
                         else estimate(
                             fish_meta[0], fish_meta[1], config, factor, fish_baits, exc, levels,
+                            parents,
                         )
                     )
                 else:

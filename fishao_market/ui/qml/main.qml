@@ -116,7 +116,7 @@ ApplicationWindow {
     function anyModalDialogOpen() {
         return settingsDialog.visible || manualDialog.visible || customDialog.visible
             || exceptionsDialog.visible || exceptionEditor.visible || baitPicker.visible
-            || locationPicker.visible
+            || locationPicker.visible || zoneGuideDialog.visible
             || syncDialog.visible || trackerDialog.visible || confirmRestore.visible
     }
     function handleEscape() {
@@ -374,6 +374,10 @@ ApplicationWindow {
                 market: window.ctrl
                 onCustomEstimateRequested: customDialog.open()
                 onExceptionsRequested: exceptionsDialog.open()
+                onZoneGuideRequested: section => {
+                    var selected = window.cat ? window.cat.locationFilters : []
+                    zoneGuideDialog.openGuide(selected, true, "catalog")
+                }
             }
             // The fish detail is a page in this window, not a separate popup.
             DetailPane {
@@ -392,6 +396,13 @@ ApplicationWindow {
                     manualDialog.targetVariant = variant
                     manualDialog.mode = "delete"
                     manualDialog.open()
+                }
+                onEditExceptionRequested: fishId => {
+                    exceptionEditor.openFor(fishId)
+                }
+                onZoneGuideRequested: fishId => {
+                    var spots = window.ctrl ? window.ctrl.detailSpotIds : []
+                    zoneGuideDialog.openGuide(spots, false, "detail")
                 }
             }
         }
@@ -861,6 +872,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         words: window.w
                         defaultDay: window.marketStatsDefaultDay
+                        clearResetsToDefault: true
                         value: window.marketStatsStart
                         onPicked: day => window.ctrl.setStatsStart(day)
                         onCleared: window.ctrl.setStatsStart("")
@@ -1202,7 +1214,7 @@ ApplicationWindow {
                     objectName: "exceptionSearch"
                     Layout.fillWidth: true
                     implicitHeight: 38
-                    leftPadding: 12
+                    leftPadding: 34
                     rightPadding: 34
                     font.pixelSize: 14
                     color: Theme.ink
@@ -1215,6 +1227,15 @@ ApplicationWindow {
                         radius: 7
                         border.color: exFishField.activeFocus ? Theme.accent : Theme.inputBorder
                         border.width: exFishField.activeFocus ? 2 : 1
+                    }
+                    SearchIcon {
+                        objectName: "exceptionSearchIcon"
+                        anchors.left: parent.left
+                        anchors.leftMargin: 11
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 15
+                        height: 15
+                        iconColor: exFishField.activeFocus ? Theme.accent : Theme.muted
                     }
                     onTextEdited: {
                         if (exceptionEditor.choosing) fishPopup.open()
@@ -1769,6 +1790,29 @@ ApplicationWindow {
         optionPrefix: "locationOption"
         dialogPrefix: "locationPicker"
         onApplied: keys => exLocationsField.setSelection(keys)
+        onZoneGuideRequested: section => {
+            zoneGuideDialog.openGuide(locationPicker.selectedKeys(), true, "exception_picker")
+        }
+    }
+
+    ZoneGuideDialog {
+        id: zoneGuideDialog
+        objectName: "zoneGuideDialog"
+        words: window.w
+        spots: window.ctrl ? window.ctrl.zoneGuideSpots : []
+        mapImageUrl: window.ctrl
+            ? window.ctrl.mapImageSource("palm_island", window.ctrl.assetRevision) : ""
+        onZoneToggled: (key, targetContext) => {
+            if (targetContext === "catalog") {
+                if (!window.cat)
+                    return
+                window.cat.toggleLocationFilter(key)
+                zoneGuideDialog.highlightedKeys = window.cat.locationFilters
+            } else if (targetContext === "exception_picker") {
+                locationPicker.toggleItemChecked(key)
+                zoneGuideDialog.highlightedKeys = locationPicker.selectedKeys()
+            }
+        }
     }
 
     BaitFactorsDialog {

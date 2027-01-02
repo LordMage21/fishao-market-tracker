@@ -1,0 +1,215 @@
+{
+ "format": 1,
+ "source": "https://www.fishao.net/wiki/fish",
+ "captured": "2027-01-01",
+ "spots": [
+  {
+   "id": 1031,
+   "parent_id": 3,
+   "code": "main",
+   "wiki_key": "",
+   "name_cs": "Břeh",
+   "name_en": "Shore",
+   "hint_cs": "Hlavní pláž a mělčina u břehu Pinheira Beach.",
+   "hint_en": "Main beach and shallow water along Pinheira Beach."
+  },
+  {
+   "id": 1032,
+   "parent_id": 3,
+   "code": "pier",
+   "wiki_key": "EFPT_PANHEIRA_BEACH_JETTY",
+   "name_cs": "Molo",
+   "name_en": "Pier",
+   "hint_cs": "Dřevěné molo (jetty) vybíhající do moře v Pinheira Beach.",
+   "hint_en": "Wooden jetty extending into the sea at Pinheira Beach."
+  },
+  {
+   "id": 1041,
+   "parent_id": 4,
+   "code": "main",
+   "wiki_key": "",
+   "name_cs": "Hlavní oblast",
+   "name_en": "Main area",
+   "hint_cs": "Běžná voda kolem pobřeží a mola v Cool Mountain.",
+   "hint_en": "Regular shoreline waters in Cool Mountain."
+  },
+  {
+   "id": 1042,
+   "parent_id": 4,
+   "code": "raft",
+   "wiki_key": "EFPT_COOL_MOUNTAIN_RAFT",
+   "name_cs": "Vor",
+   "name_en": "Raft",
+   "hint_cs": "Výlet na voru v Cool Mountain (odjíždí každých 30 minut).",
+   "hint_en": "Raft tour in Cool Mountain (departs every 30 minutes)."
+  },
+  {
+   "id": 1081,
+   "parent_id": 8,
+   "code": "main",
+   "wiki_key": "",
+   "name_cs": "Přístav",
+   "name_en": "Harbor",
+   "hint_cs": "Voda přímo z nábřeží a mol v Seagull Harbor.",
+   "hint_en": "Water right from the docks and piers at Seagull Harbor."
+  },
+  {
+   "id": 1082,
+   "parent_id": 8,
+   "code": "boat",
+   "wiki_key": "EFPT_SEAGULL_HARBOR_BOAT",
+   "name_cs": "Loď",
+   "name_en": "Boat",
+   "hint_cs": "Pronájem lodi na otevřené moře v Seagull Harbor (15 min).",
+   "hint_en": "Rented boat trip out to the open sea at Seagull Harbor (15 min)."
+  },
+  {
+   "id": 1091,
+   "parent_id": 9,
+   "code": "main",
+   "wiki_key": "",
+   "name_cs": "Hlavní oblast",
+   "name_en": "Main area",
+   "hint_cs": "Běžná řeka a hlavní pobřeží v Thombani Town.",
+   "hint_en": "Main river and shoreline in Thombani Town."
+  },
+  {
+   "id": 1092,
+   "parent_id": 9,
+   "code": "lake",
+   "wiki_key": "EFPT_THOMBANI_TOWN_AFRICAN_LAKE",
+   "name_cs": "Jezero",
+   "name_en": "African lake",
+   "hint_cs": "Oddělené africké jezero uvnitř mapy Thombani Town.",
+   "hint_en": "Separate African lake inside Thombani Town."
+  },
+  {
+   "id": 1111,
+   "parent_id": 11,
+   "code": "A",
+   "wiki_key": "EFPT_PALM_ISLAND_ZONE_A",
+   "map_group": "palm_island",
+   "name_cs": "Zóna A",
+   "name_en": "Zone A",
+   "hint_cs": "Otevřené moře kolem pobřeží celého ostrova.",
+   "hint_en": "Open sea surrounding the island's shoreline."
+  },
+  {
+   "id": 1112,
+   "parent_id": 11,
+   "code": "B",
+   "wiki_key": "EFPT_PALM_ISLAND_ZONE_B",
+   "map_group": "palm_island",
+   "name_cs": "Zóna B",
+   "name_en": "Zone B",
+   "hint_cs": "Levý horní roh mapy — hluboká voda severozápadně od ostrova.",
+   "hint_en": "Top-left corner — deep water north-west of the island."
+  },
+  {
+   "id": 1113,
+   "parent_id": 11,
+   "code": "C",
+   "wiki_key": "EFPT_PALM_ISLAND_ZONE_C",
+   "map_group": "palm_island",
+   "name_cs": "Zóna C",
+   "name_en": "Zone C",
+   "hint_cs": "Za pirátskou lodí (pravý horní roh mapy).",
+   "hint_en": "Behind the pirate ship (top-right corner of the map)."
+  },
+  {
+   "id": 1114,
+   "parent_id": 11,
+   "code": "D",
+   "wiki_key": "EFPT_PALM_ISLAND_ZONE_D",
+   "map_group": "palm_island",
+   "name_cs": "Zóna D",
+   "name_en": "Zone D",
+   "hint_cs": "Před pirátskou lodí (mezi pláží ostrova a vrakem lodi).",
+   "hint_en": "In front of the pirate ship (between the beach and the shipwreck)."
+  },
+  {
+   "id": 1115,
+   "parent_id": 11,
+   "code": "E",
+   "wiki_key": "EFPT_PALM_ISLAND_ZONE_E",
+   "map_group": "palm_island",
+   "name_cs": "Zóna E",
+   "name_en": "Zone E",
+   "hint_cs": "Středové jezírko uprostřed ostrova.",
+   "hint_en": "Central lake in the middle of the island."
+  },
+  {
+   "id": 1116,
+   "parent_id": 11,
+   "code": "F",
+   "wiki_key": "EFPT_PALM_ISLAND_ZONE_F",
+   "map_group": "palm_island",
+   "name_cs": "Zóna F",
+   "name_en": "Zone F",
+   "hint_cs": "Průliv u dřevěného mostu na východě ostrova.",
+   "hint_en": "Channel by the wooden bridge on the east side of the island."
+  },
+  {
+   "id": 1117,
+   "parent_id": 11,
+   "code": "G",
+   "wiki_key": "EFPT_PALM_ISLAND_ZONE_G",
+   "map_group": "palm_island",
+   "name_cs": "Zóna G",
+   "name_en": "Zone G",
+   "hint_cs": "Dolní vnější rohy mapy (vlevo pod žralokem a vpravo dole).",
+   "hint_en": "Bottom outer corners (bottom-left below the shark and bottom-right)."
+  },
+  {
+   "id": 1118,
+   "parent_id": 11,
+   "code": "H",
+   "wiki_key": "EFPT_PALM_ISLAND_ZONE_H",
+   "map_group": "palm_island",
+   "name_cs": "Zóna H",
+   "name_en": "Zone H",
+   "hint_cs": "U malého písečného ostrůvku na jihu (vpravo od žraloka na pláži).",
+   "hint_en": "By the small sandy islet on the south side (right of the beached shark)."
+  },
+  {
+   "id": 2081,
+   "parent_id": 108,
+   "code": "pond_1",
+   "wiki_key": "EFPT_LOST_VALLEY_POND_1",
+   "name_cs": "Rybník 1",
+   "name_en": "Pond 1",
+   "hint_cs": "První rybník v Lost Valley (běžné a vzácné moderní druhy).",
+   "hint_en": "First pond in Lost Valley (modern rare and unique species)."
+  },
+  {
+   "id": 2082,
+   "parent_id": 108,
+   "code": "pond_2",
+   "wiki_key": "EFPT_LOST_VALLEY_POND_2",
+   "name_cs": "Rybník 2",
+   "name_en": "Pond 2",
+   "hint_cs": "Druhý rybník v Lost Valley (fosilní ryby na prehistorickou návnadu).",
+   "hint_en": "Second pond in Lost Valley (fossil fish using prehistoric bait)."
+  },
+  {
+   "id": 2121,
+   "parent_id": 112,
+   "code": "fresh",
+   "wiki_key": "EFPT_CLUB_AREA_FRESH",
+   "name_cs": "Sladký rybník",
+   "name_en": "Freshwater pond",
+   "hint_cs": "Sladkovodní rybník v klubové oblasti.",
+   "hint_en": "Freshwater pond inside the Club area."
+  },
+  {
+   "id": 2122,
+   "parent_id": 112,
+   "code": "salt",
+   "wiki_key": "EFPT_CLUB_AREA_SALT",
+   "name_cs": "Slaný rybník",
+   "name_en": "Saltwater pond",
+   "hint_cs": "Slanovodní rybník v klubové oblasti.",
+   "hint_en": "Saltwater pond inside the Club area."
+  }
+ ]
+}

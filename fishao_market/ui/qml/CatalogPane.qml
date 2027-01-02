@@ -9,7 +9,11 @@ Rectangle {
     required property Market market
     signal customEstimateRequested()
     signal exceptionsRequested()
-    readonly property bool anyFilterPopupOpen: locationFilterDropdown.popupOpen || baitFilterDropdown.popupOpen
+    signal zoneGuideRequested(string section)
+    readonly property bool anyFilterPopupOpen: locationFilterDropdown.popupOpen
+        || baitFilterDropdown.popupOpen
+        || rarityFilterDropdown.popupOpen
+        || collectionFilterDropdown.popupOpen
     // Qt boundary: QVariantMap of localized strings (Market.words), cached for teardown.
     property var cachedWords: ({})
     // Qt boundary: QVariantMap of localized strings (Market.words).
@@ -56,6 +60,8 @@ Rectangle {
     function closeFilterPopups() {
         locationFilterDropdown.closePopup()
         baitFilterDropdown.closePopup()
+        rarityFilterDropdown.closePopup()
+        collectionFilterDropdown.closePopup()
     }
     function clearSearch() {
         search.clear()
@@ -164,11 +170,11 @@ Rectangle {
                 TextField {
                     id: search; objectName: "catalogSearch"
                     Layout.fillWidth: true
-                    Layout.minimumWidth: 140
-                    Layout.maximumWidth: 200
+                    Layout.minimumWidth: 160
+                    Layout.maximumWidth: 240
                     Layout.alignment: Qt.AlignVCenter
                     implicitHeight: 38
-                    leftPadding: 12; rightPadding: 34
+                    leftPadding: 34; rightPadding: search.text.length > 0 ? 34 : 56
                     font.pixelSize: 14; color: Theme.ink
                     placeholderText: pane.w.search_hint
                     placeholderTextColor: Theme.muted
@@ -178,6 +184,36 @@ Rectangle {
                         color: Theme.inputBg; radius: 7
                         border.color: search.activeFocus ? Theme.accent : Theme.inputBorder
                         border.width: search.activeFocus ? 2 : 1
+                    }
+                    SearchIcon {
+                        objectName: "catalogSearchIcon"
+                        anchors.left: parent.left
+                        anchors.leftMargin: 11
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 15
+                        height: 15
+                        iconColor: search.activeFocus ? Theme.accent : Theme.muted
+                    }
+                    Rectangle {
+                        objectName: "catalogSearchHintBadge"
+                        anchors.right: parent.right
+                        anchors.rightMargin: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: search.text.length === 0 && !search.activeFocus
+                        implicitHeight: 20
+                        implicitWidth: shortcutHintLabel.implicitWidth + 10
+                        radius: 4
+                        color: Theme.surface
+                        border.color: Theme.line
+                        border.width: 1
+                        Label {
+                            id: shortcutHintLabel
+                            anchors.centerIn: parent
+                            text: "Ctrl+F"
+                            color: Theme.muted
+                            font.pixelSize: 10
+                            font.weight: Font.DemiBold
+                        }
                     }
                     onTextChanged: {
                         if (pane.cat) pane.cat.filter(text)
@@ -261,17 +297,23 @@ Rectangle {
                     objectName: "catalogLocationFilter"
                     controlPrefix: "catalogLocationFilter"
                     optionPrefix: "catalogLocationOption"
-                    Layout.preferredWidth: 215
+                    Layout.preferredWidth: 195
                     columns: 3
-                    popupWidth: 600
+                    popupWidth: 620
                     options: pane.market ? pane.market.locationOptions : []
                     selectedKeys: pane.cat ? pane.cat.locationFilters : []
                     allLabel: pane.w.filter_all_locations || "All locations"
                     clearLabel: pane.w.filter_clear_locations || "Clear location filter"
                     selectedCountTemplate: pane.w.filter_selected_count || "Selected: {count}"
+                    zoneGuideLabel: pane.w.zone_guide_button || "Mapa zón"
                     accessibleLabel: pane.w.filter_locations || "Locations"
                     controlEnabled: pane.market ? pane.market.ready : false
-                    onPopupOpenChanged: if (popupOpen) baitFilterDropdown.closePopup()
+                    onPopupOpenChanged: if (popupOpen) {
+                        baitFilterDropdown.closePopup()
+                        rarityFilterDropdown.closePopup()
+                        collectionFilterDropdown.closePopup()
+                    }
+                    onZoneGuideRequested: section => pane.zoneGuideRequested(section)
                     onToggled: key => {
                         if (pane.cat) pane.cat.toggleLocationFilter(key)
                         list.positionViewAtBeginning()
@@ -287,7 +329,7 @@ Rectangle {
                     objectName: "catalogBaitFilter"
                     controlPrefix: "catalogBaitFilter"
                     optionPrefix: "catalogBaitOption"
-                    Layout.preferredWidth: 205
+                    Layout.preferredWidth: 170
                     columns: 2
                     popupWidth: 420
                     options: pane.market ? pane.market.baitOptions : []
@@ -297,7 +339,11 @@ Rectangle {
                     selectedCountTemplate: pane.w.filter_selected_count || "Selected: {count}"
                     accessibleLabel: pane.w.filter_baits || "Baits"
                     controlEnabled: pane.market ? pane.market.ready : false
-                    onPopupOpenChanged: if (popupOpen) locationFilterDropdown.closePopup()
+                    onPopupOpenChanged: if (popupOpen) {
+                        locationFilterDropdown.closePopup()
+                        rarityFilterDropdown.closePopup()
+                        collectionFilterDropdown.closePopup()
+                    }
                     onToggled: key => {
                         if (pane.cat) pane.cat.toggleBaitFilter(key)
                         list.positionViewAtBeginning()
@@ -308,9 +354,69 @@ Rectangle {
                     }
                 }
 
+                FilterDropdown {
+                    id: rarityFilterDropdown
+                    objectName: "catalogRarityFilter"
+                    controlPrefix: "catalogRarityFilter"
+                    optionPrefix: "catalogRarityOption"
+                    Layout.preferredWidth: 155
+                    columns: 1
+                    popupWidth: 220
+                    options: pane.market ? pane.market.rarityOptions : []
+                    selectedKeys: pane.cat ? pane.cat.rarityFilters : []
+                    allLabel: pane.w.filter_all_rarity || "All rarities"
+                    clearLabel: pane.w.filter_clear_rarity || "Clear rarity filter"
+                    selectedCountTemplate: pane.w.filter_selected_count || "Selected: {count}"
+                    accessibleLabel: pane.w.filter_rarity || "Rarity"
+                    controlEnabled: pane.market ? pane.market.ready : false
+                    onPopupOpenChanged: if (popupOpen) {
+                        locationFilterDropdown.closePopup()
+                        baitFilterDropdown.closePopup()
+                        collectionFilterDropdown.closePopup()
+                    }
+                    onToggled: key => {
+                        if (pane.cat) pane.cat.toggleRarityFilter(key)
+                        list.positionViewAtBeginning()
+                    }
+                    onCleared: {
+                        if (pane.cat) pane.cat.clearRarityFilters()
+                        list.positionViewAtBeginning()
+                    }
+                }
+
+                FilterDropdown {
+                    id: collectionFilterDropdown
+                    objectName: "catalogCollectionFilter"
+                    controlPrefix: "catalogCollectionFilter"
+                    optionPrefix: "catalogCollectionOption"
+                    Layout.preferredWidth: 165
+                    columns: 1
+                    popupWidth: 230
+                    options: pane.market ? pane.market.collectionOptions : []
+                    selectedKeys: pane.cat ? pane.cat.collectionFilters : []
+                    allLabel: pane.w.filter_all_collections || "All collections"
+                    clearLabel: pane.w.filter_clear_collections || "Clear collection filter"
+                    selectedCountTemplate: pane.w.filter_selected_count || "Selected: {count}"
+                    accessibleLabel: pane.w.filter_collections || "Collections"
+                    controlEnabled: pane.market ? pane.market.ready : false
+                    onPopupOpenChanged: if (popupOpen) {
+                        locationFilterDropdown.closePopup()
+                        baitFilterDropdown.closePopup()
+                        rarityFilterDropdown.closePopup()
+                    }
+                    onToggled: key => {
+                        if (pane.cat) pane.cat.toggleCollectionFilter(key)
+                        list.positionViewAtBeginning()
+                    }
+                    onCleared: {
+                        if (pane.cat) pane.cat.clearCollectionFilters()
+                        list.positionViewAtBeginning()
+                    }
+                }
+
                 ActionButton {
                     objectName: "catalogClearFiltersButton"
-                    visible: pane.cat ? (pane.cat.locationFilters.length > 0 && pane.cat.baitFilters.length > 0) : false
+                    visible: pane.cat ? pane.cat.activeFilterGroupCount >= 2 : false
                     text: pane.w.filter_clear_all || "Clear filters"
                     font.pixelSize: 12
                     implicitHeight: 34
@@ -396,6 +502,8 @@ Rectangle {
                     required property string changeTone
                     required property int days
                     required property string latest
+                    required property string exceptionState
+                    required property string exceptionHint
                     readonly property bool picked: pane.market ? pane.market.selectedId === fishId : false
                     width: ListView.view.width; height: pane.rowHeight
                     leftPadding: 16; rightPadding: 22; topPadding: 0; bottomPadding: 0
@@ -429,9 +537,40 @@ Rectangle {
                         }
                         ColumnLayout {
                             Layout.fillWidth: true; Layout.minimumWidth: 0; spacing: 1
-                            Text {
-                                Layout.fillWidth: true; text: row.fishName; font.pixelSize: 15
-                                font.weight: Font.DemiBold; color: Theme.ink; elide: Text.ElideRight
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Text {
+                                    Layout.fillWidth: true; text: row.fishName; font.pixelSize: 15
+                                    font.weight: Font.DemiBold; color: Theme.ink; elide: Text.ElideRight
+                                }
+                                Rectangle {
+                                    objectName: "fishExceptionBadge"
+                                    visible: row.exceptionState.length > 0
+                                    implicitHeight: 16
+                                    implicitWidth: exShortText.implicitWidth + 8
+                                    radius: 4
+                                    color: row.exceptionState === "builtin" ? Theme.badgeAltBg
+                                         : (row.exceptionState === "fixed" ? Theme.mint : Theme.badgeBg)
+                                    border.width: 1
+                                    border.color: row.exceptionState === "builtin" ? Theme.violet : Theme.blue
+                                    HoverHandler { id: exBadgeHover }
+                                    ToolTip.visible: exBadgeHover.hovered && row.exceptionHint.length > 0
+                                    ToolTip.delay: 250
+                                    ToolTip.text: row.exceptionHint
+                                    Label {
+                                        id: exShortText
+                                        anchors.centerIn: parent
+                                        text: row.exceptionState === "builtin"
+                                              ? (pane.w.exception_badge_short_builtin || "SYS")
+                                              : (row.exceptionState === "fixed"
+                                                 ? (pane.w.exception_badge_short_custom || "VLA")
+                                                 : (pane.w.exception_badge_short_both || "SYS+"))
+                                        color: row.exceptionState === "builtin" ? Theme.violet : Theme.blue
+                                        font.pixelSize: 9
+                                        font.bold: true
+                                    }
+                                }
                             }
                             Text {
                                 Layout.fillWidth: true; text: "#" + row.fishId + (row.otherName !== row.fishName ? "  ·  " + row.otherName : "")

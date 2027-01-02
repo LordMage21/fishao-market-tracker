@@ -58,6 +58,7 @@ Kód: [store.py](../fishao_market/store.py) (`SCHEMA`, `TABLES`,
 | `fish_bait_extra` | JSON mapa `{fish_id: [klíče návnad]}` pro změny vůči přibalenému `fish_baits.json`. |
 | `fish_size_extra` | JSON mapa `{fish_id: [nejmenší, průměrná, největší]}` délek v cm pro změny vůči přibalenému `fish_sizes.json`. |
 | `fish_location_extra` | JSON mapa `{fish_id: [id lokací]}` pro změny vůči přibalenému `fish_locations.json`. |
+| `fish_spot_extra` | JSON mapa `{fish_id: [id sub-lokací]}` pro změny vůči přibalenému `fish_spots.json`. |
 | `location_extra` | JSON mapa `{location_id: [název, level]}` pro změny vůči přibalenému `locations.json`. |
 | `tracker-month:YYYY-MM` | `1` znamená, že měsíc je uzavřený a znovu se nestahuje. |
 
@@ -433,6 +434,19 @@ Kód: [fishao_market/fish_exceptions.json](../fishao_market/fish_exceptions.json
 [store.py](../fishao_market/store.py) (`read_exception_export`,
 `Store.estimate_exceptions`), [ui/qml/main.qml](../fishao_market/ui/qml/main.qml),
 [ui/qml/StateBadge.qml](../fishao_market/ui/qml/StateBadge.qml).
+
+## Sbírky ryb
+
+Druhové sbírky nesouvisející s jednou lokací jsou definované samostatně v
+verzovaném JSON souboru [fishao_market/collections.json](../fishao_market/collections.json)
+(`format: 1`, pole `collections` se záznamy `{id, name_cs, name_en, fish}`).
+Novou sbírku lze přidat úpravou JSON bez zásahu do Pythonu nebo QML. Data slouží
+čistě pro filtrování katalogu a zobrazení příslušnosti v detailu ryby; nemění
+cenový výpočet ani zálohy.
+
+Kód: [estimate.py](../fishao_market/estimate.py) (`load_collections`,
+`fish_collection_map`), [ui/catalog.py](../fishao_market/ui/catalog.py),
+[ui/controller.py](../fishao_market/ui/controller.py).
 
 ## Údržbové skripty
 

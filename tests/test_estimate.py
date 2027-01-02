@@ -10,12 +10,14 @@ from tempfile import TemporaryDirectory
 from fishao_market.estimate import (
     BUILTIN_EXCEPTIONS, DEFAULT_CONFIG, DEFAULT_STATS_FROM, EXCEPTIONS_FORMAT, EXCEPTIONS_PATH,
     PRICE_DEFAULTS_KIND, PRICE_DEFAULTS_PATH, EstimateError, default_config, effective_exception,
-    estimate, exception_effective_from, load_bait_multipliers, load_baits, load_builtin_exceptions,
-    load_default_config, load_exception_document, load_exception_file, load_factors,
-    load_fish_locations, load_location_multipliers, load_locations, load_meta, load_sizes,
-    load_stats_from, normalize_config, normalize_exception, normalize_location_factors,
-    parse_bait_multipliers_document, parse_location_multipliers_document,
-    parse_price_defaults_document, rarity_multiplier, shiny_estimate, shiny_price, validate_sizes,
+    estimate, exception_effective_from, fish_collection_map, load_bait_multipliers, load_baits,
+    load_builtin_exceptions, load_collections, load_default_config, load_exception_document,
+    load_exception_file, load_factors, load_fish_locations, load_fish_spots,
+    load_location_multipliers, load_location_spots, load_locations, load_meta, load_sizes,
+    load_stats_from, location_multiplier, normalize_config, normalize_exception,
+    normalize_location_factors, parse_bait_multipliers_document,
+    parse_location_multipliers_document, parse_price_defaults_document, rarity_multiplier,
+    shiny_estimate, shiny_price, spot_parent_map, validate_sizes,
 )
 from fishao_market.store import SEED_PATH, read_exception_export
 from fishao_market.ui.strings import BAIT_LABELS
@@ -458,6 +460,149 @@ class EstimateTests(unittest.TestCase):
             parse_location_multipliers_document({
                 "format": 1, "kind": "fishao-market-location-multipliers", "locations": [],
             })
+
+    def test_bundled_location_spots_and_fish_spots_are_valid(self) -> None:
+        locations = load_locations()
+        spots = load_location_spots()
+        fish_spots = load_fish_spots()
+        self.assertTrue(spots)
+        self.assertTrue(fish_spots)
+
+        # Club area (112) has fresh (2121) and salt (2122).
+        self.assertEqual((spots[2121]["parent_id"], spots[2121]["code"]), (112, "fresh"))
+        self.assertEqual((spots[2122]["parent_id"], spots[2122]["code"]), (112, "salt"))
+
+        # Palm Island (11) has all 8 zones A-H (1111-1118) with map_group == "palm_island".
+        expected_zones: dict[int, str] = {
+            1111: "A", 1112: "B", 1113: "C", 1114: "D",
+            1115: "E", 1116: "F", 1117: "G", 1118: "H",
+        }
+        for spot_id, code in expected_zones.items():
+            spot = spots[spot_id]
+            self.assertEqual(spot["parent_id"], 11)
+            self.assertEqual(spot["code"], code)
+            self.assertEqual(spot.get("map_group"), "palm_island")
+
+        # Lost Valley (108) has pond_1 (2081) and pond_2 (2082).
+        self.assertEqual((spots[2081]["parent_id"], spots[2081]["code"]), (108, "pond_1"))
+        self.assertEqual((spots[2082]["parent_id"], spots[2082]["code"]), (108, "pond_2"))
+
+        # Pinheira Beach (3), Cool Mountain (4), Seagull Harbor (8), Thombani Town (9).
+        expected_pairs: dict[int, tuple[tuple[int, str], tuple[int, str]]] = {
+            3: ((1031, "main"), (1032, "pier")),
+            4: ((1041, "main"), (1042, "raft")),
+            8: ((1081, "main"), (1082, "boat")),
+            9: ((1091, "main"), (1092, "lake")),
+        }
+        for parent_id, pair in expected_pairs.items():
+            for spot_id, code in pair:
+                self.assertEqual(spots[spot_id]["parent_id"], parent_id)
+                self.assertEqual(spots[spot_id]["code"], code)
+
+        # Referential integrity across locations, spots and fish_spots.
+        for spot in spots.values():
+            self.assertIn(spot["parent_id"], locations)
+        for fish_id, assigned_spots in fish_spots.items():
+            self.assertGreater(fish_id, 0)
+            for spot_id in assigned_spots:
+                self.assertIn(spot_id, spots)
+
+    def test_spot_multiplier_inheritance_override_and_min(self) -> None:
+        spots = load_location_spots()
+        parents = spot_parent_map(spots)
+        config = default_config()
+        config["location_factors"]["8"] = 2.5
+
+        # Spot without direct override inherits parent's multiplier.
+        self.assertNotIn("1082", config["location_factors"])
+        self.assertEqual(location_multiplier(0, config, {1082: 60}, parents), 2.5)
+
+        # Spot without direct override and parent without override uses unlock-level formula.
+        synthetic_parents: dict[int, int] = {9991: 999}
+        self.assertNotIn("999", config["location_factors"])
+        self.assertNotIn("9991", config["location_factors"])
+        self.assertEqual(location_multiplier(0, config, {9991: 80}, synthetic_parents), 3.0)
+
+        # Explicit direct override replaces parent directly (NOT multiplied).
+        overridden = default_config()
+        overridden["location_factors"]["8"] = 2.5
+        overridden["location_factors"]["1082"] = 1.5
+        self.assertEqual(location_multiplier(60, overridden, {1082: 60}, parents), 1.5)
+        self.assertEqual(
+            estimate(2, 60, overridden, locations={1082: 60}, spot_parents=parents),
+            estimate(2, 0, overridden, exception={"location_factor": 1.5}),
+        )
+
+        # Fish with multiple spots takes the min (cheapest) resolved multiplier.
+        self.assertEqual(location_multiplier(60, overridden, {1081: 60, 1082: 60}, parents), 1.5)
+        higher = default_config()
+        higher["location_factors"]["8"] = 2.5
+        higher["location_factors"]["1082"] = 4.0
+        self.assertEqual(location_multiplier(60, higher, {1081: 60, 1082: 60}, parents), 2.5)
+
+        # Exception restricting locations to a specific spot ID uses its override or parent fallback.
+        self.assertEqual(
+            estimate(
+                2, 0, higher, locations={1081: 60, 1082: 60},
+                exception={"locations": (1082,)}, spot_parents=parents,
+            ),
+            estimate(2, 0, higher, exception={"location_factor": 4.0}),
+        )
+        self.assertEqual(
+            estimate(
+                2, 0, config, locations={1081: 60, 1082: 60},
+                exception={"locations": (1082,)}, spot_parents=parents,
+            ),
+            estimate(2, 0, config, exception={"location_factor": 2.5}),
+        )
+
+    def test_bundled_collections_are_valid_and_complete(self) -> None:
+        collections = load_collections()
+        seed = json.loads(SEED_PATH.read_text(encoding="utf-8"))
+        catalog_ids = {int(row[0]) for row in seed["catalog"]}
+
+        self.assertEqual(
+            list(collections.keys()),
+            ["catfish", "sharks", "sturgeons", "monster_fish"],
+        )
+        self.assertEqual(len(collections["catfish"]["fish"]), 18)
+        self.assertEqual(len(collections["sharks"]["fish"]), 47)
+        self.assertEqual(len(collections["sturgeons"]["fish"]), 13)
+        self.assertEqual(collections["sturgeons"]["name_cs"], "Sbírka jeseterů")
+        self.assertEqual(collections["sturgeons"]["name_en"], "Sturgeons collection")
+        self.assertEqual(collections["monster_fish"]["fish"], (1000, 1001, 1002))
+
+        # Excluded species must not appear in sharks.
+        for excluded in (245, 700, 1000, 1194):
+            self.assertNotIn(excluded, collections["sharks"]["fish"])
+
+        for entry in collections.values():
+            for fish_id in entry["fish"]:
+                self.assertIn(fish_id, catalog_ids)
+
+        by_fish = fish_collection_map(collections)
+        self.assertEqual(by_fish[32], ("catfish",))
+        self.assertEqual(by_fish[208], ("catfish",))
+        self.assertEqual(by_fish[62], ("sharks",))
+        self.assertEqual(by_fish[33], ("sturgeons",))
+        self.assertEqual(by_fish[1000], ("monster_fish",))
+        self.assertNotIn(14, by_fish)
+
+        # Malformed JSON documents are rejected with EstimateError.
+        with TemporaryDirectory() as tmp:
+            bad = Path(tmp) / "bad.json"
+            for payload in (
+                {"format": 2, "collections": []},
+                {"format": 1, "collections": [{"id": "", "name_cs": "A", "name_en": "A", "fish": [1]}]},
+                {"format": 1, "collections": [{"id": "a", "name_cs": "A", "name_en": "A", "fish": [-1]}]},
+                {"format": 1, "collections": [
+                    {"id": "dup", "name_cs": "A", "name_en": "A", "fish": [1]},
+                    {"id": "dup", "name_cs": "B", "name_en": "B", "fish": [2]},
+                ]},
+            ):
+                bad.write_text(json.dumps(payload), encoding="utf-8")
+                with self.assertRaises(EstimateError):
+                    load_collections(bad)
 
 
 if __name__ == "__main__":

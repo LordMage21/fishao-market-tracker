@@ -1483,7 +1483,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(self.market.history.data.estimate, (576, 936))
         self.assertEqual(self.market.history.custom_estimate, (576, 936))
         self.assertEqual(self.market.detailBaits, "Monstrum")
-        self.assertEqual(self.market.detailLocations, "Club area")
+        self.assertEqual(self.market.detailLocations, "Club area (Slaný rybník)")
         self.assertEqual(self.market.detailSize, "502–730 cm (Ø 640)")
 
     def test_detail_shows_the_within_rarity_multiplier(self) -> None:
@@ -3688,6 +3688,176 @@ class UiTests(unittest.TestCase):
             self.market.catalog.clearFilters()
             APP.processEvents()
             self.assertEqual(self.market.catalog.count, total)
+            self.assertEqual(problems, [])
+        finally:
+            del engine
+            pump(lambda: True)
+
+    def test_v210_sublocations_collections_search_and_qol(self) -> None:
+        self.start()
+        engine = QQmlApplicationEngine()
+        problems: list[str] = []
+        engine.warnings.connect(lambda warnings: problems.extend(w.toString() for w in warnings))
+        engine.rootContext().setContextProperty("market", self.market)
+        qml = Path(__file__).parent.parent / "fishao_market" / "ui" / "qml" / "main.qml"
+        engine.load(QUrl.fromLocalFile(str(qml)))
+        try:
+            self.assertTrue(engine.rootObjects(), problems)
+            root = engine.rootObjects()[0]
+
+            # 1. Search icon & Ctrl+F hint badge exist in catalog and exception search.
+            self.assertIsNotNone(root.findChild(QObject, "catalogSearchIcon"))
+            self.assertIsNotNone(root.findChild(QObject, "catalogSearchHintBadge"))
+            self.assertIsNotNone(root.findChild(QObject, "exceptionSearchIcon"))
+
+            # 2. Location dropdown has 4 category sections and expandable sub-locations.
+            loc_dropdown = root.findChild(QObject, "catalogLocationFilter")
+            loc_btn = root.findChild(QObject, "catalogLocationFilterButton")
+            loc_popup = root.findChild(QObject, "catalogLocationFilterPopup")
+            assert loc_dropdown is not None and loc_btn is not None and loc_popup is not None
+            loc_btn.clicked.emit()
+            APP.processEvents()
+            sections_raw = loc_dropdown.property("sections")
+            sections = sections_raw.toVariant() if hasattr(sections_raw, "toVariant") else sections_raw
+            self.assertEqual(
+                [str(sec["category"]) for sec in sections],
+                ["world", "special", "tournament", "personal"],
+            )
+            # Club area (112) must live in "personal" (Klub a za domem), never "tournament".
+            tournament_keys = [str(item["key"]) for item in sections[2]["items"]]
+            personal_keys = [str(item["key"]) for item in sections[3]["items"]]
+            self.assertNotIn("112", tournament_keys)
+            self.assertEqual(personal_keys, ["112", "300"])
+            palm_items = [
+                item for item in sections[0]["items"] if str(item["key"]) == "11"
+            ]
+            self.assertEqual(len(palm_items), 1)
+            self.assertEqual(
+                [str(s["code"]) for s in palm_items[0]["spots"]],
+                list("ABCDEFGH"),
+            )
+            loc_dropdown.setProperty("expandedParentKey", "11")
+            APP.processEvents()
+            self.assertEqual(str(loc_dropdown.property("expandedParentKey")), "11")
+            # Moray tournament fish #500 matches Zone D (1114), Palm island (11), and Moray (204).
+            self.market.catalog.toggleLocationFilter("1114")
+            APP.processEvents()
+            self.assertGreaterEqual(self.market.catalog.indexOf(500), 0)
+            self.market.catalog.clearLocationFilters()
+            self.market.catalog.toggleLocationFilter("11")
+            APP.processEvents()
+            self.assertGreaterEqual(self.market.catalog.indexOf(500), 0)
+            self.market.catalog.clearLocationFilters()
+            APP.processEvents()
+
+            # 3. Rarity & collection filters work and clear-all appears at >= 2 active groups.
+            clear_all_btn = root.findChild(QObject, "catalogClearFiltersButton")
+            self.assertIsNotNone(root.findChild(QObject, "catalogRarityFilter"))
+            self.assertIsNotNone(root.findChild(QObject, "catalogCollectionFilter"))
+            assert clear_all_btn is not None
+            self.market.catalog.toggleRarityFilter("5")
+            APP.processEvents()
+            self.assertFalse(bool(clear_all_btn.property("visible")))
+            self.market.catalog.toggleLocationFilter("11")
+            APP.processEvents()
+            self.assertTrue(bool(clear_all_btn.property("visible")))
+            self.market.catalog.clearFilters()
+            APP.processEvents()
+
+            # Collection filter narrows catalog cleanly (exact counts: 18 / 47 / 13 / 3).
+            self.market.catalog.toggleCollectionFilter("catfish")
+            APP.processEvents()
+            self.assertEqual(self.market.catalog.count, 18)
+            self.assertGreaterEqual(self.market.catalog.indexOf(208), 0)
+            self.assertEqual(self.market.catalog.indexOf(14), -1)
+            self.market.catalog.toggleCollectionFilter("monster_fish")
+            APP.processEvents()
+            self.assertEqual(self.market.catalog.count, 21)
+            self.assertGreaterEqual(self.market.catalog.indexOf(1000), 0)
+            self.market.catalog.clearCollectionFilters()
+            APP.processEvents()
+            self.market.catalog.toggleCollectionFilter("sharks")
+            APP.processEvents()
+            self.assertEqual(self.market.catalog.count, 47)
+            self.assertEqual(self.market.catalog.indexOf(1000), -1)
+            self.assertEqual(self.market.catalog.indexOf(700), -1)
+            self.assertEqual(self.market.catalog.indexOf(1194), -1)
+            self.assertEqual(self.market.catalog.indexOf(245), -1)
+            self.market.catalog.clearCollectionFilters()
+            APP.processEvents()
+
+            # 4. statsStartField inline button shows ↺ and resets to defaultDay (not empty history).
+            custom_dialog = root.findChild(QObject, "customDialog")
+            stats_clear = root.findChild(QObject, "statsStartFieldClearButton")
+            assert custom_dialog is not None and stats_clear is not None
+            self.market.setStatsStart("2026-11-20")
+            pump(lambda: not self.market.busy)
+            custom_dialog.open()
+            APP.processEvents()
+            self.assertEqual(str(stats_clear.property("text")), "\u21BA")
+            self.assertTrue(bool(stats_clear.property("visible")))
+            stats_clear.clicked.emit()
+            pump(lambda: not self.market.busy)
+            self.assertEqual(self.market.statsStart, self.market.statsDefaultDay)
+            self.assertFalse(bool(stats_clear.property("visible")))
+            custom_dialog.close()
+            APP.processEvents()
+
+            # 5. Detail pane: Flying Fish (#184) has builtin exception, no Palm Island zone guide,
+            #    and no species collection chip.
+            self.open_fish(184)
+            APP.processEvents()
+            self.assertEqual(self.market.detailExceptionState, "builtin")
+            zone_btn = root.findChild(QObject, "detailZoneGuideButton")
+            ex_badge = root.findChild(QObject, "detailExceptionBadge")
+            ex_edit_btn = root.findChild(QObject, "detailEditExceptionButton")
+            col_chip = root.findChild(QObject, "detailCollectionsChip")
+            assert zone_btn is not None and ex_badge is not None and ex_edit_btn is not None
+            assert col_chip is not None
+            self.assertFalse(bool(self.market.detailHasZones))
+            self.assertEqual(self.market.detailSpotIds, ["1081"])
+            self.assertEqual(self.market.detailCollections, "")
+            self.assertFalse(bool(col_chip.property("visible")))
+
+            # Wels Catfish (#32) shows collection chip in CS and EN.
+            self.open_fish(32)
+            APP.processEvents()
+            self.assertEqual(self.market.detailCollections, "Sumec")
+            self.assertTrue(bool(col_chip.property("visible")))
+            self.market.setLanguage("en")
+            pump(lambda: not self.market.busy)
+            self.assertEqual(self.market.detailCollections, "Catfish")
+            self.market.setLanguage("cs")
+            pump(lambda: not self.market.busy)
+            self.assertEqual(self.market.detailCollections, "Sumec")
+
+            # Zebra Moray (#500) has Palm Island zone D -> detailHasZones is True.
+            self.open_fish(500)
+            APP.processEvents()
+            self.assertTrue(bool(self.market.detailHasZones))
+            self.assertEqual(self.market.detailSpotIds, ["1114"])
+
+            # 6. Modular ZoneGuideDialog toggles zones in exception locationPicker too!
+            loc_picker = root.findChild(QObject, "locationPickerDialog")
+            zone_dialog = root.findChild(QObject, "zoneGuideDialog")
+            assert loc_picker is not None and zone_dialog is not None
+            loc_picker.openFor(["1114"])
+            APP.processEvents()
+            zone_dialog.openGuide(["1114"], True, "exception_picker")
+            APP.processEvents()
+            self.assertTrue(bool(zone_dialog.property("visible")))
+            self.assertIsNotNone(root.findChild(QObject, "palmIslandSchematicCanvas"))
+            zone_dialog.zoneToggled.emit("1113", "exception_picker")
+            APP.processEvents()
+            selected_after = loc_picker.selectedKeys()
+            if hasattr(selected_after, "toVariant"):
+                selected_after = selected_after.toVariant()
+            self.assertIn("1113", selected_after)
+            self.assertIn("1114", selected_after)
+            zone_dialog.close()
+            loc_picker.close()
+            APP.processEvents()
+
             self.assertEqual(problems, [])
         finally:
             del engine

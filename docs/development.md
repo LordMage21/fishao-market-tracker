@@ -289,10 +289,12 @@ py -3 -m scripts.capture_meta
 py -3 scripts/build_asset_pack.py
 ```
 
-- `build_asset_pack` vytvoří kompletní lokální externí pack v
-  `local_data/fish_assets/` z lokální PNG cache (`local_data/fish_icons/`):
-  WebP miniatury, `fish_icon_descriptors.bin` a `manifest.json`. Do veřejného
-  repozitáře se nic z toho necommituje.
+- `build_asset_pack` vytvoří lokální externí pack v `assets/`
+  (`assets/fish_assets/` s WebP miniaturami a `fish_icon_descriptors.bin`,
+  `assets/map_assets/` pro volitelné mapy zón typu `palm_island.webp` a
+  `assets/manifest.json`). Přepínače `--icons`, `--palm-map` a `--maps`
+  umožňují vygenerovat jen ikony, jen mapy, nebo obojí najednou. Do veřejného
+  repozitáře se nic z toho necommituje (`assets/` je v `.gitignore`).
 - `capture_seed` stáhne aktuální katalog a přepíše `fishao_market/seed.json`.
   Seed je záměrně jen katalog — bez historie cen i odhadů.
 - `capture_meta` obnoví `fishao_market/fish_meta.json`, `fish_factors.json`,
